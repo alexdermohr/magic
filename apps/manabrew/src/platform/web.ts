@@ -1164,7 +1164,7 @@ class WebGameApi implements IGameApi {
     if (durableRecovery) {
       if (this.releaseRecoveryOwnership) throw new Error("Finish the current Forge game first.");
       const release = await acquireForgeRecoveryOwnership();
-      if (!release) throw new Error("Another tab owns the active Forge game; return to that tab or close it.");
+      if (!release) throw new Error("A previous game or another tab still owns the Forge save; finish closing it or reopen Manabrew.");
       this.releaseRecoveryOwnership = release;
     }
     if (params.recovery) {
@@ -1335,42 +1335,63 @@ class WebGameApi implements IGameApi {
 
   async endGame(): Promise<void> {
     const activeRecovery = this.currentRecovery !== null;
-    const crashed = this.retainedRecoveryAfterCrash;
-    const retainedGameId = crashed ? this.retainedRecoveryGameId : null;
-    // Explicit leave waits for an in-flight crash checkpoint to finish before
-    // reacquiring ownership and clearing that same game's recovery record.
-    await this.recoveryDrain?.catch((error) =>
-      console.warn("Forge recovery drain did not complete:", error));
+    const retainedGameId = this.retainedRecoveryAfterCrash ? this.retainedRecoveryGameId : null;
+    const drain = this.recoveryDrain;
+    let release = this.releaseRecoveryOwnership;
+    // Detach all game-specific state before awaiting storage. A delayed cleanup
+    // must never terminate a replacement worker or touch its recovery fields.
     this.currentRecovery?.queue.dispose();
     this.currentRecovery = null;
     this.retainedRecoveryAfterCrash = false;
     this.retainedRecoveryGameId = null;
-    let release = this.releaseRecoveryOwnership;
     this.releaseRecoveryOwnership = null;
-    try {
-      if (activeRecovery && release) {
-        await clearForgeRecoverySave();
-      } else if (retainedGameId && !release) {
-        release = await acquireForgeRecoveryOwnership();
-        if (release) {
-          const savedRelease = await forgeRecoveryStoredReleaseId();
-          const saved = savedRelease ? await readForgeRecoverySave(savedRelease) : null;
-          if (saved?.gameId === retainedGameId) await clearForgeRecoverySave();
-        }
-      }
-    } catch (error) {
-      console.warn("Could not clear abandoned Forge recovery save:", error);
-    } finally {
-      await release?.();
-    }
+    this.recoveryDrain = null;
     this.isMultiplayer = false;
     this.isHost = false;
     this.myPlayerSlot = null;
-    if (crashed || this.bridge.gameBuffer) {
-      this.bridge.terminate();
-      return;
+    // Both local engines run in disposable workers, including under Tauri.
+    this.bridge.terminate();
+
+    if (!drain && !release && !retainedGameId) return;
+    const cleanup = async () => {
+      try {
+        await drain?.catch((error) =>
+          console.warn("Forge recovery drain did not complete:", error));
+        if (activeRecovery && release) {
+          await clearForgeRecoverySave();
+        } else if (retainedGameId && !release) {
+          release = await acquireForgeRecoveryOwnership();
+          if (release) {
+            const savedRelease = await forgeRecoveryStoredReleaseId();
+            const saved = savedRelease ? await readForgeRecoverySave(savedRelease) : null;
+            if (saved?.gameId === retainedGameId) await clearForgeRecoverySave();
+          }
+        }
+      } catch (error) {
+        console.warn("Could not clear abandoned Forge recovery save:", error);
+      } finally {
+        await release?.();
+      }
+    };
+    // A broken browser storage operation must not hold the game runtime open.
+    // The detached cleanup retains its actual ownership lock until storage
+    // settles; a new durable Forge game cannot write over that old save.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        cleanup(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            console.warn("Previous Forge save is still closing; its storage ownership is retained.");
+            resolve();
+          }, 2000);
+        }),
+      ]);
+    } catch (error) {
+      console.warn("Could not finish Forge recovery cleanup:", error);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
-    await this.bridge.invoke("end_game");
   }
 
   async getPrompt(): Promise<Prompt | null> {
@@ -1458,6 +1479,8 @@ const ROOM_RECOVERY_STORAGE_ERROR = "room_recovery_storage_failed";
 
 class WebServerApi implements IServerApi {
   private ws: WebSocket | null = null;
+  private connectionGeneration = 0;
+  private socketClosing: Promise<void> | null = null;
   private eventBus: WebEventBus;
   private relayUrl: string | null = null;
   private serverPassword: string | null = null;
@@ -1562,20 +1585,24 @@ class WebServerApi implements IServerApi {
   }
 
   async connect(params: ServerConnectParams): Promise<void> {
-    await this.disconnect();
+    const closing = this.disconnect();
+    const generation = this.connectionGeneration;
+    await closing;
+    if (generation !== this.connectionGeneration) return;
     this.manualDisconnect = false;
     this.connectParams = params;
     this.reconnectAttempt = 0;
     this.sessionIdentity = null;
     this.sessionTokenRejected = false;
-    return this.openSocket(params);
+    return this.openSocket(params, generation);
   }
 
-  private async openSocket(params: ServerConnectParams): Promise<void> {
+  private async openSocket(params: ServerConnectParams, generation: number): Promise<void> {
     this.cardCosmeticsVersion = 0;
     const forceRemint = this.sessionTokenRejected;
     this.sessionTokenRejected = false;
     const identity = await resolveRelayIdentity(this.sessionIdentity, params.username, forceRemint);
+    if (generation !== this.connectionGeneration || this.manualDisconnect) return;
     this.sessionIdentity = identity;
     const { proof, username } = identity;
     this.authedUsername = username;
@@ -1588,7 +1615,11 @@ class WebServerApi implements IServerApi {
       this.ws = socket;
 
       socket.onopen = () => {
-        if (this.ws !== socket) return;
+        if (this.ws !== socket || generation !== this.connectionGeneration) {
+          socket.close();
+          reject(new Error("Relay connection superseded"));
+          return;
+        }
         this.connectedAt = Date.now();
         this.send({
           type: "Authenticate",
@@ -1609,6 +1640,9 @@ class WebServerApi implements IServerApi {
       };
 
       socket.onclose = (event) => {
+        // A socket can close before onopen (including an intentional replacement).
+        // Settling the pending connect prevents a superseded start from waiting forever.
+        reject(new Error(`Relay connection closed before opening (${event.code})`));
         if (this.ws !== socket) return;
         this.handleSocketClose(event);
       };
@@ -1697,11 +1731,14 @@ class WebServerApi implements IServerApi {
     if (params === null || this.manualDisconnect) {
       return;
     }
+    const generation = this.connectionGeneration;
     try {
-      await this.openSocket(params);
+      await this.openSocket(params, generation);
+      if (generation !== this.connectionGeneration || this.manualDisconnect) return;
       this.reconnectAttempt = 0;
       this.eventBus.emit("server:reconnecting", { phase: "idle" as const, attempt: 0 });
     } catch (e) {
+      if (generation !== this.connectionGeneration || this.manualDisconnect) return;
       console.warn("[relay-disconnect] reconnect attempt failed", e);
       this.scheduleReconnect("network", this.nextBackoffMs());
     }
@@ -1754,6 +1791,7 @@ class WebServerApi implements IServerApi {
   }
 
   async disconnect(): Promise<void> {
+    ++this.connectionGeneration;
     this.manualDisconnect = true;
     this.clearReconnectTimer();
     this.serverShutdownPending = null;
@@ -1769,23 +1807,30 @@ class WebServerApi implements IServerApi {
     this.relayUrl = null;
     this.serverPassword = null;
     this.connectedAt = null;
-    if (!ws || ws.readyState === WebSocket.CLOSED) return;
+    if (!ws || ws.readyState === WebSocket.CLOSED) {
+      await this.socketClosing;
+      return;
+    }
     // Wait for the actual close event before resolving. Resolving on
     // ws.close() alone races against the server still cleaning up the
     // session, so Settings "Save & Reconnect" (disconnect → connect)
     // would race the new authenticate against the previous session and
     // manabrew-server rejected it as a duplicate.
-    await new Promise<void>((resolve) => {
+    const closing = new Promise<void>((resolve) => {
       const done = () => {
         ws.removeEventListener("close", done);
-        ws.removeEventListener("error", done);
         resolve();
       };
       ws.addEventListener("close", done);
-      ws.addEventListener("error", done);
       ws.close();
+    }).then(() => {
+      // The close belongs to the displaced socket, not a connect generation.
+      // All competing connects await this shared reset before opening a socket.
+      this.socketClosing = null;
+      this.eventBus.emit("server:disconnected", { terminal: true });
     });
-    this.eventBus.emit("server:disconnected", { terminal: true });
+    this.socketClosing = closing;
+    await closing;
   }
 
   async listRooms(): Promise<void> {
@@ -2447,7 +2492,10 @@ class WebServerApi implements IServerApi {
     }
 
     if (type === "Error" && msg.code === SERVER_ERROR_CODE.NotInRoom) {
-      this.eventBus.emit("game:forced_end", {
+      // Room membership belongs to the relay, not to an arbitrary running
+      // local engine. The app-level session owner decides whether this
+      // room loss ends a game; normal server:error handling still follows.
+      this.eventBus.emit("server:room_lost", {
         reason: SERVER_ERROR_CODE.NotInRoom,
         message: msg.message,
       });

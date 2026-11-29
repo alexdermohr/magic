@@ -1,10 +1,15 @@
 const OFFLINE_PREFIX = "manabrew-ipad-offline-";
 const SETUP_CACHE = "manabrew-ipad-setup-v1";
 const READY_MARKER = "/offline-ready.json";
+const SELECTED_CACHE = "manabrew-ipad-selected-release-v1";
+const SELECTED_PATH = "/selected-release";
 let readyCache = null;
 
 self.addEventListener("message", (event) => {
-  if (event.data?.type === "manabrew-cache-changed") readyCache = null;
+  if (event.data?.type === "manabrew-cache-changed") {
+    readyCache = null;
+    event.ports?.[0]?.postMessage({ ready: true });
+  }
 });
 
 self.addEventListener("install", (event) => {
@@ -23,6 +28,15 @@ self.addEventListener("activate", (event) => {
 
 async function preparedCache() {
   if (readyCache) return readyCache;
+  const selected = await (await caches.open(SELECTED_CACHE)).match(SELECTED_PATH);
+  const version = selected && await selected.text();
+  if (version && /^[a-f0-9]{20,64}$/.test(version)) {
+    const pinned = await caches.open(OFFLINE_PREFIX + version);
+    if (await (await pinned.match(READY_MARKER))?.text() === version) {
+      readyCache = pinned;
+      return pinned;
+    }
+  }
   const names = (await caches.keys()).filter((name) => name.startsWith(OFFLINE_PREFIX));
   for (const name of names.reverse()) {
     const cache = await caches.open(name);
@@ -32,6 +46,27 @@ async function preparedCache() {
     }
   }
   return null;
+}
+
+async function newerReleaseAvailable(cache) {
+  const marker = await cache.match(READY_MARKER);
+  if (!marker) return false;
+  const installed = await marker.text();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 500);
+  try {
+    const response = await fetch("/offline-assets.json?__offline_fetch=1", {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return false;
+    const { version } = await response.json();
+    return typeof version === "string" && /^[a-f0-9]{20,64}$/.test(version) && version !== installed;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function isolatedNavigation(response) {
@@ -85,14 +120,23 @@ self.addEventListener("fetch", (event) => {
       if (navigating && (path === "/offline-setup.html" || (cache && url.pathname === "/"))) {
         try {
           const latest = await fetch("/offline-setup.html", { cache: "no-store" });
-          if (latest.ok) return isolatedNavigation(latest);
+          if (latest.ok) {
+            await caches.open(SETUP_CACHE)
+              .then((setup) => setup.put("/offline-setup.html", latest.clone()))
+              .catch(() => {});
+            return isolatedNavigation(latest);
+          }
         } catch {
           // The bundled installer still opens while disconnected.
         }
         const setup =
-          (cache && (await cache.match("/offline-setup.html"))) ||
-          (await (await caches.open(SETUP_CACHE)).match("/offline-setup.html"));
+          (await (await caches.open(SETUP_CACHE)).match("/offline-setup.html")) ||
+          (cache && (await cache.match("/offline-setup.html")));
         if (setup) return isolatedNavigation(setup);
+      }
+
+      if (cache && navigating && path === "/play" && !url.search && await newerReleaseAvailable(cache)) {
+        return Response.redirect(new URL("/offline-setup.html?update=1&entry=play", self.location.origin).href);
       }
 
       if (cache) {

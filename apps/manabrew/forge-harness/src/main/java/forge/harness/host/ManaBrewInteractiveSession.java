@@ -65,6 +65,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 public final class ManaBrewInteractiveSession {
 
     private final String sessionId;
+    private final java.util.function.Function<byte[], byte[]> witnessHasher;
     private Match match;
     private Game game;
     private HandKnowledge handKnowledge;
@@ -178,8 +179,10 @@ public final class ManaBrewInteractiveSession {
         }
     }
 
-    ManaBrewInteractiveSession(final String sessionId) {
+    ManaBrewInteractiveSession(final String sessionId,
+            final java.util.function.Function<byte[], byte[]> witnessHasher) {
         this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
+        this.witnessHasher = Objects.requireNonNull(witnessHasher, "witnessHasher");
     }
 
     void attach(final Match match, final Game game, final Set<Integer> botSeats, final boolean snapshotRecording) {
@@ -222,7 +225,7 @@ public final class ManaBrewInteractiveSession {
         if (bridge != null) {
             forge.util.MyRandom.setRandom(rng);
             try {
-                match.startGame(game);
+                startMatchWithReplayClock(rng);
             } catch (RuntimeException | Error error) {
                 recordEngineError(error);
             }
@@ -235,7 +238,7 @@ public final class ManaBrewInteractiveSession {
                 if (decisionJournal != null) {
                     decisionJournal.awaitAcknowledgement();
                 }
-                match.startGame(game);
+                startMatchWithReplayClock(rng);
             } catch (RuntimeException | Error error) {
                 if (!closed) {
                     recordEngineError(error);
@@ -252,6 +255,20 @@ public final class ManaBrewInteractiveSession {
         }, (decisionJournal == null ? "mana-brew-forge-" : "Game-mana-brew-forge-") + sessionId);
         gameThread.setDaemon(true);
         gameThread.start();
+    }
+
+    private void startMatchWithReplayClock(final Random rng) {
+        final boolean journaled = rng instanceof ReplayRandom && forge.util.ThreadUtil.isSynchronous();
+        if (journaled) {
+            forge.harness.common.ReplayAiClock.begin();
+        }
+        try {
+            match.startGame(game);
+        } finally {
+            if (journaled) {
+                forge.harness.common.ReplayAiClock.end();
+            }
+        }
     }
 
     public void close() {
@@ -473,7 +490,7 @@ public final class ManaBrewInteractiveSession {
         if (rng == null) {
             throw new IllegalStateException("Replay verification requires a journal-backed RNG");
         }
-        return GameCheckpoint.verification(this, rng);
+        return GameCheckpoint.verification(this, rng, witnessHasher);
     }
 
     public String readDecisionJournal() {
