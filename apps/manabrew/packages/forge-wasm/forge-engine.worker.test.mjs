@@ -783,6 +783,7 @@ async function browserBridgeFixture() {
   const workers = [];
   const events = [];
   const reports = [];
+  const diagnostics = [];
   const subscribers = new Map();
   const bus = {
     on(name, fn) {
@@ -821,7 +822,12 @@ async function browserBridgeFixture() {
     DEBUG_TRANSPORT: false,
     seatReaderLastSignalAt: new WeakMap(),
     noteOfflineResumeEvent() {},
-    noteOfflineWorkerAsset() {},
+    noteOfflineWorkerAsset(...args) { diagnostics.push(args); },
+    FORGE_ENGINE_COMMANDS: new Set(["start_game", "start_multiplayer_game", "get_prompt"]),
+    FORGE_LAUNCHER_URL: "forge-launcher-url",
+    FORGE_WASM_URL: "forge-wasm-url",
+    crypto: { randomUUID: () => "request-id" },
+    setTimeout() {},
     noteCheckpointTimings() {},
     noteEngineThinkTime() {},
     reportClientError: (error, source) => reports.push({ message: error.message, source }),
@@ -829,7 +835,7 @@ async function browserBridgeFixture() {
     ringPush(ring, value) { ring.push(value); },
   });
   vm.runInContext(js, ctx);
-  return { bridge: new ctx.BrowserBridge(bus), bus, events, workers, reports, ctx };
+  return { bridge: new ctx.BrowserBridge(bus), bus, events, workers, reports, diagnostics, ctx };
 }
 
 test("concurrent Forge bridge initialization waits for the real worker ready event", async () => {
@@ -845,6 +851,29 @@ test("concurrent Forge bridge initialization waits for the real worker ready eve
   workers[0].event("worker:init", { stage: "ready" });
   await Promise.all([first, concurrent]);
   assert.equal(resolved, true);
+  bridge.terminate();
+});
+
+test("prewarmed Forge worker is identified when an offline game is dispatched", async () => {
+  const { bridge, workers, diagnostics } = await browserBridgeFixture();
+  const ready = bridge.init(true);
+  workers[0].event("worker:init", { stage: "ready" });
+  await ready;
+  diagnostics.length = 0;
+  const launch = bridge.invoke("start_game", { engine: "Forge" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].lastMessage.command, "start_game");
+  assert.deepEqual(diagnostics, [["forge-worker-url", "offline_worker_selected"]]);
+  workers[0].onmessage({ data: { type: "response", requestId: "request-id", payload: "started" } });
+  assert.equal(await launch, "started");
+  diagnostics.length = 0;
+  const multiplayer = bridge.invoke("start_multiplayer_game", { engine: "Forge" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(workers[0].lastMessage.command, "start_multiplayer_game");
+  assert.deepEqual(diagnostics, []);
+  workers[0].onmessage({ data: { type: "response", requestId: "request-id", payload: "started" } });
+  await multiplayer;
   bridge.terminate();
 });
 

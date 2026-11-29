@@ -1016,6 +1016,9 @@ class WorkerBridge {
         args,
       };
 
+      if (command === "start_game" && this.workerIsForgeWasm && target === this.worker) {
+        noteOfflineWorkerAsset(forgeWorkerUrl, "offline_worker_selected");
+      }
       target.postMessage(message);
 
       // start_game blocks for the whole game; everything else is a quick
