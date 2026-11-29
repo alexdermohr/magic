@@ -97,6 +97,17 @@ describe("offline iPad lifecycle log", () => {
     expect(JSON.parse(offlineResumeDiagnosticReport()).identity.forgeWorkerAsset).toBeUndefined();
   });
 
+  it("records the selected prewarmed worker after an offline launch", () => {
+    noteOfflineResumeEvent("offline_start_requested");
+    noteOfflineResumeEvent("offline_game_started", true);
+    noteOfflineWorkerAsset("/assets/forge-engine.worker-aBcDeF123.js?debug=sample-marker", "offline_worker_selected");
+    noteOfflineResumeEvent("offline_start_acknowledged");
+    const report = JSON.parse(offlineResumeDiagnosticReport());
+    expect(report.events.find((e: {event: string}) => e.event === "offline_worker_selected")?.forgeWorkerAsset).toBe("forge-engine.worker-aBcDeF123.js");
+    expect(report.events.at(-1).forgeWorkerAsset).toBe("forge-engine.worker-aBcDeF123.js");
+    expect(JSON.stringify(report)).not.toContain("sample-marker");
+  });
+
   it("retains at most the latest 32 lifecycle events", () => {
     for (let i = 0; i < 40; i++) noteOfflineResumeEvent("app_visible");
     expect(JSON.parse(offlineResumeDiagnosticReport()).events).toHaveLength(32);

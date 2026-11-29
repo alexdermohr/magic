@@ -23,6 +23,7 @@ export type OfflineResumeEvent =
   | "offline_end_requested"
   | "offline_release_observed"
   | "offline_worker_created"
+  | "offline_worker_selected"
   | "app_hidden"
   | "app_visible"
   | "pagehide"
@@ -105,10 +106,13 @@ export function noteOfflineSelectedRelease(value: string): void {
   noteOfflineResumeEvent("offline_release_observed");
 }
 
-export function noteOfflineWorkerAsset(value: string): void {
+export function noteOfflineWorkerAsset(
+  value: string,
+  event: "offline_worker_created" | "offline_worker_selected" = "offline_worker_created",
+): void {
   if (!tabHasActiveOfflineGame()) return;
   forgeWorkerAsset = safeBuildAsset(value);
-  noteOfflineResumeEvent("offline_worker_created");
+  noteOfflineResumeEvent(event);
 }
 
 export function classifyOfflineStartupFailure(error: unknown): string {
