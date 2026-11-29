@@ -110,6 +110,7 @@ self.addEventListener("fetch", (event) => {
         // The installer explicitly bypasses this path with __offline_fetch.
         const installed = cache && (await cache.match("/offline-assets.json"));
         if (installed) return installed;
+        if (cache) return Response.error();
         try {
           const network = await fetch(request);
           if (network.ok) return network;
@@ -146,6 +147,9 @@ self.addEventListener("fetch", (event) => {
 
       if (cache) {
         const hit = await cache.match(navigating ? "/index.html" : path, { ignoreSearch: true });
+        if (navigating && (!hit || !(await cache.match("/offline-assets.json")))) {
+          return Response.redirect(new URL("/offline-setup.html?update=1&entry=play&repair=1", self.location.origin).href);
+        }
         if (hit) return navigating ? isolatedNavigation(hit) : hit;
       }
       if (path === "/deck-storage-codec.js") {

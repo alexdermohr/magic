@@ -153,7 +153,12 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
       const version = response && await response.text();
       if (!version || !/^[a-f0-9]{20,64}$/.test(version)) return null;
       const cache = await caches.open(prefix + version);
-      return await (await cache.match("/offline-ready.json"))?.text() === version ? version : null;
+      const [marker, index, storedManifest] = await Promise.all([
+        cache.match(READY_MARKER), cache.match("/index.html"), cache.match("/offline-assets.json"),
+      ]);
+      if (!index || !storedManifest || await marker?.text() !== version) return null;
+      const cachedManifest = await storedManifest.json();
+      return cachedManifest?.version === version && Array.isArray(cachedManifest.files) ? version : null;
     } catch {
       return null;
     }
@@ -224,11 +229,6 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
     } finally {
       db?.close();
     }
-  }
-
-  async function hasMatchingForgeSave(version) {
-    const meta = await readForgeMeta();
-    return meta?.releaseId === version && typeof meta.gameId === "string";
   }
 
   async function openArchiveDb() {
@@ -822,7 +822,8 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
       }
       await navigator.serviceWorker.register("/offline-sw.js", { scope: "/" });
       await navigator.serviceWorker.ready;
-      const mayResume = !forceVerification && !new URLSearchParams(location.search).has("setup");
+      const params = new URLSearchParams(location.search);
+      const mayResume = !forceVerification && !params.has("setup") && !params.has("repair");
       const installedVersion = await installedReadyRelease();
       const activeSave = await readForgeMeta();
       $("release-info").textContent = "Installierte Version: " + (installedVersion || "keine");
@@ -850,7 +851,8 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
         location.replace("/play/offline/constructed");
         return;
       }
-      if (activeSave?.releaseId && typeof activeSave.gameId === "string") {
+      if (activeSave?.releaseId && typeof activeSave.gameId === "string" &&
+          !(params.has("repair") && activeSave.releaseId === manifest.version)) {
         showRescue(activeSave);
         return;
       }
@@ -1013,8 +1015,8 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
       currentStage = "vorhandene lokale Deckbilder erhalten";
       const preservedArt = await preserveSavedDeckArtwork(cache, reusable, manifest.files);
       const activate = async () => {
-        const previousVersion = await installedReadyRelease();
-        if (previousVersion && previousVersion !== manifest.version && await hasMatchingForgeSave(previousVersion)) return false;
+        const active = await readForgeMeta();
+        if (active?.releaseId && active.releaseId !== manifest.version) return false;
         await cache.put("/offline-assets.json", new Response(JSON.stringify(manifest), { headers: { "Content-Type": "application/json" } }));
         await cache.put("/offline-ready.json", new Response(manifest.version, { headers: { "Content-Type": "text/plain" } }));
         currentReady = true;

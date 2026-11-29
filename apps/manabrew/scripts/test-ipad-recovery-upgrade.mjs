@@ -33,6 +33,8 @@ const filesFor = (release) => ({
   "/offline-sw.js": worker,
   "/deck-storage-codec.js": codec,
   "/forge-recovery-runtime.js": recoveryRuntime,
+  "/assets/test-forge-launcher": "fixture launcher",
+  "/assets/test-forge.wasm": "fixture WebImage",
   "/personal-decks.json": JSON.stringify({
     decks: [{
       id: "github:alexdermohr/magic:fixture",
@@ -136,6 +138,21 @@ try {
     });
     db.close();
   }, { original, journal });
+  assert(await page.evaluate(async release => {
+    const cache = await caches.open("manabrew-ipad-offline-" + release);
+    return cache.delete("/index.html");
+  }, oldVersion));
+  await page.goto(origin + "/play/offline/constructed", { waitUntil: "domcontentloaded" });
+  await page.waitForURL("**/play", { timeout: 30000 });
+  assert.equal(await isReady(oldVersion), true);
+  const repaired = await page.evaluate(async () => {
+    const store = await import("/forge-recovery-runtime.js");
+    const release = await store.installedForgeRecoveryReleaseId();
+    const save = await store.readForgeRecoverySave(release);
+    return {release,gameId:save?.gameId,entries:save?.replaySnapshot.journal.entries.length};
+  });
+  assert.deepEqual(repaired,{release:oldVersion,gameId:original.gameId,entries:journal.length});
+  console.log("PARTIAL_CACHE_WITH_SAVE_SAME_RELEASE_REPAIR_PASS", oldVersion);
   version = newVersion;
 
   await page.goto(launcher, { waitUntil: "domcontentloaded" });

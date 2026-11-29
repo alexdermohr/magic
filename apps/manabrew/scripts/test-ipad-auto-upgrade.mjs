@@ -346,11 +346,32 @@ try {
   assert.equal(await hasReady(failedVersion), false);
   console.log("LIGHTWEIGHT_HINT_REAL_BROWSER_UPGRADE_PASS", hintVersion);
 
+  // Simulate storage pressure on the selected release in this disposable profile.
+  // A direct game navigation must repair the install rather than serve a newer
+  // network index while the old READY marker still supplies its release ID.
+  stallManifest = false;
+  version = "77777777777777777777";
+  const navigations = [];
+  page.on("framenavigated", frame => {
+    if (frame === page.mainFrame()) navigations.push(frame.url());
+  });
+  assert(await page.evaluate(async release => {
+    const cache = await caches.open("manabrew-ipad-offline-" + release);
+    return cache.delete("/index.html");
+  }, hintVersion));
+  await page.goto(origin + "/play/offline/constructed", { waitUntil: "domcontentloaded" });
+  await page.waitForURL("**/play", { timeout: 30000 });
+  assert(navigations.some(url => url.includes("/offline-setup.html?update=1&entry=play&repair=1")));
+  assert.equal(await hasReady(version), true);
+  assert.equal(await hasReady(hintVersion), false);
+  assert.equal(await page.title(), "offline app");
+  console.log("PARTIAL_CACHE_REAL_BROWSER_REPAIR_PASS", version);
+
   console.log(
     "IPAD_AUTO_UPGRADE_PASS",
     JSON.stringify({
       previous: oldVersion,
-      current: hintVersion,
+      current: version,
       savedGameProtected: true,
       previousVersionPlayable: true,
       manualUpgradeRoutedToGame: true,

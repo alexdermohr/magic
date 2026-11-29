@@ -9,6 +9,7 @@ on:
       - "apps/manabrew/ops/manabrew-ipad.Caddyfile"
       - "apps/manabrew/package.json"
       - "apps/manabrew/scripts/test-ipad-legacy-version-probe.mjs"
+      - "apps/manabrew/scripts/test-ipad-version-probe.mjs"
       - "apps/manabrew/scripts/test-ipad-auto-upgrade.mjs"
       - "apps/manabrew/scripts/test-ipad-recovery-upgrade.mjs"
       - "apps/manabrew/scripts/test-ipad-offline-hash.mjs"
@@ -35,6 +36,7 @@ jobs:
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/manabrew-browser/node_modules/playwright/index.mjs
         run: |
           yarn --cwd apps/manabrew test:ipad-legacy-version-probe
+          yarn --cwd apps/manabrew test:ipad-version-probe
           node apps/manabrew/scripts/test-ipad-offline-hash.mjs
           node apps/manabrew/scripts/test-ipad-auto-upgrade.mjs
           node apps/manabrew/scripts/test-ipad-recovery-upgrade.mjs

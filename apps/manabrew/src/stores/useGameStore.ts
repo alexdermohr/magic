@@ -383,7 +383,8 @@ async function initializeGame({
     if (
       firstForgeStart &&
       isHostedEngineAvailable() &&
-      !(error instanceof GameLaunchCancelledError)
+      !(error instanceof GameLaunchCancelledError) &&
+      classifyOfflineStartupFailure(error) !== "release_mismatch"
     ) {
       const message = error instanceof Error ? error.message : String(error);
       recordForgeWasmVerdict(

@@ -111,6 +111,7 @@ import {
   createForgeRecoveryCommitQueue,
   forgeRecoveryReleaseId,
   forgeRecoveryStoredReleaseId,
+  inspectInstalledForgeRelease,
   readForgeRecoverySave,
   type ForgeRecoveryDelta,
   type ForgeRecoveryLaunch,
@@ -281,6 +282,7 @@ const FORGE_ENGINE_COMMANDS = new Set([
 ]);
 
 class WorkerBridge {
+  private static readonly FORGE_START_TIMEOUT_MS = 180_000;
   private worker: Worker | null = null;
   private pendingRequests = new Map<
     string,
@@ -750,6 +752,7 @@ class WorkerBridge {
 
   private async doInit(forgeWasm: boolean): Promise<void> {
     return new Promise((resolve, reject) => {
+      let initTimeout: ReturnType<typeof setTimeout> | undefined;
       try {
         // Create worker using Vite's worker import pattern. The worker
         // kicks off `initWasm()` eagerly at module-load time and emits
@@ -814,12 +817,14 @@ class WorkerBridge {
         let ready = false;
         let unsubscribeInit: (() => void) | null = null;
         this.cancelPendingInit = () => {
+          clearTimeout(initTimeout);
           unsubscribeInit?.();
           unsubscribeInit = null;
           reject(new Error("Worker initialization cancelled"));
         };
         const failWorker = (error: Error) => {
           if (this.worker !== worker) return;
+          clearTimeout(initTimeout);
           unsubscribeInit?.();
           unsubscribeInit = null;
           this.cancelPendingInit = null;
@@ -874,6 +879,7 @@ class WorkerBridge {
         }>("worker:init", (payload) => {
           if (this.worker !== worker) return;
           if (payload?.stage === "ready") {
+            clearTimeout(initTimeout);
             ready = true;
             this.cancelPendingInit = null;
             unsubscribeInit?.();
@@ -888,7 +894,12 @@ class WorkerBridge {
             failWorker(error);
           }
         });
+        if (forgeWasm) initTimeout = setTimeout(
+          () => failWorker(new Error("engine did not start in time")),
+          WorkerBridge.FORGE_START_TIMEOUT_MS,
+        );
       } catch (error) {
+        clearTimeout(initTimeout);
         this.cancelPendingInit = null;
         reportClientError(error, "engine-worker", { operation: "initialize" });
         reject(error);
@@ -1002,10 +1013,11 @@ class WorkerBridge {
     const requestId = crypto.randomUUID();
 
     return new Promise((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       this.pendingRequests.set(requestId, {
         command,
-        resolve: resolve as (value: unknown) => void,
-        reject,
+        resolve: value => { clearTimeout(timer); resolve(value as T); },
+        reject: error => { clearTimeout(timer); reject(error); },
         worker: target,
       });
 
@@ -1019,22 +1031,26 @@ class WorkerBridge {
       if (command === "start_game" && this.workerIsForgeWasm && target === this.worker) {
         noteOfflineWorkerAsset(forgeWorkerUrl, "offline_worker_selected");
       }
-      target.postMessage(message);
-
-      // start_game blocks for the whole game; everything else is a quick
-      // dispatch over a worker that has already finished initialization
-      // (we `await this.init()` above, which waits for the ready event).
-      // The query worker is the exception: its first card-data command pays
-      // for the whole archive download, which a Forge player never otherwise
-      // pays, and 30s is not enough for 34 MB on an ordinary connection.
-      const timeout =
+      const freshForgeStart = command === "start_game" &&
+        this.workerIsForgeWasm && target === this.worker && !args?.replaySnapshot;
+      // Forge acknowledges fresh starts after boot, before the match runs.
+      // Other engines and historical replays retain their longer deadline.
+      const timeout = freshForgeStart ? WorkerBridge.FORGE_START_TIMEOUT_MS :
         command === "start_game" ? 3600000 : target === this.fallbackWorker ? 300000 : 30000;
-      setTimeout(() => {
-        if (this.pendingRequests.has(requestId)) {
-          this.pendingRequests.delete(requestId);
-          reject(new Error(`Command timed out: ${command}`));
-        }
+      timer = setTimeout(() => {
+        if (this.pendingRequests.get(requestId)?.worker !== target) return;
+        this.pendingRequests.delete(requestId);
+        clearTimeout(timer);
+        reject(new Error(freshForgeStart ? "engine did not start in time" : `Command timed out: ${command}`));
+        if (freshForgeStart && this.worker === target) this.terminate();
       }, timeout);
+      try {
+        target.postMessage(message);
+      } catch (error) {
+        clearTimeout(timer);
+        this.pendingRequests.delete(requestId);
+        reject(error);
+      }
     });
   }
 
@@ -1156,7 +1172,16 @@ class WebGameApi implements IGameApi {
   async startGame(params: StartGameParams): Promise<string> {
     const internalForge = params.engine === "Forge" &&
       params.aiController === "forge" && !this.isMultiplayer;
-    const releaseId = internalForge ? await forgeRecoveryReleaseId() : null;
+    const installed = params.engine === "Forge" && !this.isMultiplayer
+      ? await inspectInstalledForgeRelease(forgeWorkerUrl) : null;
+    if (installed?.kind === "inconsistent") {
+      noteOfflineResumeEvent("offline_start_failed", undefined, "release_mismatch");
+      location.replace("/offline-setup.html?update=1&entry=play&repair=1");
+      throw new Error("Offline release mismatch; opening the repair installer.");
+    }
+    const releaseId = internalForge
+      ? installed?.kind === "ready" ? installed.version : await forgeRecoveryReleaseId()
+      : null;
     if (params.recovery && (!internalForge || !releaseId)) {
       throw new Error("The saved Forge game is incompatible with this local engine.");
     }

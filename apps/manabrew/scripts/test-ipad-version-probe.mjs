@@ -10,10 +10,11 @@ const workerSource = await readFile(new URL("../public/offline-sw.js", import.me
 const installed = "1".repeat(20);
 const latest = "2".repeat(20);
 const origin = "https://offline.local";
-async function probe({ hint = latest, oldManifest = false, htmlFallback = false, offline = false, query = "" } = {}) {
+async function probe({ hint = latest, oldManifest = false, htmlFallback = false, offline = false, query = "", path = "/play", missingIndex = false, missingManifest = false } = {}) {
   const handlers = new Map(), requests = [];
   const cache = { match: async path => path === "/offline-ready.json" ? new Response(installed)
-    : path === "/index.html" ? new Response("CACHED APP") : null };
+    : path === "/index.html" && !missingIndex ? new Response("CACHED APP")
+    : path === "/offline-assets.json" && !missingManifest ? new Response(JSON.stringify({version:installed, files:[]})) : null };
   const caches = {
     open: async name => name === "manabrew-ipad-selected-release-v1"
       ? { match: async () => new Response(installed) } : cache,
@@ -25,6 +26,7 @@ async function probe({ hint = latest, oldManifest = false, htmlFallback = false,
     fetch: async (request, init) => {
       requests.push(request);
       if (offline) throw Error("offline");
+      if (typeof request !== "string") return new Response("NETWORK APP");
       if (request.startsWith("/offline-version.json")) {
         return oldManifest ? (htmlFallback ? new Response("<html>SPA</html>") : new Response("", {status:404})) : new Response(JSON.stringify({version:hint}));
       }
@@ -40,7 +42,7 @@ async function probe({ hint = latest, oldManifest = false, htmlFallback = false,
   });
   let response;
   handlers.get("fetch")({
-    request: {method:"GET", mode:"navigate", url:origin+"/play"+query},
+    request: {method:"GET", mode:"navigate", url:origin+path+query},
     respondWith: p => {response=p},
   });
   return { response: await response, requests };
@@ -61,6 +63,12 @@ assert.equal(await result.response.text(),"CACHED APP");
 result=await probe({query:"?use-installed=1"});
 assert.equal(await result.response.text(),"CACHED APP");
 assert.equal(result.requests.length,0,"Explicit old-release fallback must not loop");
+for (const missing of [{missingIndex:true},{missingManifest:true}]) {
+  result=await probe({path:"/play/offline/constructed",...missing});
+  assert.equal(result.response.status,302,"Incomplete selected release must not open another app build");
+  assert.equal(result.response.headers.get("Location"),origin+"/offline-setup.html?update=1&entry=play&repair=1");
+  assert.equal(result.requests.length,0,"Do not fall through to a network app with the old release selected");
+}
 const fixture = await mkdtemp(join(tmpdir(),"manabrew-release-hint-"));
 try {
   for (const file of ["index.html","config.js","offline-sw.js","offline-setup.html","manifest.webmanifest"]) {

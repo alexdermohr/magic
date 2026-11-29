@@ -524,6 +524,8 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   let invoked = 0;
   const ctx = vm.createContext({
     navigator: { locks: {} },
+    forgeWorkerUrl: "/assets/forge-worker.js",
+    inspectInstalledForgeRelease: async () => ({kind:"ready",version:"a".repeat(20)}),
     forgeRecoveryReleaseId: async () => "a".repeat(20),
     acquireForgeRecoveryOwnership: async () => async () => { released++; },
     createForgeRecoveryCommitQueue: () => ({
@@ -546,6 +548,16 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
     deck: { format: "commander" }, engine: "Forge", aiController: "forge",
     opponentDecks: [], startingLife: 40, commanderName: null, formatId: "commander",
   };
+  const repairs = [];
+  ctx.location = { replace: url => repairs.push(url) };
+  ctx.noteOfflineResumeEvent = () => {};
+  ctx.inspectInstalledForgeRelease = async () => ({kind:"inconsistent"});
+  await assert.rejects(api.startGame(params), /Offline release mismatch/);
+  assert.deepEqual(repairs, ["/offline-setup.html?update=1&entry=play&repair=1"]);
+  assert.equal(invoked, 0, "mismatched release must never dispatch a game");
+  assert.equal(released, 0);
+  assert.equal(api.currentRecovery, null);
+  ctx.inspectInstalledForgeRelease = async () => ({kind:"ready",version:"a".repeat(20)});
   await assert.rejects(api.startGame(params), /Forge WebImage startup failed/);
   assert.equal(terminated, 1, "failed first durable start must kill the ended supervisor");
   assert.equal(disposed, 1);
@@ -590,6 +602,8 @@ test("cold recovery reads the current checkpoint only after acquiring the tab lo
   };
   const ctx = vm.createContext({
     navigator: { locks: {} },
+    forgeWorkerUrl: "/assets/forge-worker.js",
+    inspectInstalledForgeRelease: async () => ({kind:"ready",version:"a".repeat(20)}),
     forgeRecoveryReleaseId: async () => "a".repeat(20),
     acquireForgeRecoveryOwnership: async () => {
       ordering.push("lock");
@@ -784,6 +798,8 @@ async function browserBridgeFixture() {
   const events = [];
   const reports = [];
   const diagnostics = [];
+  const timers = new Map();
+  let nextTimer = 0;
   const subscribers = new Map();
   const bus = {
     on(name, fn) {
@@ -827,7 +843,8 @@ async function browserBridgeFixture() {
     FORGE_LAUNCHER_URL: "forge-launcher-url",
     FORGE_WASM_URL: "forge-wasm-url",
     crypto: { randomUUID: () => "request-id" },
-    setTimeout() {},
+    setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, {fn, ms}); return id; },
+    clearTimeout(id) { timers.delete(id); },
     noteCheckpointTimings() {},
     noteEngineThinkTime() {},
     reportClientError: (error, source) => reports.push({ message: error.message, source }),
@@ -835,7 +852,7 @@ async function browserBridgeFixture() {
     ringPush(ring, value) { ring.push(value); },
   });
   vm.runInContext(js, ctx);
-  return { bridge: new ctx.BrowserBridge(bus), bus, events, workers, reports, diagnostics, ctx };
+  return { bridge: new ctx.BrowserBridge(bus), bus, events, workers, reports, diagnostics, timers, ctx };
 }
 
 test("concurrent Forge bridge initialization waits for the real worker ready event", async () => {
@@ -875,6 +892,39 @@ test("prewarmed Forge worker is identified when an offline game is dispatched", 
   workers[0].onmessage({ data: { type: "response", requestId: "request-id", payload: "started" } });
   await multiplayer;
   bridge.terminate();
+});
+
+test("silent Forge bridge initialization times out and releases the worker", async () => {
+  const { bridge, workers, timers } = await browserBridgeFixture();
+  const launch = bridge.init(true);
+  const failure = assert.rejects(launch, /engine did not start in time/);
+  const timeout = [...timers.values()].find(t => t.ms === 180000);
+  assert(timeout, "Forge worker readiness must have a finite startup deadline");
+  timeout.fn();
+  await failure;
+  assert.equal(workers[0].terminated, true);
+  assert.equal(bridge.worker, null);
+  const retry = bridge.init(true);
+  workers[1].event("worker:init", { stage: "ready" });
+  await retry;
+  assert.equal(timers.size, 0, "readiness must clear its deadline");
+  bridge.terminate();
+});
+
+test("fresh Forge start acknowledgement times out without leaving a live worker", async () => {
+  const { bridge, workers, timers } = await browserBridgeFixture();
+  const ready = bridge.init(true);
+  workers[0].event("worker:init", { stage: "ready" });
+  await ready;
+  const launch = bridge.invoke("start_game", { engine: "Forge" });
+  await new Promise(resolve => setImmediate(resolve));
+  const timeout = [...timers.values()].find(t => t.ms === 180000);
+  assert(timeout, "fresh Forge acknowledgement must not wait an hour");
+  const failure = assert.rejects(launch, /engine did not start in time/);
+  timeout.fn();
+  await failure;
+  assert.equal(workers[0].terminated, true);
+  assert.equal(bridge.pendingRequests.size, 0);
 });
 
 test("failed Forge bridge init releases its worker and allows a fresh retry", async () => {
