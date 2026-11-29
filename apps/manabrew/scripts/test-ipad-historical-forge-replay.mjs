@@ -42,6 +42,10 @@ assert(
   "Expected outcome must be match or divergence",
 );
 assert(
+  values.expect !== "divergence" || nextSequence !== 295,
+  "Divergence continuation requires at least two historical witnesses; use cursor 294 or earlier, or 296 for the full replay",
+);
+assert(
   /^http:\/\/127\.0\.0\.1:\d+$/.test(values.origin),
   "Only the local loopback origin is supported",
 );
@@ -391,8 +395,10 @@ async function advance(page, goal) {
 }
 
 function compare(snapshot) {
-  const checks = snapshot.items.map((item) => {
+  const historicalItems = snapshot.items.filter((item) => item.sequence < 296);
+  const checks = historicalItems.map((item) => {
     const historical = expected.get(item.sequence);
+    assert(historical, "Missing historical comparison witness");
     return {
       sequence: item.sequence,
       sameAction: JSON.stringify(item.action) === JSON.stringify(historical?.action),
