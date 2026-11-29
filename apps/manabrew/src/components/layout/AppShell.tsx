@@ -8,6 +8,8 @@ import { useGameStore } from "@/stores/useGameStore";
 import { cn } from "@/lib/utils";
 import { useGameSessionResume } from "@/hooks/useGameSessionResume";
 import { useForgeAutoResume } from "@/hooks/useForgeAutoResume";
+import { useOfflineReleaseStatus } from "@/hooks/useOfflineReleaseStatus";
+import { peekActiveGameSession } from "@/lib/activeGameSession";
 import { useLimitedSessionRecovery } from "@/hooks/useLimitedSessionRecovery";
 import { useKeybindings } from "@/hooks/useKeybindings";
 import { KeyboardShortcutsDialog } from "@/components/KeyboardShortcutsDialog";
@@ -134,6 +136,9 @@ export function AppShell() {
   useLimitedSessionRecovery();
   useGameSessionResume();
   const forgeResume = useForgeAutoResume();
+  const offlineRelease = useOfflineReleaseStatus(location.key);
+  const offlineUpdateAvailable = offlineRelease.installed && offlineRelease.available &&
+    offlineRelease.installed !== offlineRelease.available;
   useStatusBanner();
   useDesktopUpdater();
   useEngineHostCloseGuard();
@@ -169,6 +174,14 @@ export function AppShell() {
         {accountsEnabled && <GuestNameConflictModal />}
         <RoomInviteOverlay />
         {!hideNavChrome && <TopBar override={activeTopBarOverride} />}
+        {isPlayHome && !isGameActive && forgeResume.phase === "idle" && !peekActiveGameSession() && offlineUpdateAvailable && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2 text-sm" role="status">
+            <span>Offline update available · {offlineRelease.installed} → {offlineRelease.available}</span>
+            <Button asChild size="sm" variant="outline">
+              <a href="/offline-setup.html?update=1&entry=play">Install update</a>
+            </Button>
+          </div>
+        )}
         <main
           className={cn(
             "relative isolate flex-1 min-h-0 overflow-auto",

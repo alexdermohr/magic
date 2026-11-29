@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./test-ipad-version-probe.mjs";
 import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { readFile } from "node:fs/promises";
@@ -14,6 +15,7 @@ const newVersion = "22222222222222222222";
 const laterVersion = "33333333333333333333";
 const directVersion = "44444444444444444444";
 const failedVersion = "55555555555555555555";
+const hintVersion = "66666666666666666666";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const shared = {
   "/index.html": "<!doctype html><title>offline app</title>",
@@ -36,11 +38,14 @@ let version = oldVersion;
 let holdNewAsset = false;
 let stallManifest = false;
 let stalledManifests = 0;
+let hintAvailable = false;
+let hintRequests = 0;
 let assetFailure = null;
 let failedAssets = 0;
 const blocked = [];
 const server = createServer((request, response) => {
-  const pathname = new URL(request.url, "http://localhost").pathname;
+  const url = new URL(request.url, "http://localhost");
+  const pathname = url.pathname;
   response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
@@ -48,8 +53,12 @@ const server = createServer((request, response) => {
   const asset = version === oldVersion ? "previous release" :
     version === failedVersion ? "another release" : "updated release";
   const files = { ...shared, "/probe.bin": asset };
-  if (pathname === "/offline-assets.json") {
-    if (stallManifest) {
+  if (pathname === "/offline-version.json" && hintAvailable) {
+    hintRequests++;
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({version}));
+  } else if (pathname === "/offline-assets.json") {
+    if (stallManifest && url.searchParams.get("__offline_fetch") === "1") {
       stalledManifests++;
       return;
     }
@@ -321,11 +330,27 @@ try {
   assert.equal(await hasReady(failedVersion), true);
   console.log("FAILED_ASSET_RECOVERY_PASS", failedVersion);
 
+  version = hintVersion;
+  hintAvailable = true;
+  stallManifest = true;
+  const previousStalls = stalledManifests;
+  await page.goto(origin + "/play", { waitUntil: "domcontentloaded" });
+  await page.waitForURL("**/play", { timeout: 30000 });
+  await page.waitForFunction(async release => {
+    const cache = await caches.open("manabrew-ipad-offline-" + release);
+    return (await (await cache.match("/offline-ready.json"))?.text()) === release;
+  }, hintVersion);
+  assert(hintRequests > 0);
+  assert.equal(stalledManifests, previousStalls);
+  assert.equal(await hasReady(hintVersion), true);
+  assert.equal(await hasReady(failedVersion), false);
+  console.log("LIGHTWEIGHT_HINT_REAL_BROWSER_UPGRADE_PASS", hintVersion);
+
   console.log(
     "IPAD_AUTO_UPGRADE_PASS",
     JSON.stringify({
       previous: oldVersion,
-      current: failedVersion,
+      current: hintVersion,
       savedGameProtected: true,
       previousVersionPlayable: true,
       manualUpgradeRoutedToGame: true,

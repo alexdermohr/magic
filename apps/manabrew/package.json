@@ -118,6 +118,7 @@
     "test:ipad-offline-hash": "node scripts/test-ipad-offline-hash.mjs",
     "test:ipad-deck-storage-quota": "node --experimental-strip-types scripts/test-ipad-deck-storage-quota.mjs",
     "test:ipad-auto-upgrade": "node scripts/test-ipad-auto-upgrade.mjs",
+    "test:ipad-version-probe": "node scripts/test-ipad-version-probe.mjs",
     "test:ipad-forge-selftest": "node scripts/test-ipad-forge-selftest.mjs",
     "test:linux-offline-first-run": "node scripts/test-linux-offline-first-run.mjs"
   },

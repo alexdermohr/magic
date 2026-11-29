@@ -103,7 +103,7 @@ import {
 } from "@forge-wasm/seat.js";
 
 import { SEAT_READER_HEARTBEAT, seatReaderStalled } from "@/lib/seatReaderProtocol";
-import { noteOfflineResumeEvent } from "@/lib/offlineResumeDiagnostics";
+import { noteOfflineResumeEvent, noteOfflineWorkerAsset } from "@/lib/offlineResumeDiagnostics";
 import {
   acquireForgeRecoveryOwnership,
   clearForgeRecoverySave,
@@ -765,6 +765,7 @@ class WorkerBridge {
             });
 
         if (forgeWasm) {
+          noteOfflineWorkerAsset(forgeWorkerUrl);
           const w = window as unknown as { __forgeLog?: string[] };
           w.__forgeLog = w.__forgeLog ?? [];
           type Decision = {

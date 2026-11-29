@@ -16,6 +16,13 @@ export type OfflineResumeEvent =
   | "document_restarted_with_active_game"
   | "offline_game_started"
   | "offline_game_ended"
+  | "offline_start_requested"
+  | "offline_start_acknowledged"
+  | "offline_start_failed"
+  | "offline_launch_cancelled"
+  | "offline_end_requested"
+  | "offline_release_observed"
+  | "offline_worker_created"
   | "app_hidden"
   | "app_visible"
   | "pagehide"
@@ -29,6 +36,9 @@ interface LifecycleEntry {
   event: OfflineResumeEvent;
   instanceId: string;
   reason?: string;
+  clientBuild?: string;
+  selectedRelease?: string;
+  forgeWorkerAsset?: string;
 }
 
 interface LifecycleLog {
@@ -61,7 +71,55 @@ const SAFE_REASONS = new Set([
   "bfcache",
   "navigation",
   "unknown",
+  "startup_abort",
+  "startup_timeout",
+  "worker_terminated",
+  "ownership_conflict",
+  "launch_pending",
+  "active_game",
+  "route_cleanup",
+  "cancelled",
 ]);
+
+function safeBuildAsset(value: string): string | undefined {
+  try {
+    const url = new URL(value, document.baseURI);
+    if (url.origin !== location.origin) return undefined;
+    const file = url.pathname.split("/").pop() ?? "";
+    return /^[a-zA-Z0-9_.-]+-[a-zA-Z0-9_-]{6,}\.js$/.test(file) && file.length <= 160
+      ? file : undefined;
+  } catch { return undefined; }
+}
+const clientBuild = typeof document === "undefined" ? undefined :
+  safeBuildAsset(document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? "");
+let selectedRelease: string | undefined;
+let forgeWorkerAsset: string | undefined;
+
+export function offlineDiagnosticIdentity() {
+  return { clientBuild, selectedRelease, forgeWorkerAsset };
+}
+
+export function noteOfflineSelectedRelease(value: string): void {
+  if (!/^[a-f0-9]{20,64}$/.test(value) || selectedRelease === value) return;
+  selectedRelease = value;
+  noteOfflineResumeEvent("offline_release_observed");
+}
+
+export function noteOfflineWorkerAsset(value: string): void {
+  if (!tabHasActiveOfflineGame()) return;
+  forgeWorkerAsset = safeBuildAsset(value);
+  noteOfflineResumeEvent("offline_worker_created");
+}
+
+export function classifyOfflineStartupFailure(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown";
+  if (error.name === "AbortError" || error.message === "Game ended before startup completed.") return "startup_abort";
+  if (error.message === "engine did not start in time") return "startup_timeout";
+  if (error.message === "Game worker terminated.") return "worker_terminated";
+  if (error.message === "A previous game or another tab still owns the Forge save; finish closing it or reopen Manabrew." ||
+      error.message === "Finish the current Forge game first.") return "ownership_conflict";
+  return "unknown";
+}
 
 function read(): LifecycleLog | null {
   try {
@@ -96,10 +154,12 @@ export function noteOfflineResumeEvent(
     const previous = read();
     const tabActive = active ?? tabHasActiveOfflineGame();
     if (active !== undefined) recordTabActiveOfflineGame(active);
+    if (event === "offline_start_requested") forgeWorkerAsset = undefined;
     const entry: LifecycleEntry = {
       at: new Date().toISOString(),
       event,
       instanceId,
+      ...offlineDiagnosticIdentity(),
       ...(reason && SAFE_REASONS.has(reason) ? { reason } : {}),
     };
     const log: LifecycleLog = {
@@ -141,6 +201,7 @@ export function offlineResumeDiagnosticReport(): string {
       ...(read() ?? { version: 1, activeOfflineGame: false, events: [] }),
       activeOfflineGame: tabHasActiveOfflineGame(),
       generatedAt: new Date().toISOString(),
+      identity: offlineDiagnosticIdentity(),
       scope: "local-lifecycle-only",
     },
     null,

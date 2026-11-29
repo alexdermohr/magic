@@ -16,6 +16,7 @@ const visits = [];
 const caches = {
   async keys() { return []; },
   async open(name) {
+    if (name === "manabrew-ipad-selected-release-v1") return { match: async () => null };
     assert.equal(name, "manabrew-ipad-setup-v1");
     return {
       async match(path) {

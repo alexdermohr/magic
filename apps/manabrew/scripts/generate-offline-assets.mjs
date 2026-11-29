@@ -3,7 +3,7 @@ import { readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { resolve, join, relative, sep } from "node:path";
 
 const root = resolve(process.argv[2] ?? "dist");
-const excluded = new Set(["/offline-assets.json", "/.offline-assets.json.tmp", "/offline-ready.json", "/local-account.html", "/legacy/cardset.rkyv"]);
+const excluded = new Set(["/offline-assets.json", "/offline-version.json", "/.offline-version.json.tmp", "/.offline-assets.json.tmp", "/offline-ready.json", "/local-account.html", "/legacy/cardset.rkyv"]);
 const entries = [];
 
 async function visit(dir) {
@@ -39,4 +39,8 @@ const manifest = {
 const pending = join(root, ".offline-assets.json.tmp");
 await writeFile(pending, JSON.stringify(manifest, null, 2) + "\n");
 await rename(pending, join(root, "offline-assets.json"));
+// Exclude it from the hashed inventory to avoid a self-referential release ID.
+const versionPending = join(root, ".offline-version.json.tmp");
+await writeFile(versionPending, JSON.stringify({ version }) + "\n");
+await rename(versionPending, join(root, "offline-version.json"));
 console.log(JSON.stringify({version, files: entries.length, totalBytes: manifest.totalBytes}));
