@@ -346,9 +346,6 @@ try {
   assert.equal(await hasReady(failedVersion), false);
   console.log("LIGHTWEIGHT_HINT_REAL_BROWSER_UPGRADE_PASS", hintVersion);
 
-  // Simulate storage pressure on the selected release in this disposable profile.
-  // A direct game navigation must repair the install rather than serve a newer
-  // network index while the old READY marker still supplies its release ID.
   stallManifest = false;
   version = "77777777777777777777";
   const navigations = [];
