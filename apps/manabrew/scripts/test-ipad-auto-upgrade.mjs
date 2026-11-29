@@ -330,8 +330,6 @@ try {
   assert.equal(await hasReady(failedVersion), true);
   console.log("FAILED_ASSET_RECOVERY_PASS", failedVersion);
 
-  // A slow full-manifest version check used to silently reopen the stale app.
-  // The actual browser must reach the installer through the small hint instead.
   version = hintVersion;
   hintAvailable = true;
   stallManifest = true;

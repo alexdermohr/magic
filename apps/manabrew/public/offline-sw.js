@@ -56,8 +56,6 @@ async function newerReleaseAvailable(cache) {
   const timeout = setTimeout(() => controller.abort(), 500);
   try {
     const options = { cache: "no-store", signal: controller.signal };
-    // The full manifest is hundreds of KB; the hint is only a release ID.
-    // Older servers still work, under the same total navigation budget.
     const parseVersion = async (response) => {
       if (!response.ok) return null;
       try {

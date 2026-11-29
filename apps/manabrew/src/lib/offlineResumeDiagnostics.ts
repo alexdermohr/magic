@@ -81,8 +81,6 @@ const SAFE_REASONS = new Set([
   "cancelled",
 ]);
 
-// Only same-origin content-addressed asset filenames and validated release IDs.
-// Never export URLs, query strings, stack traces, card names or arbitrary errors.
 function safeBuildAsset(value: string): string | undefined {
   try {
     const url = new URL(value, document.baseURI);

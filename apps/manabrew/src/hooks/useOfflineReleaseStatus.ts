@@ -37,10 +37,6 @@ export async function readAvailableOfflineRelease(signal: AbortSignal): Promise<
   } catch { return null; }
 }
 
-/** Nonblocking check on app entry, in-app navigation and foreground/reconnect.
- * This only offers the existing guarded installer. Never reload an active
- * game, take a recovery lock, or change the selected cache in this hook.
- */
 export function useOfflineReleaseStatus(routeKey: string) {
   const [status, setStatus] = useState<{ installed: string | null; available: string | null }>({
     installed: null, available: null,

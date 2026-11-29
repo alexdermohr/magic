@@ -30,7 +30,6 @@ async function probe({ hint = latest, oldManifest = false, htmlFallback = false,
       }
       if (request.startsWith("/offline-assets.json")) {
         if (oldManifest) return new Response(JSON.stringify({version:latest}));
-        // Full manifests on a slow VPN cannot meet the navigation budget.
         return new Promise((_, reject) => {
           if (init?.signal?.aborted) reject(Error("aborted"));
           else init?.signal?.addEventListener("abort", () => reject(Error("aborted")));

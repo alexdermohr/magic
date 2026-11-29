@@ -39,7 +39,6 @@ const manifest = {
 const pending = join(root, ".offline-assets.json.tmp");
 await writeFile(pending, JSON.stringify(manifest, null, 2) + "\n");
 await rename(pending, join(root, "offline-assets.json"));
-// A small network-only hint avoids parsing the full manifest during navigation.
 // Exclude it from the hashed inventory to avoid a self-referential release ID.
 const versionPending = join(root, ".offline-version.json.tmp");
 await writeFile(versionPending, JSON.stringify({ version }) + "\n");
