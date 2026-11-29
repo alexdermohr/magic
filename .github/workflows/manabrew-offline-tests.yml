@@ -6,6 +6,8 @@ on:
       - ".github/workflows/manabrew-offline-tests.yml"
       - "apps/manabrew/public/offline-setup.html"
       - "apps/manabrew/public/offline-sw.js"
+      - "apps/manabrew/ops/manabrew-ipad.Caddyfile"
+      - "apps/manabrew/scripts/test-ipad-legacy-version-probe.mjs"
       - "apps/manabrew/scripts/test-ipad-auto-upgrade.mjs"
       - "apps/manabrew/scripts/test-ipad-recovery-upgrade.mjs"
       - "apps/manabrew/scripts/test-ipad-offline-hash.mjs"
@@ -31,6 +33,7 @@ jobs:
         env:
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/manabrew-browser/node_modules/playwright/index.mjs
         run: |
+          node apps/manabrew/scripts/test-ipad-legacy-version-probe.mjs
           node apps/manabrew/scripts/test-ipad-offline-hash.mjs
           node apps/manabrew/scripts/test-ipad-auto-upgrade.mjs
           node apps/manabrew/scripts/test-ipad-recovery-upgrade.mjs

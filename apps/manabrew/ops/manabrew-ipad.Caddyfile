@@ -58,6 +58,14 @@
 			Cross-Origin-Embedder-Policy "require-corp"
 			Cross-Origin-Resource-Policy "same-origin"
 		}
+		@bootstrap path /offline-sw.js /offline-setup.html /offline-version.json /offline-assets.json /manifest.webmanifest /deck-storage-codec.js /index.html
+		header @bootstrap Cache-Control "no-store"
+		@legacy_version {
+			path /offline-assets.json
+			query __offline_fetch=1
+			file /offline-version.json
+		}
+		rewrite @legacy_version /offline-version.json
 		try_files {path} /index.html
 		file_server
 	}
