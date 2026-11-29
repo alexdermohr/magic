@@ -62,7 +62,6 @@ const supervisorSource = values["supervisor-source"]
   : null;
 const root = mkdtempSync(join(tmpdir(), "manabrew-historical-replay-"));
 const errors = [];
-const signals = [];
 const config = {
   headless: true,
   serviceWorkers: "allow",
@@ -115,7 +114,7 @@ function inspectMessages() {
             if (msg.kind === "prompt")
               window.__manabrewPromptType = msg.prompt?.input?.type ?? null;
           } catch {
-            /* Ignore unrelated bridge events. */
+            return;
           }
         });
       }
