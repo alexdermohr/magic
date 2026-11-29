@@ -364,9 +364,15 @@ export async function clearForgeRecoverySave(): Promise<void> {
  * The cache version must match the running WebImage even when the server
  * publishes a newer manifest.
  */
-export async function installedForgeRecoveryReleaseId(): Promise<string | null> {
-  if (typeof caches === "undefined") return null;
+type InstalledForgeRelease =
+  | { kind: "absent" }
+  | { kind: "inconsistent" }
+  | { kind: "ready"; version: string };
+
+export async function inspectInstalledForgeRelease(workerUrl?: string): Promise<InstalledForgeRelease> {
+  if (typeof caches === "undefined") return { kind: "absent" };
   const prefix = "manabrew-ipad-offline-";
+  let foundReady = false;
   try {
     const cacheNames = await caches.keys();
     const selectedName = "manabrew-ipad-selected-release-v1";
@@ -383,22 +389,50 @@ export async function installedForgeRecoveryReleaseId(): Promise<string | null> 
       const version = name.slice(prefix.length);
       if (!/^[a-f0-9]{20,64}$/.test(version)) continue;
       const cache = await caches.open(name);
-      const [marker, index, manifestResponse] = await Promise.all([
-        cache.match("/offline-ready.json"),
+      const marker = await cache.match("/offline-ready.json");
+      if (!marker) continue;
+      foundReady = true;
+      if (await marker.text() !== version) return { kind: "inconsistent" };
+      const [index, manifestResponse] = await Promise.all([
         cache.match("/index.html"),
         cache.match("/offline-assets.json"),
       ]);
-      if (!marker || !index || !manifestResponse || (await marker.text()) !== version) continue;
+      if (!index || !manifestResponse) return { kind: "inconsistent" };
       const manifest: unknown = await manifestResponse.json();
-      if (manifest && typeof manifest === "object") {
-        const pinned = manifest as { version?: unknown; files?: unknown };
-        if (pinned.version === version && Array.isArray(pinned.files)) return version;
+      if (!manifest || typeof manifest !== "object") return { kind: "inconsistent" };
+      const pinned = manifest as { version?: unknown; files?: unknown };
+      if (pinned.version !== version || !Array.isArray(pinned.files)) return { kind: "inconsistent" };
+      const urls = new Set(pinned.files.map((file) =>
+        file && typeof file === "object" ? (file as { url?: unknown }).url : null));
+      const required = ["/index.html", FORGE_LAUNCHER_URL, FORGE_WASM_URL];
+      if (workerUrl) required.push(workerUrl);
+      if (typeof document !== "undefined") {
+        const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
+        if (script) {
+          const url = new URL(script.src, document.baseURI);
+          if (url.origin !== location.origin) return { kind: "inconsistent" };
+          required.push(url.pathname);
+        }
       }
+      if (!required.every(url => typeof url === "string" && urls.has(url))) {
+        return { kind: "inconsistent" };
+      }
+      // A READY marker is not a guarantee against individual cache eviction.
+      if (workerUrl && !(await Promise.all(required.map(url => cache.match(url)))).every(Boolean)) {
+        return { kind: "inconsistent" };
+      }
+      return { kind: "ready", version };
     }
   } catch {
-    // No verified local WebImage assets: do not guess a version from the network.
+    // Never use another release after identifying an incomplete READY cache.
+    if (foundReady) return { kind: "inconsistent" };
   }
-  return null;
+  return { kind: "absent" };
+}
+
+export async function installedForgeRecoveryReleaseId(): Promise<string | null> {
+  const installed = await inspectInstalledForgeRelease();
+  return installed.kind === "ready" ? installed.version : null;
 }
 
 /**
@@ -407,8 +441,9 @@ export async function installedForgeRecoveryReleaseId(): Promise<string | null> 
  * disabling recovery. A ready offline installation always takes precedence.
  */
 export async function resolveForgeRecoveryReleaseId(): Promise<string | null> {
-  const installed = await installedForgeRecoveryReleaseId();
-  if (installed) return installed;
+  const installed = await inspectInstalledForgeRelease();
+  if (installed.kind === "ready") return installed.version;
+  if (installed.kind === "inconsistent") return null;
   try {
     const response = await fetch("/offline-assets.json", { cache: "no-store" });
     if (!response.ok) return null;

@@ -148,7 +148,7 @@ describe("installed Forge recovery release pin", () => {
         if (key === "/offline-ready.json") return { text: async () => version };
         if (key === "/index.html") return { ok: true };
         if (key === "/offline-assets.json") return {
-          json: async () => ({ version, files: [{ url: "/engine.wasm" }] }),
+          json: async () => ({ version, files: engineFiles }),
         };
         return undefined;
       },
@@ -167,6 +167,63 @@ describe("installed Forge recovery release pin", () => {
       if (previous === undefined) delete (globalThis as { caches?: CacheStorage }).caches;
       else Object.defineProperty(globalThis, "caches", { configurable: true, value: previous });
     }
+  });
+
+  it("does not label the running Forge engine with an incompatible selected READY release", async () => {
+    const { installedForgeRecoveryReleaseId, resolveForgeRecoveryReleaseId } = await import("./forgeAutoResumeStore");
+    const version = "a".repeat(20);
+    const next = "b".repeat(20);
+    const network = vi.fn(async () => ({
+      ok: true, json: async () => ({ version: next, files: engineFiles }),
+    }));
+    vi.stubGlobal("caches", {
+      keys: async () => ["manabrew-ipad-selected-release-v1", "manabrew-ipad-offline-" + version],
+      open: async (name: string) => ({
+        match: async (key: string) => {
+          if (name === "manabrew-ipad-selected-release-v1") return { text: async () => version };
+          if (key === "/offline-ready.json") return { text: async () => version };
+          if (key === "/index.html") return { ok: true };
+          if (key === "/offline-assets.json") return {
+            json: async () => ({ version, files: [
+              {url: "/index.html"}, {url: "/assets/old-forgeharness.js"}, {url: "/assets/old-forgeharness.wasm"},
+            ] }),
+          };
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", network);
+    try {
+      expect(await installedForgeRecoveryReleaseId()).toBeNull();
+      expect(await resolveForgeRecoveryReleaseId()).toBeNull();
+      expect(network).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("rejects missing Forge runtime assets before game dispatch", async () => {
+    const { inspectInstalledForgeRelease } = await import("./forgeAutoResumeStore");
+    const version = "a".repeat(20);
+    const worker = "/assets/test-worker.js";
+    let missing = FORGE_WASM_URL;
+    vi.stubGlobal("caches", {
+      keys: async () => ["manabrew-ipad-offline-" + version],
+      open: async () => ({
+        match: async (key: string) => {
+          if (key === "/offline-ready.json") return { text: async () => version };
+          if (key === "/offline-assets.json") return {
+            json: async () => ({version, files:[...engineFiles,{url:worker}]}),
+          };
+          return key === missing ? undefined : {ok:true};
+        },
+      }),
+    });
+    try {
+      expect(await inspectInstalledForgeRelease(worker)).toEqual({kind:"inconsistent"});
+      missing = worker;
+      expect(await inspectInstalledForgeRelease(worker)).toEqual({kind:"inconsistent"});
+      missing = "";
+      expect(await inspectInstalledForgeRelease(worker)).toEqual({kind:"ready",version});
+      expect(await inspectInstalledForgeRelease("/assets/other-worker.js")).toEqual({kind:"inconsistent"});
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("refuses an incomplete or mismatched offline cache", async () => {

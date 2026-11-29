@@ -74,6 +74,7 @@ const SAFE_REASONS = new Set([
   "unknown",
   "startup_abort",
   "startup_timeout",
+  "release_mismatch",
   "worker_terminated",
   "ownership_conflict",
   "launch_pending",
@@ -119,6 +120,7 @@ export function classifyOfflineStartupFailure(error: unknown): string {
   if (!(error instanceof Error)) return "unknown";
   if (error.name === "AbortError" || error.message === "Game ended before startup completed.") return "startup_abort";
   if (error.message === "engine did not start in time") return "startup_timeout";
+  if (error.message === "Offline release mismatch; opening the repair installer.") return "release_mismatch";
   if (error.message === "Game worker terminated.") return "worker_terminated";
   if (error.message === "A previous game or another tab still owns the Forge save; finish closing it or reopen Manabrew." ||
       error.message === "Finish the current Forge game first.") return "ownership_conflict";
