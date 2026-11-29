@@ -32,6 +32,7 @@
   <section class="box">
     <p class="status" id="state">Prüfe die Offline-Dateien …</p>
     <p id="runtime" class="muted"></p>
+    <p id="release-info" class="muted" aria-live="polite"></p>
     <p id="storage" class="muted"></p>
     <progress id="progress" value="0" max="100"></progress>
     <p id="detail" class="muted"></p>
@@ -824,6 +825,7 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
       const mayResume = !forceVerification && !new URLSearchParams(location.search).has("setup");
       const installedVersion = await installedReadyRelease();
       const activeSave = await readForgeMeta();
+      $("release-info").textContent = "Installierte Version: " + (installedVersion || "keine");
       currentReady = false;
       if (mayResume && installedVersion && activeSave?.releaseId === installedVersion) {
         const identity = resumeIdentity(activeSave);
@@ -841,6 +843,8 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
       }
       manifest = await loadManifest();
       if (!Array.isArray(manifest.files) || !manifest.version) throw new Error("Dateiliste ungültig.");
+      $("release-info").textContent = "Installierte Version: " + (installedVersion || "keine") +
+        " · Gefundene Version: " + manifest.version;
       await showArchives();
       if (mayResume && !installedVersion && activeSave?.releaseId === manifest.version) {
         location.replace("/play/offline/constructed");

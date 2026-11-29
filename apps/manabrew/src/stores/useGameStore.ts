@@ -1,3 +1,4 @@
+import { classifyOfflineStartupFailure, noteOfflineResumeEvent } from "@/lib/offlineResumeDiagnostics";
 import { beginGame, noteAnswerSent } from "@/lib/engineTelemetry";
 import { setErrorReportingEngine } from "@/lib/errorReporting";
 import {
@@ -99,6 +100,7 @@ async function waitForGameEnd(): Promise<boolean> {
 }
 export function cancelPendingGameLaunch(): void {
   if (gameLaunchInFlight !== null || gameLaunchWaiting > 0) {
+    if (!useGameStore.getState().isMultiplayer) noteOfflineResumeEvent("offline_launch_cancelled", undefined, "route_cleanup");
     if (gameEndInFlight) gameLaunchGeneration += 1;
     void useGameStore.getState().endGame().catch((error) =>
       console.warn("Could not cancel pending game launch:", error));
@@ -478,6 +480,7 @@ export const useGameStore = create<GameState>()(
         const launchGeneration = ++gameLaunchGeneration;
         gameLaunchInFlight = launchGeneration;
         set({ gauntletId: gauntletId ?? null });
+        noteOfflineResumeEvent("offline_start_requested");
         try {
           await initializeGame({
             deck,
@@ -490,9 +493,14 @@ export const useGameStore = create<GameState>()(
             get,
             isLaunchCurrent: () => launchGeneration === gameLaunchGeneration,
           });
+          noteOfflineResumeEvent("offline_start_acknowledged");
           return true;
         } catch (e) {
-          if (e instanceof GameLaunchCancelledError) return false;
+          if (e instanceof GameLaunchCancelledError) {
+            noteOfflineResumeEvent("offline_start_failed", undefined, "cancelled");
+            return false;
+          }
+          noteOfflineResumeEvent("offline_start_failed", undefined, classifyOfflineStartupFailure(e));
           setErrorReportingEngine(null);
           set({
             isGameActive: false,
@@ -848,6 +856,9 @@ export const useGameStore = create<GameState>()(
         const activeSession = peekActiveGameSession();
         const runtime = getSelectedGameRuntime();
         const wasMultiplayer = get().isMultiplayer;
+        if (!wasMultiplayer && (get().isGameActive || gameLaunchInFlight !== null)) {
+          noteOfflineResumeEvent("offline_end_requested", undefined, gameLaunchInFlight !== null ? "launch_pending" : "active_game");
+        }
         const offlineGameId = currentOfflineGameId();
         // Publish the barrier before synchronous detach, including reentrant
         // store subscribers. Do not defer the detach to a later microtask.

@@ -22,6 +22,7 @@ const caches = {
     return ["manabrew-ipad-offline-v1"];
   },
   async open(name) {
+    if (name === "manabrew-ipad-selected-release-v1") return { match: async () => null };
     assert.equal(name, "manabrew-ipad-offline-v1");
     return cache;
   },
@@ -88,6 +89,7 @@ runInNewContext(await readFile(new URL("../public/offline-sw.js", import.meta.ur
   caches: {
     keys: async () => [],
     open: async (name) => {
+      if (name === "manabrew-ipad-selected-release-v1") return { match: async () => null };
       assert.equal(name, "manabrew-ipad-setup-v1");
       return bootstrap;
     },

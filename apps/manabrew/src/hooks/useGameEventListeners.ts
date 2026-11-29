@@ -563,7 +563,7 @@ export function useGameEventListeners() {
             reportEngineGame();
           }
           if (!getState().isMultiplayer) {
-            noteOfflineResumeEvent("engine_forced_end", false, "worker_error");
+            noteOfflineResumeEvent("engine_forced_end", false, payload?.reason ?? "unknown");
           }
           const { isMultiplayer, isHost } = getState();
           const activeSession = peekActiveGameSession();

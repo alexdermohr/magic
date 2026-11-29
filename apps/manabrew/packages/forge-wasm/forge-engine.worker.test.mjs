@@ -821,6 +821,7 @@ async function browserBridgeFixture() {
     DEBUG_TRANSPORT: false,
     seatReaderLastSignalAt: new WeakMap(),
     noteOfflineResumeEvent() {},
+    noteOfflineWorkerAsset() {},
     noteCheckpointTimings() {},
     noteEngineThinkTime() {},
     reportClientError: (error, source) => reports.push({ message: error.message, source }),

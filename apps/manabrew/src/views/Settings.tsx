@@ -9,7 +9,7 @@ import {
 import { isFeatureEnabled } from "@/featureFlags";
 import { IRONSMITH_WASM_AVAILABLE } from "@/game/ironsmithWasmAvailable";
 import { relayUsername } from "@/lib/relayUsername";
-import { offlineResumeDiagnosticReport } from "@/lib/offlineResumeDiagnostics";
+import { offlineDiagnosticIdentity, offlineResumeDiagnosticReport } from "@/lib/offlineResumeDiagnostics";
 import { BattlefieldStylePreview } from "@/components/game/BattlefieldStylePreview";
 import { SoundControls } from "@/components/SoundControls";
 import {
@@ -507,8 +507,11 @@ export default function Settings() {
             <LanguagePreferenceCard />
             <PreferenceCard
               title="Offline game interruption diagnostics"
-              description="Locally records app backgrounding, page reloads, and worker failures without card or account data."
+              description="Locally records the client build, selected offline release, startup outcomes, page reloads, and worker failures without card or account data."
             >
+              <p className="text-sm text-muted-foreground break-all">
+                Offline release: {offlineDiagnosticIdentity().selectedRelease ?? "unknown"} · Client: {offlineDiagnosticIdentity().clientBuild ?? "unknown"}
+              </p>
               <Button
                 variant="outline"
                 onClick={() => {

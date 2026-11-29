@@ -2,6 +2,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   beginOfflineResumeDiagnostics,
+  classifyOfflineStartupFailure,
+  noteOfflineSelectedRelease,
+  noteOfflineWorkerAsset,
   noteOfflineResumeEvent,
   offlineResumeDiagnosticReport,
 } from "./offlineResumeDiagnostics";
@@ -72,6 +75,26 @@ describe("offline iPad lifecycle log", () => {
     } finally {
       stop();
     }
+  });
+
+  it("records validated identity and classifies start failures without leaking errors", () => {
+    noteOfflineResumeEvent("offline_start_requested");
+    noteOfflineSelectedRelease("1".repeat(20));
+    noteOfflineSelectedRelease("private-release");
+    noteOfflineResumeEvent("offline_game_started", true);
+    noteOfflineWorkerAsset("/assets/forge-engine.worker-aBcDeF123.js?secret=private-token");
+    noteOfflineResumeEvent("offline_start_failed", undefined,
+      classifyOfflineStartupFailure(new Error("Game ended before startup completed.")));
+    noteOfflineResumeEvent("offline_game_ended", false);
+    const report = JSON.parse(offlineResumeDiagnosticReport());
+    expect(report.identity.selectedRelease).toBe("1".repeat(20));
+    expect(report.identity.forgeWorkerAsset).toBe("forge-engine.worker-aBcDeF123.js");
+    expect(report.events.find((e: {event: string}) => e.event === "offline_start_failed").reason).toBe("startup_abort");
+    expect(JSON.stringify(report)).not.toContain("private");
+    expect(classifyOfflineStartupFailure(new Error("private deck name"))).toBe("unknown");
+    expect(classifyOfflineStartupFailure(new Error("Game worker terminated."))).toBe("worker_terminated");
+    noteOfflineResumeEvent("offline_start_requested");
+    expect(JSON.parse(offlineResumeDiagnosticReport()).identity.forgeWorkerAsset).toBeUndefined();
   });
 
   it("retains at most the latest 32 lifecycle events", () => {

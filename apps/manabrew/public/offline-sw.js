@@ -55,12 +55,19 @@ async function newerReleaseAvailable(cache) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 500);
   try {
-    const response = await fetch("/offline-assets.json?__offline_fetch=1", {
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    if (!response.ok) return false;
-    const { version } = await response.json();
+    const options = { cache: "no-store", signal: controller.signal };
+    // The full manifest is hundreds of KB; the hint is only a release ID.
+    // Older servers still work, under the same total navigation budget.
+    const parseVersion = async (response) => {
+      if (!response.ok) return null;
+      try {
+        const { version } = await response.json();
+        return typeof version === "string" && /^[a-f0-9]{20,64}$/.test(version) ? version : null;
+      } catch { return null; }
+    };
+    const hint = await fetch("/offline-version.json?__offline_fetch=1", options);
+    const version = await parseVersion(hint) ??
+      await parseVersion(await fetch("/offline-assets.json?__offline_fetch=1", options));
     return typeof version === "string" && /^[a-f0-9]{20,64}$/.test(version) && version !== installed;
   } catch {
     return false;
