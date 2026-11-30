@@ -1,0 +1,25 @@
+services:
+  frontdoor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: manabrew-commonserver-frontdoor:local
+    container_name: manabrew-commonserver-frontdoor
+    restart: unless-stopped
+    network_mode: host
+    user: "${MANABREW_FRONTDOOR_UID:?set the dedicated socket directory owner UID}:${MANABREW_FRONTDOOR_GID:?set the dedicated socket directory owner GID}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    env_file:
+      - path: /etc/manabrew/frontdoor.env
+        format: raw
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./entrypoint.sh:/usr/local/bin/manabrew-frontdoor:ro
+      - /var/lib/manabrew-frontdoor:/run/manabrew-frontdoor
+    entrypoint: ["/bin/sh", "/usr/local/bin/manabrew-frontdoor"]

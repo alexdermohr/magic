@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Exercise the actual pinned Caddy image with a disposable mock backend."""
+import base64
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = Path(__file__).resolve().parent
+IMAGE = "ghcr.io/witchesofthehill/manabrew-web@sha256:3ea9cd286144c6163028dc5f77637099ae85e9c167d1dee630c87cef461e6d72"
+RUNTIME = os.environ.get("CONTAINER_RUNTIME", "podman")
+GATEWAY_IMAGE = "manabrew-commonserver-frontdoor-test:local"
+
+
+class Backend(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            key = self.headers["Sec-WebSocket-Key"]
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", base64.b64encode(
+                hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+            ).decode())
+            self.end_headers()
+            self.server.received = (self.path, self.headers.get("Cookie"), self.headers.get("Authorization"))
+            return
+        data = json.dumps({
+            "path": self.path,
+            "cookie": self.headers.get("Cookie"),
+            "authorization": self.headers.get("Authorization"),
+            "forwarded_proto": self.headers.get("X-Forwarded-Proto"),
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=3600")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("magic.commonthing.net", timeout=5)
+        self.path = str(path)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(5)
+        self.sock.connect(self.path)
+
+
+def request(sock, path, headers=None):
+    connection = UnixHTTP(sock)
+    try:
+        connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        connection.close()
+
+
+def run():
+    subprocess.run([RUNTIME, "build", "--network", "none", "-t", GATEWAY_IMAGE, str(ROOT)], check=True)
+    fixture_password = secrets.token_urlsafe(24)
+    fixture_cookie = secrets.token_hex(32)
+    digest = subprocess.run(
+        [RUNTIME, "run", "--rm", "-i", "--network", "none", "--entrypoint", "caddy",
+         IMAGE, "hash-password", "--bcrypt-cost", "4"],
+        input=fixture_password + "\n", text=True, capture_output=True, check=True,
+    ).stdout.strip()
+    backend = ThreadingHTTPServer(("127.0.0.1", 0), Backend)
+    worker = threading.Thread(target=backend.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="manabrew-frontdoor-test-") as directory:
+            directory = Path(directory)
+            config = directory / "fixture.env"
+            config.write_text(
+                "MANABREW_ACCESS_HASH=" + digest + "\n"
+                "MANABREW_ACCESS_COOKIE=" + fixture_cookie + "\n"
+                "MANABREW_WEB_UPSTREAM=127.0.0.1:" + str(backend.server_port) + "\n"
+                "MANABREW_RELAY_UPSTREAM=127.0.0.1:" + str(backend.server_port) + "\n"
+            )
+            config.chmod(0o600)
+            name = "manabrew-frontdoor-test-" + secrets.token_hex(5)
+            command = [
+                RUNTIME, "run", "--name", name, "-d", "--network", "host",
+                "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+                "-v", str(ROOT / "Caddyfile") + ":/etc/caddy/Caddyfile:ro",
+                "-v", str(ROOT / "entrypoint.sh") + ":/usr/local/bin/manabrew-frontdoor:ro",
+                "-v", str(directory) + ":/run/manabrew-frontdoor",
+                "--entrypoint", "/bin/sh",
+            ]
+            if RUNTIME == "podman":
+                command.extend(["--userns=keep-id", "--user", f"{os.getuid()}:{os.getgid()}"])
+            else:
+                command.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
+            sock = directory / "http.sock"
+            try:
+                subprocess.run(command + ["--env-file", str(config), GATEWAY_IMAGE,
+                    "/usr/local/bin/manabrew-frontdoor"], check=True, capture_output=True)
+                for _ in range(50):
+                    if sock.is_socket():
+                        break
+                    time.sleep(0.2)
+                if not sock.is_socket():
+                    logs = subprocess.run([RUNTIME, "logs", name], capture_output=True, text=True)
+                    diagnostic = (logs.stdout + logs.stderr).replace(fixture_cookie, "[fixture]").replace(digest, "[fixture]").replace(fixture_password, "[fixture]")
+                    raise AssertionError("gateway did not start: " + diagnostic[-4000:])
+                assert sock.stat().st_mode & 0o777 == 0o660
+                for path in ("/offline-assets.json", "/personal-decks.json", "/config.js", "/api/auth/providers", "/__relay"):
+                    assert request(sock, path)[0] == 401, path
+                status, headers, _ = request(sock, "/", {"Accept": "text/html"})
+                assert status == 303 and headers["Location"] == "/auth/manabrew-access"
+                status, headers, _ = request(sock, "/auth/manabrew-access")
+                assert status == 401 and "Set-Cookie" not in headers
+                status, headers, _ = request(sock, "/auth/manabrew-access", {"Authorization": "Basic " + base64.b64encode(b"player:invalid-test-value").decode()})
+                assert status == 401 and "Set-Cookie" not in headers
+                authorization = "Basic " + base64.b64encode(("player:" + fixture_password).encode()).decode()
+                status, headers, _ = request(sock, "/auth/manabrew-access", {"Authorization": authorization})
+                assert status == 303 and headers.get("Location") == "/offline-setup.html", (status, list(headers), headers.get("Location"))
+                cookie = headers["Set-Cookie"]
+                assert all(flag in cookie for flag in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"))
+                session = cookie.split(";", 1)[0]
+                assert session == "__Host-manabrew_access=" + fixture_cookie
+                for invalid in ("x" + session, session + "x", "__Host-manabrew_access="):
+                    assert request(sock, "/offline-assets.json", {"Cookie": invalid})[0] == 401
+                status, headers, body = request(sock, "/offline-setup.html", {
+                    "Cookie": session + "; app_cookie=keep", "Authorization": authorization})
+                assert status == 200 and headers["Cache-Control"] == "private, no-store"
+                assert headers["Cross-Origin-Opener-Policy"] == "same-origin"
+                assert headers["Cross-Origin-Embedder-Policy"] == "require-corp"
+                data = json.loads(body)
+                assert fixture_cookie not in (data["cookie"] or "")
+                assert "app_cookie=keep" in data["cookie"]
+                assert not data["authorization"]
+                assert data["forwarded_proto"] == "https"
+                status, _, body = request(sock, "/api/auth/providers", {
+                    "Cookie": session, "Authorization": "Bearer fixture-token"})
+                assert status == 200 and json.loads(body)["authorization"] == "Bearer fixture-token"
+                assert request(sock, "/__relay", {"Cookie": session, "Origin": "https://other.commonthing.net"})[0] == 403
+                assert request(sock, "/__relay", {"Cookie": session})[0] == 403
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as ws:
+                    ws.settimeout(5)
+                    ws.connect(str(sock))
+                    key = base64.b64encode(os.urandom(16)).decode()
+                    ws.sendall((f"GET /__relay HTTP/1.1\r\nHost: magic.commonthing.net\r\n"
+                        f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                        f"Sec-WebSocket-Key: {key}\r\nOrigin: https://magic.commonthing.net\r\nCookie: {session}\r\nAuthorization: {authorization}\r\n\r\n").encode())
+                    line = ws.recv(4096).split(b"\r\n", 1)[0]
+                    assert b" 101 " in line
+                assert backend.received == ("/", None, None)
+                print("PASS: anonymous denial, login, cookie attributes, cache and isolation headers, upstream credential stripping, authenticated WebSocket")
+            finally:
+                subprocess.run([RUNTIME, "rm", "-f", name], capture_output=True)
+            if sock.is_socket():
+                sock.unlink()
+            foreground = [argument for argument in command if argument != "-d"]
+            try:
+                result = subprocess.run(foreground + [GATEWAY_IMAGE, "/usr/local/bin/manabrew-frontdoor"], capture_output=True, timeout=15)
+                assert result.returncode != 0, "missing credentials must fail closed"
+                assert not sock.exists()
+                assert b"missing or invalid access hash" in result.stderr
+            finally:
+                subprocess.run([RUNTIME, "rm", "-f", name], capture_output=True)
+            print("PASS: missing access configuration fails closed")
+    finally:
+        backend.shutdown()
+        backend.server_close()
+
+
+if __name__ == "__main__":
+    run()
