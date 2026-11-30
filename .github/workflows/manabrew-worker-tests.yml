@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/manabrew-worker-tests.yml"
+      - "apps/manabrew/package.json"
       - "apps/manabrew/packages/forge-wasm/forge-engine.worker.js"
       - "apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs"
       - "apps/manabrew/packages/forge-wasm/engine.js"
@@ -37,5 +38,4 @@ jobs:
       - name: Test supervisor and seat reader
         run: |
           node --test apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs
-          node --test apps/manabrew/scripts/test-seat-reader-resume.mjs
-          node --test apps/manabrew/scripts/test-seat-observer.mjs
+          npm --prefix apps/manabrew run test:ipad-seat-reader
