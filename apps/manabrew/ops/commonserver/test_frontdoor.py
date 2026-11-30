@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise the actual pinned Caddy image with a disposable mock backend."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -238,7 +237,6 @@ def run():
                     assert sock.is_socket(), "active external socket must not be deleted"
                 finally:
                     subprocess.run([RUNTIME, "rm", "-f", name], capture_output=True)
-            # Closing the external listener leaves a real stale socket inode.
             try:
                 subprocess.run(command + ["--env-file", str(config), GATEWAY_IMAGE,
                     "/usr/local/bin/manabrew-frontdoor"], check=True, capture_output=True)
