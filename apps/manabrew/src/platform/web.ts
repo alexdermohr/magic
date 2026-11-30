@@ -91,7 +91,7 @@ import forgeWorkerUrl from "@forge-wasm/forge-engine.worker.js?url";
 // The seat protocol lives with @manabrew/forge-wasm, which drives the same
 // worker, so there is one implementation rather than one per consumer.
 import {
-  acknowledgeSeatMessage,
+  readSeatMessage,
   createDirectiveLane,
   createSeat,
   deliverSeatDirective,
@@ -152,16 +152,14 @@ function readSeat<T>(
   // The engine owns seat.signal; this control word belongs only to the
   // reader/main-thread delivery handshake. A new reader gets a fresh one.
   const delivery = new Int32Array(new SharedArrayBuffer(4));
-  worker.onmessage = (event: MessageEvent<string>) => {
+  worker.onmessage = (event: MessageEvent<string | null>) => {
     if (seat.cancelled) return;
     seatReaderLastSignalAt.set(worker, Date.now());
     if (event.data === SEAT_READER_HEARTBEAT) return;
-    const json = event.data;
-    // A worker cannot eat a frame while the page is suspended: delivery
-    // and acknowledgement occur on the same main-thread callback.
-    acknowledgeSeatMessage(seat);
+    const json = readSeatMessage(seat);
     Atomics.add(delivery, 0, 1);
     Atomics.notify(delivery, 0);
+    if (json === null) return;
     const arrivedAt = performance.now();
     try {
       const message = JSON.parse(json) as T;
