@@ -52,7 +52,8 @@ function supervise(command) {
   let coldReply = null;
   let coldProgress = -1;
   const coldTotal = Array.isArray(coldReplay?.journal?.entries)
-    ? coldReplay.journal.entries.length : 0;
+    ? coldReplay.journal.entries.length
+    : 0;
   const stop = (failure = null) => {
     ended = true;
     clearTimeout(timer);
@@ -60,9 +61,10 @@ function supervise(command) {
     active?.worker.terminate();
     candidate = active = null;
     if (!started) {
-      const error = failure === null
-        ? new Error("Game ended before startup completed.")
-        : new Error(String(failure).slice(0, 2048));
+      const error =
+        failure === null
+          ? new Error("Game ended before startup completed.")
+          : new Error(String(failure).slice(0, 2048));
       if (failure === null) error.name = "AbortError";
       postError(command.requestId, error);
     }
@@ -81,9 +83,10 @@ function supervise(command) {
 
   const launch = (snapshot, initial = false) => {
     const control = new SharedArrayBuffer(4);
-    const promptOffset = snapshot && !initial
-      ? active.promptOffset + snapshot.lastPromptId + 1 - snapshot.prompt.promptId
-      : 0;
+    const promptOffset =
+      snapshot && !initial
+        ? active.promptOffset + snapshot.lastPromptId + 1 - snapshot.prompt.promptId
+        : 0;
     const childUrl = self.location.href;
     const worker = new Worker(
       childUrl.includes("?__offline_fetch=") || childUrl.includes("&__offline_fetch=")
@@ -133,8 +136,12 @@ function supervise(command) {
       if (data.type === "event" && data.event === "forge:replay_progress") {
         if (initial && coldReplay && !coldVerified) {
           const verified = data.payload?.verified;
-          if (Number.isSafeInteger(verified) && verified > coldProgress &&
-              verified >= 0 && verified <= coldTotal) {
+          if (
+            Number.isSafeInteger(verified) &&
+            verified > coldProgress &&
+            verified >= 0 &&
+            verified <= coldTotal
+          ) {
             coldProgress = verified;
             postEvent("forge:replay_progress", {
               gameId: command.args.gameId,
@@ -171,8 +178,12 @@ function supervise(command) {
           } else coldReply = data.payload;
           return;
         }
-        if (data.type === "event" &&
-            ["game:sab", "game:remote_sab", "game:directive_lanes", "game:seat_directive"].includes(data.event)) {
+        if (
+          data.type === "event" &&
+          ["game:sab", "game:remote_sab", "game:directive_lanes", "game:seat_directive"].includes(
+            data.event,
+          )
+        ) {
           instance.buffered.push(data);
           return;
         }
@@ -199,8 +210,12 @@ function supervise(command) {
           if (command.args?.durableBrowserResume) {
             const journal = snapshot?.journal;
             let gameId;
-            try { gameId = JSON.parse(journal.startRequest).gameId; }
-            catch { fail("Invalid rewind game identity."); return; }
+            try {
+              gameId = JSON.parse(journal.startRequest).gameId;
+            } catch {
+              fail("Invalid rewind game identity.");
+              return;
+            }
             if (!gameId || !Array.isArray(journal.entries)) {
               fail("Invalid rewind recovery prefix.");
               return;
@@ -225,7 +240,11 @@ function supervise(command) {
           instance.buffered = [];
           Atomics.store(new Int32Array(control), 0, 2);
           Atomics.notify(new Int32Array(control), 0);
-        } else if (["game:sab", "game:remote_sab", "game:directive_lanes", "game:seat_directive"].includes(data.event)) {
+        } else if (
+          ["game:sab", "game:remote_sab", "game:directive_lanes", "game:seat_directive"].includes(
+            data.event,
+          )
+        ) {
           instance.buffered.push(data);
         }
         return;
@@ -236,7 +255,11 @@ function supervise(command) {
       }
       if (data.event === "game:directive_lanes") directiveLanes = data.payload;
       if (data.event === "game:forced_end") {
-        stop(data.payload?.message || data.payload?.reason || "Forge stopped before its startup was acknowledged.");
+        stop(
+          data.payload?.message ||
+            data.payload?.reason ||
+            "Forge stopped before its startup was acknowledged.",
+        );
       }
       if (data.event === "game:over") {
         stop("Forge game finished before its startup was acknowledged.");
@@ -309,13 +332,28 @@ function boot() {
     // The launcher reads argv from scriptArgs in non-node runtimes, and derives
     // the wasm URL from this worker's own filename.
     self.scriptArgs = ["--serve"];
-    self.__forgeBootResolve = resolve;
+    const cleanup = () => {
+      self.removeEventListener("unhandledrejection", onRejected);
+      self.__forgeBootResolve = null;
+    };
+    const fail = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const onRejected = (event) => {
+      event.preventDefault();
+      fail(event.reason);
+    };
+    self.addEventListener("unhandledrejection", onRejected);
+    self.__forgeBootResolve = () => {
+      cleanup();
+      resolve();
+    };
     self.__forgeWasmUrl = wasmUrl;
     try {
       importScripts(launcherUrl);
     } catch (e) {
-      self.__forgeBootResolve = null;
-      reject(e);
+      fail(e);
     }
   });
   return booting;
