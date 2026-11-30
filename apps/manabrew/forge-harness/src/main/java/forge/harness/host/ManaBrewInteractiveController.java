@@ -2147,8 +2147,9 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         return false;
     }
 
-    private boolean poolCanCover(final ManaPool pool, final ManaCostBeingPaid unpaid, final SpellAbility sa) {
-        final ManaCostBeingPaid probe = new ManaCostBeingPaid(unpaid.toManaCost());
+    static boolean poolCanCover(final ManaPool pool, final ManaCostBeingPaid unpaid, final SpellAbility sa) {
+        // Preserve expanded X shards and their color-payment bookkeeping.
+        final ManaCostBeingPaid probe = new ManaCostBeingPaid(unpaid);
         final List<Mana> spent = new ArrayList<>();
         final boolean paid = AutoPay.payManaCostFromPool(pool, probe, sa, true, spent);
         if (!paid) {

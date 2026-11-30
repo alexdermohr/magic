@@ -4,6 +4,7 @@ import forge.StaticData;
 import forge.ai.LobbyPlayerAi;
 import forge.card.MagicColor;
 import forge.card.mana.ManaCost;
+import forge.card.mana.ManaCostShard;
 import forge.deck.Deck;
 import forge.game.Game;
 import forge.game.GameRules;
@@ -45,6 +46,7 @@ public final class ManaBrewInteractiveControllerTest {
         trampleAssignsPastBlockerByToughness("Kor Firewalker", 2);
         trampleAssignsPastBlockerByToughness("Darksteel Myr", 1);
         hybridManaPayments();
+        coloredXPaymentProbePreservesDistinctColors();
         System.exit(0);
     }
 
@@ -90,6 +92,35 @@ public final class ManaBrewInteractiveControllerTest {
             }
         }
         System.out.println("HYBRID_MANA_REGRESSION 8/8");
+    }
+
+    private static void coloredXPaymentProbePreservesDistinctColors() {
+        final Player p = newGame().getPlayers().get(0);
+        final Card white = add("Plains", p);
+        final Card black = add("Swamp", p);
+        final SpellAbility sa = add("Beseech the Queen", p).getFirstSpellAbility();
+        sa.setActivatingPlayer(p);
+        final ManaPool pool = p.getManaPool();
+        final ManaCostBeingPaid cost = new ManaCostBeingPaid(new ManaCost("X"));
+        cost.setXManaCostPaid(2, "WUBRGX");
+
+        for (final boolean distinct : new boolean[] {false, true}) {
+            pool.resetPool();
+            pool.addManaNoEvent(new Mana(MagicColor.WHITE, white, null, p));
+            pool.addManaNoEvent(new Mana(distinct ? MagicColor.BLACK : MagicColor.WHITE,
+                    distinct ? black : white, null, p));
+            if (ManaBrewInteractiveController.poolCanCover(pool, cost, sa) != distinct) {
+                throw new AssertionError("Colored X probe did not preserve distinct-color requirement");
+            }
+            if (pool.getAmountOfColor(MagicColor.WHITE) != (distinct ? 1 : 2)
+                    || pool.getAmountOfColor(MagicColor.BLACK) != (distinct ? 1 : 0)
+                    || cost.getUnpaidShards(ManaCostShard.COLORED_X) != 2
+                    || cost.getXManaCostPaidByColor() != null
+                    || !sa.getPayingMana().isEmpty()) {
+                throw new AssertionError("Colored X probe changed the original cost or mana pool");
+            }
+        }
+        System.out.println("COLORED_X_PROBE 2/2");
     }
 
     private static void trampleAssignsPastBlockerByToughness(final String blockerName, final int toughness) {
