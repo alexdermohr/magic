@@ -29,13 +29,20 @@ const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
 const snapshot = () =>
-  page.evaluate(() => ({
-    visible: document.visibilityState,
-    active: document.body.innerText.includes("Game board controls"),
-    online: navigator.onLine,
-    decisions: (window.__engineDecisions ?? []).length,
-    prompt: (window.__engineDecisions ?? []).at(-1)?.type ?? null,
-  }));
+  page.evaluate(() => {
+    const lifecycle = JSON.parse(localStorage.getItem("manabrew.offlineResumeDiagnostics.v1") ?? "null");
+    const events = lifecycle?.events ?? [];
+    return {
+      instanceId: events.at(-1)?.instanceId,
+      startAck: events.findLast((event) => event.event === "offline_start_acknowledged"),
+      activeOfflineGame: lifecycle?.activeOfflineGame,
+      visible: document.visibilityState,
+      active: document.body.innerText.includes("Game board controls"),
+      online: navigator.onLine,
+      decisions: (window.__engineDecisions ?? []).length,
+      prompt: (window.__engineDecisions ?? []).at(-1)?.type ?? null,
+    };
+  });
 
 try {
   await context.setOffline(true);
@@ -44,9 +51,21 @@ try {
   await page.getByRole("button", { name: /^Gahiji, Honored One/ }).first().click();
   await page.getByRole("button", { name: /^Fight!?$/ }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: /^Fight!?$/ }).click();
-  await page.getByRole("dialog").getByRole("button", { name: /1v1/ }).click();
-  await page.getByRole("button", { name: /^KEEP$/ }).waitFor({ timeout: 150000 });
-  await page.getByRole("button", { name: /^KEEP$/ }).click();
+  await page.waitForFunction(
+    () => document.body.innerText.includes("Game board controls") && /Your hand, 7 cards/.test(document.body.innerText),
+    null,
+    { timeout: 150000 },
+  );
+  assert.equal(
+    await page.evaluate(() => (document.body.innerText.match(/Inspect [^\n]+, -?\d+ life/g) ?? []).length),
+    2,
+  );
+  await page.waitForFunction(
+    () => (window.__engineDecisions ?? []).at(-1)?.type === "mulligan",
+    null,
+    { timeout: 150000 },
+  );
+  await page.keyboard.press("Space");
   await page.waitForFunction(
     () => (window.__engineDecisions ?? []).some((entry) => entry.type === "chooseAction"),
     null,
@@ -55,6 +74,9 @@ try {
   const before = await snapshot();
   assert.equal(before.active, true);
   assert.equal(before.online, false);
+  assert.equal(before.activeOfflineGame, true);
+  assert.ok(before.startAck?.at && before.startAck?.instanceId && before.startAck?.selectedRelease);
+  assert.equal(before.startAck.instanceId, before.instanceId);
 
   const lifecycle = await context.newCDPSession(page);
   await lifecycle.send("Page.enable");
@@ -66,10 +88,13 @@ try {
   assert.equal(resumed.active, true, "The offline game must stay mounted after tab change");
   assert.equal(resumed.online, false, "The game must never require a network connection");
   assert.ok(resumed.decisions >= before.decisions, "The game must not restart its decision stream");
+  assert.equal(resumed.activeOfflineGame, true);
+  assert.equal(resumed.instanceId, before.instanceId);
+  assert.deepEqual(resumed.startAck, before.startAck);
 
   if (resumed.prompt === "revealCards") await page.keyboard.press("Enter");
   else if (["chooseAction", "chooseAttackers", "chooseBlockers"].includes(resumed.prompt)) {
-    await page.touchscreen.tap(1032, 765);
+    await page.keyboard.press("Space");
   } else {
     throw new Error("Unexpected prompt after tab return: " + JSON.stringify(resumed));
   }
@@ -80,6 +105,10 @@ try {
   );
   const continued = await snapshot();
   assert.equal(continued.active, true);
+  assert.equal(continued.online, false);
+  assert.equal(continued.activeOfflineGame, true);
+  assert.equal(continued.instanceId, before.instanceId);
+  assert.deepEqual(continued.startAck, before.startAck);
   assert.deepEqual(errors, []);
   console.log(
     "OFFLINE_CDP_FREEZE_RESUME_OK",
