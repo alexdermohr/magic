@@ -23,6 +23,7 @@ export const SIGNAL_PROMPT_READY = 1;
 export const SIGNAL_RESPONSE_READY = 2;
 /** We took the message, and have not answered yet. */
 export const SIGNAL_PROMPT_ACKNOWLEDGED = 3;
+export const SIGNAL_PROMPT_PART = 4;
 
 const HEADER_BYTES = 8;
 
@@ -45,26 +46,31 @@ export function createSeat(buffer) {
     cancelled: false,
     awaitingResponse: false,
     pendingDirective: null,
+    decoder: new TextDecoder(),
+    received: "",
   };
 }
 
 /** Acknowledge only after delivery, so a crashed reader cannot eat a frame. */
-export function acknowledgeSeatMessage(seat) {
-  if (
-    Atomics.compareExchange(seat.signal, 0, SIGNAL_PROMPT_READY, SIGNAL_PROMPT_ACKNOWLEDGED) !==
-    SIGNAL_PROMPT_READY
-  )
+export function acknowledgeSeatMessage(seat, signal = SIGNAL_PROMPT_READY) {
+  if (signal !== SIGNAL_PROMPT_READY && signal !== SIGNAL_PROMPT_PART) return false;
+  if (Atomics.compareExchange(seat.signal, 0, signal, SIGNAL_PROMPT_ACKNOWLEDGED) !== signal)
     return false;
   Atomics.notify(seat.signal, 0);
   return true;
 }
 
-/** The legacy main-thread reader still decodes and acknowledges in one call. */
+/** Keep the accepted prefix on the seat, not on a replaceable reader worker. */
 export function readSeatMessage(seat) {
-  if (Atomics.load(seat.signal, 0) !== SIGNAL_PROMPT_READY) return null;
+  const signal = Atomics.load(seat.signal, 0);
+  if (signal !== SIGNAL_PROMPT_READY && signal !== SIGNAL_PROMPT_PART) return null;
   const length = Atomics.load(seat.signal, 1);
-  const json = new TextDecoder().decode(seat.data.slice(0, length));
-  acknowledgeSeatMessage(seat);
+  const partial = signal === SIGNAL_PROMPT_PART;
+  seat.received += seat.decoder.decode(seat.data.slice(0, length), { stream: partial });
+  acknowledgeSeatMessage(seat, signal);
+  if (partial) return null;
+  const json = seat.received;
+  seat.received = "";
   return json;
 }
 
