@@ -1,3 +1,4 @@
+import { seatObserverInit } from "./seat-observer.mjs";
 import assert from "node:assert/strict";
 import {
   cpSync,
@@ -107,10 +108,8 @@ function inspectMessages() {
         });
       }
       if (String(url).includes("seat-reader")) {
-        this.addEventListener("message", (event) => {
-          if (typeof event.data !== "string") return;
+        observeSeatReader(this, (msg) => {
           try {
-            const msg = JSON.parse(event.data);
             if (msg.kind === "prompt")
               window.__manabrewPromptType = msg.prompt?.input?.type ?? null;
           } catch {
@@ -127,7 +126,7 @@ async function open(activeWorkers) {
     ...config,
     serviceWorkers: activeWorkers ? "allow" : "block",
   });
-  if (activeWorkers) await context.addInitScript(inspectMessages);
+  if (activeWorkers) await context.addInitScript({ content: seatObserverInit(inspectMessages) });
   const page = context.pages()[0] ?? (await context.newPage());
   page.on("pageerror", (err) => errors.push(err.message.slice(0, 200)));
   return page;

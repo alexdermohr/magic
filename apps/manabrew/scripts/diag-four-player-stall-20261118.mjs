@@ -1,3 +1,4 @@
+import { seatObserverInit } from "./seat-observer.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 
 const origin = process.argv[2] ?? "http://127.0.0.1:8088";
@@ -33,7 +34,7 @@ const context = await chromium.launchPersistentContext(
 );
 const page = context.pages()[0] ?? (await context.newPage());
 
-await page.addInitScript(() => {
+await page.addInitScript({ content: seatObserverInit(() => {
   // Diagnostics only: capture prompt identity/type, worker terminal events and
   // checkpoint sequence. Never retain prompt contents or hidden cards.
   const max = 64;
@@ -48,11 +49,9 @@ await page.addInitScript(() => {
     constructor(url, options) {
       super(url, options);
       const isSeatReader = String(url).includes("seat-reader");
-      this.addEventListener("message", (event) => {
-        const data = event.data;
-        if (isSeatReader && typeof data === "string" && data.startsWith("{")) {
+      if (isSeatReader) {
+        observeSeatReader(this, (msg) => {
           try {
-            const msg = JSON.parse(data);
             if (msg?.kind === "prompt") {
               const prompt = msg.prompt ?? {};
               push(trace.prompts, {
@@ -64,7 +63,12 @@ await page.addInitScript(() => {
               push(trace.events, { event: "seat-error" });
             }
           } catch {}
-        } else if (data && typeof data === "object" && data.type === "event") {
+        });
+        return;
+      }
+      this.addEventListener("message", (event) => {
+        const data = event.data;
+        if (data && typeof data === "object" && data.type === "event") {
           if (data.event === "forge:recovery_checkpoint") {
             trace.lastCheckpoint = {
               at: Date.now(),
@@ -78,7 +82,7 @@ await page.addInitScript(() => {
       });
     }
   };
-});
+}) });
 
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));

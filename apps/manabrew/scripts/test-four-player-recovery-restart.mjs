@@ -1,3 +1,4 @@
+import { seatObserverInit } from "./seat-observer.mjs";
 /**
  * Real 4-seat Forge auto-resume across a FULL Chrome process restart.
  * Prerequisite: the exact PWA build was installed offline in the test profile.
@@ -31,7 +32,7 @@ async function launch(flags) {
     ...options,
     args: [...options.args, ...(flags ? ["--js-flags=" + flags] : [])],
   });
-  await context.addInitScript(() => {
+  await context.addInitScript({ content: seatObserverInit(() => {
     const NativeWorker = window.Worker;
     window.__forgePromptMeta = null;
     window.__forgeSeatView = null;
@@ -40,10 +41,8 @@ async function launch(flags) {
       constructor(url, options) {
         super(url, options);
         if (!String(url).includes("seat-reader")) return;
-        this.addEventListener("message", (event) => {
-          if (typeof event.data !== "string" || !event.data.startsWith("{")) return;
+        observeSeatReader(this, (message) => {
           try {
-            const message = JSON.parse(event.data);
             if (message.kind === "state" && message.state?.gameView) {
               window.__forgeSeatView = message.state.gameView;
             } else if (message.kind === "prompt") {
@@ -67,7 +66,7 @@ async function launch(flags) {
         });
       }
     };
-  });
+  }) });
   const page = context.pages()[0] ?? await context.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   await context.setOffline(true);

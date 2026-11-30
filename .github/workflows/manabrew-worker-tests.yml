@@ -13,6 +13,8 @@ on:
       - "apps/manabrew/src/lib/seatReaderProtocol.ts"
       - "apps/manabrew/forge-harness/native/wasm-src/forge/harness/wasm/SabTransport.java"
       - "apps/manabrew/scripts/test-seat-reader-resume.mjs"
+      - "apps/manabrew/scripts/seat-observer.mjs"
+      - "apps/manabrew/scripts/test-seat-observer.mjs"
   workflow_dispatch:
 
 permissions:
@@ -36,3 +38,4 @@ jobs:
         run: |
           node --test apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs
           node --test apps/manabrew/scripts/test-seat-reader-resume.mjs
+          node --test apps/manabrew/scripts/test-seat-observer.mjs
