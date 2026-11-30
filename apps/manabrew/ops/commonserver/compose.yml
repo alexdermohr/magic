@@ -7,6 +7,9 @@ services:
     container_name: manabrew-commonserver-frontdoor
     restart: unless-stopped
     network_mode: host
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 128
     user: "${MANABREW_FRONTDOOR_UID:?set the dedicated socket directory owner UID}:${MANABREW_FRONTDOOR_GID:?set the dedicated socket directory owner GID}"
     read_only: true
     cap_drop:

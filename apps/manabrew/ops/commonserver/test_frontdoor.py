@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual pinned Caddy image with a disposable mock backend."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import json
@@ -79,7 +80,7 @@ def run():
     fixture_cookie = secrets.token_hex(32)
     digest = subprocess.run(
         [RUNTIME, "run", "--rm", "-i", "--network", "none", "--entrypoint", "caddy",
-         IMAGE, "hash-password", "--bcrypt-cost", "4"],
+         IMAGE, "hash-password", "--bcrypt-cost", "10"],
         input=fixture_password + "\n", text=True, capture_output=True, check=True,
     ).stdout.strip()
     backend = ThreadingHTTPServer(("127.0.0.1", 0), Backend)
@@ -96,21 +97,24 @@ def run():
                 "MANABREW_RELAY_UPSTREAM=127.0.0.1:" + str(backend.server_port) + "\n"
             )
             config.chmod(0o600)
+            socket_dir = directory / "socket"
+            socket_dir.mkdir()
             name = "manabrew-frontdoor-test-" + secrets.token_hex(5)
             command = [
                 RUNTIME, "run", "--name", name, "-d", "--network", "host",
+                "--cpus", "0.5", "--memory", "256m", "--pids-limit", "128",
                 "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
                 "-v", str(ROOT / "Caddyfile") + ":/etc/caddy/Caddyfile:ro",
                 "-v", str(ROOT / "entrypoint.sh") + ":/usr/local/bin/manabrew-frontdoor:ro",
-                "-v", str(directory) + ":/run/manabrew-frontdoor",
+                "-v", str(socket_dir) + ":/run/manabrew-frontdoor",
                 "--entrypoint", "/bin/sh",
             ]
             if RUNTIME == "podman":
                 command.extend(["--userns=keep-id", "--user", f"{os.getuid()}:{os.getgid()}"])
             else:
                 command.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
-            sock = directory / "http.sock"
+            sock = socket_dir / "http.sock"
             try:
                 subprocess.run(command + ["--env-file", str(config), GATEWAY_IMAGE,
                     "/usr/local/bin/manabrew-frontdoor"], check=True, capture_output=True)
@@ -166,11 +170,92 @@ def run():
                     assert b" 101 " in line
                 assert backend.received == ("/", None, None)
                 print("PASS: anonymous denial, login, cookie attributes, cache and isolation headers, upstream credential stripping, authenticated WebSocket")
+                limits = subprocess.check_output(
+                    [RUNTIME, "exec", name, "cat", "/sys/fs/cgroup/cpu.max",
+                     "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/pids.max"],
+                    text=True).splitlines()
+                quota, period = map(int, limits[0].split())
+                assert quota / period == 0.5, limits
+                assert int(limits[1]) == 256 * 1024 * 1024, limits
+                assert int(limits[2]) == 128, limits
+                def bad_login(index):
+                    credential = base64.b64encode(f"player:invalid-{index}".encode()).decode()
+                    return request(sock, "/auth/manabrew-access",
+                                   {"Authorization": "Basic " + credential})[0]
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    assert list(pool.map(bad_login, range(8))) == [401] * 8
+                print("PASS: invalid-login burst denied with effective CPU, memory and PID limits")
+                contender = name + "-contender"
+                foreground = [contender if arg == name else arg for arg in command if arg != "-d"]
+                try:
+                    result = subprocess.run(foreground + ["--env-file", str(config), GATEWAY_IMAGE,
+                        "/usr/local/bin/manabrew-frontdoor"], capture_output=True, timeout=15)
+                    assert result.returncode != 0
+                    assert b"socket writer already active" in result.stderr, result.stderr
+                    assert request(sock, "/config.js")[0] == 401
+                finally:
+                    subprocess.run([RUNTIME, "rm", "-f", contender], capture_output=True)
+                observer = name + "-observer"
+                try:
+                    observe = [RUNTIME, "run", "--name", observer, "-d", "--network", "none",
+                               "-v", str(socket_dir) + ":/socket:ro", "--entrypoint", "/bin/sh"]
+                    if RUNTIME == "podman":
+                        observe.extend(["--userns=keep-id", "--user", f"{os.getuid()}:{os.getgid()}"])
+                    else:
+                        observe.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
+                    subprocess.run(observe + [IMAGE, "-c", "sleep 120"], check=True, capture_output=True)
+                    probe = [RUNTIME, "exec", observer, "curl", "--silent", "--max-time", "2",
+                             "--unix-socket", "/socket/http.sock", "--output", "/dev/null",
+                             "--write-out", "%{http_code}", "http://localhost/config.js"]
+                    assert subprocess.check_output(probe, text=True) == "401"
+                    subprocess.run([RUNTIME, "restart", name], check=True, capture_output=True)
+                    for _ in range(50):
+                        result = subprocess.run(probe, capture_output=True, text=True)
+                        if result.returncode == 0 and result.stdout == "401":
+                            break
+                        time.sleep(0.2)
+                    else:
+                        raise AssertionError("persistent directory mount did not reconnect after restart")
+                    assert request(sock, "/config.js", {"Cookie": session})[0] == 200
+                finally:
+                    subprocess.run([RUNTIME, "rm", "-f", observer], capture_output=True)
+                print("PASS: competing writer rejected and persistent read-only directory mount survives restart")
+
             finally:
                 subprocess.run([RUNTIME, "rm", "-f", name], capture_output=True)
             if sock.is_socket():
                 sock.unlink()
             foreground = [argument for argument in command if argument != "-d"]
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as external:
+                external.bind(str(sock))
+                sock.chmod(0o660)
+                external.listen(4)
+                try:
+                    result = subprocess.run(foreground + ["--env-file", str(config), GATEWAY_IMAGE,
+                        "/usr/local/bin/manabrew-frontdoor"], capture_output=True, timeout=15)
+                    assert result.returncode != 0
+                    assert b"existing socket is not proven stale" in result.stderr
+                    assert sock.is_socket(), "active external socket must not be deleted"
+                finally:
+                    subprocess.run([RUNTIME, "rm", "-f", name], capture_output=True)
+            # Closing the external listener leaves a real stale socket inode.
+            try:
+                subprocess.run(command + ["--env-file", str(config), GATEWAY_IMAGE,
+                    "/usr/local/bin/manabrew-frontdoor"], check=True, capture_output=True)
+                for _ in range(50):
+                    try:
+                        if request(sock, "/config.js")[0] == 401:
+                            break
+                    except OSError:
+                        pass
+                    time.sleep(0.2)
+                else:
+                    raise AssertionError("gateway did not recover explicitly refused socket")
+            finally:
+                subprocess.run([RUNTIME, "rm", "-f", name], capture_output=True)
+            print("PASS: unmanaged active socket preserved, refused stale socket recovered")
+            if sock.is_socket():
+                sock.unlink()
             try:
                 result = subprocess.run(foreground + [GATEWAY_IMAGE, "/usr/local/bin/manabrew-frontdoor"], capture_output=True, timeout=15)
                 assert result.returncode != 0, "missing credentials must fail closed"
