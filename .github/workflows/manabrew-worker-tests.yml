@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/manabrew-worker-tests.yml"
+      - "apps/manabrew/package.json"
       - "apps/manabrew/packages/forge-wasm/forge-engine.worker.js"
       - "apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs"
       - "apps/manabrew/packages/forge-wasm/engine.js"
@@ -13,6 +14,8 @@ on:
       - "apps/manabrew/src/lib/seatReaderProtocol.ts"
       - "apps/manabrew/forge-harness/native/wasm-src/forge/harness/wasm/SabTransport.java"
       - "apps/manabrew/scripts/test-seat-reader-resume.mjs"
+      - "apps/manabrew/scripts/seat-observer.mjs"
+      - "apps/manabrew/scripts/test-seat-observer.mjs"
   workflow_dispatch:
 
 permissions:
@@ -35,4 +38,4 @@ jobs:
       - name: Test supervisor and seat reader
         run: |
           node --test apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs
-          node --test apps/manabrew/scripts/test-seat-reader-resume.mjs
+          npm --prefix apps/manabrew run test:ipad-seat-reader

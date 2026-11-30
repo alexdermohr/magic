@@ -1,3 +1,4 @@
+import { seatObserverInit } from "./seat-observer.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 
 const origin = process.argv[2] ?? "http://127.0.0.1:8088";
@@ -31,17 +32,15 @@ const context = await chromium.launchPersistentContext(
 );
 // The telemetry ring records the last answered decision, not the current
 // prompt. Observe the actual read-only seat frames used by the board.
-await context.addInitScript(() => {
+await context.addInitScript({ content: seatObserverInit(() => {
   const NativeWorker = window.Worker;
   window.__fourPlayerPrompt = null;
   window.Worker = class extends NativeWorker {
     constructor(url, options) {
       super(url, options);
       if (!String(url).includes("seat-reader")) return;
-      this.addEventListener("message", (event) => {
-        if (typeof event.data !== "string" || !event.data.startsWith("{")) return;
+      observeSeatReader(this, (message) => {
         try {
-          const message = JSON.parse(event.data);
           if (message.kind === "prompt") {
             window.__fourPlayerPrompt = {
               id: message.prompt?.promptId ?? null,
@@ -52,7 +51,7 @@ await context.addInitScript(() => {
       });
     }
   };
-});
+}) });
 const page = context.pages()[0] ?? (await context.newPage());
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
