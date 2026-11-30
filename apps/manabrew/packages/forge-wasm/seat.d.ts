@@ -3,6 +3,7 @@ export declare const SIGNAL_IDLE: 0;
 export declare const SIGNAL_PROMPT_READY: 1;
 export declare const SIGNAL_RESPONSE_READY: 2;
 export declare const SIGNAL_PROMPT_ACKNOWLEDGED: 3;
+export declare const SIGNAL_PROMPT_PART: 4;
 
 export interface ForgeSeat {
   readonly buffer: SharedArrayBuffer;
@@ -14,10 +15,12 @@ export interface ForgeSeat {
   awaitingResponse: boolean;
   /** Held until the engine blocks on this seat. */
   pendingDirective: unknown;
+  decoder: TextDecoder;
+  received: string;
 }
 
 export declare function createSeat(buffer: SharedArrayBuffer): ForgeSeat;
-export declare function acknowledgeSeatMessage(seat: ForgeSeat): boolean;
+export declare function acknowledgeSeatMessage(seat: ForgeSeat, signal?: 1 | 4): boolean;
 export declare function readSeatMessage(seat: ForgeSeat): string | null;
 export declare function writeSeatMessage(seat: ForgeSeat, message: unknown): void;
 export declare function deliverSeatDirective(seat: ForgeSeat, directive: unknown): void;

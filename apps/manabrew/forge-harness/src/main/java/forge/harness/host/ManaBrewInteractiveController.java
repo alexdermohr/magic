@@ -2019,9 +2019,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         // (mirrors InputPayManaOfCostPayment's constructor).
         boolean mandatory = false;
         if (sa.getPayCosts() != null && sa.getPayCosts().isMandatory()) {
-            final List<Mana> refund = new ArrayList<>();
-            mandatory = pool.payManaCostFromPool(new ManaCostBeingPaid(unpaid), sa, true, refund);
-            pool.refundMana(refund);
+            mandatory = poolCanCover(pool, unpaid, sa);
         }
         int guard = 0;
         while (guard++ < 512) {
@@ -2127,7 +2125,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
                     if (!canConfirm) {
                         break;
                     }
-                    pool.payManaCostFromPool(unpaid, sa, false, sa.getPayingMana());
+                    AutoPay.payManaCostFromPool(pool, unpaid, sa, false, sa.getPayingMana());
                     if (unpaid.isPaid()) {
                         return true;
                     }
@@ -2149,10 +2147,11 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         return false;
     }
 
-    private boolean poolCanCover(final ManaPool pool, final ManaCostBeingPaid unpaid, final SpellAbility sa) {
-        final ManaCostBeingPaid probe = new ManaCostBeingPaid(unpaid.toManaCost());
+    static boolean poolCanCover(final ManaPool pool, final ManaCostBeingPaid unpaid, final SpellAbility sa) {
+        // Preserve expanded X shards and their color-payment bookkeeping.
+        final ManaCostBeingPaid probe = new ManaCostBeingPaid(unpaid);
         final List<Mana> spent = new ArrayList<>();
-        final boolean paid = pool.payManaCostFromPool(probe, sa, true, spent);
+        final boolean paid = AutoPay.payManaCostFromPool(pool, probe, sa, true, spent);
         if (!paid) {
             pool.refundMana(spent);
         }

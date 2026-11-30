@@ -1,19 +1,7 @@
-/**
- * Reads one Forge seat buffer for the main thread.
- *
- * The engine blocks after every frame it writes until the reader acknowledges
- * it, and the main thread reads on animation frames, so each state broadcast
- * cost the engine a frame of waiting, several times per decision. This worker
- * acknowledges the moment the frame lands and forwards the JSON, so the
- * engine moves on while the board catches up at its own pace. Answers still
- * go straight from the main thread into the buffer.
- */
+/** Waits for seat frames without polling on the main thread. */
 
-import { SAB_SIZE, SIGNAL_PROMPT_READY } from "@forge-wasm/seat.js";
+import { SAB_SIZE, SIGNAL_PROMPT_READY, SIGNAL_PROMPT_PART } from "@forge-wasm/seat.js";
 import { SEAT_READER_HEARTBEAT } from "@/lib/seatReaderProtocol";
-
-const HEADER_BYTES = 8;
-const decoder = new TextDecoder();
 
 self.onmessage = (
   event: MessageEvent<{ buffer: SharedArrayBuffer; deliveryControl: SharedArrayBuffer }>,
@@ -29,22 +17,17 @@ self.onmessage = (
   }
   const signal = new Int32Array(buffer, 0, 2);
   const delivery = new Int32Array(deliveryControl);
-  const data = new Uint8Array(buffer, HEADER_BYTES);
   // Never returns: the seat lives until the bridge terminates this worker.
   for (;;) {
     for (;;) {
       const current = Atomics.load(signal, 0);
-      if (current === SIGNAL_PROMPT_READY) break;
+      if (current === SIGNAL_PROMPT_READY || current === SIGNAL_PROMPT_PART) break;
       Atomics.wait(signal, 0, current, 1_500);
       // Let the page distinguish a suspended reader from a dead one.
       self.postMessage(SEAT_READER_HEARTBEAT);
     }
-    const length = Atomics.load(signal, 1);
-    // A copy: TextDecoder refuses a view on shared memory.
-    const json = decoder.decode(data.slice(0, length));
-    // Never acknowledge a message before the main thread receives it.
     const sequence = Atomics.load(delivery, 0);
-    self.postMessage(json);
+    self.postMessage(null);
     // A separate control word distinguishes an acknowledged frame from a
     // brand-new READY frame written immediately after it. Reusing signal[0]
     // for this would miss a READY->ACK->READY transition and hang the game.
