@@ -16,18 +16,18 @@ import init, { WasmManabot } from "../wasm/wasm";
 import {
   SAB_SIZE,
   SIGNAL_PROMPT_READY,
-  SIGNAL_PROMPT_ACKNOWLEDGED,
+  SIGNAL_PROMPT_PART,
+  createSeat,
+  readSeatMessage,
+  type ForgeSeat,
   SIGNAL_RESPONSE_READY,
 } from "@forge-wasm/seat.js";
-
-const HEADER_BYTES = 8;
 
 interface SeatCommand {
   buffer: SharedArrayBuffer;
   playerSlot: string;
 }
 
-const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 function reportFailure(error: unknown): void {
@@ -39,18 +39,16 @@ function reportFailure(error: unknown): void {
   });
 }
 
-function takeFrame(signal: Int32Array, data: Uint8Array): string {
+function takeFrame(seat: ForgeSeat): string {
   for (;;) {
-    const current = Atomics.load(signal, 0);
-    if (current === SIGNAL_PROMPT_READY) break;
-    Atomics.wait(signal, 0, current);
+    const current = Atomics.load(seat.signal, 0);
+    if (current === SIGNAL_PROMPT_READY || current === SIGNAL_PROMPT_PART) {
+      const json = readSeatMessage(seat);
+      if (json !== null) return json;
+    } else {
+      Atomics.wait(seat.signal, 0, current);
+    }
   }
-  const length = Atomics.load(signal, 1);
-  // A copy: TextDecoder refuses a view on shared memory.
-  const json = decoder.decode(data.slice(0, length));
-  Atomics.store(signal, 0, SIGNAL_PROMPT_ACKNOWLEDGED);
-  Atomics.notify(signal, 0);
-  return json;
 }
 
 function writeFrame(signal: Int32Array, data: Uint8Array, json: string): void {
@@ -71,8 +69,8 @@ function frameKind(json: string): string {
 }
 
 function play(buffer: SharedArrayBuffer, playerSlot: string): never {
-  const signal = new Int32Array(buffer, 0, 2);
-  const data = new Uint8Array(buffer, HEADER_BYTES);
+  const seat = createSeat(buffer);
+  const { signal, data } = seat;
   const agent = new WasmManabot();
   // The engine broadcasts a state to every seat after each change, while a
   // prompt reaches this seat only on its own decisions. Hold the newest
@@ -81,7 +79,7 @@ function play(buffer: SharedArrayBuffer, playerSlot: string): never {
   let pendingState: string | null = null;
 
   for (;;) {
-    const json = takeFrame(signal, data);
+    const json = takeFrame(seat);
     const kind = frameKind(json);
     if (kind === "state") {
       pendingState = json;
