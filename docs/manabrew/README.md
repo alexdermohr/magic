@@ -1,5 +1,7 @@
 # Manabrew für iPad/iOS und Linux
 
+**Aktuelle Prioritäten und verifizierte Release-Basis:** [MASTERPLAN.md](MASTERPLAN.md). Die nachfolgenden datierten Befunde sind Historie, kein aktueller PR- oder Betriebsstatus.
+
 ## Lokale OAuth-Anmeldung auf selbstgehosteten Origins (20. November 2026)
 
 **Nachgewiesene Ursache:** Der Hub speichert bei `POST /api/auth/oauth/github/start`
