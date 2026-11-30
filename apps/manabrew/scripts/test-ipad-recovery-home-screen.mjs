@@ -124,8 +124,9 @@ try {
   });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(
-    () => document.getElementById("state")?.textContent?.includes("Neue Version verfügbar"),
-    null,
+    (newer) => document.getElementById("state")?.textContent?.includes("Gespeicherte Partie gefunden") &&
+      document.getElementById("release-info")?.textContent?.includes(newer),
+    newerVersion,
     { timeout: 60000 },
   );
   // Explicit setup really sees a newer server version. It does not update
