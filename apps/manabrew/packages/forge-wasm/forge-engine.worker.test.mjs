@@ -1148,3 +1148,47 @@ test("WebImage's non-JSON-safe Java exception preserves the actual replay error"
   ctx.self.__forgeStartGame = () => "<broken response>";
   assert.throws(() => ctx.runGame({}, {}), /SyntaxError|JSON|Unexpected token/);
 });
+
+function bootFixture(launch = () => {}) {
+  const handlers = new Map();
+  const self = {
+    postMessage() {},
+    addEventListener(name, handler) { handlers.set(name, handler); },
+    removeEventListener(name, handler) {
+      if (handlers.get(name) === handler) handlers.delete(name);
+    },
+  };
+  const context = vm.createContext({ self, console: {}, importScripts: () => launch(self) });
+  vm.runInContext(source, context);
+  return { self, handlers, context, boot: () => vm.runInContext("boot()", context) };
+}
+
+test("Forge boot rejects asynchronous launcher failures and removes its listener", async () => {
+  const f = bootFixture();
+  const pending = f.boot();
+  assert.equal(f.boot(), pending);
+  const onRejected = f.handlers.get("unhandledrejection");
+  assert.equal(typeof onRejected, "function", "pending boot must observe launcher rejection");
+  const error = vm.runInContext('new WebAssembly.CompileError("invalid module")', f.context);
+  let prevented = false;
+  onRejected({ reason: error, preventDefault() { prevented = true; } });
+  await assert.rejects(pending, (actual) => actual === error);
+  assert(prevented);
+  assert.equal(f.handlers.size, 0);
+  assert.equal(f.self.__forgeBootResolve, null);
+});
+
+test("Forge boot removes the rejection listener on ready and synchronous failure", async () => {
+  const ready = bootFixture();
+  const pending = ready.boot();
+  assert.equal(ready.handlers.size, 1);
+  ready.self.__forgeBootResolve();
+  await pending;
+  assert.equal(ready.handlers.size, 0);
+  assert.equal(ready.self.__forgeBootResolve, null);
+  const error = new Error("launcher unavailable");
+  const broken = bootFixture(() => { throw error; });
+  await assert.rejects(broken.boot(), (actual) => actual === error);
+  assert.equal(broken.handlers.size, 0);
+  assert.equal(broken.self.__forgeBootResolve, null);
+});
