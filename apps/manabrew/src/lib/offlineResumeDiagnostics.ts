@@ -74,6 +74,7 @@ const SAFE_REASONS = new Set([
   "unknown",
   "startup_abort",
   "startup_timeout",
+  "wasm_compile_error",
   "release_mismatch",
   "worker_terminated",
   "ownership_conflict",
@@ -89,11 +90,18 @@ function safeBuildAsset(value: string): string | undefined {
     if (url.origin !== location.origin) return undefined;
     const file = url.pathname.split("/").pop() ?? "";
     return /^[a-zA-Z0-9_.-]+-[a-zA-Z0-9_-]{6,}\.js$/.test(file) && file.length <= 160
-      ? file : undefined;
-  } catch { return undefined; }
+      ? file
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
-const clientBuild = typeof document === "undefined" ? undefined :
-  safeBuildAsset(document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? "");
+const clientBuild =
+  typeof document === "undefined"
+    ? undefined
+    : safeBuildAsset(
+        document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? "",
+      );
 let selectedRelease: string | undefined;
 let forgeWorkerAsset: string | undefined;
 
@@ -118,12 +126,23 @@ export function noteOfflineWorkerAsset(
 
 export function classifyOfflineStartupFailure(error: unknown): string {
   if (!(error instanceof Error)) return "unknown";
-  if (error.name === "AbortError" || error.message === "Game ended before startup completed.") return "startup_abort";
+  if (error.name === "AbortError" || error.message === "Game ended before startup completed.")
+    return "startup_abort";
   if (error.message === "engine did not start in time") return "startup_timeout";
-  if (error.message === "Offline release mismatch; opening the repair installer.") return "release_mismatch";
+  if (
+    error.name === "CompileError" ||
+    error.message.startsWith("WebAssembly.Module doesn't parse at byte ")
+  )
+    return "wasm_compile_error";
+  if (error.message === "Offline release mismatch; opening the repair installer.")
+    return "release_mismatch";
   if (error.message === "Game worker terminated.") return "worker_terminated";
-  if (error.message === "A previous game or another tab still owns the Forge save; finish closing it or reopen Manabrew." ||
-      error.message === "Finish the current Forge game first.") return "ownership_conflict";
+  if (
+    error.message ===
+      "A previous game or another tab still owns the Forge save; finish closing it or reopen Manabrew." ||
+    error.message === "Finish the current Forge game first."
+  )
+    return "ownership_conflict";
   return "unknown";
 }
 
