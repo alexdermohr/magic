@@ -1,5 +1,7 @@
 # Manabrew-KI: Forge zuerst, ManaBot gezielt verbessern, Lernen an Ergebnissen messen
 
+**Aktuelle Prioritäten und verifizierte Release-Basis:** [MASTERPLAN.md](MASTERPLAN.md). Die nachfolgenden datierten Befunde sind Historie, kein aktueller PR- oder Betriebsstatus.
+
 Stand: 6. November 2026 · Status: **Umsetzungsplan, kein produktiver KI-Wechsel**
 
 ## 1. Ziel und Architekturentscheidung
