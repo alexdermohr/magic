@@ -10,6 +10,7 @@ on:
       - "apps/manabrew/packages/forge-wasm/engine.js"
       - "apps/manabrew/packages/forge-wasm/seat.js"
       - "apps/manabrew/src/platform/web.ts"
+      - "apps/manabrew/src/stores/useGameStore.ts"
       - "apps/manabrew/src/workers/seat-reader.worker.ts"
       - "apps/manabrew/src/lib/seatReaderProtocol.ts"
       - "apps/manabrew/src/lib/offlineResumeDiagnostics.ts"

@@ -1320,3 +1320,119 @@ test("Forge boot removes the rejection listener on ready and synchronous failure
   assert.equal(broken.handlers.size, 0);
   assert.equal(broken.self.__forgeBootResolve, null);
 });
+
+
+test("a local Forge CompileError offers only a guarded explicit reload", async () => {
+  const ts = await import("typescript");
+  const { transpileModule, ScriptTarget } = ts;
+  const source = readFileSync(new URL("../../src/stores/useGameStore.ts", import.meta.url), "utf8");
+  const tree = ts.createSourceFile("useGameStore.ts", source, ScriptTarget.Latest, true);
+  let startGame, id;
+  const visit = (node) => {
+    if (ts.isPropertyAssignment(node) && node.name.getText(tree) === "startGame" && ts.isArrowFunction(node.initializer))
+      startGame = node.getText(tree);
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(
+      (declaration) => declaration.name.getText(tree) === "FORGE_COMPILE_RECOVERY_TOAST",
+    )) id = node.getText(tree);
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert(startGame && id);
+  const code = transpileModule(
+    id + "\nlet gameLaunchGeneration=0, gameLaunchInFlight=null, gameEndInFlight=null, gameLaunchWaiting=0;" +
+    "\nglobalThis.store = {\n" + startGame + "};" +
+    "\nglobalThis.newGeneration=()=>{gameLaunchGeneration++};" +
+    "\nglobalThis.setClosing=()=>{gameEndInFlight=Promise.resolve()};",
+    { compilerOptions: { target: ScriptTarget.ES2022 } },
+  ).outputText;
+  const make = ({ recovery, gauntletId, engine = "Forge", platform = "web", reason = "wasm_compile_error" } = {}) => {
+    const state = { isGameActive: false };
+    const notifications = [], dismissed = [], events = [];
+    let reloads = 0, activeSession = false, fail = true;
+    const location = { pathname: "/play", reload: () => { reloads++; } };
+    const ctx = vm.createContext({
+      ROUTES: { PLAY: "/play", PLAY_OFFLINE_CONSTRUCTED: "/play/offline/constructed" },
+      get: () => state,
+      set: (patch) => Object.assign(state, patch),
+      toast: {
+        error: (message, options) => notifications.push({ message, options }),
+        info() {},
+        dismiss: (id) => dismissed.push(id),
+      },
+      initializeGame: async () => {
+        if (fail) throw new WebAssembly.CompileError("synthetic compiler rejection");
+        state.isGameActive = true;
+      },
+      classifyOfflineStartupFailure: () => reason,
+      noteOfflineResumeEvent: (...args) => events.push(args),
+      setErrorReportingEngine() {},
+      getPlatform: () => ({ type: platform }),
+      peekActiveGameSession: () => activeSession,
+      GameLaunchCancelledError: class extends Error {},
+      IronsmithUnsupportedDeckError: class extends Error {},
+      console: { error() {} },
+      window: { location },
+    });
+    vm.runInContext(code, ctx);
+    return {
+      ctx, state, notifications, dismissed, events, location,
+      reloads: () => reloads,
+      session: (v) => { activeSession = v; },
+      start: () => ctx.store.startGame({}, "commander", undefined, [{}], engine, gauntletId, recovery),
+      succeed: () => { fail = false; },
+    };
+  };
+  const f = make();
+  assert.equal(await f.start(), false);
+  assert.equal(f.state.isGameActive, false);
+  assert.equal(f.reloads(), 0, "failure must never reload automatically");
+  assert(f.events.some(([event, , reason]) => event === "offline_start_failed" && reason === "wasm_compile_error"));
+  const toast = f.notifications.at(-1);
+  assert.match(toast.message, /could not compile/);
+  assert.equal(toast.options.duration, Infinity);
+  assert.equal(toast.options.action.label, "Reload Manabrew");
+  const reload = toast.options.action.onClick;
+  f.state.isGameActive = true;
+  reload();
+  f.state.isGameActive = false;
+  f.session(true);
+  reload();
+  f.session(false);
+  f.location.pathname = "/decks/edit";
+  reload();
+  assert.equal(f.reloads(), 0, "active game, active session and deck editor must be protected");
+  f.location.pathname = "/play";
+  reload();
+  assert.equal(f.reloads(), 1);
+  f.succeed();
+  assert.equal(await f.start(), true);
+  assert.equal(f.dismissed.at(-1), toast.options.id);
+  f.state.isGameActive = false;
+  reload();
+  assert.equal(f.reloads(), 1, "an older launch's action cannot reload after a newer game");
+
+  const gauntlet = make({ gauntletId: "limited-session" });
+  gauntlet.location.pathname = "/gauntlet/limited-session";
+  assert.equal(await gauntlet.start(), false);
+  const gauntletReload = gauntlet.notifications.at(-1).options.action.onClick;
+  gauntlet.location.pathname = "/play";
+  gauntletReload();
+  gauntlet.location.pathname = "/gauntlet/another-session";
+  gauntletReload();
+  assert.equal(gauntlet.reloads(), 0, "protect unrelated routes and pending Gauntlet return");
+  gauntlet.location.pathname = "/gauntlet/limited-session";
+  gauntletReload();
+  assert.equal(gauntlet.reloads(), 1, "allow reload on the failed Gauntlet's own return route");
+
+  const closing = make();
+  await closing.start();
+  closing.ctx.setClosing();
+  closing.notifications.at(-1).options.action.onClick();
+  assert.equal(closing.reloads(), 0, "never reload during teardown");
+  for (const options of [{ recovery: {} }, { engine: "Manabrew" }, { platform: "tauri" }, { reason: "startup_timeout" }]) {
+    const other = make(options);
+    assert.equal(await other.start(), false);
+    assert.equal(other.notifications.at(-1).options, undefined, "unrelated or recovery failures retain their existing handling");
+    assert.equal(other.reloads(), 0);
+  }
+});
