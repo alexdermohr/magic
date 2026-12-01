@@ -522,6 +522,7 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   let disposed = 0;
   let released = 0;
   let invoked = 0;
+  let trialStarts = 0;
   let finishWrite;
   const pendingWrite = new Promise((resolve) => { finishWrite = resolve; });
   const ctx = vm.createContext({
@@ -542,6 +543,7 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
     setLocalBotSlots() {},
     terminate() { terminated++; },
     async invoke() {
+      assert.equal(trialStarts, invoked + 1, "trial marker is created immediately before actual dispatch");
       if (++invoked === 1) throw Error("Forge WebImage startup failed");
       return "game-started";
     },
@@ -550,6 +552,7 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   const params = {
     deck: { format: "commander" }, engine: "Forge", aiController: "forge",
     opponentDecks: [], startingLife: 40, commanderName: null, formatId: "commander",
+    onLocalForgeDispatch: () => { trialStarts++; },
   };
   const repairs = [];
   ctx.location = { replace: url => repairs.push(url) };
@@ -558,10 +561,29 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   await assert.rejects(api.startGame(params), /Offline release mismatch/);
   assert.deepEqual(repairs, ["/offline-setup.html?update=1&entry=play&repair=1"]);
   assert.equal(invoked, 0, "mismatched release must never dispatch a game");
+  assert.equal(trialStarts, 0, "mismatched release must not open a trial");
   assert.equal(released, 0);
   assert.equal(api.currentRecovery, null);
   ctx.inspectInstalledForgeRelease = async () => ({kind:"ready",version:"a".repeat(20)});
+  ctx.forgeRecoveryStoredReleaseId = async () => "b".repeat(20);
+  // Competing refused starts cannot create (or later resurrect) a pending trial.
+  const secondApi = new ctx.TestRecoveryApi(bridge);
+  await Promise.all([
+    assert.rejects(api.startGame(params), /A saved Forge game is still present/),
+    assert.rejects(secondApi.startGame(params), /A saved Forge game is still present/),
+  ]);
+  assert.equal(trialStarts, 0);
+  assert.equal(invoked, 0);
+  assert.equal(released, 2);
+  ctx.forgeRecoveryStoredReleaseId = async () => null;
+  const acquire = ctx.acquireForgeRecoveryOwnership;
+  ctx.acquireForgeRecoveryOwnership = async () => null;
+  await assert.rejects(api.startGame(params), /another tab still owns/);
+  assert.equal(trialStarts, 0);
+  ctx.acquireForgeRecoveryOwnership = acquire;
+  released = 0;
   await assert.rejects(api.startGame(params), /Forge WebImage startup failed/);
+  assert.equal(trialStarts, 1);
   assert.equal(terminated, 1, "failed first durable start must kill the ended supervisor");
   assert.equal(disposed, 1);
   assert.equal(released, 0, "ownership must cover pending writes even after the startup error is reported");
@@ -578,6 +600,7 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   assert.equal(api.retainedRecoveryAfterCrash, false);
   assert.equal(api.retainedRecoveryGameId, null);
   assert.equal(invoked, 2);
+  assert.equal(trialStarts, 2);
   assert(api.currentRecovery);
   api.currentRecovery.queue.dispose();
   await api.releaseRecoveryOwnership();

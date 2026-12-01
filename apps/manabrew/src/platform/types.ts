@@ -24,6 +24,8 @@ export interface StartGameParams {
   formatId?: string;
   gauntletId?: string | null;
   recovery?: ForgeRecoverySave;
+  /** Local-only hook after release/ownership preflight, before Forge worker dispatch. */
+  onLocalForgeDispatch?: () => void;
 }
 
 export interface StartMultiplayerGameParams {

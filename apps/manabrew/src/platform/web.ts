@@ -1242,6 +1242,7 @@ class WebGameApi implements IGameApi {
         : [],
     );
     try {
+      if (params.engine === "Forge") params.onLocalForgeDispatch?.();
       return await this.bridge.invoke<string>("start_game", {
       deck: params.deck,
       startingLife: params.startingLife,
