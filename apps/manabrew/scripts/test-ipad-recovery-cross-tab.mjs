@@ -66,6 +66,14 @@ const savedBoundary = async (page) => page.evaluate(async () => {
     db.close();
   }
 });
+// Only the owning tab can advance the journal. Different read transactions
+// need not see the same sequence while that owner is still playing.
+const assertSameOrLater = (current, previous) => {
+  assert(current && previous);
+  assert.equal(current.gameId, previous.gameId);
+  assert.equal(current.releaseId, previous.releaseId);
+  assert(current.nextSequence >= previous.nextSequence, "Journal must not regress");
+};
 const takeAction = async (page) => {
   const state = await page.evaluate(() => ({
     prompt: (window.__engineDecisions ?? []).at(-1)?.type ?? null,
@@ -150,14 +158,14 @@ try {
   });
   assert.equal(lockAfter, 1, "Exactly one tab must own the Forge writer lock");
   const sameSaved = await savedBoundary(second);
-  assert.equal(sameSaved?.gameId, first.gameId);
+  assertSameOrLater(sameSaved, first);
   console.log("CROSS_TAB_SECOND_TAB_RESTORE_REFUSED_PASS", JSON.stringify(sameSaved));
 
   await second.getByRole("button", { name: "Open main menu" }).click();
   await second.waitForURL(/\/play$/);
   await second.getByRole("button", { name: "Retry saved game" }).waitFor();
   await second.getByRole("heading", { name: "Ready to play?" }).waitFor();
-  assert.equal((await savedBoundary(second))?.gameId, first.gameId);
+  assertSameOrLater(await savedBoundary(second), first);
   const failureBanner = second.getByRole("alert").filter({ hasText: "Your saved game could not be restored" });
   assert.equal(await failureBanner.evaluate((el) => getComputedStyle(el).position), "static",
     "Recovery failure must not cover the main menu");
@@ -168,14 +176,13 @@ try {
   await deferred.goto(origin + "/play?deferForgeRestore=1", { waitUntil: "domcontentloaded" });
   await deferred.getByRole("heading", { name: "Saved game recovery paused" }).waitFor();
   await deferred.getByRole("heading", { name: "Ready to play?" }).waitFor();
-  assert.equal((await savedBoundary(deferred))?.gameId, first.gameId);
+  assertSameOrLater(await savedBoundary(deferred), first);
   await deferred.close();
   console.log("CROSS_TAB_DEFERRED_RECOVERY_PRESERVES_SAVE_PASS");
 
   await original.bringToFront();
   first = await continueGame(original, first);
-  assert.equal((await savedBoundary(second))?.nextSequence, first.nextSequence,
-    "Rejected second tab must not corrupt or delete the original journal");
+  assertSameOrLater(await savedBoundary(second), first);
   console.log("CROSS_TAB_ORIGINAL_STILL_COMMITS_PASS", JSON.stringify(first));
 
   await original.close();
@@ -186,9 +193,7 @@ try {
     (lock) => lock.name === "manabrew:forge-autoresume:v1:owner",
   ));
   const closedBoundary = await savedBoundary(second);
-  assert.equal(closedBoundary?.gameId, first.gameId);
-  assert.equal(closedBoundary?.releaseId, first.releaseId);
-  assert(closedBoundary.nextSequence >= first.nextSequence);
+  assertSameOrLater(closedBoundary, first);
   first = closedBoundary;
   await second.locator('a[href="/play/offline/constructed"]').first().click();
   await chooseAndFight(second);
@@ -204,8 +209,7 @@ try {
     null, { timeout: 180000 },
   );
   const restored = await savedBoundary(second);
-  assert(restored && restored.gameId === first.gameId);
-  assert(restored.nextSequence >= first.nextSequence);
+  assertSameOrLater(restored, first);
   const continued = await continueGame(second, restored);
   assert(continued.nextSequence > restored.nextSequence);
   assert.deepEqual(errors, [], "No JavaScript page errors across two tabs");
