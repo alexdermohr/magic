@@ -1,0 +1,55 @@
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	bind unix//run/manabrew-frontdoor/http.sock|0660
+
+	route {
+		handle /auth/manabrew-access {
+			route {
+				basic_auth {
+					player {$MANABREW_ACCESS_HASH}
+				}
+				header {
+					Cache-Control "private, no-store"
+					Set-Cookie "__Host-manabrew_access={$MANABREW_ACCESS_COOKIE}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000"
+				}
+				redir * /offline-setup.html 303
+			}
+		}
+
+		@session header_regexp session Cookie "(^|;[ ]*)__Host-manabrew_access={$MANABREW_ACCESS_COOKIE}(;|$)"
+		handle @session {
+			handle /__relay {
+				@foreign_origin not header Origin https://magic.commonthing.net
+				respond @foreign_origin 403
+				rewrite * /
+				reverse_proxy {$MANABREW_RELAY_UPSTREAM:127.0.0.1:19443} {
+					header_up -Cookie
+					header_up -Authorization
+					header_up X-Forwarded-Proto https
+				}
+			}
+			handle {
+				reverse_proxy {$MANABREW_WEB_UPSTREAM:127.0.0.1:18087} {
+					header_up Cookie "(^|;[ ]*)__Host-manabrew_access=[^;]*" ""
+					header_up Authorization "(?i)^Basic[ ]+.*$" ""
+					header_up X-Forwarded-Proto https
+					header_down Cache-Control "private, no-store"
+				}
+			}
+		}
+
+		handle {
+			header Cache-Control "private, no-store"
+			@navigation {
+				method GET HEAD
+				header Accept *text/html*
+			}
+			redir @navigation /auth/manabrew-access 303
+			respond 401
+		}
+	}
+}
