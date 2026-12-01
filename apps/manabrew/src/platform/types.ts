@@ -129,6 +129,9 @@ export interface SpawnAiBotParams extends SetDeckSelectionParams {
 export interface IGameApi {
   startGame(params: StartGameParams): Promise<string>;
 
+  /** Stop a failed local Forge startup without discarding a played/recovered save. */
+  abortPendingForgeStart?(): void;
+
   startMultiplayerGame(params: StartMultiplayerGameParams): Promise<void>;
 
   respond(params: RespondParams): Promise<void>;

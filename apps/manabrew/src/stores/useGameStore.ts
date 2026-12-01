@@ -380,10 +380,16 @@ async function initializeGame({
     set({ debugInfo: `Game started: ${result}.` });
     if (trialStarted) recordForgeWasmVerdict(true);
   } catch (error) {
+    launchOpen = false;
     const startupFailure = classifyOfflineStartupFailure(error);
     const preflightRefusal = startupFailure === "release_mismatch" || startupFailure === "ownership_conflict";
     if (!isLaunchCurrent() && !(error instanceof GameLaunchCancelledError)) {
       throw new GameLaunchCancelledError();
+    }
+    // An acknowledged worker may still be waiting for its first playable
+    // prompt when validation times out. Stop it without clearing a real save.
+    if (trialStarted && isLaunchCurrent() && !preflightRefusal) {
+      runtime.api.abortPendingForgeStart?.();
     }
     // A launch that never became a game must not be reported as the next one.
     abandonOfflineGame();

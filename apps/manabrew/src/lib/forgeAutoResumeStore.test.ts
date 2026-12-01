@@ -103,6 +103,45 @@ describe("Forge write drain", () => {
   });
 });
 
+describe("fresh Forge checkpoint publication", () => {
+  it("does not commit any startup boundaries until the first playable prompt", async () => {
+    const persist = vi.fn(async (_packet: ForgeRecoveryDelta) => {});
+    const queue = createForgeRecoveryCommitQueue(persist, vi.fn(), true);
+    queue.enqueue(boundary());
+    queue.enqueue({ ...boundary(), startRequest: undefined, nextSequence: 2, entries: [action(1)] });
+    await queue.flush();
+    expect(persist).not.toHaveBeenCalled();
+    queue.resume();
+    await queue.flush();
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(persist.mock.calls[0]![0]).toMatchObject({
+      gameId: "autoresume-1", startRequest, nextSequence: 2, entries: [action(1)],
+    });
+    queue.resume();
+    await queue.flush();
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot publish an abandoned fresh launch after disposal", async () => {
+    const persist = vi.fn(async (_packet: ForgeRecoveryDelta) => {});
+    const queue = createForgeRecoveryCommitQueue(persist, vi.fn(), true);
+    queue.enqueue(boundary());
+    await queue.flush();
+    queue.dispose();
+    queue.resume();
+    await queue.flush();
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("never pauses a restored game's recovery journal by default", async () => {
+    const persist = vi.fn(async (_packet: ForgeRecoveryDelta) => {});
+    const queue = createForgeRecoveryCommitQueue(persist, vi.fn());
+    queue.enqueue(boundary());
+    await queue.flush();
+    expect(persist).toHaveBeenCalledWith(boundary());
+  });
+});
+
 describe("Forge offline recovery journal integrity", () => {
   it("accepts the first seeded Forge decision boundary", () => {
     expect(() => verifyForgeRecoveryDelta(boundary(), 0)).not.toThrow();

@@ -240,14 +240,16 @@ export function commitForgeRecoveryDelta(packet: ForgeRecoveryDelta, releaseId: 
 export function createForgeRecoveryCommitQueue(
   persist: (delta: ForgeRecoveryDelta) => Promise<void>,
   onError: (error: unknown) => void,
+  initiallyPaused = false,
 ) {
+  let paused = initiallyPaused;
   let pending: ForgeRecoveryDelta[] = [];
   let epoch = 0;
   let active: Promise<void> | null = null;
   let disposed = false;
 
   const flush = (): Promise<void> => {
-    if (disposed) return Promise.resolve();
+    if (disposed || paused) return Promise.resolve();
     if (active) return active;
     active = (async () => {
       while (!disposed && pending.length) {
@@ -297,6 +299,13 @@ export function createForgeRecoveryCommitQueue(
       void flush();
     },
     flush,
+    // A fresh start may generate seeded/automatic boundaries before its
+    // first playable prompt. Never persist an abandoned pre-prompt launch.
+    resume() {
+      if (disposed || !paused) return;
+      paused = false;
+      void flush();
+    },
     dispose() {
       disposed = true;
       pending = [];

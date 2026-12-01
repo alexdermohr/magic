@@ -1140,6 +1140,9 @@ class WebGameApi implements IGameApi {
       if (current.gameId === null) current.gameId = boundary.gameId;
       current.queue.enqueue(boundary);
     });
+    // Only the local player's actual prompt (after automatic startup
+    // acknowledgements) arms a fresh journal. Recovery is never paused.
+    events.on("game:prompt", () => this.currentRecovery?.queue.resume());
     events.on("forge:engine_crash", () => this.retainRecoveryAfterUnexpectedEnd());
     events.on("game:over", () => {
       if (this.retainedRecoveryAfterCrash) {
@@ -1232,6 +1235,7 @@ class WebGameApi implements IGameApi {
       queue: createForgeRecoveryCommitQueue(
         (packet) => commitForgeRecoveryDelta(packet, releaseId, recoveryLaunch),
         (error) => console.warn("Forge recovery checkpoint was not saved:", error),
+        !params.recovery,
       ),
     } : null;
     this.bridge.setLocalBotSlots(
@@ -1241,6 +1245,8 @@ class WebGameApi implements IGameApi {
           )
         : [],
     );
+    const startingRecovery = this.currentRecovery;
+    const startingRelease = this.releaseRecoveryOwnership;
     try {
       if (params.engine === "Forge") params.onLocalForgeDispatch?.();
       return await this.bridge.invoke<string>("start_game", {
@@ -1261,6 +1267,10 @@ class WebGameApi implements IGameApi {
         : {}),
     });
     } catch (error) {
+      // A fatal event or explicit abort may already have detached this
+      // launch. Never terminate/dispose a later game's resources.
+      if (this.currentRecovery !== startingRecovery ||
+          this.releaseRecoveryOwnership !== startingRelease) throw error;
       this.currentRecovery?.queue.dispose();
       this.currentRecovery = null;
       const release = this.releaseRecoveryOwnership;
@@ -1275,6 +1285,13 @@ class WebGameApi implements IGameApi {
       }
       throw error;
     }
+  }
+
+  abortPendingForgeStart(): void {
+    // Unlike endGame, startup failure must not clear an existing verified
+    // checkpoint. A paused fresh queue is disposed without any writes.
+    this.retainRecoveryAfterUnexpectedEnd();
+    this.bridge.terminate();
   }
 
   async startMultiplayerGame(params: StartMultiplayerGameParams): Promise<void> {
