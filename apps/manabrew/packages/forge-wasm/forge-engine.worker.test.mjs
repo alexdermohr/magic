@@ -522,6 +522,8 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   let disposed = 0;
   let released = 0;
   let invoked = 0;
+  let finishWrite;
+  const pendingWrite = new Promise((resolve) => { finishWrite = resolve; });
   const ctx = vm.createContext({
     navigator: { locks: {} },
     forgeWorkerUrl: "/assets/forge-worker.js",
@@ -533,6 +535,7 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
       dispose() { disposed++; },
     }),
     forgeRecoveryStoredReleaseId: async () => null,
+    waitForForgeRecoveryWrites: () => pendingWrite,
   });
   vm.runInContext(code, ctx);
   const bridge = {
@@ -561,7 +564,12 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   await assert.rejects(api.startGame(params), /Forge WebImage startup failed/);
   assert.equal(terminated, 1, "failed first durable start must kill the ended supervisor");
   assert.equal(disposed, 1);
-  assert.equal(released, 1, "exclusive tab ownership must be freed on startup failure");
+  assert.equal(released, 0, "ownership must cover pending writes even after the startup error is reported");
+  const drain = api.recoveryDrain;
+  assert(drain);
+  finishWrite();
+  await drain;
+  assert.equal(released, 1, "exclusive tab ownership must be freed after pending writes settle");
   assert.equal(api.currentRecovery, null);
   assert.equal(api.releaseRecoveryOwnership, null);
   api.retainedRecoveryAfterCrash = true;
