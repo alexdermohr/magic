@@ -1,4 +1,8 @@
-import { classifyOfflineStartupFailure, noteOfflineResumeEvent } from "@/lib/offlineResumeDiagnostics";
+import { ROUTES } from "@/lib/constants";
+import {
+  classifyOfflineStartupFailure,
+  noteOfflineResumeEvent,
+} from "@/lib/offlineResumeDiagnostics";
 import { beginGame, noteAnswerSent } from "@/lib/engineTelemetry";
 import { setErrorReportingEngine } from "@/lib/errorReporting";
 import {
@@ -72,6 +76,7 @@ let gameLaunchGeneration = 0;
 let gameLaunchInFlight: number | null = null;
 let gameEndInFlight: Promise<void> | null = null;
 let gameLaunchWaiting = 0;
+const FORGE_COMPILE_RECOVERY_TOAST = "forge-compile-recovery";
 
 // Never let a slow teardown silently strand the user's next start. A timed-out
 // wait must NOT release the teardown barrier: the old runtime still owns it.
@@ -88,11 +93,13 @@ async function waitForGameEnd(): Promise<boolean> {
       }),
     ]);
     if (generation !== gameLaunchGeneration) return false;
-    if (!finished) toast.error("The previous game is still closing. If it does not finish, reopen Manabrew.");
+    if (!finished)
+      toast.error("The previous game is still closing. If it does not finish, reopen Manabrew.");
     return finished;
   } catch (error) {
     console.warn("Previous game teardown failed:", error);
-    if (generation === gameLaunchGeneration) toast.error("Could not finish closing the previous game.");
+    if (generation === gameLaunchGeneration)
+      toast.error("Could not finish closing the previous game.");
     return false;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -100,10 +107,13 @@ async function waitForGameEnd(): Promise<boolean> {
 }
 export function cancelPendingGameLaunch(): void {
   if (gameLaunchInFlight !== null || gameLaunchWaiting > 0) {
-    if (!useGameStore.getState().isMultiplayer) noteOfflineResumeEvent("offline_launch_cancelled", undefined, "route_cleanup");
+    if (!useGameStore.getState().isMultiplayer)
+      noteOfflineResumeEvent("offline_launch_cancelled", undefined, "route_cleanup");
     if (gameEndInFlight) gameLaunchGeneration += 1;
-    void useGameStore.getState().endGame().catch((error) =>
-      console.warn("Could not cancel pending game launch:", error));
+    void useGameStore
+      .getState()
+      .endGame()
+      .catch((error) => console.warn("Could not cancel pending game launch:", error));
   }
 }
 class GameLaunchCancelledError extends Error {}
@@ -348,8 +358,8 @@ async function initializeGame({
     decks: gameDecks,
   });
   setErrorReportingEngine(engineLabel);
-  const firstForgeStart = !recovery && engine === "Forge" &&
-    platformType === "web" && !hasForgeWasmVerdict();
+  const firstForgeStart =
+    !recovery && engine === "Forge" && platformType === "web" && !hasForgeWasmVerdict();
   const firstPrompt = firstForgeStart ? firstGameSignal(true) : null;
   let trialStarted = false;
   let launchOpen = true;
@@ -364,11 +374,13 @@ async function initializeGame({
       formatId: selectedFormatId,
       gauntletId: get().gauntletId,
       recovery,
-      onLocalForgeDispatch: firstForgeStart ? () => {
-        if (!launchOpen || !isLaunchCurrent()) throw new GameLaunchCancelledError();
-        beginForgeWasmTrial();
-        trialStarted = true;
-      } : undefined,
+      onLocalForgeDispatch: firstForgeStart
+        ? () => {
+            if (!launchOpen || !isLaunchCurrent()) throw new GameLaunchCancelledError();
+            beginForgeWasmTrial();
+            trialStarted = true;
+          }
+        : undefined,
     });
     const result = await (firstPrompt
       ? withForgeStartTimeout(start.then((started) => firstPrompt.signal.then(() => started)))
@@ -382,7 +394,8 @@ async function initializeGame({
   } catch (error) {
     launchOpen = false;
     const startupFailure = classifyOfflineStartupFailure(error);
-    const preflightRefusal = startupFailure === "release_mismatch" || startupFailure === "ownership_conflict";
+    const preflightRefusal =
+      startupFailure === "release_mismatch" || startupFailure === "ownership_conflict";
     if (!isLaunchCurrent() && !(error instanceof GameLaunchCancelledError)) {
       throw new GameLaunchCancelledError();
     }
@@ -476,7 +489,15 @@ export const useGameStore = create<GameState>()(
       updateGameView: (view) => set({ gameView: view }),
       setGameConfig: (config) => set({ gameConfig: config }),
       dismissIronsmithDeckError: () => set({ ironsmithDeckError: null }),
-      startGame: async (deck, formatId, commanderName, opponentDecks, engine, gauntletId, recovery) => {
+      startGame: async (
+        deck,
+        formatId,
+        commanderName,
+        opponentDecks,
+        engine,
+        gauntletId,
+        recovery,
+      ) => {
         if (gameEndInFlight) {
           const generation = gameLaunchGeneration;
           gameLaunchWaiting += 1;
@@ -493,6 +514,7 @@ export const useGameStore = create<GameState>()(
           toast.info(`The previous game is still closing. Try again in a moment.`);
           return false;
         }
+        toast.dismiss(FORGE_COMPILE_RECOVERY_TOAST);
         const launchGeneration = ++gameLaunchGeneration;
         gameLaunchInFlight = launchGeneration;
         set({ gauntletId: gauntletId ?? null });
@@ -516,7 +538,8 @@ export const useGameStore = create<GameState>()(
             noteOfflineResumeEvent("offline_start_failed", undefined, "cancelled");
             return false;
           }
-          noteOfflineResumeEvent("offline_start_failed", undefined, classifyOfflineStartupFailure(e));
+          const failureReason = classifyOfflineStartupFailure(e);
+          noteOfflineResumeEvent("offline_start_failed", undefined, failureReason);
           setErrorReportingEngine(null);
           set({
             isGameActive: false,
@@ -528,6 +551,35 @@ export const useGameStore = create<GameState>()(
           console.error("[store] Failed to start game:", e);
           if (e instanceof IronsmithUnsupportedDeckError) {
             set({ ironsmithDeckError: e.issues });
+          } else if (
+            failureReason === "wasm_compile_error" &&
+            engine === "Forge" &&
+            !recovery &&
+            getPlatform().type === "web"
+          ) {
+            toast.error("The browser could not compile the Forge engine.", {
+              id: FORGE_COMPILE_RECOVERY_TOAST,
+              description: "Reload Manabrew and try again. Your saved games and decks are kept.",
+              duration: Infinity,
+              action: {
+                label: "Reload Manabrew",
+                onClick: () => {
+                  if (
+                    launchGeneration !== gameLaunchGeneration ||
+                    gameLaunchInFlight !== null ||
+                    gameLaunchWaiting > 0 ||
+                    gameEndInFlight ||
+                    get().isGameActive ||
+                    peekActiveGameSession() ||
+                    (window.location.pathname !== ROUTES.PLAY &&
+                      window.location.pathname !== ROUTES.PLAY_OFFLINE_CONSTRUCTED)
+                  )
+                    return;
+                  window.location.reload();
+                },
+              },
+              cancel: { label: "Dismiss", onClick: () => {} },
+            });
           } else {
             toast.error(e instanceof Error ? e.message : `Failed to start game`);
           }
@@ -873,7 +925,11 @@ export const useGameStore = create<GameState>()(
         const runtime = getSelectedGameRuntime();
         const wasMultiplayer = get().isMultiplayer;
         if (!wasMultiplayer && (get().isGameActive || gameLaunchInFlight !== null)) {
-          noteOfflineResumeEvent("offline_end_requested", undefined, gameLaunchInFlight !== null ? "launch_pending" : "active_game");
+          noteOfflineResumeEvent(
+            "offline_end_requested",
+            undefined,
+            gameLaunchInFlight !== null ? "launch_pending" : "active_game",
+          );
         }
         const offlineGameId = currentOfflineGameId();
         // Publish the barrier before synchronous detach, including reentrant
@@ -891,7 +947,8 @@ export const useGameStore = create<GameState>()(
             // The local marker is removed synchronously. Its IndexedDB mirror
             // is serialized with subsequent Limited writes, not engine starts.
             void clearGauntletMatch().catch((error) =>
-              console.warn("Could not clear previous gauntlet match:", error));
+              console.warn("Could not clear previous gauntlet match:", error),
+            );
           }
           // Before the state is cleared: how the engine performed. A game the
           // relay knows about is reported to it; anything else goes to the hub.
@@ -917,7 +974,8 @@ export const useGameStore = create<GameState>()(
             const seats = offlineSeats(state.gameView);
             reportOfflineGame({
               gameOver:
-                (state.gameView?.gameOver ?? false) || state.currentPrompt?.input.type === "gameOver",
+                (state.gameView?.gameOver ?? false) ||
+                state.currentPrompt?.input.type === "gameOver",
               winner:
                 seats.find((seat) => seat.seatId === state.gameView?.winnerId)?.username ?? null,
               seats,
@@ -951,7 +1009,11 @@ export const useGameStore = create<GameState>()(
           });
           stopActiveManualRoomSync();
           resetSelectedGameRuntime();
-          const withTimeout = <T>(promise: Promise<T>, label: string, timeoutMs = 2000): Promise<T | void> => {
+          const withTimeout = <T>(
+            promise: Promise<T>,
+            label: string,
+            timeoutMs = 2000,
+          ): Promise<T | void> => {
             let clearTimer: () => void = () => undefined;
             const timeout = new Promise<void>((resolve) => {
               const timer = setTimeout(() => {
@@ -964,8 +1026,9 @@ export const useGameStore = create<GameState>()(
           };
           // Invoke the runtime before any network wait, so its synchronous
           // detach cannot run after an unrelated same-tick state writer.
-          const runtimeEnd = withTimeout(runtime.api.endGame(), "runtime.endGame()", 4000)
-            .catch((e) => console.warn("runtime.endGame() failed:", e));
+          const runtimeEnd = withTimeout(runtime.api.endGame(), "runtime.endGame()", 4000).catch(
+            (e) => console.warn("runtime.endGame() failed:", e),
+          );
           if (wasMultiplayer && !useMultiplayerLimitedStore.getState().matchReturn) {
             try {
               await withTimeout(useServerStore.getState().leaveRoom(), "leaveRoom()");
@@ -980,11 +1043,18 @@ export const useGameStore = create<GameState>()(
             // The native relay stop is submitted before this barrier opens.
             // Tauri serializes reuse of that relay independently of game starts.
             void stopLocalHostedAiRelay().catch((e) =>
-              console.warn("stopLocalHostedAiRelay() failed:", e));
+              console.warn("stopLocalHostedAiRelay() failed:", e),
+            );
           }
         })().then(
-          () => { gameEndInFlight = null; finish(); },
-          (error) => { gameEndInFlight = null; fail(error); },
+          () => {
+            gameEndInFlight = null;
+            finish();
+          },
+          (error) => {
+            gameEndInFlight = null;
+            fail(error);
+          },
         );
         return closing;
       },
