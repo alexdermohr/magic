@@ -522,6 +522,9 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   let disposed = 0;
   let released = 0;
   let invoked = 0;
+  let trialStarts = 0;
+  let finishWrite;
+  const pendingWrite = new Promise((resolve) => { finishWrite = resolve; });
   const ctx = vm.createContext({
     navigator: { locks: {} },
     forgeWorkerUrl: "/assets/forge-worker.js",
@@ -533,12 +536,14 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
       dispose() { disposed++; },
     }),
     forgeRecoveryStoredReleaseId: async () => null,
+    waitForForgeRecoveryWrites: () => pendingWrite,
   });
   vm.runInContext(code, ctx);
   const bridge = {
     setLocalBotSlots() {},
     terminate() { terminated++; },
     async invoke() {
+      assert.equal(trialStarts, invoked + 1, "trial marker is created immediately before actual dispatch");
       if (++invoked === 1) throw Error("Forge WebImage startup failed");
       return "game-started";
     },
@@ -547,6 +552,7 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   const params = {
     deck: { format: "commander" }, engine: "Forge", aiController: "forge",
     opponentDecks: [], startingLife: 40, commanderName: null, formatId: "commander",
+    onLocalForgeDispatch: () => { trialStarts++; },
   };
   const repairs = [];
   ctx.location = { replace: url => repairs.push(url) };
@@ -555,13 +561,37 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   await assert.rejects(api.startGame(params), /Offline release mismatch/);
   assert.deepEqual(repairs, ["/offline-setup.html?update=1&entry=play&repair=1"]);
   assert.equal(invoked, 0, "mismatched release must never dispatch a game");
+  assert.equal(trialStarts, 0, "mismatched release must not open a trial");
   assert.equal(released, 0);
   assert.equal(api.currentRecovery, null);
   ctx.inspectInstalledForgeRelease = async () => ({kind:"ready",version:"a".repeat(20)});
+  ctx.forgeRecoveryStoredReleaseId = async () => "b".repeat(20);
+  // Competing refused starts cannot create (or later resurrect) a pending trial.
+  const secondApi = new ctx.TestRecoveryApi(bridge);
+  await Promise.all([
+    assert.rejects(api.startGame(params), /A saved Forge game is still present/),
+    assert.rejects(secondApi.startGame(params), /A saved Forge game is still present/),
+  ]);
+  assert.equal(trialStarts, 0);
+  assert.equal(invoked, 0);
+  assert.equal(released, 2);
+  ctx.forgeRecoveryStoredReleaseId = async () => null;
+  const acquire = ctx.acquireForgeRecoveryOwnership;
+  ctx.acquireForgeRecoveryOwnership = async () => null;
+  await assert.rejects(api.startGame(params), /another tab still owns/);
+  assert.equal(trialStarts, 0);
+  ctx.acquireForgeRecoveryOwnership = acquire;
+  released = 0;
   await assert.rejects(api.startGame(params), /Forge WebImage startup failed/);
+  assert.equal(trialStarts, 1);
   assert.equal(terminated, 1, "failed first durable start must kill the ended supervisor");
   assert.equal(disposed, 1);
-  assert.equal(released, 1, "exclusive tab ownership must be freed on startup failure");
+  assert.equal(released, 0, "ownership must cover pending writes even after the startup error is reported");
+  const drain = api.recoveryDrain;
+  assert(drain);
+  finishWrite();
+  await drain;
+  assert.equal(released, 1, "exclusive tab ownership must be freed after pending writes settle");
   assert.equal(api.currentRecovery, null);
   assert.equal(api.releaseRecoveryOwnership, null);
   api.retainedRecoveryAfterCrash = true;
@@ -570,6 +600,7 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   assert.equal(api.retainedRecoveryAfterCrash, false);
   assert.equal(api.retainedRecoveryGameId, null);
   assert.equal(invoked, 2);
+  assert.equal(trialStarts, 2);
   assert(api.currentRecovery);
   api.currentRecovery.queue.dispose();
   await api.releaseRecoveryOwnership();
@@ -648,6 +679,103 @@ test("cold recovery reads the current checkpoint only after acquiring the tab lo
   assert.equal(commands.length, 1);
   assert.equal(released, 2);
   assert.equal(afterExit.releaseRecoveryOwnership, null);
+});
+
+test("pre-prompt Forge failure and timeout cannot strand a new save or clear a played save", async () => {
+  const { transpileModule, ScriptTarget } = await import("typescript");
+  const web = readFileSync(new URL("../../src/platform/web.ts", import.meta.url), "utf8");
+  const store = readFileSync(new URL("../../src/lib/forgeAutoResumeStore.ts", import.meta.url), "utf8");
+  const qStart = store.indexOf("export function createForgeRecoveryCommitQueue(");
+  const qEnd = store.indexOf("export async function forgeRecoveryStoredReleaseId(", qStart);
+  const cls = web.indexOf("class WebGameApi implements IGameApi");
+  const retain = web.indexOf("  private retainRecoveryAfterUnexpectedEnd()", cls);
+  const end = web.indexOf("  async startMultiplayerGame(", retain);
+  assert(qStart >= 0 && qEnd > qStart && retain > cls && end > retain);
+  const source = store.slice(qStart, qEnd).replace("export function", "function") +
+    "\nclass RecoveryApi {\n" +
+    "currentRecovery = null; retainedRecoveryAfterCrash = false; retainedRecoveryGameId = null;\n" +
+    "releaseRecoveryOwnership = null; recoveryDrain = null; isMultiplayer = false;\n" +
+    web.slice(retain, end) + "\n}\nglobalThis.RecoveryApi = RecoveryApi;";
+  const code = transpileModule(source, {
+    compilerOptions: { target: ScriptTarget.ES2022 },
+  }).outputText;
+  const handlers = new Map();
+  const events = { on: (name, handler) => handlers.set(name, handler) };
+  const releaseId = "a".repeat(20);
+  let owner = false;
+  let saved = null;
+  let commits = 0;
+  let dispatches = 0;
+  let terminated = 0;
+  let fail = false;
+  const ctx = vm.createContext({
+    navigator: { locks: {} }, forgeWorkerUrl: "/assets/forge-worker.js",
+    MAX_DELTA_CHARS: 3000000, MAX_REWIND_CHARS: 64000000,
+    inspectInstalledForgeRelease: async () => ({kind: "ready", version: releaseId}),
+    forgeRecoveryReleaseId: async () => releaseId,
+    forgeRecoveryStoredReleaseId: async () => saved?.releaseId ?? null,
+    acquireForgeRecoveryOwnership: async () => {
+      if (owner) return null;
+      owner = true;
+      return async () => { owner = false; };
+    },
+    commitForgeRecoveryDelta: async (packet, release) => {
+      assert(owner, "journal writes must be owned");
+      commits++;
+      saved = { gameId: packet.gameId, nextSequence: packet.nextSequence, releaseId: release };
+    },
+    waitForForgeRecoveryWrites: async () => {},
+    clearForgeRecoverySave: async () => { throw Error("startup cleanup must not delete any checkpoint"); },
+    console: { warn() {} },
+  });
+  vm.runInContext(code, ctx);
+  const bridge = {
+    setLocalBotSlots() {},
+    terminate() { terminated++; },
+    async invoke() {
+      dispatches++;
+      const gameId = "start-" + dispatches;
+      // Real startup can journal automatic acknowledgements before the
+      // seat reader emits a playable prompt. Simulate both boundaries.
+      handlers.get("forge:recovery_checkpoint")({ gameId, startRequest: "seed", nextSequence: 1, entries: [] });
+      handlers.get("forge:recovery_checkpoint")({ gameId, nextSequence: 2, entries: [{ sequence: 1 }] });
+      if (fail) throw Error("worker startup failed after checkpoint");
+      return "game-started";
+    },
+  };
+  const api = new ctx.RecoveryApi(bridge, events);
+  const params = {
+    deck: { format: "commander" }, engine: "Forge", aiController: "forge",
+    opponentDecks: [], startingLife: 40, commanderName: null, formatId: "commander",
+  };
+  fail = true;
+  await assert.rejects(api.startGame(params), /worker startup failed/);
+  await api.recoveryDrain;
+  assert.equal(saved, null, "failed pre-prompt launch must never persist an orphan");
+  assert.equal(commits, 0);
+  assert.equal(owner, false);
+  fail = false;
+  await api.startGame(params);
+  assert.equal(saved, null, "an engine acknowledgement alone is not playable");
+  api.abortPendingForgeStart();
+  await api.recoveryDrain;
+  assert.equal(commits, 0, "first-prompt timeout must not flush paused startup entries");
+  assert.equal(owner, false);
+  assert.equal(terminated, 2);
+  await api.startGame(params);
+  const live = api.currentRecovery;
+  handlers.get("game:prompt")({});
+  await live.queue.flush();
+  assert.equal(commits, 1, "the first real prompt arms the complete buffered journal");
+  assert.equal(saved.gameId, "start-3");
+  assert.equal(saved.nextSequence, 2);
+  handlers.get("game:forced_end")({});
+  await api.recoveryDrain;
+  assert.equal(owner, false);
+  assert.equal(saved.gameId, "start-3", "a playable game is preserved across a crash");
+  await assert.rejects(api.startGame(params), /A saved Forge game is still present/);
+  assert.equal(dispatches, 3);
+  assert.equal(owner, false);
 });
 
 test("an engine crash keeps a recovery checkpoint while a normal finish clears it", async () => {

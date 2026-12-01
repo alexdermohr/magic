@@ -15,6 +15,7 @@ export type ForgeResumePhase =
   | "restoring"
   | "failed"
   | "different-release"
+  | "deferred"
   | "idle";
 
 /**
@@ -33,14 +34,31 @@ export function useForgeAutoResume(): {
 } {
   const navigate = useNavigate();
   const [attempt, setAttempt] = useState(0);
+  const [deferInitially] = useState(() =>
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("deferForgeRestore") === "1",
+  );
   const [progress, setProgress] = useState<{ total: number; verified: number | null } | null>(null);
   const [phase, setPhase] = useState<ForgeResumePhase>(() =>
-    getPlatformType() === "web" && !peekActiveGameSession() ? "checking" : "idle",
+    getPlatformType() === "web" && !peekActiveGameSession()
+      ? deferInitially ? "deferred" : "checking"
+      : "idle",
   );
 
   useEffect(() => {
     if (getPlatformType() !== "web" || peekActiveGameSession()) {
       setPhase("idle");
+      return;
+    }
+    if (attempt === 0 && deferInitially) {
+      // The escape is a one-document decision, not a persistent recovery
+      // preference. Keep React Router's history state and unrelated URL parts.
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("deferForgeRestore")) {
+        url.searchParams.delete("deferForgeRestore");
+        window.history.replaceState(window.history.state, "", url);
+      }
+      setPhase("deferred");
       return;
     }
     let cancelled = false;
@@ -118,7 +136,7 @@ export function useForgeAutoResume(): {
       unsubscribe = undefined;
     });
     return () => { cancelled = true; unsubscribe?.(); unsubscribe = undefined; };
-  }, [attempt, navigate]);
+  }, [attempt, deferInitially, navigate]);
 
   const retry = useCallback(() => {
     setPhase("checking");

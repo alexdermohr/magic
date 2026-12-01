@@ -24,6 +24,8 @@ export interface StartGameParams {
   formatId?: string;
   gauntletId?: string | null;
   recovery?: ForgeRecoverySave;
+  /** Local-only hook after release/ownership preflight, before Forge worker dispatch. */
+  onLocalForgeDispatch?: () => void;
 }
 
 export interface StartMultiplayerGameParams {
@@ -126,6 +128,9 @@ export interface SpawnAiBotParams extends SetDeckSelectionParams {
 
 export interface IGameApi {
   startGame(params: StartGameParams): Promise<string>;
+
+  /** Stop a failed local Forge startup without discarding a played/recovered save. */
+  abortPendingForgeStart?(): void;
 
   startMultiplayerGame(params: StartMultiplayerGameParams): Promise<void>;
 

@@ -140,7 +140,8 @@ export function classifyOfflineStartupFailure(error: unknown): string {
   if (
     error.message ===
       "A previous game or another tab still owns the Forge save; finish closing it or reopen Manabrew." ||
-    error.message === "Finish the current Forge game first."
+    error.message === "Finish the current Forge game first." ||
+    error.message === "A saved Forge game is still present. Resume it or use the offline setup to save the checkpoint and start a new game."
   )
     return "ownership_conflict";
   return "unknown";

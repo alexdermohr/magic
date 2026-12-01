@@ -179,6 +179,10 @@ function transact<T>(
 
 /** Serialize all writes; no later prompt may be overwritten by an old one. */
 let writes: Promise<unknown> = Promise.resolve();
+
+export async function waitForForgeRecoveryWrites(): Promise<void> {
+  await writes.catch(() => {});
+}
 export function commitForgeRecoveryDelta(packet: ForgeRecoveryDelta, releaseId: string, launch: ForgeRecoveryLaunch): Promise<void> {
   const job = writes.catch(() => {}).then(async () => {
     if (!/^[a-f0-9]{20,64}$/.test(releaseId) || launch.engine !== "Forge" || launch.aiController !== "forge") {
@@ -236,14 +240,16 @@ export function commitForgeRecoveryDelta(packet: ForgeRecoveryDelta, releaseId: 
 export function createForgeRecoveryCommitQueue(
   persist: (delta: ForgeRecoveryDelta) => Promise<void>,
   onError: (error: unknown) => void,
+  initiallyPaused = false,
 ) {
+  let paused = initiallyPaused;
   let pending: ForgeRecoveryDelta[] = [];
   let epoch = 0;
   let active: Promise<void> | null = null;
   let disposed = false;
 
   const flush = (): Promise<void> => {
-    if (disposed) return Promise.resolve();
+    if (disposed || paused) return Promise.resolve();
     if (active) return active;
     active = (async () => {
       while (!disposed && pending.length) {
@@ -293,6 +299,13 @@ export function createForgeRecoveryCommitQueue(
       void flush();
     },
     flush,
+    // A fresh start may generate seeded/automatic boundaries before its
+    // first playable prompt. Never persist an abandoned pre-prompt launch.
+    resume() {
+      if (disposed || !paused) return;
+      paused = false;
+      void flush();
+    },
     dispose() {
       disposed = true;
       pending = [];

@@ -351,7 +351,8 @@ async function initializeGame({
   const firstForgeStart = !recovery && engine === "Forge" &&
     platformType === "web" && !hasForgeWasmVerdict();
   const firstPrompt = firstForgeStart ? firstGameSignal(true) : null;
-  if (firstForgeStart) beginForgeWasmTrial();
+  let trialStarted = false;
+  let launchOpen = true;
   try {
     const start = runtime.api.startGame({
       deck,
@@ -363,6 +364,11 @@ async function initializeGame({
       formatId: selectedFormatId,
       gauntletId: get().gauntletId,
       recovery,
+      onLocalForgeDispatch: firstForgeStart ? () => {
+        if (!launchOpen || !isLaunchCurrent()) throw new GameLaunchCancelledError();
+        beginForgeWasmTrial();
+        trialStarted = true;
+      } : undefined,
     });
     const result = await (firstPrompt
       ? withForgeStartTimeout(start.then((started) => firstPrompt.signal.then(() => started)))
@@ -372,19 +378,27 @@ async function initializeGame({
       throw new GameLaunchCancelledError();
     }
     set({ debugInfo: `Game started: ${result}.` });
-    if (firstForgeStart) recordForgeWasmVerdict(true);
+    if (trialStarted) recordForgeWasmVerdict(true);
   } catch (error) {
+    launchOpen = false;
+    const startupFailure = classifyOfflineStartupFailure(error);
+    const preflightRefusal = startupFailure === "release_mismatch" || startupFailure === "ownership_conflict";
     if (!isLaunchCurrent() && !(error instanceof GameLaunchCancelledError)) {
       throw new GameLaunchCancelledError();
+    }
+    // An acknowledged worker may still be waiting for its first playable
+    // prompt when validation times out. Stop it without clearing a real save.
+    if (trialStarted && isLaunchCurrent() && !preflightRefusal) {
+      runtime.api.abortPendingForgeStart?.();
     }
     // A launch that never became a game must not be reported as the next one.
     abandonOfflineGame();
     clearLocalGame();
     if (
-      firstForgeStart &&
+      trialStarted &&
       isHostedEngineAvailable() &&
       !(error instanceof GameLaunchCancelledError) &&
-      classifyOfflineStartupFailure(error) !== "release_mismatch"
+      !preflightRefusal
     ) {
       const message = error instanceof Error ? error.message : String(error);
       recordForgeWasmVerdict(
@@ -405,6 +419,7 @@ async function initializeGame({
     }
     throw error;
   } finally {
+    launchOpen = false;
     firstPrompt?.stop();
   }
 }

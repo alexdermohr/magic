@@ -25,7 +25,25 @@ const context = await chromium.launchPersistentContext(profile, {
 });
 const original = context.pages()[0] ?? (await context.newPage());
 const errors = [];
-original.on("pageerror", (e) => errors.push(e.message));
+const watch = (page) => {
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (/\[store\] Failed to start game|Could not release failed Forge recovery ownership|Previous Forge save is still closing/.test(m.text())) {
+      console.log("BROWSER_START_DIAGNOSTIC", m.text().slice(0, 250));
+    }
+  });
+};
+watch(original);
+const chooseAndFight = async (page) => {
+  await page.getByRole("button", { name: /^Kaalia of the Vast/ }).first().click();
+  const bot = page.getByRole("button", { name: /^Choose deck for Bot 1$/ });
+  if (await bot.count()) await bot.click();
+  await page.getByRole("button", { name: /^Hearthhull, the Worldseed/ }).first().click();
+  await page.getByRole("button", { name: /^Fight!?$/ }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Fight!?$/ }).click();
+  const seats = page.getByRole("dialog").getByRole("button", { name: /1v1/ });
+  if (await seats.count()) await seats.click();
+};
 
 const savedBoundary = async (page) => page.evaluate(async () => {
   const db = await new Promise((resolve, reject) => {
@@ -48,6 +66,14 @@ const savedBoundary = async (page) => page.evaluate(async () => {
     db.close();
   }
 });
+// Only the owning tab can advance the journal. Different read transactions
+// need not see the same sequence while that owner is still playing.
+const assertSameOrLater = (current, previous) => {
+  assert(current && previous);
+  assert.equal(current.gameId, previous.gameId);
+  assert.equal(current.releaseId, previous.releaseId);
+  assert(current.nextSequence >= previous.nextSequence, "Journal must not regress");
+};
 const takeAction = async (page) => {
   const state = await page.evaluate(() => ({
     prompt: (window.__engineDecisions ?? []).at(-1)?.type ?? null,
@@ -93,17 +119,20 @@ try {
   });
   assert(deckCount >= 2, "Test needs at least two Commander decks");
   await original.goto(origin + "/play/offline/constructed", { waitUntil: "domcontentloaded" });
-  await original.getByRole("button", { name: /^Anowon, the Ruin Thief/ }).first().click();
-  await original.getByRole("button", { name: /^Gahiji, Honored One/ }).first().click();
-  await original.getByRole("button", { name: /^Fight!?$/ }).first().click();
-  await original.getByRole("dialog").getByRole("button", { name: /^Fight!?$/ }).click();
-  await original.getByRole("dialog").getByRole("button", { name: /1v1/ }).click();
-  await original.getByRole("button", { name: /^KEEP$/ }).waitFor({ timeout: 180000 });
-  await original.getByRole("button", { name: /^KEEP$/ }).click();
-  await original.waitForFunction(
-    () => (window.__engineDecisions ?? []).some((x) => x.type === "chooseAction"),
-    null, { timeout: 120000 },
-  );
+  await chooseAndFight(original);
+  await original.waitForFunction(() => {
+    const body = document.body.innerText;
+    const diagnostic = JSON.parse(localStorage.getItem("manabrew.offlineResumeDiagnostics.v1") ?? "null");
+    return body.includes("Game board controls") || diagnostic?.events?.some((x) => x.event === "offline_start_failed");
+  }, null, { timeout: 180000 });
+  const start = await original.evaluate(() => ({
+    board: document.body.innerText.includes("Game board controls"),
+    diagnostic: JSON.parse(localStorage.getItem("manabrew.offlineResumeDiagnostics.v1") ?? "null"),
+  }));
+  assert(start.board, JSON.stringify(start.diagnostic));
+  const keep = original.getByRole("button", { name: /^keep$/i });
+  if (await keep.count() && await keep.first().isVisible()) await keep.first().click();
+  else await original.keyboard.press("Space");
   let first = null;
   for (let i = 0; i < 60 && !first; i++) {
     first = await savedBoundary(original);
@@ -118,7 +147,7 @@ try {
   console.log("CROSS_TAB_ORIGINAL_GAME_OWNS_LOCK_PASS", JSON.stringify(first));
 
   const second = await context.newPage();
-  second.on("pageerror", (e) => errors.push(e.message));
+  watch(second);
   await second.goto(origin + "/", { waitUntil: "domcontentloaded" });
   await second.waitForTimeout(8500);
   assert(!(await second.locator("body").innerText()).includes("Game board controls"),
@@ -129,25 +158,60 @@ try {
   });
   assert.equal(lockAfter, 1, "Exactly one tab must own the Forge writer lock");
   const sameSaved = await savedBoundary(second);
-  assert.equal(sameSaved?.gameId, first.gameId);
+  assertSameOrLater(sameSaved, first);
   console.log("CROSS_TAB_SECOND_TAB_RESTORE_REFUSED_PASS", JSON.stringify(sameSaved));
+
+  await second.getByRole("button", { name: "Open main menu" }).click();
+  await second.waitForURL(/\/play$/);
+  await second.getByRole("button", { name: "Retry saved game" }).waitFor();
+  await second.getByRole("heading", { name: "Ready to play?" }).waitFor();
+  assertSameOrLater(await savedBoundary(second), first);
+  const failureBanner = second.getByRole("alert").filter({ hasText: "Your saved game could not be restored" });
+  assert.equal(await failureBanner.evaluate((el) => getComputedStyle(el).position), "static",
+    "Recovery failure must not cover the main menu");
+  console.log("CROSS_TAB_MAIN_MENU_WITH_SAVED_CHECKPOINT_PASS");
+
+  const deferred = await context.newPage();
+  watch(deferred);
+  await deferred.goto(origin + "/play?deferForgeRestore=1", { waitUntil: "domcontentloaded" });
+  await deferred.getByRole("heading", { name: "Saved game check skipped" }).waitFor();
+  await deferred.getByRole("button", { name: "Check for saved game" }).waitFor();
+  assert.equal(new URL(deferred.url()).searchParams.has("deferForgeRestore"), false);
+  await deferred.getByRole("heading", { name: "Ready to play?" }).waitFor();
+  assertSameOrLater(await savedBoundary(deferred), first);
+  await deferred.close();
+  console.log("CROSS_TAB_DEFERRED_RECOVERY_PRESERVES_SAVE_PASS");
 
   await original.bringToFront();
   first = await continueGame(original, first);
-  assert.equal((await savedBoundary(second))?.nextSequence, first.nextSequence,
-    "Rejected second tab must not corrupt or delete the original journal");
+  assertSameOrLater(await savedBoundary(second), first);
   console.log("CROSS_TAB_ORIGINAL_STILL_COMMITS_PASS", JSON.stringify(first));
 
   await original.close();
   await second.bringToFront();
-  await second.reload({ waitUntil: "domcontentloaded" });
+  // A last journal transaction may complete between the preceding read and
+  // document close. Compare against the actual boundary after ownership ends.
+  await second.waitForFunction(async () => !(await navigator.locks.query()).held.some(
+    (lock) => lock.name === "manabrew:forge-autoresume:v1:owner",
+  ));
+  const closedBoundary = await savedBoundary(second);
+  assertSameOrLater(closedBoundary, first);
+  first = closedBoundary;
+  await second.locator('a[href="/play/offline/constructed"]').first().click();
+  await chooseAndFight(second);
+  await second.getByText("A saved Forge game is still present.", { exact: false }).waitFor();
+  assert.deepEqual(await savedBoundary(second), first);
+  await second.waitForFunction(async () => !(await navigator.locks.query()).held.some(
+    (lock) => lock.name === "manabrew:forge-autoresume:v1:owner",
+  ));
+  console.log("CROSS_TAB_FRESH_START_PRESERVES_EXISTING_CHECKPOINT_PASS");
+  await second.getByRole("button", { name: "Retry saved game" }).click();
   await second.waitForFunction(
     () => document.body.innerText.includes("Game board controls"),
     null, { timeout: 180000 },
   );
   const restored = await savedBoundary(second);
-  assert(restored && restored.gameId === first.gameId);
-  assert(restored.nextSequence >= first.nextSequence);
+  assertSameOrLater(restored, first);
   const continued = await continueGame(second, restored);
   assert(continued.nextSequence > restored.nextSequence);
   assert.deepEqual(errors, [], "No JavaScript page errors across two tabs");

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createForgeRecoveryCommitQueue, verifyForgeRecoveryDelta, type ForgeRecoveryDelta } from "./forgeAutoResumeStore";
+import { commitForgeRecoveryDelta, createForgeRecoveryCommitQueue, verifyForgeRecoveryDelta, waitForForgeRecoveryWrites, type ForgeRecoveryDelta, type ForgeRecoveryLaunch } from "./forgeAutoResumeStore";
 import { FORGE_LAUNCHER_URL, FORGE_WASM_URL } from "./forgeWasm";
 
 vi.mock("./forgeWasm", () => ({
@@ -74,6 +74,71 @@ describe("single writable Forge game across tabs", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("Forge write drain", () => {
+  it("waits for the existing write but does not open a second storage transaction", async () => {
+    const request = { onerror: null as (() => void) | null, error: Error("storage failed") };
+    const open = vi.fn(() => request);
+    vi.stubGlobal("indexedDB", { open });
+    try {
+      const launch = { engine: "Forge", aiController: "forge" } as ForgeRecoveryLaunch;
+      const write = commitForgeRecoveryDelta(boundary(), "a".repeat(20), launch);
+      const rejected = expect(write).rejects.toThrow("storage failed");
+      const settled = vi.fn();
+      const drain = waitForForgeRecoveryWrites().then(settled);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(settled).not.toHaveBeenCalled();
+      request.onerror!();
+      await rejected;
+      await drain;
+      expect(settled).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("fresh Forge checkpoint publication", () => {
+  it("does not commit any startup boundaries until the first playable prompt", async () => {
+    const persist = vi.fn(async (_packet: ForgeRecoveryDelta) => {});
+    const queue = createForgeRecoveryCommitQueue(persist, vi.fn(), true);
+    queue.enqueue(boundary());
+    queue.enqueue({ ...boundary(), startRequest: undefined, nextSequence: 2, entries: [action(1)] });
+    await queue.flush();
+    expect(persist).not.toHaveBeenCalled();
+    queue.resume();
+    await queue.flush();
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(persist.mock.calls[0]![0]).toMatchObject({
+      gameId: "autoresume-1", startRequest, nextSequence: 2, entries: [action(1)],
+    });
+    queue.resume();
+    await queue.flush();
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot publish an abandoned fresh launch after disposal", async () => {
+    const persist = vi.fn(async (_packet: ForgeRecoveryDelta) => {});
+    const queue = createForgeRecoveryCommitQueue(persist, vi.fn(), true);
+    queue.enqueue(boundary());
+    await queue.flush();
+    queue.dispose();
+    queue.resume();
+    await queue.flush();
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("never pauses a restored game's recovery journal by default", async () => {
+    const persist = vi.fn(async (_packet: ForgeRecoveryDelta) => {});
+    const queue = createForgeRecoveryCommitQueue(persist, vi.fn());
+    queue.enqueue(boundary());
+    await queue.flush();
+    expect(persist).toHaveBeenCalledWith(boundary());
   });
 });
 
