@@ -2,6 +2,51 @@
 
 **Aktuelle Prioritäten und verifizierte Release-Basis:** [MASTERPLAN.md](MASTERPLAN.md). Die nachfolgenden datierten Befunde sind Historie, kein aktueller PR- oder Betriebsstatus.
 
+## WebKit-Offline-Serienprüfung (Release-Gate, ab Dezember 2026)
+
+Vor einem PWA-Release mit Änderungen an Offline-Installation, Service Worker,
+Forge-WASM, Spielstart/Spielende oder Lifecycle/Recovery zusätzlich zum schnellen
+Worker-CI den vollständig vorbereiteten, unveränderten Release-Kandidaten prüfen:
+
+```bash
+cd apps/manabrew
+yarn test:ipad-webkit-offline-series /absoluter/pfad/zum/dist
+```
+
+Der Test nutzt Python 3, rootless Podman und das lokal bereitgestellte
+Browser-Laufzeitimage
+`sha256:17c62ea0e231dc5999c470e5e0352549803953d2044b4b17c4cd2f56b4c1df88`.
+Playwright 1.65.0 lädt ausschließlich das zugehörige WebKit 27.2; der Test
+verifiziert beide Versionen. Das Release braucht ein vollständiges Offline-Manifest
+und die Commander-Testdecks Kaalia of the Vast und Hearthhull, the Worldseed.
+Image-Bereitstellung erfolgt bewusst vorab, auf dem Heim-PC beispielsweise mit
+`podman pull mcr.microsoft.com/playwright/python@sha256:51d31fdfacb0cff99a1a724152e34ae408d2bd4e7da310ff157450f49261cc59`.
+Die lokale Image-ID muss danach der oben genannten SHA-256 entsprechen. Ein
+fehlendes Image ist ein Infrastrukturfehler, kein Testpass; kein automatischer
+Pull eines veränderlichen Tags.
+
+Der Test installiert die Dateien in einem neuen Browserkontext, verifiziert
+Cache-Release und Service Worker und schaltet den separaten Loopback-Origin
+physisch ab. Danach müssen acht echte Starts über die Spieloberfläche mit je
+sieben Handkarten, neuer Mulligan- und chooseAction-Entscheidung, Browser-Zurück,
+Beendigungsdialog und Rückkehr ins Menü in derselben Dokumentinstanz gelingen.
+Frische Startbestätigungen werden nach Zeit und Instanz ausgewertet; die begrenzte
+Lifecycle-Historie muss nicht alle acht Zyklen gleichzeitig enthalten.
+Rendererabstürze, JavaScript-Seitenfehler, Forge-Worker-Fehler und
+Startfehler führen zum Fehlschlag. Andere Worker-Warnungen bleiben sichtbar.
+Nicht die WebKit-Offlinesimulation verwenden: bei älterem WebKit wurde deren
+Fehler selbst mit einem unabhängigen In-Memory-Blob nachgewiesen (#155).
+
+Das Release-Verzeichnis ist read-only eingebunden; temporäre Profile und
+Browserdateien sind isoliert. Keine laufenden Dienste, persönlichen Profile
+oder gespeicherten Spiele verändern. Die kostspielige Acht-Zyklen-Prüfung ist
+ein lokales Release-Gate; sie läuft noch nicht automatisch in GitHub CI, weil
+das vollständige Offline-Paket und die gepinnte Container-Laufzeit dort nicht
+bereitgestellt sind. Die schnellen Worker-Regressionen bleiben unverändert
+in CI. Exit 0 und `WEBKIT27_UI_ORIGIN_DOWN_RESULT` mit `passed: 8` sind
+erforderlich; ein laufender Job oder die bloße Installation ist kein Pass.
+Physische Safari-/Home-Screen- und Flugmodus-Abnahme bleiben separat.
+
 ## Lokale OAuth-Anmeldung auf selbstgehosteten Origins (20. November 2026)
 
 **Nachgewiesene Ursache:** Der Hub speichert bei `POST /api/auth/oauth/github/start`
