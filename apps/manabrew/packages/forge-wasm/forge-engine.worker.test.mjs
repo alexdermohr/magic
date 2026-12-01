@@ -1345,7 +1345,7 @@ test("a local Forge CompileError offers only a guarded explicit reload", async (
     "\nglobalThis.setClosing=()=>{gameEndInFlight=Promise.resolve()};",
     { compilerOptions: { target: ScriptTarget.ES2022 } },
   ).outputText;
-  const make = ({ recovery, engine = "Forge", platform = "web", reason = "wasm_compile_error" } = {}) => {
+  const make = ({ recovery, gauntletId, engine = "Forge", platform = "web", reason = "wasm_compile_error" } = {}) => {
     const state = { isGameActive: false };
     const notifications = [], dismissed = [], events = [];
     let reloads = 0, activeSession = false, fail = true;
@@ -1378,7 +1378,7 @@ test("a local Forge CompileError offers only a guarded explicit reload", async (
       ctx, state, notifications, dismissed, events, location,
       reloads: () => reloads,
       session: (v) => { activeSession = v; },
-      start: () => ctx.store.startGame({}, "commander", undefined, [{}], engine, undefined, recovery),
+      start: () => ctx.store.startGame({}, "commander", undefined, [{}], engine, gauntletId, recovery),
       succeed: () => { fail = false; },
     };
   };
@@ -1410,6 +1410,19 @@ test("a local Forge CompileError offers only a guarded explicit reload", async (
   f.state.isGameActive = false;
   reload();
   assert.equal(f.reloads(), 1, "an older launch's action cannot reload after a newer game");
+
+  const gauntlet = make({ gauntletId: "limited-session" });
+  gauntlet.location.pathname = "/gauntlet/limited-session";
+  assert.equal(await gauntlet.start(), false);
+  const gauntletReload = gauntlet.notifications.at(-1).options.action.onClick;
+  gauntlet.location.pathname = "/play";
+  gauntletReload();
+  gauntlet.location.pathname = "/gauntlet/another-session";
+  gauntletReload();
+  assert.equal(gauntlet.reloads(), 0, "protect unrelated routes and pending Gauntlet return");
+  gauntlet.location.pathname = "/gauntlet/limited-session";
+  gauntletReload();
+  assert.equal(gauntlet.reloads(), 1, "allow reload on the failed Gauntlet's own return route");
 
   const closing = make();
   await closing.start();

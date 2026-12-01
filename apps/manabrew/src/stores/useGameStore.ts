@@ -571,8 +571,10 @@ export const useGameStore = create<GameState>()(
                     gameEndInFlight ||
                     get().isGameActive ||
                     peekActiveGameSession() ||
-                    (window.location.pathname !== ROUTES.PLAY &&
-                      window.location.pathname !== ROUTES.PLAY_OFFLINE_CONSTRUCTED)
+                    (gauntletId
+                      ? window.location.pathname !== `/gauntlet/${gauntletId}`
+                      : window.location.pathname !== ROUTES.PLAY &&
+                        window.location.pathname !== ROUTES.PLAY_OFFLINE_CONSTRUCTED)
                   )
                     return;
                   window.location.reload();
