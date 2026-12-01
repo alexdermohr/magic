@@ -220,7 +220,7 @@ export function AppShell() {
                     : forgeResume.phase === "different-release"
                       ? "Your saved game needs its original offline version"
                       : forgeResume.phase === "deferred"
-                        ? "Saved game recovery paused"
+                        ? "Saved game check skipped"
                         : "Your saved game could not be restored"}
               </h1>
               <p className="text-sm text-muted-foreground">
@@ -231,7 +231,7 @@ export function AppShell() {
                     : forgeResume.phase === "different-release"
                       ? "The checkpoint is still stored, but the matching offline engine is not installed. Do not clear this site's data or remove the original offline cache."
                       : forgeResume.phase === "deferred"
-                        ? "No saved game has been replaced. You can retry recovery whenever you are ready."
+                        ? "You can check for a saved game whenever you are ready. No checkpoint has been replaced."
                         : "The checkpoint has been kept. You can retry or use the main menu without replacing the saved game."}
               </p>
               {forgeResume.phase === "restoring" && forgeResume.progress && (
@@ -264,7 +264,7 @@ export function AppShell() {
               {!forgeResumeBlocking && (
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <Button variant="primary" onClick={forgeResume.retry}>
-                    Retry saved game
+                    {forgeResume.phase === "deferred" ? "Check for saved game" : "Retry saved game"}
                   </Button>
                   <Button variant="outline" onClick={() => navigate(ROUTES.PLAY)}>
                     Open main menu

@@ -51,6 +51,13 @@ export function useForgeAutoResume(): {
       return;
     }
     if (attempt === 0 && deferInitially) {
+      // The escape is a one-document decision, not a persistent recovery
+      // preference. Keep React Router's history state and unrelated URL parts.
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("deferForgeRestore")) {
+        url.searchParams.delete("deferForgeRestore");
+        window.history.replaceState(window.history.state, "", url);
+      }
       setPhase("deferred");
       return;
     }

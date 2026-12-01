@@ -174,7 +174,9 @@ try {
   const deferred = await context.newPage();
   watch(deferred);
   await deferred.goto(origin + "/play?deferForgeRestore=1", { waitUntil: "domcontentloaded" });
-  await deferred.getByRole("heading", { name: "Saved game recovery paused" }).waitFor();
+  await deferred.getByRole("heading", { name: "Saved game check skipped" }).waitFor();
+  await deferred.getByRole("button", { name: "Check for saved game" }).waitFor();
+  assert.equal(new URL(deferred.url()).searchParams.has("deferForgeRestore"), false);
   await deferred.getByRole("heading", { name: "Ready to play?" }).waitFor();
   assertSameOrLater(await savedBoundary(deferred), first);
   await deferred.close();

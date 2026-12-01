@@ -135,11 +135,14 @@ describe("automatic Forge resume navigation", () => {
   });
 
   it("opens the menu after deferring recovery without reading or replacing the save", async () => {
-    window.history.replaceState(null, "", "/play?deferForgeRestore=1");
+    const historyState = { idx: 4, usr: { test: true } };
+    window.history.replaceState(historyState, "", "/play?deferForgeRestore=1&keep=1#anchor");
     const saved = save(null);
     mocks.readSave.mockResolvedValue(saved);
     await act(async () => { root.render(createElement(Harness)); });
     expect(phase).toBe("deferred");
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe("/play?keep=1#anchor");
+    expect(window.history.state).toEqual(historyState);
     expect(mocks.storedRelease).not.toHaveBeenCalled();
     expect(mocks.startGame).not.toHaveBeenCalled();
     await act(async () => retry());
@@ -147,6 +150,21 @@ describe("automatic Forge resume navigation", () => {
       saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
       "Forge", undefined, saved,
     );
+    expect(phase).toBe("idle");
+  });
+
+  it("does not suppress the next document's automatic check when no save exists", async () => {
+    window.history.replaceState(null, "", "/play?deferForgeRestore=1");
+    mocks.storedRelease.mockResolvedValue(null);
+    await act(async () => { root.render(createElement(Harness)); });
+    expect(phase).toBe("deferred");
+    expect(window.location.search).toBe("");
+    expect(mocks.storedRelease).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(Harness)); });
+    expect(mocks.storedRelease).toHaveBeenCalledTimes(1);
+    expect(mocks.startGame).not.toHaveBeenCalled();
     expect(phase).toBe("idle");
   });
 
