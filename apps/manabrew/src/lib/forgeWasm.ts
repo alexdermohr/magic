@@ -38,6 +38,7 @@ interface ForgeWasmVerdict {
   failure?: ForgeWasmFailure;
   at?: number;
   attempts?: number;
+  trialId?: string;
   error?: string;
 }
 
@@ -96,7 +97,9 @@ export function recordForgeWasmVerdict(
   useForgeWasmVerdictStore.setState({ verdict });
 }
 
-export function beginForgeWasmTrial(): void {
+export function beginForgeWasmTrial(): () => void {
+  const key = STORAGE_KEYS.FORGE_WASM_VALIDATION;
+  const previousRaw = localStorage.getItem(key);
   const previous = useForgeWasmVerdictStore.getState().verdict;
   const pending: ForgeWasmVerdict = {
     v: VERDICT_VERSION,
@@ -104,8 +107,15 @@ export function beginForgeWasmTrial(): void {
     ok: null,
     at: Date.now(),
     attempts: (previous?.attempts ?? 0) + 1,
+    trialId: crypto.randomUUID(),
   };
-  localStorage.setItem(STORAGE_KEYS.FORGE_WASM_VALIDATION, JSON.stringify(pending));
+  const pendingRaw = JSON.stringify(pending);
+  localStorage.setItem(key, pendingRaw);
+  return () => {
+    if (localStorage.getItem(key) !== pendingRaw) return;
+    if (previousRaw === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previousRaw);
+  };
 }
 
 export function forgeWasmGate(): EngineGate {

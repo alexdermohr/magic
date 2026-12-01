@@ -136,6 +136,7 @@ export function AppShell() {
   useLimitedSessionRecovery();
   useGameSessionResume();
   const forgeResume = useForgeAutoResume();
+  const forgeResumeBlocking = forgeResume.phase === "checking" || forgeResume.phase === "restoring";
   const offlineRelease = useOfflineReleaseStatus(location.key);
   const offlineUpdateAvailable = offlineRelease.installed && offlineRelease.available &&
     offlineRelease.installed !== offlineRelease.available;
@@ -199,14 +200,15 @@ export function AppShell() {
           {/* Play cancels in-flight launches on unmount, so keep the outlet stable here. */}
           <Outlet />
         </main>
-        {forgeResume.phase !== "idle" && (
+        {forgeResume.phase !== "idle" && (forgeResumeBlocking || !isGameActive) && (
           <div
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-background px-6 py-8 text-foreground"
-            role={
-              forgeResume.phase === "checking" || forgeResume.phase === "restoring"
-                ? "status"
-                : "alert"
-            }
+            className={cn(
+              "flex items-center justify-center bg-background text-foreground",
+              forgeResumeBlocking
+                ? "fixed inset-0 z-[90] px-6 py-8"
+                : "shrink-0 border-t border-border px-4 py-3",
+            )}
+            role={forgeResumeBlocking ? "status" : "alert"}
             aria-live="polite"
           >
             <div className="w-full max-w-md space-y-5 text-center">
@@ -217,7 +219,9 @@ export function AppShell() {
                     ? "Restoring your saved game…"
                     : forgeResume.phase === "different-release"
                       ? "Your saved game needs its original offline version"
-                      : "Your saved game could not be restored"}
+                      : forgeResume.phase === "deferred"
+                        ? "Saved game recovery paused"
+                        : "Your saved game could not be restored"}
               </h1>
               <p className="text-sm text-muted-foreground">
                 {forgeResume.phase === "checking"
@@ -226,7 +230,9 @@ export function AppShell() {
                     ? "Replaying your moves and verifying the game state. This can take some time."
                     : forgeResume.phase === "different-release"
                       ? "The checkpoint is still stored, but the matching offline engine is not installed. Do not clear this site's data or remove the original offline cache."
-                      : "The checkpoint has been kept. You can retry without starting a replacement game."}
+                      : forgeResume.phase === "deferred"
+                        ? "No saved game has been replaced. You can retry recovery whenever you are ready."
+                        : "The checkpoint has been kept. You can retry or use the main menu without replacing the saved game."}
               </p>
               {forgeResume.phase === "restoring" && forgeResume.progress && (
                 <div className="space-y-2 text-sm text-muted-foreground">
@@ -250,10 +256,18 @@ export function AppShell() {
                   )}
                 </div>
               )}
-              {(forgeResume.phase === "failed" || forgeResume.phase === "different-release") && (
+              {forgeResumeBlocking && (
+                <Button variant="outline" asChild>
+                  <a href={ROUTES.PLAY + "?deferForgeRestore=1"}>Open main menu instead</a>
+                </Button>
+              )}
+              {!forgeResumeBlocking && (
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <Button variant="primary" onClick={forgeResume.retry}>
                     Retry saved game
+                  </Button>
+                  <Button variant="outline" onClick={() => navigate(ROUTES.PLAY)}>
+                    Open main menu
                   </Button>
                   <Button variant="outline" asChild>
                     <a href="/offline-setup.html?setup=1">Save checkpoint or start new</a>

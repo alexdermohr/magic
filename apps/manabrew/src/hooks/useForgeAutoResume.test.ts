@@ -61,6 +61,7 @@ describe("automatic Forge resume navigation", () => {
   let root: Root;
 
   beforeEach(() => {
+    window.history.replaceState(null, "", "/");
     mocks.navigate.mockReset();
     mocks.startGame.mockReset().mockResolvedValue(true);
     mocks.release.mockReset().mockResolvedValue("a".repeat(20));
@@ -131,6 +132,22 @@ describe("automatic Forge resume navigation", () => {
     await act(async () => retry());
     expect(phase).toBe("idle");
     expect(progress).toEqual({ total: 3, verified: null });
+  });
+
+  it("opens the menu after deferring recovery without reading or replacing the save", async () => {
+    window.history.replaceState(null, "", "/play?deferForgeRestore=1");
+    const saved = save(null);
+    mocks.readSave.mockResolvedValue(saved);
+    await act(async () => { root.render(createElement(Harness)); });
+    expect(phase).toBe("deferred");
+    expect(mocks.storedRelease).not.toHaveBeenCalled();
+    expect(mocks.startGame).not.toHaveBeenCalled();
+    await act(async () => retry());
+    expect(mocks.startGame).toHaveBeenCalledWith(
+      saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
+      "Forge", undefined, saved,
+    );
+    expect(phase).toBe("idle");
   });
 
   it("keeps ordinary games on the offline board without a Gauntlet", async () => {

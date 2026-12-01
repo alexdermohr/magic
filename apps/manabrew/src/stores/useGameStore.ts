@@ -351,7 +351,7 @@ async function initializeGame({
   const firstForgeStart = !recovery && engine === "Forge" &&
     platformType === "web" && !hasForgeWasmVerdict();
   const firstPrompt = firstForgeStart ? firstGameSignal(true) : null;
-  if (firstForgeStart) beginForgeWasmTrial();
+  const cancelTrial = firstForgeStart ? beginForgeWasmTrial() : null;
   try {
     const start = runtime.api.startGame({
       deck,
@@ -374,6 +374,9 @@ async function initializeGame({
     set({ debugInfo: `Game started: ${result}.` });
     if (firstForgeStart) recordForgeWasmVerdict(true);
   } catch (error) {
+    const startupFailure = classifyOfflineStartupFailure(error);
+    const preflightRefusal = startupFailure === "release_mismatch" || startupFailure === "ownership_conflict";
+    if (preflightRefusal) cancelTrial?.();
     if (!isLaunchCurrent() && !(error instanceof GameLaunchCancelledError)) {
       throw new GameLaunchCancelledError();
     }
@@ -384,7 +387,7 @@ async function initializeGame({
       firstForgeStart &&
       isHostedEngineAvailable() &&
       !(error instanceof GameLaunchCancelledError) &&
-      classifyOfflineStartupFailure(error) !== "release_mismatch"
+      !preflightRefusal
     ) {
       const message = error instanceof Error ? error.message : String(error);
       recordForgeWasmVerdict(

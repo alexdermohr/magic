@@ -86,6 +86,23 @@ describe("forge wasm trial verdict", () => {
     expect(mod.forgeWasmNeedsValidation()).toBe(true);
   });
 
+  it("cancels a refused trial without recording an engine failure", async () => {
+    const mod = await load();
+    const cancel = mod.beginForgeWasmTrial();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION)!).ok).toBeNull();
+    cancel();
+    expect(localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION)).toBeNull();
+    expect((await load()).forgeWasmNeedsValidation()).toBe(true);
+  });
+
+  it("never rolls back a verdict recorded after a trial began", async () => {
+    const mod = await load();
+    const cancel = mod.beginForgeWasmTrial();
+    mod.recordForgeWasmVerdict(true);
+    cancel();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION)!).ok).toBe(true);
+  });
+
   it("counts attempts across successive timeouts", async () => {
     const mod = await load();
     mod.recordForgeWasmVerdict(false, "timeout", "engine did not start in time");

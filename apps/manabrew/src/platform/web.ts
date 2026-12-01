@@ -111,6 +111,7 @@ import {
   createForgeRecoveryCommitQueue,
   forgeRecoveryReleaseId,
   forgeRecoveryStoredReleaseId,
+  waitForForgeRecoveryWrites,
   inspectInstalledForgeRelease,
   readForgeRecoverySave,
   type ForgeRecoveryDelta,
@@ -1194,13 +1195,17 @@ class WebGameApi implements IGameApi {
       if (!release) throw new Error("A previous game or another tab still owns the Forge save; finish closing it or reopen Manabrew.");
       this.releaseRecoveryOwnership = release;
     }
-    if (params.recovery) {
+    if (durableRecovery) {
       try {
-        const currentSave = await readForgeRecoverySave(releaseId!);
-        if (!currentSave || currentSave.gameId !== params.recovery.gameId) {
-          throw new Error("The saved Forge game has changed or ended in another tab.");
+        if (params.recovery) {
+          const currentSave = await readForgeRecoverySave(releaseId!);
+          if (!currentSave || currentSave.gameId !== params.recovery.gameId) {
+            throw new Error("The saved Forge game has changed or ended in another tab.");
+          }
+          params = { ...params, recovery: currentSave };
+        } else if (await forgeRecoveryStoredReleaseId()) {
+          throw new Error("A saved Forge game is still present. Resume it or use the offline setup to save the checkpoint and start a new game.");
         }
-        params = { ...params, recovery: currentSave };
       } catch (error) {
         const release = this.releaseRecoveryOwnership;
         this.releaseRecoveryOwnership = null;
@@ -1259,11 +1264,14 @@ class WebGameApi implements IGameApi {
       this.currentRecovery = null;
       const release = this.releaseRecoveryOwnership;
       this.releaseRecoveryOwnership = null;
-      if (release) {
-        await forgeRecoveryStoredReleaseId().catch(() => null);
-        await release();
-      }
       if (durableRecovery) this.bridge.terminate();
+      if (release) {
+        const drain = waitForForgeRecoveryWrites().finally(release);
+        this.recoveryDrain = drain;
+        void drain.catch((failure) =>
+          console.warn("Could not release failed Forge recovery ownership:", failure))
+          .finally(() => { if (this.recoveryDrain === drain) this.recoveryDrain = null; });
+      }
       throw error;
     }
   }

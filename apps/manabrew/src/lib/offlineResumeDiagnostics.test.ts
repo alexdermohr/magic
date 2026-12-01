@@ -104,6 +104,12 @@ describe("offline iPad lifecycle log", () => {
     expect(JSON.parse(offlineResumeDiagnosticReport()).identity.forgeWorkerAsset).toBeUndefined();
   });
 
+  it("classifies a preserved checkpoint as an ownership conflict, not an engine failure", () => {
+    expect(classifyOfflineStartupFailure(new Error(
+      "A saved Forge game is still present. Resume it or use the offline setup to save the checkpoint and start a new game.",
+    ))).toBe("ownership_conflict");
+  });
+
   it("classifies WASM compilation failures without storing their message", () => {
     const message =
       "WebAssembly.Module doesn't parse at byte 543496: structural type is not a subtype of the specified supertype";

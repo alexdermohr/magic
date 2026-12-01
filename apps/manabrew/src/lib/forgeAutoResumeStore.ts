@@ -179,6 +179,10 @@ function transact<T>(
 
 /** Serialize all writes; no later prompt may be overwritten by an old one. */
 let writes: Promise<unknown> = Promise.resolve();
+
+export async function waitForForgeRecoveryWrites(): Promise<void> {
+  await writes.catch(() => {});
+}
 export function commitForgeRecoveryDelta(packet: ForgeRecoveryDelta, releaseId: string, launch: ForgeRecoveryLaunch): Promise<void> {
   const job = writes.catch(() => {}).then(async () => {
     if (!/^[a-f0-9]{20,64}$/.test(releaseId) || launch.engine !== "Forge" || launch.aiController !== "forge") {

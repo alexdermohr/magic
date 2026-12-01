@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createForgeRecoveryCommitQueue, verifyForgeRecoveryDelta, type ForgeRecoveryDelta } from "./forgeAutoResumeStore";
+import { commitForgeRecoveryDelta, createForgeRecoveryCommitQueue, verifyForgeRecoveryDelta, waitForForgeRecoveryWrites, type ForgeRecoveryDelta, type ForgeRecoveryLaunch } from "./forgeAutoResumeStore";
 import { FORGE_LAUNCHER_URL, FORGE_WASM_URL } from "./forgeWasm";
 
 vi.mock("./forgeWasm", () => ({
@@ -71,6 +71,32 @@ describe("single writable Forge game across tabs", () => {
     vi.stubGlobal("navigator", {});
     try {
       expect(await acquireForgeRecoveryOwnership()).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Forge write drain", () => {
+  it("waits for the existing write but does not open a second storage transaction", async () => {
+    const request = { onerror: null as (() => void) | null, error: Error("storage failed") };
+    const open = vi.fn(() => request);
+    vi.stubGlobal("indexedDB", { open });
+    try {
+      const launch = { engine: "Forge", aiController: "forge" } as ForgeRecoveryLaunch;
+      const write = commitForgeRecoveryDelta(boundary(), "a".repeat(20), launch);
+      const rejected = expect(write).rejects.toThrow("storage failed");
+      const settled = vi.fn();
+      const drain = waitForForgeRecoveryWrites().then(settled);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(settled).not.toHaveBeenCalled();
+      request.onerror!();
+      await rejected;
+      await drain;
+      expect(settled).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }
