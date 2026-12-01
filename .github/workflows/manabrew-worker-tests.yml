@@ -12,6 +12,9 @@ on:
       - "apps/manabrew/src/platform/web.ts"
       - "apps/manabrew/src/workers/seat-reader.worker.ts"
       - "apps/manabrew/src/lib/seatReaderProtocol.ts"
+      - "apps/manabrew/src/lib/offlineResumeDiagnostics.ts"
+      - "apps/manabrew/src/lib/offlineResumeDiagnostics.test.ts"
+      - "apps/manabrew/vitest.diagnostics.config.mjs"
       - "apps/manabrew/forge-harness/native/wasm-src/forge/harness/wasm/SabTransport.java"
       - "apps/manabrew/scripts/test-seat-reader-resume.mjs"
       - "apps/manabrew/scripts/seat-observer.mjs"
@@ -30,12 +33,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Install TypeScript
+      - name: Install isolated test dependencies
         run: |
-          npm install --prefix "$RUNNER_TEMP/manabrew-worker" --no-save --no-package-lock typescript@5.9.3
-          mkdir -p apps/manabrew/node_modules
-          ln -s "$RUNNER_TEMP/manabrew-worker/node_modules/typescript" apps/manabrew/node_modules/typescript
+          npm install --prefix "$RUNNER_TEMP/manabrew-worker" --no-save --no-package-lock typescript@5.9.3 vitest@4.1.11 jsdom@26.1.0
+          ln -s "$RUNNER_TEMP/manabrew-worker/node_modules" apps/manabrew/node_modules
       - name: Test supervisor and seat reader
         run: |
           node --test apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs
           npm --prefix apps/manabrew run test:ipad-seat-reader
+      - name: Test offline lifecycle diagnostics
+        run: npm --prefix apps/manabrew run test:offline-resume-diagnostics
