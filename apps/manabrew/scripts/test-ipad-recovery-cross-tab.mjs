@@ -180,6 +180,16 @@ try {
 
   await original.close();
   await second.bringToFront();
+  // A last journal transaction may complete between the preceding read and
+  // document close. Compare against the actual boundary after ownership ends.
+  await second.waitForFunction(async () => !(await navigator.locks.query()).held.some(
+    (lock) => lock.name === "manabrew:forge-autoresume:v1:owner",
+  ));
+  const closedBoundary = await savedBoundary(second);
+  assert.equal(closedBoundary?.gameId, first.gameId);
+  assert.equal(closedBoundary?.releaseId, first.releaseId);
+  assert(closedBoundary.nextSequence >= first.nextSequence);
+  first = closedBoundary;
   await second.locator('a[href="/play/offline/constructed"]').first().click();
   await chooseAndFight(second);
   await second.getByText("A saved Forge game is still present.", { exact: false }).waitFor();
