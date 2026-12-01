@@ -1,3 +1,13 @@
+# Magar of the Magic Strings — V18 · gezielter Puppenschutz
+
+**Stand: 01.12.2026 · Commander Bracket 3.** [current.txt](current.txt) entspricht [V18](versions/2026-12-01-b3-v18.txt). Gegenüber der zuletzt auf main integrierten V16 genau ein Kartentausch: **Kaya's Ghostform → Dark Dabbling**. Auf ausdrücklichen Nutzerwunsch bleiben **Bedlam und Grim Tutor** erhalten. Die im noch offenen PR #169 vorgeschlagenen V17-Tausche gegen Glaring Spotlight und Hit the Mother Lode werden zurückgenommen; V17 bleibt als historischer, nicht auf main integrierter Vorschlag erhalten.
+
+Dark Dabbling schützt bei Spell Mastery auch Magars verdeckte Kreaturen gegen geeignete Zerstörungseffekte und zieht eine Karte. Kein Schutz gegen Exil, Opfer oder -X/-X; drei statt ein Mana. Bedlam bleibt als dauerhafte symmetrische Evasion, Grim Tutor als präziser Universaltutor. 99 Karten gegenüber V16 unverändert, 100 Karten, 36 feste Länder, bisherige drei Game Changers unverändert. Kein neuer vollständiger Legalitätscheck oder Multiplayer-Test.
+
+---
+
+# Historischer V17-Vorschlag (nicht auf main integriert)
+
 # Magar of the Magic Strings — V17 · Schutz und Ressourcenmotor
 
 **Aktiver Stand: 01.12.2026 · Commander Bracket 3.** [current.txt](current.txt) entspricht [V17](versions/2026-12-01-b3-v17.txt); [V16](versions/2026-10-21-b3-v16.txt) bleibt unverändert.
