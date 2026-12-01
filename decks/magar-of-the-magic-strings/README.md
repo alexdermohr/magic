@@ -1,3 +1,21 @@
+# Magar of the Magic Strings — V17 · Schutz und Ressourcenmotor
+
+**Aktiver Stand: 01.12.2026 · Commander Bracket 3.** [current.txt](current.txt) entspricht [V17](versions/2026-12-01-b3-v17.txt); [V16](versions/2026-10-21-b3-v16.txt) bleibt unverändert.
+
+| Heraus | Hinein | Nutzen / Trade-off |
+|---|---|---|
+| Kaya's Ghostform | Dark Dabbling | Regeneration einer Zielkreatur, Karte ziehen, bei zwei Instants/Sorceries im Friedhof alle übrigen eigenen Kreaturen regenerieren. Ziel muss legal bleiben; kein Schutz gegen Exil, Opfer, -X/-X oder „can't be regenerated“. Drei statt ein Mana. |
+| Bedlam | Glaring Spotlight | Ein Mana Aufbau, drei Mana und Opfer für gruppenweite Unblockbarkeit und Hexproof in diesem Zug. Vor Blockerdeklaration aktivieren. Kein symmetrisches Blockverbot; dafür nur einmal nutzbar statt dauerhaft. |
+| Grim Tutor | Hit the Mother Lode | Discover 10 plus getappte Schätze in Höhe der Differenz zum Manawert der entdeckten Karte. Magar-Kopien können wiederholt weiteres Setup finanzieren. Sieben Mana aus der Hand, Verlust eines präzisen Universaltutors. |
+
+36 feste Länder, sieben Manaartefakte, 100 Karten, Singleton außer Basics; drei bisherige Game Changers (Demonic Tutor, Gamble, Jeska's Will) unverändert. Alle verbindlichen Wheel-/Discard-/Goad-/Payload-Karten einschließlich Big Score bleiben erhalten. Keine absichtliche frühe Infinite-Combo ergänzt. Magars Puppen sind Karten, keine Tokens, und werden bei Verlassen des Spielfelds exiliert. Dark Dabbling verhindert geeignete Zerstörung, holt jedoch keine exilierten Karten zurück. Spotlight vor Blockern aktivieren, Hexproof schützt nicht vor nichtzielenden Wipes. Die Schätze von Hit the Mother Lode kommen getappt; kein sofortiger Ramp durch diese Schätze ohne Enttapp-Effekt.
+
+Quellen: [Magar](https://mtg.wtf/card/unf/514/Magar-of-the-Magic-Strings), [Dark Dabbling](https://mtg.wtf/card/uma/91/Dark-Dabbling), [Glaring Spotlight](https://mtg.wtf/card/gtc/229/Glaring-Spotlight), [Hit the Mother Lode](https://mtg.wtf/card/lci/375/Hit-the-Mother-Lode), [Commander-Brackets](https://magic.wizards.com/en/formats/commander). Gezielter Kartentext- und Strukturcheck, keine neue vollständige Oracle-/Bannlistenprüfung und keine gemessenen Playtests. Die frühere ausführliche Analyse in analysis.md bleibt historische V16-Dokumentation.
+
+---
+
+# Historische README bis V16
+
 # Magar of the Magic Strings — V16 · wiederholbare Puppen-Evasion
 
 **Aktuelle Commander-Bracket-3-Liste, 21.10.2026:** [current.txt](current.txt) ist byteidentisch zu [V16](versions/2026-10-21-b3-v16.txt). Die bereits gemergte [V15](versions/2026-10-21-b3-v15.txt) und alle älteren historischen Versionen bleiben unverändert.

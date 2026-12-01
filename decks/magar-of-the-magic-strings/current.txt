@@ -24,8 +24,8 @@
 1 Silver Shroud Costume
 1 Conqueror's Flail
 1 Bitter Reunion
-1 Bedlam
-1 Kaya's Ghostform
+1 Glaring Spotlight
+1 Dark Dabbling
 1 Ripples of Undeath
 1 Black Market Connections
 1 Fable of the Mirror-Breaker
@@ -49,7 +49,7 @@
 1 Unmarked Grave
 1 Gamble
 1 Demonic Tutor
-1 Grim Tutor
+1 Hit the Mother Lode
 1 Final Parting
 1 Ransack the Lab
 1 Dark Deal
