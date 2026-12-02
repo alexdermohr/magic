@@ -1,17 +1,21 @@
 # The Master, Multiplied — Rakdos-Myriad, dauerhafte Tokens, Kampfmathematik
 
-**Stand:** 2. Dezember 2026 · **aktives Deck:** Bracket 3 (Upgraded), V6 · **Commander:** The Master, Multiplied (Rakdos).
+**Stand:** 2. Dezember 2026 · **aktives Deck:** Bracket 3 (Upgraded), V7 · **Commander:** The Master, Multiplied (Rakdos).
 
 | Datei | Zweck |
 |---|---|
 | [current.txt](current.txt) | Aktuelle 100 Karten inklusive Commander; importierbar als `1 CARD NAME`. |
-| [analysis.md](analysis.md) | Aktuelle fünf Wechsel, geordnete 100-Slot-Analyse und historische Entscheidungen V1–V5. |
-| [versions/](versions/) | Historische Fassungen V1–V5; V5 ist der bytegenaue Stand vor V6. |
+| [analysis.md](analysis.md) | Aktueller Einzeltausch, geordnete 100-Slot-Analyse und historische Entscheidungen V1–V6. |
+| [versions/](versions/) | Historische Fassungen V1–V6; V6 ist der bytegenaue Stand vor V7. |
 | [validate.py](validate.py) | Struktur-, Historien- und optionaler Live-Oracle-Validator. |
 
 **Mana:** 36 Landkarten plus Malakir Rebirth als optionales getapptes Land, neun echte Mana-Artefakte plus Ruby Medallion als Kostenreduzierer, Ancient Tomb und Treasure-Engines. **Game Changer (drei):** Ancient Tomb, Demonic Tutor, Jeska's Will. Bracket 3 ist ein Spielziel, keine empirisch belegte Winrate.
 
-## V6: Tempo und Schutz statt weiterer Eskalation
+## V7: Synergie statt Zufalls-Gegenzauber
+
+Tibalt's Trickery wird auf ausdrücklichen Wunsch durch Return the Favor ersetzt. Spree: {1}{R}{R} für einen Modus, {2}{R}{R} für beide (mit Ruby Medallion jeweils {1} weniger). Kopiert etwa einen Myriad-Trigger für zwei zusätzliche Master-Tokens im Viererspiel oder leitet einen Zauber bzw. eine Fähigkeit mit genau einem Ziel um, sofern ein anderes legales Ziel existiert. Kein genereller Schutz vor nicht zielenden Boardwipes; ein Counterspell kann unter passenden Zielbedingungen auf Return the Favor umgeleitet werden. [Kartentext und Rulings](https://mtg.wtf/card/otj/142/Return-the-Favor).
+
+## Historisch V6: Tempo und Schutz statt weiterer Eskalation
 
 | Raus | Rein |
 |---|---|
@@ -21,7 +25,7 @@
 | Electroduplicate | Relic of Legends |
 | Aggravated Assault | Tibalt's Trickery |
 
-Talon Gates kann für {4} aus der Hand ins Spiel kommen und eine Kreatur ausphasen; Plaza schützt einmalig eine Legende mit Hexproof und Indestructible. Beide schützen nicht die gesamte Armee; Plaza verhindert kein globales Exil. Wenn der einzige Master ausgephast ist, sind seine statischen Fähigkeiten bis zur Rückkehr unwirksam. Relic of Legends produziert auch über ungetappte, frisch ins Spiel gekommene Legenden Mana; bereits getappte Angreifer sind keine Manaquellen. Ruby Medallion verbilligt rote Zauber einschließlich des Masters, produziert aber selbst kein Mana. Tibalt's Trickery kann einen Wipe oder Combozauber neutralisieren, gibt dessen Beherrscher jedoch potenziell einen anderen kostenlosen Zauber. Der Verzicht auf Aggravated Assault nimmt selbstfinanzierende Extrakämpfe aus der Liste; Karlach und Great Train Heist bleiben. Kopien sind weiterhin reichlich vorhanden. The Fire Crystal wird wegen höherer Kosten und seines Opfertriggers nicht aufgenommen.
+Talon Gates kann für {4} aus der Hand ins Spiel kommen und eine Kreatur ausphasen; Plaza schützt einmalig eine Legende mit Hexproof und Indestructible. Beide schützen nicht die gesamte Armee; Plaza verhindert kein globales Exil. Wenn der einzige Master ausgephast ist, sind seine statischen Fähigkeiten bis zur Rückkehr unwirksam. Relic of Legends produziert auch über ungetappte, frisch ins Spiel gekommene Legenden Mana; bereits getappte Angreifer sind keine Manaquellen. Ruby Medallion verbilligt rote Zauber einschließlich des Masters, produziert aber selbst kein Mana. Die inzwischen entfernte Tibalt's Trickery konnte einen Wipe oder Combozauber neutralisieren, gab dessen Beherrscher jedoch potenziell einen anderen kostenlosen Zauber. Der Verzicht auf Aggravated Assault nimmt selbstfinanzierende Extrakämpfe aus der Liste; Karlach und Great Train Heist bleiben. Kopien sind weiterhin reichlich vorhanden. The Fire Crystal wird wegen höherer Kosten und seines Opfertriggers nicht aufgenommen.
 
 ## Spielplan
 
