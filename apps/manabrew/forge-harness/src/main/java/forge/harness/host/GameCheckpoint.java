@@ -242,21 +242,40 @@ final class GameCheckpoint {
 
     static String identity(final String assetsDir) {
         try {
-            final MessageDigest hash = MessageDigest.getInstance("SHA-256");
             final Path engine = Path.of(GameCheckpoint.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             final Path forgeArtifact = Path.of(forge.game.Game.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             if (!Files.isRegularFile(engine) || !engine.equals(forgeArtifact)) {
                 throw new IllegalArgumentException("replay snapshots require the packaged harness jar");
             }
-            hashTree(hash, engine);
-            hashTree(hash, Path.of(assetsDir, "res"));
-            for (final ForgePreferences.FPref pref : ForgePreferences.FPref.values()) {
-                hash.update((pref.name() + "=" + FModel.getPreferences().getPref(pref) + "\n").getBytes(StandardCharsets.UTF_8));
-            }
-            return HexFormat.of().formatHex(hash.digest());
+            return artifactIdentity(assetsDir, engine, false);
         } catch (Exception error) {
             throw new IllegalStateException("cannot identify replay engine", error);
         }
+    }
+
+    static String nativeIdentity(final String assetsDir,
+            final java.util.function.Supplier<Path> replayArtifact) {
+        try {
+            final Path engine = replayArtifact.get().toRealPath();
+            if (!Files.isRegularFile(engine)) {
+                throw new IllegalArgumentException("native replay requires the loaded engine library");
+            }
+            return artifactIdentity(assetsDir, engine, true);
+        } catch (Exception error) {
+            throw new IllegalStateException("cannot identify native replay engine", error);
+        }
+    }
+
+    private static String artifactIdentity(final String assetsDir, final Path engine,
+            final boolean nativeEngine) throws Exception {
+        final MessageDigest hash = MessageDigest.getInstance("SHA-256");
+        if (nativeEngine) hash.update("native\n".getBytes(StandardCharsets.UTF_8));
+        hashTree(hash, engine);
+        hashTree(hash, Path.of(assetsDir, "res"));
+        for (final ForgePreferences.FPref pref : ForgePreferences.FPref.values()) {
+            hash.update((pref.name() + "=" + FModel.getPreferences().getPref(pref) + "\n").getBytes(StandardCharsets.UTF_8));
+        }
+        return HexFormat.of().formatHex(hash.digest());
     }
 
     private static void hashTree(final MessageDigest hash, final Path root) throws Exception {

@@ -60,7 +60,6 @@ try{
  const expected=[];
  for(let i=0;i<6;i++){expected.push({p,v:await views(src)});p=await step(src,p,history)}
  const terminal={p,v:await views(src)};
- // Decision42 is consumed into the in-memory delivery queue but not committed.
  await src.call("submitAction",{payload:JSON.stringify(scriptedAnswer({prompt:p}))});
  const uncommitted=(await read(src)).entries[0];
  assert.equal(uncommitted.sequence,42);
@@ -80,7 +79,6 @@ try{
      await e.call("submitAction",{payload:JSON.stringify(entry.action)});
      const b=await read(e);
      assert.deepEqual(b.entries,[entry]);
-     // The corresponding exact entry was already durably committed by the original process.
      await e.call("acknowledgeDecisionJournal",{sequence:String(entry.sequence)});
      q=await prompt(e,q.promptId);
    }
@@ -89,7 +87,6 @@ try{
  restored=engine();let restoredP=await restoreTail(restored,persisted,true);
  assert.deepEqual(restoredP,terminal.p);assert.deepEqual(await views(restored),terminal.v);
  console.log("ACKNOWLEDGED_WAL_TAIL_RESTORED",41);
- // Commit decision42 but deliberately kill before acknowledging it.
  await restored.call("submitAction",{payload:JSON.stringify(uncommitted.action)});
  const b=await read(restored);
  assert.deepEqual(b.entries,[uncommitted]);
@@ -108,6 +105,10 @@ try{
  await restored.kill();restored=null;invalid=engine();stored.verification.state="invalid";
  await assert.rejects(invalid.call("restoreReplaySnapshot",{payload:JSON.stringify(stored)}),/terminal state.RNG divergence/);
  console.log("CORRUPT_SNAPSHOT_REJECTED");
+ await invalid.kill();invalid=engine();
+ const wrongIdentity={...stored,identity:"0".repeat(64)};
+ await assert.rejects(invalid.call("restoreReplaySnapshot",{payload:JSON.stringify(wrongIdentity)}),/identity mismatch/);
+ console.log("WRONG_ARTIFACT_IDENTITY_REJECTED");
 }finally{
   try { await Promise.all([src,restored,invalid].filter(Boolean).map(e=>e.kill())); }
   finally { rmSync(directory,{recursive:true,force:true}); }

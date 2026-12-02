@@ -53,6 +53,7 @@ public final class ManaBrewEngineAdapter {
     private static final int PAUPER_COMMANDER_DAMAGE_TO_LOSE = 16;
     private final Map<String, ManaBrewInteractiveSession> sessions = new ConcurrentHashMap<>();
     private final java.util.function.Function<byte[], byte[]> witnessHasher;
+    private final java.util.function.Supplier<java.nio.file.Path> replayArtifact;
     private volatile boolean initialized;
     private String assetsDir;
     private String replayIdentity;
@@ -61,7 +62,17 @@ public final class ManaBrewEngineAdapter {
         this(GameCheckpoint::sha256);
     }
 
+    public ManaBrewEngineAdapter(final java.util.function.Supplier<java.nio.file.Path> replayArtifact) {
+        this(GameCheckpoint::sha256, Objects.requireNonNull(replayArtifact));
+    }
+
     public ManaBrewEngineAdapter(final java.util.function.Function<byte[], byte[]> witnessHasher) {
+        this(witnessHasher, null);
+    }
+
+    private ManaBrewEngineAdapter(final java.util.function.Function<byte[], byte[]> witnessHasher,
+            final java.util.function.Supplier<java.nio.file.Path> replayArtifact) {
+        this.replayArtifact = replayArtifact;
         this.witnessHasher = Objects.requireNonNull(witnessHasher, "witnessHasher");
         if (!"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                 .equals(GameCheckpoint.digest(new byte[0], witnessHasher))
@@ -326,7 +337,9 @@ public final class ManaBrewEngineAdapter {
 
     synchronized String replayIdentity() {
         if (replayIdentity == null) {
-            replayIdentity = GameCheckpoint.identity(assetsDir);
+            replayIdentity = replayArtifact == null
+                    ? GameCheckpoint.identity(assetsDir)
+                    : GameCheckpoint.nativeIdentity(assetsDir, replayArtifact);
         }
         return replayIdentity;
     }

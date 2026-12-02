@@ -252,7 +252,10 @@ across an application update. Chromium success is not Safari evidence.
 
 The private native `forge_command` dispatcher now exposes the same journal
 read/acknowledge, drain and snapshot export/restore calls as the JVM interactive
-server. The sequence parser rejects fractional and out-of-range values. These
+server. Native snapshot identity hashes the actual shared library containing
+`forge_command`, resolved by GraalVM, together with the assets and preferences;
+JVM snapshots retain the existing packaged-JAR identity. Unavailable artifact
+identity fails closed. The sequence parser rejects fractional and out-of-range values. These
 are engine-local calls, not player or relay RPCs. The adapter regression checks
 routing and malformed input rejection without claiming a live restore.
 
