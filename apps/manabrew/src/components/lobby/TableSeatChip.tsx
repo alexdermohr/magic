@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { Bot, Crown, Plus, User, X } from "lucide-react";
+import { Bot, Crown, Plus, Shuffle, User, X } from "lucide-react";
 import { usePlayerAvatar } from "@/hooks/usePlayerAvatar";
 import { stripUsernameTag } from "@/lib/username";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,9 @@ interface TableSeatChipProps {
   ready?: boolean;
   isYou?: boolean;
   onRemove?: () => void;
+  onRandom?: () => void;
+  onReroll?: () => void;
+  botBusy?: boolean;
   nameLabel?: string;
   statusLabel?: string;
   size?: "card" | "room";
@@ -31,6 +34,9 @@ export function TableSeatChip({
   ready = false,
   isYou = false,
   onRemove,
+  onRandom,
+  onReroll,
+  botBusy = false,
   nameLabel,
   statusLabel,
   size = "card",
@@ -39,6 +45,24 @@ export function TableSeatChip({
 }: TableSeatChipProps) {
   const avatarUrl = usePlayerAvatar(player?.username);
   if (!player) {
+    if (onRandom) {
+      return (
+        <button
+          type="button"
+          disabled={botBusy}
+          onClick={onRandom}
+          title="Add a random bot"
+          aria-label={`Add random bot to seat ${seatIndex + 1}`}
+          style={style}
+          className={cn(
+            "flex h-12 w-12 items-center justify-center rounded-full border border-dashed border-primary/50 bg-card text-primary hover:bg-primary/15 disabled:opacity-50 sm:h-14 sm:w-14",
+            className,
+          )}
+        >
+          <Shuffle aria-hidden="true" className="h-5 w-5" />
+        </button>
+      );
+    }
     if (!joinable) {
       return (
         <div
@@ -79,7 +103,10 @@ export function TableSeatChip({
       </button>
     );
   }
-  const name = stripUsernameTag(player.username);
+  const name =
+    player.is_bot && player.selected_deck_name
+      ? player.selected_deck_name
+      : stripUsernameTag(player.username);
   const label = player.is_bot ? `${name} (bot)` : isHost ? `${name} (table host)` : name;
   const accessibleLabel = statusLabel ? `${label}, ${statusLabel}` : label;
   return (
@@ -130,9 +157,25 @@ export function TableSeatChip({
             )}
           />
         )}
+        {onReroll && (
+          <button
+            type="button"
+            disabled={botBusy}
+            title="Random new bot deck"
+            aria-label={`Random new deck for ${name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onReroll();
+            }}
+            className="absolute -right-2.5 -top-2.5 flex min-h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:text-primary disabled:opacity-50 touch:min-h-11 touch:min-w-11"
+          >
+            <Shuffle aria-hidden="true" className="h-3 w-3" />
+          </button>
+        )}
         {onRemove && (
           <button
             type="button"
+            disabled={botBusy}
             title={`Remove bot`}
             aria-label={`Remove ${name}`}
             onClick={(event) => {

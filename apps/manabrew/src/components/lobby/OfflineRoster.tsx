@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Plus, Shuffle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { DeckAssignment } from "./deckSelection.types";
@@ -18,6 +18,7 @@ interface OfflineRosterProps {
   onClear: (seatId: string) => void;
   onRemove: (seatId: string) => void;
   onRandom: (seatId: string) => void;
+  onFillRandom: () => void;
   onAdd: () => void;
 }
 
@@ -34,6 +35,7 @@ export function OfflineRoster({
   onClear,
   onRemove,
   onRandom,
+  onFillRandom,
   onAdd,
 }: OfflineRosterProps) {
   return (
@@ -64,6 +66,17 @@ export function OfflineRoster({
           />
         </div>
       ))}
+      {roster.seats.slice(1).some((seat) => !seat.deck) && (
+        <Button
+          variant="outline"
+          disabled={disabled || !randomAvailable}
+          onClick={onFillRandom}
+          className="h-auto min-h-14 shrink-0 gap-2 border-dashed px-4 sm:w-28"
+        >
+          <Shuffle className="size-4" />
+          Fill empty bots
+        </Button>
+      )}
       {multiplayer && roster.seats.length - 1 < MAX_OFFLINE_BOTS && (
         <Button
           variant="outline"
