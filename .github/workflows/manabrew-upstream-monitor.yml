@@ -2,7 +2,7 @@ name: Manabrew upstream monitor
 
 on:
   schedule:
-    - cron: "23 5 * * 1"
+    - cron: "23 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -12,45 +12,46 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - name: Check upstream version
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check upstream identity and maintain integration issue
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          current="$(node -p 'require("./apps/manabrew/package.json").version')"
-          latest_tag="$(gh api repos/witchesofthehill/manabrew/releases/latest --jq .tag_name)"
-          latest="${latest_tag#v}"
-          marker='<!-- manabrew-upstream-update -->'
-          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,body \
-            --jq '.[] | select(.body | contains("<!-- manabrew-upstream-update -->")) | .number' | head -n 1)"
-          if [[ "$current" == "$latest" || "$(printf '%s\n' "$current" "$latest" | sort -V | tail -n 1)" != "$latest" ]]; then
+          status="$(python3 scripts/manabrew-upstream-audit.py status)"
+          current="$(jq -r '.baseline.tag' <<< "$status")"
+          current_sha="$(jq -r '.baseline.commit' <<< "$status")"
+          latest="$(jq -r '.latest.tag' <<< "$status")"
+          latest_sha="$(jq -r '.latest.commit' <<< "$status")"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,body --jq '.[] | select(.body | contains("<!-- manabrew-upstream-update -->")) | .number' | head -n 1)"
+          if [[ "$(jq -r .status <<< "$status")" == current ]]; then
             if [[ -n "$existing" ]]; then
-              gh issue close "$existing" --repo "$GITHUB_REPOSITORY" --comment "Der versionierte Manabrew-Stand ist nicht mehr hinter dem neuesten stabilen Upstream-Release."
+              gh issue close "$existing" --repo "$GITHUB_REPOSITORY" --comment "Versionierte integrierte Basis entspricht dem aktuellen stabilen Upstream-Commit. Release-Abnahme bleibt separat."
             fi
             exit 0
           fi
-          title="Manabrew upstream v${latest} integrieren (lokal v${current})"
-          cat > "$RUNNER_TEMP/manabrew-upstream-update.md" <<EOF
-          $marker
+          title="Manabrew upstream ${latest} integrieren (lokal ${current})"
+          body="$RUNNER_TEMP/manabrew-upstream-update.md"
+          cat > "$body" <<EOF
+          <!-- manabrew-upstream-update -->
 
-          **Upstream:** https://github.com/witchesofthehill/manabrew/releases/tag/${latest_tag}
-          **Lokaler Quellstand:** v${current}
-          **Änderungen:** https://github.com/witchesofthehill/manabrew/compare/v${current}...${latest_tag}
+          **Upstream:** https://github.com/witchesofthehill/manabrew/releases/tag/${latest}
+          **Upstream-Commit:** ${latest_sha}
+          **Integrierte Basis:** ${current} (${current_sha})
+          **Änderungen:** https://github.com/witchesofthehill/manabrew/compare/${current_sha}...${latest_sha}
 
-          Magic betreibt einen angepassten Offline-Build mit eigenem Forge-WebImage und IndexedDB-Spielwiederherstellung.
-          Kein bloßer Versionsbump: sinnvolle Upstream-Änderungen selektiv übernehmen, lokal veränderte Spiel- und Deckdaten erhalten,
-          Forge-WASM neu bauen und die Offline-/Wiederherstellungsregressionen testen. Erst danach getrennten Release ausliefern.
+          Upstream-first: vor neuen eigenen Manabrew-Änderungen diese Integration priorisieren. Bestehende eigene Funktionen und Backports per vollständigem Drei-Wege-Diff abgleichen, unnötige Deltas entfernen. Kein bloßer Versionsbump. Forge-WASM, native Engine und Protokolle kohärent bauen; Offline-/Recovery-Regressionen, alte Spielstände und persönliche Decks schützen. Merge ist keine Produktivabnahme. Siehe docs/manabrew/MASTERPLAN.md.
           EOF
           if [[ -z "$existing" ]]; then
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
-              --body-file "$RUNNER_TEMP/manabrew-upstream-update.md"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
           else
-            old_title="$(gh issue view "$existing" --repo "$GITHUB_REPOSITORY" --json title --jq .title)"
-            if [[ "$old_title" != "$title" ]]; then
-              gh issue edit "$existing" --repo "$GITHUB_REPOSITORY" --title "$title" \
-                --body-file "$RUNNER_TEMP/manabrew-upstream-update.md"
+            old="$(gh issue view "$existing" --repo "$GITHUB_REPOSITORY" --json title,body)"
+            if [[ "$(jq -r .title <<< "$old")" != "$title" || "$(jq -r .body <<< "$old")" != "$(cat "$body")" ]]; then
+              gh issue edit "$existing" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
             fi
           fi

@@ -1,6 +1,14 @@
 # Manabrew – Entwicklungs- und Abnahmeplan
 
-Stand: 30. November 2026. Dieser Plan koordiniert die Arbeit; [AI_ROADMAP.md](AI_ROADMAP.md) bleibt die fachliche KI-Roadmap, [README.md](README.md) und [releases/](releases/) dokumentieren technische Historie und Releases. Keine parallele Auftragsliste.
+Stand: 2. Dezember 2026 (historische Ausgangslage unten). Dieser Plan koordiniert die Arbeit; [AI_ROADMAP.md](AI_ROADMAP.md) bleibt die fachliche KI-Roadmap, [README.md](README.md) und [releases/](releases/) dokumentieren technische Historie und Releases. Keine parallele Auftragsliste.
+
+## Verbindlich: Upstream zuerst (2. Dezember 2026)
+
+Vor eigener Manabrew-Implementierung `python3 scripts/manabrew-upstream-audit.py check` im Repository-Stamm ausführen. Bei veralteter Basis zuerst die bestehende [Upstream-Aufgabe #128](https://github.com/alexdermohr/magic/issues/128) bearbeiten. Die tägliche Überwachung vergleicht Release-Tag **und Commit**, die PR-Prüfung meldet veraltete Basis bei App-Änderungen. Nur dokumentierte akute Betriebsreparaturen gemäß [AGENTS.md](../../AGENTS.md) sind ausgenommen. Keine automatische produktive Auslieferung ungeprüfter Releases.
+
+**Vollständiger Drei-Wege-Abgleich:** eigene Basis e52241c, Upstream v3.81.0 / 49d684fab668faef47593dc5b4099e0444a967e2, Ziel v3.101.0 / 8a4179651fd21e6aa298fc6edeae6dc4bc53cdeb. 2602 identische, 404 nur upstream veränderte, 208 nur lokal veränderte, 65 beidseitig unterschiedliche Pfade und ein bereits identischer Backport; tatsächlicher Git-Merge: 40 Konfliktpfade. Evidenz: Grabowski-Tasks 7f108cb438c74bbb9847356d und 8faca8dbd5664a19b29338a8. Forge-Gitlink upstream, eigener gepinnter Bootstrap lokal; bewusst zusammenführen. Keine Konfliktauflösung oder Build-Abnahme behauptet.
+
+**Nächste Reihenfolge:** (1) integrierter Upstream-Kandidat mit #1221 (retained tables/rematch), #1280 (browser bot rewind, nicht native Persistenz) und #1276 (deprecates Rust rules engine, not ManaBot); vorhandene eigene Hybrid-/Transportkorrekturen prüfen statt doppeln; (2) native dauerhafte Spielpersistenz und Identität, physisches iPad und natürliche Viererpartien; (3) messen und gezielt verbessern, bestehende Benchmarks und Deckanalyse nutzen. Neue eigene Features erst nach aktueller Upstream-Basis. Keine zweite Regelengine, kein zweiter Deckeditor oder Rematch.
 
 ## Ziel und Grenzen
 
