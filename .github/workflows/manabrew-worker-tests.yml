@@ -7,6 +7,8 @@ on:
       - "apps/manabrew/package.json"
       - "apps/manabrew/packages/forge-wasm/forge-engine.worker.js"
       - "apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs"
+      - "apps/manabrew/packages/forge-wasm/node-worker.cjs"
+      - "apps/manabrew/packages/forge-wasm/node-worker.test.mjs"
       - "apps/manabrew/packages/forge-wasm/engine.js"
       - "apps/manabrew/packages/forge-wasm/seat.js"
       - "apps/manabrew/src/platform/web.ts"
@@ -40,7 +42,7 @@ jobs:
           ln -s "$RUNNER_TEMP/manabrew-worker/node_modules" apps/manabrew/node_modules
       - name: Test supervisor and seat reader
         run: |
-          node --test apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs
+          npm --prefix apps/manabrew run test:forge-supervisor
           npm --prefix apps/manabrew run test:ipad-seat-reader
       - name: Test offline lifecycle diagnostics
         run: npm --prefix apps/manabrew run test:offline-resume-diagnostics
