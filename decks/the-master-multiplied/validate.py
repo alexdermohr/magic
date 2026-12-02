@@ -43,6 +43,9 @@ SWAPS_V5_TO_V6 = {
     "Electroduplicate": "Relic of Legends",
     "Aggravated Assault": "Tibalt's Trickery"
 }
+SWAPS_V6_TO_V7 = {
+    "Tibalt's Trickery": "Return the Favor",
+}
 EXPECTED_ROCKS = {
     "Sol Ring", "Arcane Signet", "Rakdos Signet",
     "Talisman of Indulgence", "Fellwar Stone", "Mind Stone",
@@ -72,7 +75,7 @@ def oracle(cards: list[str]) -> dict[str,dict]:
         body=json.dumps({"identifiers":[{"name":c} for c in group]}).encode("utf-8")
         req=urllib.request.Request(
             "https://api.scryfall.com/cards/collection",data=body,
-            headers={"User-Agent":"TheMasterB3Validator/6.0 (https://github.com/alexdermohr/magic)",
+            headers={"User-Agent":"TheMasterB3Validator/7.0 (https://github.com/alexdermohr/magic)",
                      "Accept":"application/json","Content-Type":"application/json"},method="POST")
         with urllib.request.urlopen(req,timeout=20) as res:
             data=json.load(res)
@@ -95,6 +98,7 @@ def main() -> int:
     v3=names(ROOT/"versions/2026-10-18-b3-v3.txt")
     v4=names(ROOT/"versions/2026-10-18-b3-v4.txt")
     v5=names(ROOT/"versions/2026-10-18-b3-v5.txt")
+    v6=names(ROOT/"versions/2026-12-02-b3-v6.txt")
     for required in ["README.md","analysis.md"]:
         assert_ok((ROOT/required).is_file(),f"Missing documentation {required}")
     out23=set(v2)-set(v3)
@@ -103,8 +107,10 @@ def main() -> int:
     in34=set(v4)-set(v3)
     out45=set(v4)-set(v5)
     in45=set(v5)-set(v4)
-    out56=set(v5)-set(current)
-    in56=set(current)-set(v5)
+    out56=set(v5)-set(v6)
+    in56=set(v6)-set(v5)
+    out67=set(v6)-set(current)
+    in67=set(current)-set(v6)
     assert_ok(out23==set(SWAPS_V2_TO_V3),f"V2 outgoing swap mismatch: {sorted(out23)}")
     assert_ok(in23==set(SWAPS_V2_TO_V3.values()),f"V3 incoming swap mismatch: {sorted(in23)}")
     assert_ok(out34==set(SWAPS_V3_TO_V4),f"V3 outgoing swap mismatch: {sorted(out34)}")
@@ -113,7 +119,10 @@ def main() -> int:
     assert_ok(in45==set(SWAPS_V4_TO_V5.values()),f"V5 incoming swap mismatch: {sorted(in45)}")
     assert_ok(out56==set(SWAPS_V5_TO_V6),f"V5 outgoing swap mismatch: {sorted(out56)}")
     assert_ok(in56==set(SWAPS_V5_TO_V6.values()),f"V5 incoming swap mismatch: {sorted(in56)}")
-    assert_ok(len({frozenset(v) for v in [v1,v2,v3,v4,v5,current]})==6,"Historical versions not distinct")
+    assert_ok(out67==set(SWAPS_V6_TO_V7),f"V6 outgoing swap mismatch: {sorted(out67)}")
+    assert_ok(in67==set(SWAPS_V6_TO_V7.values()),f"V7 incoming swap mismatch: {sorted(in67)}")
+    assert_ok(current==[SWAPS_V6_TO_V7.get(card,card) for card in v6],"V7 must differ from V6 only by the requested swap")
+    assert_ok(len({frozenset(v) for v in [v1,v2,v3,v4,v5,v6,current]})==7,"Historical versions not distinct")
     assert_ok(EXPECTED_ROCKS.issubset(set(current)) and len(EXPECTED_ROCKS)==9,
               "Expected 9 active mana artifacts missing")
     assert_ok("Ruby Medallion" in current, "Expected cost reducer missing")
@@ -122,7 +131,7 @@ def main() -> int:
     for index,card in enumerate(current,1):
         assert_ok(f"| {index} | {card} |" in analysis,
                   f"Active card missing in ordered 100-slot analysis: {index} {card}")
-    print("STRUCTURE PASS: 100 cards, 9 mana artifacts plus Ruby Medallion, V1-V5 archived, 8/5/4/5 swaps, 100/100 analysis")
+    print("STRUCTURE PASS: 100 cards, 9 mana artifacts plus Ruby Medallion, V1-V6 archived, 8/5/4/5/1 swaps, 100/100 analysis")
     if not a.oracle:
         print("LIVE ORACLE NOT RUN (execute with --oracle)")
         return 0
