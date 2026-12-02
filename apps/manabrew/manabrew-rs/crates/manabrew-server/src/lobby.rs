@@ -16,6 +16,31 @@ use manabrew_relay_protocol::{DEFAULT_RECONNECT_TIMEOUT_S, PROTOCOL_VERSION};
 const MIN_RECONNECT_TIMEOUT_S: u32 = 10;
 // Must stay below manabrew_game_runtime 's 120s relay response_timeout
 const MAX_RECONNECT_TIMEOUT_S: u32 = 90;
+const MAX_HOSTED_FORGE_RECONNECT_TIMEOUT_S: u32 = 24 * 60 * 60;
+
+fn effective_reconnect_timeout_s(
+    requested: Option<u32>,
+    hosted_forge: bool,
+    operator_policy: Option<u32>,
+) -> u32 {
+    if hosted_forge {
+        if let Some(timeout) = operator_policy {
+            return timeout.clamp(
+                MAX_RECONNECT_TIMEOUT_S,
+                MAX_HOSTED_FORGE_RECONNECT_TIMEOUT_S,
+            );
+        }
+    }
+    requested
+        .unwrap_or(DEFAULT_RECONNECT_TIMEOUT_S)
+        .clamp(MIN_RECONNECT_TIMEOUT_S, MAX_RECONNECT_TIMEOUT_S)
+}
+
+fn hosted_forge_reconnect_policy() -> Option<u32> {
+    std::env::var("MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S")
+        .ok()
+        .and_then(|value| value.parse().ok())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn create_room_sync(
@@ -98,6 +123,14 @@ pub fn create_room_sync(
         None => false,
     };
 
+    let timeout = effective_reconnect_timeout_s(
+        reconnect_timeout_s,
+        hosted
+            && matches!(engine, EngineKind::Forge)
+            && draft_config.is_none()
+            && sealed_config.is_none(),
+        hosted_forge_reconnect_policy(),
+    );
     let room_id = uuid::Uuid::new_v4().to_string();
     let room = Room::new(
         room_id.clone(),
@@ -113,9 +146,7 @@ pub fn create_room_sync(
         sealed_config,
         official,
         password.filter(|value| !value.is_empty()),
-        reconnect_timeout_s
-            .unwrap_or(DEFAULT_RECONNECT_TIMEOUT_S)
-            .clamp(MIN_RECONNECT_TIMEOUT_S, MAX_RECONNECT_TIMEOUT_S),
+        timeout,
         table_style,
     );
     let info = room.to_room_info();
@@ -231,6 +262,14 @@ pub fn resume_room_sync(
     };
 
     let restored_players = resumed_slots(&spec, player_id, &username);
+    let timeout = effective_reconnect_timeout_s(
+        spec.reconnect_timeout_s,
+        spec.hosted
+            && matches!(spec.engine, EngineKind::Forge)
+            && spec.draft_config.is_none()
+            && spec.sealed_config.is_none(),
+        hosted_forge_reconnect_policy(),
+    );
     let mut room = Room::new(
         spec.room_id.clone(),
         spec.room_name,
@@ -245,9 +284,7 @@ pub fn resume_room_sync(
         spec.sealed_config,
         official,
         spec.password.filter(|value| !value.is_empty()),
-        spec.reconnect_timeout_s
-            .unwrap_or(DEFAULT_RECONNECT_TIMEOUT_S)
-            .clamp(MIN_RECONNECT_TIMEOUT_S, MAX_RECONNECT_TIMEOUT_S),
+        timeout,
         spec.table_style,
     );
     room.resume_token = spec.resume_token;
@@ -838,4 +875,35 @@ pub fn reset_room_to_lobby(
     }
 
     Some((info, notify))
+}
+
+#[cfg(test)]
+mod reconnect_policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_opted_in_hosted_forge_can_exceed_the_ordinary_reconnect_limit() {
+        assert_eq!(effective_reconnect_timeout_s(Some(120), true, None), 90);
+        assert_eq!(
+            effective_reconnect_timeout_s(Some(86_400), false, Some(86_400)),
+            90
+        );
+        assert_eq!(
+            effective_reconnect_timeout_s(Some(120), true, Some(86_400)),
+            86_400
+        );
+        assert_eq!(
+            effective_reconnect_timeout_s(Some(120), true, Some(u32::MAX)),
+            86_400
+        );
+        assert_eq!(effective_reconnect_timeout_s(Some(10), true, Some(0)), 90);
+        assert_eq!(
+            effective_reconnect_timeout_s(Some(10), false, Some(86_400)),
+            10
+        );
+        assert_eq!(
+            effective_reconnect_timeout_s(None, true, None),
+            DEFAULT_RECONNECT_TIMEOUT_S.clamp(10, 90)
+        );
+    }
 }
