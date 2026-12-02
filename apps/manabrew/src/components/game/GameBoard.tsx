@@ -41,6 +41,7 @@ import { useTheme } from "@/hooks/useTheme";
 import {
   botAvatarUrl,
   isBotSeat,
+  playerDisplayName,
   manaAbilityInfos,
   relayAvatarUrl,
 } from "@/components/game/game.utils";
@@ -778,6 +779,7 @@ export function GameBoard({
   // detection). Stashed for later use.
   const hoveredOpponentRef = useRef<string | null>(null);
   const gameDecks = useGameStore((s) => s.gameDecks);
+  const isMultiplayer = useGameStore((s) => s.isMultiplayer);
   const hiddenPlaymats = useGameStore((s) => s.hiddenPlaymats);
   const myAvatar = useAuthStore((s) => s.account?.avatarUrl);
   const defaultPlaymatAssetId = usePreferencesStore((s) => s.defaultPlaymatAssetId);
@@ -786,6 +788,11 @@ export function GameBoard({
   const playerDecks = useServerStore((s) => s.playerDecks);
   const relayPlayers = useServerStore((s) => s.players);
   const currentRoom = useServerStore((s) => s.currentRoom);
+  const displayName = useCallback(
+    (player: ClientPlayerDto) =>
+      playerDisplayName(player, currentRoom?.players, gameDecks[player.id]?.name, isMultiplayer),
+    [currentRoom?.players, gameDecks, isMultiplayer],
+  );
 
   const roomTableStyle = useServerStore((s) => s.currentRoom?.table_style);
   const boardBackgroundId = usePreferencesStore((s) => s.boardBackgroundId);
@@ -1194,7 +1201,7 @@ export function GameBoard({
       const isBot = isBotSeat(player, currentRoom?.players);
       return {
         playerId: player.id,
-        name: stripUsernameTag(player.name),
+        name: displayName(player),
         isSelf,
         life: dev.life ?? player.life,
         color,
@@ -1257,6 +1264,7 @@ export function GameBoard({
     gameTheme.textMuted,
     devOverrides,
     currentRoom,
+    displayName,
     myPermanents,
     opponentPermanentsByPlayer,
   ]);
@@ -1479,22 +1487,21 @@ export function GameBoard({
           back: op.library.length === 0,
           onOpen:
             op.library.length > 0
-              ? () => onOpenZone(`Top of ${stripUsernameTag(op.name)}'s Library`, op.library)
+              ? () => onOpenZone(`Top of ${displayName(op)}'s Library`, op.library)
               : undefined,
         },
         {
           key: ZONE_TILE_KEY.graveyard,
           count: op.graveyard.length,
           topCard: top(op.graveyard),
-          onOpen: () =>
-            openOpZone(`${stripUsernameTag(op.name)}'s Graveyard`, op.graveyard, gyTargets),
+          onOpen: () => openOpZone(`${displayName(op)}'s Graveyard`, op.graveyard, gyTargets),
           highlightColor: gyTargets.length > 0 ? targetColor : gyPlayable ? available : undefined,
         },
         {
           key: ZONE_TILE_KEY.exile,
           count: op.exile.length,
           topCard: top(op.exile),
-          onOpen: () => openOpZone(`${stripUsernameTag(op.name)}'s Exile`, op.exile, exTargets),
+          onOpen: () => openOpZone(`${displayName(op)}'s Exile`, op.exile, exTargets),
           highlightColor: exTargets.length > 0 ? targetColor : exPlayable ? available : undefined,
         },
       ];
@@ -1504,8 +1511,7 @@ export function GameBoard({
           count: op.commandZone.length,
           topCard: top(op.commandZone),
           previewCards: op.commandZone,
-          onOpen: () =>
-            openOpZone(`${stripUsernameTag(op.name)}'s Command Zone`, op.commandZone, cmdTargets),
+          onOpen: () => openOpZone(`${displayName(op)}'s Command Zone`, op.commandZone, cmdTargets),
           highlightColor: cmdTargets.length > 0 ? targetColor : cmdPlayable ? available : undefined,
           commander: playerColors[OPPONENT_SEATS[oppIndex] ?? "opponent1"],
           commanderTax: top(op.commandZone)?.commanderTax,
@@ -1519,7 +1525,7 @@ export function GameBoard({
           key: ZONE_TILE_KEY.junkyard,
           count: op.junkyard.length,
           topCard: top(op.junkyard),
-          onOpen: () => onOpenZone(`${stripUsernameTag(op.name)}'s Junkyard`, op.junkyard),
+          onOpen: () => onOpenZone(`${displayName(op)}'s Junkyard`, op.junkyard),
         });
       }
       byPlayer[op.id] = tiles;
@@ -1531,6 +1537,7 @@ export function GameBoard({
     me.attractionsCount,
     me.junkyard,
     opponents,
+    displayName,
     gameTheme,
     playerColors,
     myCommandZone,
@@ -1727,7 +1734,7 @@ export function GameBoard({
     const nameOf = (id: string) =>
       id === me.id
         ? "You"
-        : stripUsernameTag(opponents.find((o) => o.id === id)?.name ?? "a player");
+        : (playerBarSpecs.find((player) => player.playerId === id)?.name ?? "a player");
     const pairs = new Map<
       string,
       {
@@ -1755,7 +1762,7 @@ export function GameBoard({
           `${p.attacker} ${p.attacker === "You" ? "attack" : "attacks"} ${p.defender} with ${p.count} ${p.count === 1 ? "attacker" : "attackers"}`,
       )
       .join(". ")}.`;
-  }, [battlefield, opponents, me.id]);
+  }, [battlefield, playerBarSpecs, me.id]);
   const boardSceneProps = {
     regions: unifiedRegions,
     hand: pixiHand,
@@ -1822,7 +1829,7 @@ export function GameBoard({
     selfColor: playerColors.self,
     opponents: opponents.map((opponent, index) => ({
       id: opponent.id,
-      name: stripUsernameTag(opponent.name),
+      name: displayName(opponent),
       color: playerColors[OPPONENT_SEATS[index] ?? "opponent1"],
       stops: opponentStopsMap.get(opponent.id) ?? new Set(DEFAULT_OPPONENT_STOPS),
     })),

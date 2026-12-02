@@ -22,6 +22,9 @@ on:
       - "apps/manabrew/scripts/test-seat-reader-resume.mjs"
       - "apps/manabrew/scripts/seat-observer.mjs"
       - "apps/manabrew/scripts/test-seat-observer.mjs"
+      - "apps/manabrew/scripts/four-player-ui-driver.mjs"
+      - "apps/manabrew/scripts/test-four-player-ui-driver.mjs"
+      - "apps/manabrew/scripts/test-ipad-four-player-full-game-ui.mjs"
   workflow_dispatch:
 
 permissions:
@@ -44,5 +47,7 @@ jobs:
         run: |
           npm --prefix apps/manabrew run test:forge-supervisor
           npm --prefix apps/manabrew run test:ipad-seat-reader
+      - name: Test four-player UI conclusion diagnostics
+        run: npm --prefix apps/manabrew run test:four-player-ui-driver
       - name: Test offline lifecycle diagnostics
         run: npm --prefix apps/manabrew run test:offline-resume-diagnostics
