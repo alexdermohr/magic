@@ -1067,10 +1067,6 @@ public final class InteractiveSnapshotExtractor {
         return null;
     }
 
-    // CostAdjustment is a cast-time op: it needs an activating player (else NPE)
-    // and mutates the SpellAbility, so set/restore the activator, skip face-down
-    // casts (which would flip the card), run on a copied cost, and swallow any
-    // failure back to the printed cost. null = no reduction (UI keeps printed).
     private static String effectiveManaCost(final Card card) {
         if (card.isLand()) {
             return null;
@@ -1079,12 +1075,10 @@ public final class InteractiveSnapshotExtractor {
         if (sa == null || !sa.isSpell() || sa.isCastFaceDown() || sa.getPayCosts() == null) {
             return null;
         }
-        final Player previousActivator = sa.getActivatingPlayer();
+        final Player activator = sa.getActivatingPlayer();
         try {
-            if (sa.getActivatingPlayer() == null) {
-                sa.setActivatingPlayer(card.getController());
-            }
-            final Cost adjusted = CostAdjustment.adjust(sa.getPayCosts().copy(), sa, false);
+            final SpellAbility preview = sa.copy(card, activator == null ? card.getController() : activator, true);
+            final Cost adjusted = CostAdjustment.adjust(preview.getPayCosts(), preview, false);
             if (adjusted == null || adjusted.getCostMana() == null) {
                 return null;
             }
@@ -1093,8 +1087,6 @@ public final class InteractiveSnapshotExtractor {
             return effective.isEmpty() || effective.equals(printed) ? null : effective;
         } catch (final RuntimeException error) {
             return null;
-        } finally {
-            sa.setActivatingPlayer(previousActivator);
         }
     }
 
