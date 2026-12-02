@@ -36,10 +36,33 @@ fn effective_reconnect_timeout_s(
         .clamp(MIN_RECONNECT_TIMEOUT_S, MAX_RECONNECT_TIMEOUT_S)
 }
 
+fn parse_hosted_forge_reconnect_policy(value: &str) -> Option<u32> {
+    value.trim().parse::<u32>().ok().map(|timeout| {
+        timeout.clamp(MAX_RECONNECT_TIMEOUT_S, MAX_HOSTED_FORGE_RECONNECT_TIMEOUT_S)
+    })
+}
+
 fn hosted_forge_reconnect_policy() -> Option<u32> {
-    std::env::var("MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    static POLICY: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *POLICY.get_or_init(|| {
+        match std::env::var("MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S") {
+            Ok(value) => match parse_hosted_forge_reconnect_policy(&value) {
+                Some(timeout) => {
+                    tracing::info!(reconnect_timeout_s = timeout, "Hosted Forge reconnect retention configured");
+                    Some(timeout)
+                }
+                None => {
+                    tracing::warn!("Invalid MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S; using ordinary retention");
+                    None
+                }
+            },
+            Err(std::env::VarError::NotPresent) => None,
+            Err(_) => {
+                tracing::warn!("Invalid MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S; using ordinary retention");
+                None
+            }
+        }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -880,6 +903,14 @@ pub fn reset_room_to_lobby(
 #[cfg(test)]
 mod reconnect_policy_tests {
     use super::*;
+
+    #[test]
+    fn hosted_retention_configuration_is_trimmed_and_bounded() {
+        assert_eq!(parse_hosted_forge_reconnect_policy(" 86400 "), Some(86_400));
+        assert_eq!(parse_hosted_forge_reconnect_policy("999999"), Some(86_400));
+        assert_eq!(parse_hosted_forge_reconnect_policy("0"), Some(90));
+        assert_eq!(parse_hosted_forge_reconnect_policy("invalid"), None);
+    }
 
     #[test]
     fn only_opted_in_hosted_forge_can_exceed_the_ordinary_reconnect_limit() {

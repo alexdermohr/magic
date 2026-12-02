@@ -41,10 +41,10 @@ index 3f80c0b..95c6fd7 100644
 +    }
 +}
 diff --git a/apps/manabrew/manabrew-rs/crates/manabrew-server/src/lobby.rs b/apps/manabrew/manabrew-rs/crates/manabrew-server/src/lobby.rs
-index a3289b3..bba6544 100644
+index a3289b3..aa42ba0 100644
 --- a/apps/manabrew/manabrew-rs/crates/manabrew-server/src/lobby.rs
 +++ b/apps/manabrew/manabrew-rs/crates/manabrew-server/src/lobby.rs
-@@ -16,6 +16,31 @@ use manabrew_relay_protocol::{DEFAULT_RECONNECT_TIMEOUT_S, PROTOCOL_VERSION};
+@@ -16,6 +16,54 @@ use manabrew_relay_protocol::{DEFAULT_RECONNECT_TIMEOUT_S, PROTOCOL_VERSION};
  const MIN_RECONNECT_TIMEOUT_S: u32 = 10;
  // Must stay below manabrew_game_runtime 's 120s relay response_timeout
  const MAX_RECONNECT_TIMEOUT_S: u32 = 90;
@@ -68,15 +68,38 @@ index a3289b3..bba6544 100644
 +        .clamp(MIN_RECONNECT_TIMEOUT_S, MAX_RECONNECT_TIMEOUT_S)
 +}
 +
++fn parse_hosted_forge_reconnect_policy(value: &str) -> Option<u32> {
++    value.trim().parse::<u32>().ok().map(|timeout| {
++        timeout.clamp(MAX_RECONNECT_TIMEOUT_S, MAX_HOSTED_FORGE_RECONNECT_TIMEOUT_S)
++    })
++}
++
 +fn hosted_forge_reconnect_policy() -> Option<u32> {
-+    std::env::var("MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S")
-+        .ok()
-+        .and_then(|value| value.parse().ok())
++    static POLICY: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
++    *POLICY.get_or_init(|| {
++        match std::env::var("MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S") {
++            Ok(value) => match parse_hosted_forge_reconnect_policy(&value) {
++                Some(timeout) => {
++                    tracing::info!(reconnect_timeout_s = timeout, "Hosted Forge reconnect retention configured");
++                    Some(timeout)
++                }
++                None => {
++                    tracing::warn!("Invalid MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S; using ordinary retention");
++                    None
++                }
++            },
++            Err(std::env::VarError::NotPresent) => None,
++            Err(_) => {
++                tracing::warn!("Invalid MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S; using ordinary retention");
++                None
++            }
++        }
++    })
 +}
  
  #[allow(clippy::too_many_arguments)]
  pub fn create_room_sync(
-@@ -98,6 +123,14 @@ pub fn create_room_sync(
+@@ -98,6 +146,14 @@ pub fn create_room_sync(
          None => false,
      };
  
@@ -91,7 +114,7 @@ index a3289b3..bba6544 100644
      let room_id = uuid::Uuid::new_v4().to_string();
      let room = Room::new(
          room_id.clone(),
-@@ -113,9 +146,7 @@ pub fn create_room_sync(
+@@ -113,9 +169,7 @@ pub fn create_room_sync(
          sealed_config,
          official,
          password.filter(|value| !value.is_empty()),
@@ -102,7 +125,7 @@ index a3289b3..bba6544 100644
          table_style,
      );
      let info = room.to_room_info();
-@@ -231,6 +262,14 @@ pub fn resume_room_sync(
+@@ -231,6 +285,14 @@ pub fn resume_room_sync(
      };
  
      let restored_players = resumed_slots(&spec, player_id, &username);
@@ -117,7 +140,7 @@ index a3289b3..bba6544 100644
      let mut room = Room::new(
          spec.room_id.clone(),
          spec.room_name,
-@@ -245,9 +284,7 @@ pub fn resume_room_sync(
+@@ -245,9 +307,7 @@ pub fn resume_room_sync(
          spec.sealed_config,
          official,
          spec.password.filter(|value| !value.is_empty()),
@@ -128,7 +151,7 @@ index a3289b3..bba6544 100644
          spec.table_style,
      );
      room.resume_token = spec.resume_token;
-@@ -839,3 +876,34 @@ pub fn reset_room_to_lobby(
+@@ -839,3 +899,42 @@ pub fn reset_room_to_lobby(
  
      Some((info, notify))
  }
@@ -136,6 +159,14 @@ index a3289b3..bba6544 100644
 +#[cfg(test)]
 +mod reconnect_policy_tests {
 +    use super::*;
++
++    #[test]
++    fn hosted_retention_configuration_is_trimmed_and_bounded() {
++        assert_eq!(parse_hosted_forge_reconnect_policy(" 86400 "), Some(86_400));
++        assert_eq!(parse_hosted_forge_reconnect_policy("999999"), Some(86_400));
++        assert_eq!(parse_hosted_forge_reconnect_policy("0"), Some(90));
++        assert_eq!(parse_hosted_forge_reconnect_policy("invalid"), None);
++    }
 +
 +    #[test]
 +    fn only_opted_in_hosted_forge_can_exceed_the_ordinary_reconnect_limit() {
