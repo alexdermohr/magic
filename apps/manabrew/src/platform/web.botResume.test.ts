@@ -184,4 +184,25 @@ describe("browser bot transport recovery", () => {
     old.deliverClose();
     await server.removeAiBot(params.username);
   });
+  it("supports passwordless relays with an empty password, but not a disconnected null", async () => {
+    const { server, internals } = adapter();
+    internals.serverPassword = "";
+    await server.spawnAiBot(params);
+    expect(mocks.config).toHaveBeenLastCalledWith(expect.objectContaining({ password: "" }));
+    await server.removeAiBot(params.username);
+    internals.serverPassword = null;
+    await expect(server.spawnAiBot(params)).rejects.toThrow("not connected to relay");
+    expect(internals.bots.size).toBe(0);
+  });
+  it("rejects a stale room or a room switch during WASM initialization", async () => {
+    const { server, internals } = adapter();
+    internals.currentRoomId = null;
+    await expect(server.spawnAiBot(params)).rejects.toThrow("not in the requested room");
+    internals.currentRoomId = params.roomId;
+    const starting = server.spawnAiBot(params);
+    internals.currentRoomId = "other-room";
+    await expect(starting).rejects.toThrow("room changed during initialization");
+    expect(internals.bots.size).toBe(0);
+    expect(peekSpawnedBots(params.roomId)).toEqual([]);
+  });
 });

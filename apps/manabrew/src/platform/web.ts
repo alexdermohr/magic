@@ -2055,22 +2055,29 @@ class WebServerApi implements IServerApi {
   }
 
   async spawnAiBot(params: SpawnAiBotParams): Promise<void> {
-    if (!this.relayUrl || this.serverPassword == null) {
+    const serverPassword = this.serverPassword;
+    // Existing contract: null means disconnected; a passwordless relay uses "".
+    if (!this.relayUrl || serverPassword === null) {
       throw new Error("Cannot spawn bot: not connected to relay.");
+    }
+    // RoomCreated/RoomUpdate/RoomResumed set this before publishing to the UI.
+    const roomId = this.currentRoomId;
+    if (roomId !== params.roomId) {
+      throw new Error("Cannot spawn bot: not in the requested room.");
     }
     if (this.bots.has(params.username)) {
       throw new Error(`Bot '${params.username}' is already running.`);
     }
     const generation = this.connectionGeneration;
     const wasm = await loadWasm();
-    if (generation !== this.connectionGeneration || !this.relayUrl || this.serverPassword == null ||
-        this.currentRoomId !== params.roomId) {
+    // disconnect changes the generation; leaving/switching rooms changes roomId.
+    // The captured password belongs to this generation, including empty strings.
+    if (generation !== this.connectionGeneration || !this.relayUrl || this.currentRoomId !== roomId) {
       throw new Error("Cannot spawn bot: relay connection or room changed during initialization.");
     }
     if (this.bots.has(params.username)) {
       throw new Error(`Bot '${params.username}' is already running.`);
     }
-    const serverPassword = this.serverPassword;
     const entry: BotEntry = {
       params,
       roomId: params.roomId,
