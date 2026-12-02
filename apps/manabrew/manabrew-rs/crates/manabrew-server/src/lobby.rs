@@ -14,7 +14,8 @@ use manabrew_protocol::game::PlaymatSettings;
 use manabrew_relay_protocol::{DEFAULT_RECONNECT_TIMEOUT_S, PROTOCOL_VERSION};
 
 const MIN_RECONNECT_TIMEOUT_S: u32 = 10;
-// Must stay below manabrew_game_runtime 's 120s relay response_timeout
+// The Rust backend uses MpscTransport::new_relay with a 120s response timeout;
+// hosted native Forge polls its separate action queue without that deadline.
 const MAX_RECONNECT_TIMEOUT_S: u32 = 90;
 const MAX_HOSTED_FORGE_RECONNECT_TIMEOUT_S: u32 = 24 * 60 * 60;
 

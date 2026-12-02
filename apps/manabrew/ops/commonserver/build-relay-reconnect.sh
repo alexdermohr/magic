@@ -39,5 +39,5 @@ DOCKER
 format=()
 # Podman defaults to OCI, which drops the inherited Docker HEALTHCHECK.
 if [[ "$oci" == podman ]]; then format=(--format docker); fi
-"$oci" build "${format[@]}" --platform linux/amd64 --tag "$tag" --file "$tmp/src/Dockerfile.commonserver-relay" "$tmp/src"
+"$oci" build ${format[@]+"${format[@]}"} --platform linux/amd64 --tag "$tag" --file "$tmp/src/Dockerfile.commonserver-relay" "$tmp/src"
 "$oci" image inspect "$tag" --format '{{.Id}}'

@@ -138,6 +138,7 @@ async function rejoinAfterRelayRestart() {
           ? session.reconnectTimeoutS
           : undefined;
     let deadline = Date.now() + selfReconnectWindowS(timeoutS) * 1000;
+    let missingRoomAttempts = 0;
     let hiddenSince: number | null = document.hidden ? Date.now() : null;
     onVisibilityChange = () => {
       if (document.hidden) {
@@ -169,7 +170,17 @@ async function rejoinAfterRelayRestart() {
           void useGameStore.getState().endGame();
           return;
         }
-        await new Promise((resolve) => setTimeout(resolve, REJOIN_RETRY_DELAY_MS));
+        // RoomNotFound is also returned while a live native host reconstructs
+        // its room after a relay restart; it does not prove engine loss.
+        missingRoomAttempts =
+          error instanceof Error && error.message === SERVER_ERROR_CODE.RoomNotFound
+            ? Math.min(missingRoomAttempts + 1, 5)
+            : 0;
+        const retryDelay = Math.min(
+          30_000,
+          REJOIN_RETRY_DELAY_MS * 2 ** Math.max(0, missingRoomAttempts - 1),
+        );
+        await new Promise((resolve) => setTimeout(resolve, retryDelay));
       }
     }
     if (!ownsGame()) return;

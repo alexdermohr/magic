@@ -33,6 +33,7 @@ function harness(
   } = {},
 ) {
   const phases: string[] = [];
+  const delays: number[] = [];
   const resync = vi.fn();
   const abort = vi.fn();
   const notice = vi.fn();
@@ -59,7 +60,7 @@ function harness(
     Date: { now: () => now },
     Error,
     document: doc,
-    REJOIN_RETRY_DELAY_MS: 2,
+    REJOIN_RETRY_DELAY_MS: 2000,
     selfReconnectWindowS,
     useServerStore: {
       getState: () => ({ currentRoom: room, gameId, reconnect, roomPassword: null, joinRoom }),
@@ -71,10 +72,16 @@ function harness(
       reconnect = { phase };
     },
     resumeReconnectDeadline: (deadline: number) => deadline,
-    setTimeout: (callback: () => void) => callback(),
+    setTimeout: (callback: () => void, delay: number) => {
+      delays.push(delay);
+      callback();
+    },
     getPlatform: () => ({ server: { requestResync: resync } }),
     useGameStore: { getState: () => ({ endGame: abort }) },
-    SERVER_ERROR_CODE: { GameAlreadyStarted: "game_already_started" },
+    SERVER_ERROR_CODE: {
+      GameAlreadyStarted: "game_already_started",
+      RoomNotFound: "room_not_found",
+    },
     toast: { error: notice },
   });
   runInContext(code, ctx);
@@ -88,6 +95,7 @@ function harness(
   return {
     run,
     phases,
+    delays,
     resync,
     abort,
     listeners,
@@ -139,6 +147,35 @@ describe("hidden guest room rejoin", () => {
       expect(h.resync).toHaveBeenCalledOnce();
       expect(h.abort).not.toHaveBeenCalled();
     }
+  });
+
+  it("backs off while a missing hosted room is reconstructed without aborting at 120 seconds", async () => {
+    let h: ReturnType<typeof harness>;
+    let attempts = 0;
+    const joinRoom = vi.fn().mockImplementation(async () => {
+      if (++attempts <= 6) {
+        h.advance(25_000);
+        throw new Error("room_not_found");
+      }
+    });
+    h = harness(joinRoom, true, { hidden: false, timeoutS: 86_400 });
+    await h.run();
+    expect(h.delays).toEqual([2000, 4000, 8000, 16000, 30000, 30000]);
+    expect(h.resync).toHaveBeenCalledOnce();
+    expect(h.abort).not.toHaveBeenCalled();
+  });
+
+  it("ends a permanently absent room only when its advertised reconnect window expires", async () => {
+    let h: ReturnType<typeof harness>;
+    const joinRoom = vi.fn().mockImplementation(async () => {
+      h.advance(43_200_000);
+      throw new Error("room_not_found");
+    });
+    h = harness(joinRoom, true, { hidden: false, timeoutS: 86_400 });
+    await h.run();
+    expect(joinRoom).toHaveBeenCalledTimes(2);
+    expect(h.abort).toHaveBeenCalledOnce();
+    expect(h.resync).not.toHaveBeenCalled();
   });
 
   it("keeps the ordinary foreground rejoin limit", async () => {
