@@ -26,6 +26,7 @@ export interface HostedAiGameLaunch {
   gameId: string;
   username: string;
   ownsForgeHost?: boolean;
+  reconnectTimeoutS?: number;
   relay?: ServerConnectionDefaults;
   playerOrder: string[];
   decks: Deck[];
@@ -116,10 +117,15 @@ export async function stopLocalHostedAiRelay(): Promise<void> {
   // Start both operations now. Waiting for the socket close before stopping
   // its local server can deadlock, and a delayed stop must never be submitted
   // after a replacement game has begun.
-  const disconnect = useServerStore.getState().disconnect().catch((error) =>
-    console.warn("[hostedAiPlay] failed to disconnect from the local relay:", error));
-  const stop = getPlatform().invoke("stop_local_relay").catch((error) =>
-    console.warn("[hostedAiPlay] failed to stop the local relay:", error));
+  const disconnect = useServerStore
+    .getState()
+    .disconnect()
+    .catch((error) =>
+      console.warn("[hostedAiPlay] failed to disconnect from the local relay:", error),
+    );
+  const stop = getPlatform()
+    .invoke("stop_local_relay")
+    .catch((error) => console.warn("[hostedAiPlay] failed to stop the local relay:", error));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -180,7 +186,7 @@ async function joinHostedRoomAndPlay(
     );
 
     const expectedPlayers = 1 + request.opponentDecks.length;
-    await waitForRoom(
+    const readyRoom = await waitForRoom(
       (next) =>
         next.room_id === roomId &&
         next.players.length >= expectedPlayers &&
@@ -201,6 +207,7 @@ async function joinHostedRoomAndPlay(
     return {
       roomId,
       gameId: payload.game_id,
+      reconnectTimeoutS: readyRoom.reconnect_timeout_s,
       username,
       playerOrder: payload.player_order,
       decks: payload.player_order.map((playerName) => {

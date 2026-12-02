@@ -4,12 +4,8 @@ import { getPlatform } from "@/platform";
 import { useGameStore } from "@/stores/useGameStore";
 import { useServerStore } from "@/stores/useServerStore";
 import { DEFAULT_RECONNECT_TIMEOUT_S } from "@/types/server";
-import { resumeReconnectDeadline } from "@/lib/reconnectDeadline";
-// When it's our own connection that dropped (relay restart/deploy included),
-// give the full 120s the engine allows before auto-passing prompts, instead of
-// the room's opponent-facing reconnect window. The post-restart rejoin loop
-// shares this deadline.
-export const SELF_RECONNECT_WINDOW_S = 120;
+import { resumeReconnectDeadline, selfReconnectWindowS } from "@/lib/reconnectDeadline";
+import { armActiveGameSession, peekActiveGameSession } from "@/lib/activeGameSession";
 export interface MultiplayerInterruption {
   waiting: boolean;
   reason: "self" | "opponent";
@@ -24,6 +20,7 @@ export function useMultiplayerInterruption(): MultiplayerInterruption {
   const gameOverPrompt = useGameStore((s) => s.currentPrompt?.input.type === "gameOver");
   const reconnectPhase = useServerStore((s) => s.reconnect.phase);
   const currentRoom = useServerStore((s) => s.currentRoom);
+  const relayGameId = useServerStore((s) => s.gameId);
   const username = useServerStore((s) => s.username);
   const gamePlayers = useGameStore((s) => s.gameView?.players);
   // An eliminated player is a spectator: the game never needs them again, so
@@ -62,30 +59,85 @@ export function useMultiplayerInterruption(): MultiplayerInterruption {
     !gameOver &&
     !gameOverPrompt &&
     (selfDisconnected || disconnectedNames.length > 0);
+  const session = peekActiveGameSession();
+  const gameId = relayGameId || session?.gameId || null;
+  const sessionTimeoutS =
+    session?.gameId === gameId && (!currentRoom || currentRoom.room_id === session.roomId)
+      ? session.reconnectTimeoutS
+      : undefined;
+  const observedRoomId = currentRoom?.room_id;
+  const observedTimeoutS = currentRoom?.reconnect_timeout_s;
+  useEffect(() => {
+    if (
+      !isMultiplayer ||
+      !isGameActive ||
+      !relayGameId ||
+      !observedRoomId ||
+      observedTimeoutS === undefined
+    )
+      return;
+    const marker = peekActiveGameSession();
+    if (
+      marker?.gameId === relayGameId &&
+      marker.roomId === observedRoomId &&
+      marker.reconnectTimeoutS !== observedTimeoutS
+    ) {
+      armActiveGameSession({ ...marker, reconnectTimeoutS: observedTimeoutS });
+    }
+  }, [isMultiplayer, isGameActive, relayGameId, observedRoomId, observedTimeoutS]);
   const timeoutS = selfDisconnected
-    ? SELF_RECONNECT_WINDOW_S
+    ? selfReconnectWindowS(observedTimeoutS ?? sessionTimeoutS)
     : (currentRoom?.reconnect_timeout_s ?? DEFAULT_RECONNECT_TIMEOUT_S);
   const deadlineRef = useRef<number | null>(null);
   const expiredRef = useRef(false);
+  const deadlinePolicyRef = useRef<{
+    self: boolean;
+    timeoutS: number;
+    gameId: string | null;
+  } | null>(null);
+  const hiddenSinceRef = useRef<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   useEffect(() => {
     if (!waiting) {
       deadlineRef.current = null;
+      deadlinePolicyRef.current = null;
+      hiddenSinceRef.current = null;
       expiredRef.current = false;
       setSecondsLeft(null);
       return;
     }
-    deadlineRef.current ??= Date.now() + timeoutS * 1000;
-    let hiddenSince: number | null = document.hidden ? Date.now() : null;
+    const prior = deadlinePolicyRef.current;
+    const newAttempt =
+      !prior ||
+      prior.self !== selfDisconnected ||
+      (gameId !== null && prior.gameId !== null && prior.gameId !== gameId);
+    const effectiveTimeoutS =
+      !newAttempt && selfDisconnected ? Math.max(prior.timeoutS, timeoutS) : timeoutS;
+    if (deadlineRef.current === null || newAttempt) {
+      deadlineRef.current = Date.now() + effectiveTimeoutS * 1000;
+      expiredRef.current = false;
+      hiddenSinceRef.current = null;
+    } else if (prior.timeoutS !== effectiveTimeoutS) {
+      deadlineRef.current += (effectiveTimeoutS - prior.timeoutS) * 1000;
+    }
+    deadlinePolicyRef.current = {
+      self: selfDisconnected,
+      timeoutS: effectiveTimeoutS,
+      gameId: gameId ?? prior?.gameId ?? null,
+    };
     const tick = () => {
       const now = Date.now();
       if (document.hidden) {
-        hiddenSince ??= now;
+        hiddenSinceRef.current ??= now;
         return;
       }
-      if (hiddenSince !== null) {
-        deadlineRef.current = resumeReconnectDeadline(deadlineRef.current, hiddenSince, now);
-        hiddenSince = null;
+      if (hiddenSinceRef.current !== null) {
+        deadlineRef.current = resumeReconnectDeadline(
+          deadlineRef.current,
+          hiddenSinceRef.current,
+          now,
+        );
+        hiddenSinceRef.current = null;
       }
       const deadline = deadlineRef.current;
       if (deadline === null) return;
@@ -118,7 +170,7 @@ export function useMultiplayerInterruption(): MultiplayerInterruption {
       clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [waiting, timeoutS, selfDisconnected]);
+  }, [waiting, timeoutS, selfDisconnected, gameId]);
   return {
     waiting,
     reason: selfDisconnected ? "self" : "opponent",

@@ -326,6 +326,11 @@ fn forfeit_seat(state: &Arc<ServerState>, room_id: &str, player_id: &str) {
     broadcast_to_room(state, room_id, &ServerMessage::RoomUpdate { room: info });
 }
 
+fn disconnected_room_grace(reconnect_timeout_s: u32) -> Duration {
+    IN_GAME_DISCONNECTED_GRACE
+        .max(Duration::from_secs(reconnect_timeout_s as u64) + RECONNECT_ABORT_MARGIN)
+}
+
 fn in_game_room_expired(state: &Arc<ServerState>, room: &Room, now: Instant) -> bool {
     if !room.all_disconnected() {
         return false;
@@ -341,7 +346,9 @@ fn in_game_room_expired(state: &Arc<ServerState>, room: &Room, now: Instant) -> 
         )
         .filter_map(|player_id| state.players.get(player_id).and_then(|p| p.disconnected_at))
         .max()
-        .is_some_and(|latest| now.duration_since(latest) >= IN_GAME_DISCONNECTED_GRACE)
+        .is_some_and(|latest| {
+            now.duration_since(latest) >= disconnected_room_grace(room.reconnect_timeout_s)
+        })
 }
 
 pub fn mark_disconnected(state: &Arc<ServerState>, player_id: &str, our_generation: u64) {
@@ -676,4 +683,15 @@ fn release_room_session(
             true
         }
     });
+}
+
+#[cfg(test)]
+mod reconnect_expiry_tests {
+    use super::*;
+
+    #[test]
+    fn stale_room_cleanup_cannot_expire_a_long_reconnect_window_early() {
+        assert_eq!(disconnected_room_grace(90), Duration::from_secs(3600));
+        assert_eq!(disconnected_room_grace(86_400), Duration::from_secs(86_405));
+    }
 }

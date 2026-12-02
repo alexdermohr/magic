@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { resumeReconnectDeadline } from "./reconnectDeadline";
+import { resumeReconnectDeadline, selfReconnectWindowS } from "./reconnectDeadline";
+
+describe("selfReconnectWindowS", () => {
+  it("preserves the default and honors long relay-advertised retention", () => {
+    expect(selfReconnectWindowS()).toBe(120);
+    expect(selfReconnectWindowS(90)).toBe(120);
+    expect(selfReconnectWindowS(86_400)).toBe(86_400);
+    expect(selfReconnectWindowS(NaN)).toBe(120);
+    expect(selfReconnectWindowS(Infinity)).toBe(120);
+    expect(selfReconnectWindowS(100_000)).toBe(86_400);
+  });
+});
 
 describe("resumeReconnectDeadline", () => {
   it("excludes the time iPadOS suspended the page from an active reconnect window", () => {

@@ -3,6 +3,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RoomInfo } from "@/types/server";
 
 const mocks = vi.hoisted(() => ({
   endGame: vi.fn(),
@@ -16,8 +17,12 @@ const mocks = vi.hoisted(() => ({
   },
   server: {
     reconnect: { phase: "reconnecting" },
-    currentRoom: null,
+    currentRoom: null as Pick<
+      RoomInfo,
+      "room_id" | "status" | "reconnect_timeout_s" | "players" | "host"
+    > | null,
     username: "player",
+    gameId: "game-1",
   },
 }));
 
@@ -58,6 +63,10 @@ describe("useMultiplayerInterruption with suspended tabs", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-08T07:00:00Z"));
     hidden = false;
+    mocks.server.currentRoom = null;
+    mocks.server.gameId = "game-1";
+    mocks.server.reconnect.phase = "reconnecting";
+    localStorage.clear();
     Object.defineProperty(document, "hidden", {
       configurable: true,
       get: () => hidden,
@@ -98,6 +107,85 @@ describe("useMultiplayerInterruption with suspended tabs", () => {
     expect(mocks.endGame).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(2_000));
     expect(mocks.endGame).toHaveBeenCalledOnce();
+  });
+
+  it("honors the hosted relay window in a visible disconnected game", async () => {
+    mocks.server.currentRoom = {
+      room_id: "room-1",
+      status: "InGame",
+      host: "other",
+      reconnect_timeout_s: 86_400,
+      players: [],
+    };
+    await act(async () => root.render(createElement(Harness)));
+    expect(latest?.secondsLeft).toBe(86_400);
+    await act(async () => vi.advanceTimersByTimeAsync(121_000));
+    expect(mocks.endGame).not.toHaveBeenCalled();
+    expect(latest?.secondsLeft).toBe(86_279);
+    await act(async () => {
+      vi.setSystemTime(new Date("2026-11-09T07:00:00Z"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.endGame).toHaveBeenCalledOnce();
+  });
+
+  it("preserves an observed hosted deadline across room loss and restoration", async () => {
+    const room = {
+      room_id: "room-1",
+      status: "InGame" as const,
+      host: "other",
+      reconnect_timeout_s: 86_400,
+      players: [],
+    };
+    mocks.server.currentRoom = room;
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => vi.advanceTimersByTimeAsync(121_000));
+    mocks.server.currentRoom = null;
+    await act(async () => root.render(createElement(Harness)));
+    expect(latest?.secondsLeft).toBe(86_279);
+    expect(mocks.endGame).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    mocks.server.currentRoom = room;
+    await act(async () => root.render(createElement(Harness)));
+    expect(latest?.secondsLeft).toBe(86_278);
+    mocks.server.gameId = "game-2";
+    mocks.server.currentRoom = null;
+    await act(async () => root.render(createElement(Harness)));
+    expect(latest?.secondsLeft).toBe(120);
+  });
+
+  it("honors the hosted policy for a connected seat waiting for an opponent", async () => {
+    mocks.server.reconnect.phase = "idle";
+    mocks.server.currentRoom = {
+      room_id: "room-1",
+      status: "InGame",
+      host: "player",
+      reconnect_timeout_s: 86_400,
+      players: [{ username: "other", connected: false, ready: true }],
+    };
+    await act(async () => root.render(createElement(Harness)));
+    expect(latest?.reason).toBe("opponent");
+    await act(async () => vi.advanceTimersByTimeAsync(121_000));
+    expect(latest?.secondsLeft).toBe(86_279);
+    expect(mocks.endGame).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse a shorter opponent deadline for a new self-disconnect", async () => {
+    mocks.server.reconnect.phase = "idle";
+    mocks.server.currentRoom = {
+      room_id: "room-1",
+      status: "InGame",
+      host: "other",
+      reconnect_timeout_s: 90,
+      players: [{ username: "other", connected: false, ready: true }],
+    };
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => vi.advanceTimersByTimeAsync(89_000));
+    mocks.server.reconnect.phase = "reconnecting";
+    await act(async () => root.render(createElement(Harness)));
+    expect(latest?.secondsLeft).toBe(120);
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    expect(mocks.endGame).not.toHaveBeenCalled();
   });
 
   it("still ends an unrecoverable connection that times out in the foreground", async () => {
