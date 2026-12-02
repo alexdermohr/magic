@@ -18,7 +18,7 @@ def probe():
             super().end_headers()
         def do_GET(self):
             u=urllib.parse.urlsplit(self.path)
-            if u.path=="/" or u.path.startswith("/play"):self.path="/index.html"
+            if u.path=="/" or ((u.path=="/play" or u.path.startswith("/play/")) and not pathlib.Path(self.translate_path(u.path)).is_file()):self.path="/index.html"
             elif u.path.startswith(("/api/","/auth/","/hub-api/")):self.send_error(503);return
             return super().do_GET()
     server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
@@ -122,6 +122,9 @@ def probe():
 # revision 2388 and native libraries. The Python wheels are separately locked.
 IMAGE = "mcr.microsoft.com/playwright/python@sha256:3eb610b2fa7741aea0679a251150e63bd6cf1a31b9fcd94df7498945e734b493"
 IMAGE_ID = "32cfab2f09595b0266babd6ef76ee175ef024617f4077797bcecf235fe88eb68"
+# Verified Requires-Dist of the exact 1.65.0 wheel below: greenlet<4.0.0,>=3.1.1.
+# Greenlet 3.5.6 has no non-extra runtime dependencies. In this version pyee
+# and typing_extensions are not required. pip --require-hashes verifies closure.
 WHEEL_LOCK = """playwright==1.65.0 --hash=sha256:e8e4d4a177bef2c2f2a17019febadded1c84cd1499b80f7100bb30ff20df7bad
 greenlet==3.5.6 --hash=sha256:975736b002ed080d124cf81a79cb7e05cb26d6b3f5c7a7b651c0fcce70353aa1
 """
