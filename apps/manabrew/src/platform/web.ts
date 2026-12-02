@@ -129,7 +129,10 @@ async function loadWasm(): Promise<typeof import("@/wasm/wasm")> {
       const wasm = await import("@/wasm/wasm");
       await wasm.default();
       return wasm;
-    })();
+    })().catch((error) => {
+      wasmReady = null;
+      throw error;
+    });
   }
   return wasmReady;
 }
@@ -2058,7 +2061,14 @@ class WebServerApi implements IServerApi {
     if (this.bots.has(params.username)) {
       throw new Error(`Bot '${params.username}' is already running.`);
     }
+    const generation = this.connectionGeneration;
     const wasm = await loadWasm();
+    if (generation !== this.connectionGeneration || !this.relayUrl || this.serverPassword == null) {
+      throw new Error("Cannot spawn bot: relay connection changed during initialization.");
+    }
+    if (this.bots.has(params.username)) {
+      throw new Error(`Bot '${params.username}' is already running.`);
+    }
     const config = JSON.stringify({
       username: params.username,
       password: this.serverPassword,
@@ -2080,15 +2090,22 @@ class WebServerApi implements IServerApi {
     rememberSpawnedBot(params);
     const connect = () => {
       entry.reconnectTimer = null;
-      if (entry.stopped || !this.relayUrl) {
-        this.bots.delete(params.username);
+      if (entry.stopped || this.bots.get(params.username) !== entry || !this.relayUrl) {
+        if (this.bots.get(params.username) === entry) this.bots.delete(params.username);
         return;
       }
       dlog(`[bot-life ${params.username}] connecting (attempt ${entry.attempt})`);
       const bot = new wasm.WasmBot(config);
-      const ws = new WebSocket(this.relayUrl);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(this.relayUrl);
+      } catch (error) {
+        bot.free();
+        throw error;
+      }
       entry.ws = ws;
       ws.onopen = () => {
+        if (entry.stopped || this.bots.get(params.username) !== entry) return;
         dlog(`[bot-life ${params.username}] socket open → authenticating`);
         for (const msg of bot.on_open()) {
           logComms("bot-send", `[${params.username}] ${msg}`);
@@ -2096,6 +2113,7 @@ class WebServerApi implements IServerApi {
         }
       };
       ws.onmessage = (e: MessageEvent) => {
+        if (entry.stopped || this.bots.get(params.username) !== entry) return;
         if (typeof e.data !== "string") return;
         logComms("bot-recv", `[${params.username}] ${e.data}`);
         const trace = isPromptLoggingEnabled();
@@ -2130,22 +2148,41 @@ class WebServerApi implements IServerApi {
       ws.onclose = () => {
         bot.free();
         entry.ws = null;
-        if (entry.stopped) {
-          this.bots.delete(params.username);
+        if (entry.stopped || this.bots.get(params.username) !== entry) {
+          if (this.bots.get(params.username) === entry) this.bots.delete(params.username);
           return;
         }
         const delay =
           RECONNECT_BACKOFF_MS[Math.min(entry.attempt, RECONNECT_BACKOFF_MS.length - 1)];
         entry.attempt += 1;
         console.warn(`[bot ${params.username}] socket closed; reconnecting in ${delay}ms`);
-        entry.reconnectTimer = setTimeout(connect, delay);
+        entry.reconnectTimer = setTimeout(reconnect, delay);
       };
     };
-    connect();
+    const reconnect = () => {
+      try {
+        connect();
+      } catch (error) {
+        if (entry.stopped || this.bots.get(params.username) !== entry) return;
+        const delay = RECONNECT_BACKOFF_MS[Math.min(entry.attempt++, RECONNECT_BACKOFF_MS.length - 1)];
+        console.warn(`[bot ${params.username}] reconnect initialization failed; retrying`, error);
+        entry.reconnectTimer = setTimeout(reconnect, delay);
+      }
+    };
+    try {
+      connect();
+    } catch (error) {
+      this.stopBot(params.username, false);
+      throw error;
+    }
   }
 
   async removeAiBot(username: string): Promise<void> {
-    forgetSpawnedBot(username);
+    this.stopBot(username, true);
+  }
+
+  private stopBot(username: string, forget: boolean): void {
+    if (forget) forgetSpawnedBot(username);
     const entry = this.bots.get(username);
     if (!entry) return;
     entry.stopped = true;
@@ -2154,16 +2191,17 @@ class WebServerApi implements IServerApi {
       entry.reconnectTimer = null;
     }
     if (entry.ws) {
-      // onclose frees the wasm handle and removes the entry.
+      // Remove the stopped entry now; onclose frees only its own wasm handle.
+      // A reconnect can start a replacement before that old callback runs.
       entry.ws.close();
-    } else {
-      this.bots.delete(username);
     }
+    this.bots.delete(username);
   }
 
   private stopAllBots(): void {
     for (const username of [...this.bots.keys()]) {
-      void this.removeAiBot(username);
+      // Transport teardown is not a room leave. Keep the saved spawn params.
+      this.stopBot(username, false);
     }
   }
 
