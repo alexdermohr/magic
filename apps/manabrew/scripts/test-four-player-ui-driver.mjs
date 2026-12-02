@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyEnd, progressKey, browsingDialog } from "./four-player-ui-driver.mjs";
+import { classifyEnd, observeEnd, progressKey, browsingDialog } from "./four-player-ui-driver.mjs";
 
 const board = {
   gameOver: true,
@@ -30,6 +30,42 @@ test("natural requires final local board, prompt and engine completion", () => {
     "inconsistent",
   );
 });
+test("waits for terminal evidence in either order without issuing another action", () => {
+  const live = {
+    ...valid,
+    board: { ...board, gameOver: false },
+    events: [],
+    prompt: { type: "chooseAction" },
+  };
+  assert.deepEqual(observeEnd(live, null, 100), { outcome: "playing", since: null });
+  for (const first of [
+    { ...live, events: ["game:over"] },
+    { ...live, prompt: valid.prompt },
+    { ...live, board },
+  ]) {
+    const waiting = observeEnd(first, null, 100);
+    assert.equal(waiting.outcome, "settling");
+    assert.equal(waiting.since, 100);
+    const intermediate = { ...valid, board: live.board };
+    assert.equal(observeEnd(intermediate, waiting.since, 200).outcome, "settling");
+    assert.equal(observeEnd(valid, waiting.since, 300).outcome, "natural");
+    assert.equal(observeEnd(intermediate, waiting.since, 10100).outcome, "terminal-timeout");
+    assert.equal(observeEnd(live, waiting.since, 10100).outcome, "terminal-timeout");
+    assert.equal(
+      observeEnd({ ...intermediate, failures: ["worker error"] }, waiting.since, 200).outcome,
+      "failed",
+    );
+    assert.equal(
+      observeEnd({ ...intermediate, loopGuards: ["loop guard"] }, waiting.since, 200).outcome,
+      "loop-guard",
+    );
+  }
+  assert.equal(
+    observeEnd({ ...valid, board: { ...board, winnerId: null } }, 100, 10100).outcome,
+    "terminal-timeout",
+  );
+});
+
 test("crashes, forced endings and loop guard cannot pass", () => {
   for (const event of ["forge:engine_crash", "game:forced_end", "game:error"])
     assert.equal(classifyEnd({ ...valid, events: [event, "game:over"] }), "failed");

@@ -19,6 +19,24 @@ export function classifyEnd({ prompt, board, events, failures, loopGuards }) {
   return "natural";
 }
 
+export function observeEnd(state, since, now, graceMs = 10000) {
+  const classification = classifyEnd(state);
+  if (["failed", "loop-guard", "natural"].includes(classification))
+    return { outcome: classification, since };
+  const terminalEvidence =
+    since !== null ||
+    state.board?.gameOver ||
+    state.prompt?.type === "gameOver" ||
+    state.events.includes("game:over");
+  if (!terminalEvidence) return { outcome: "playing", since: null };
+  const started = since ?? now;
+  return {
+    outcome: now - started >= graceMs ? "terminal-timeout" : "settling",
+    since: started,
+    classification,
+  };
+}
+
 export function progressKey(s) {
   const b = s.board;
   return JSON.stringify([

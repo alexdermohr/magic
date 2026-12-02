@@ -1,5 +1,5 @@
 import { seatObserverInit } from "./seat-observer.mjs";
-import { browsingDialog, classifyEnd, progressKey } from "./four-player-ui-driver.mjs";
+import { browsingDialog, classifyEnd, observeEnd, progressKey } from "./four-player-ui-driver.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 
 const origin = process.argv[2] ?? "http://127.0.0.1:8088";
@@ -156,6 +156,7 @@ let passes = 0;
 let reveals = 0;
 let modalConfirms = 0;
 let terminal = null;
+let terminalSince = null;
 let idleSince = Date.now();
 let lastProgress = null;
 let dialogDismissals = 0;
@@ -166,7 +167,7 @@ const key = async (value) => {
   await page.keyboard.press(value);
 };
 async function dismissBrowsingDialog() {
-  const dialog = page.locator('[role="dialog"][aria-modal="true"]').filter({ visible: true });
+  const dialog = page.getByRole("dialog").filter({ visible: true });
   if (!(await dialog.count())) return false;
   if ((await dialog.count()) !== 1) throw new Error("Ambiguous active dialog");
   const title = await dialog
@@ -240,9 +241,13 @@ try {
     const current = await state();
     if (!current.offline) throw new Error("Browser connected during offline game");
     if (errors.length) throw new Error("Browser failure: " + JSON.stringify(errors));
-    const outcome = classifyEnd(current);
-    if (["failed", "loop-guard", "inconsistent", "inconclusive"].includes(outcome))
-      throw new Error("Non-natural conclusion (" + outcome + "): " + JSON.stringify(current));
+    const end = observeEnd(current, terminalSince, Date.now());
+    terminalSince = end.since;
+    const outcome = end.outcome;
+    if (["failed", "loop-guard", "terminal-timeout"].includes(outcome))
+      throw new Error(
+        "Non-natural conclusion (" + outcome + "): " + JSON.stringify({ end, current }),
+      );
     if (outcome === "natural") {
       const winner = current.board.players.find((p) => p.id === current.board.winnerId);
       terminal = {
@@ -287,6 +292,17 @@ try {
         progressKey(finalScene) !== progressKey(current)
       )
         throw new Error("Final result did not persist cleanly: " + JSON.stringify(finalScene));
+      const activePreviews = await page
+        .locator("[data-card-preview]")
+        .filter({ visible: true })
+        .count();
+      const closePreviewControls = await page
+        .getByRole("button", { name: "Close card preview", exact: true })
+        .filter({ visible: true })
+        .count();
+      console.log("RESULT_PREVIEW_CHECK", JSON.stringify({ activePreviews, closePreviewControls }));
+      if (activePreviews || closePreviewControls)
+        throw new Error("Card preview obscures terminal result");
       if (screenshot) await page.screenshot({ path: screenshot });
       const resultControlExposed = (await menu.count()) === 1;
       const returnRoute = resultControlExposed ? "accessible-button" : "keyboard";
@@ -344,7 +360,7 @@ try {
       );
     if (now - idleSince >= 45000)
       throw new Error("No semantic progress for 45s; cause unproven: " + JSON.stringify(current));
-    if (current.type === "gameOver") {
+    if (outcome === "settling") {
       await page.waitForTimeout(200);
       continue;
     }
