@@ -129,7 +129,10 @@ async function loadWasm(): Promise<typeof import("@/wasm/wasm")> {
       const wasm = await import("@/wasm/wasm");
       await wasm.default();
       return wasm;
-    })();
+    })().catch((error) => {
+      wasmReady = null;
+      throw error;
+    });
   }
   return wasmReady;
 }
@@ -2052,14 +2055,29 @@ class WebServerApi implements IServerApi {
   }
 
   async spawnAiBot(params: SpawnAiBotParams): Promise<void> {
-    if (!this.relayUrl || this.serverPassword == null) {
+    const serverPassword = this.serverPassword;
+    // Existing contract: null means disconnected; a passwordless relay uses "".
+    if (!this.relayUrl || serverPassword === null) {
       throw new Error("Cannot spawn bot: not connected to relay.");
+    }
+    // RoomCreated/RoomUpdate/RoomResumed set this before publishing to the UI.
+    const roomId = this.currentRoomId;
+    if (roomId !== params.roomId) {
+      throw new Error("Cannot spawn bot: not in the requested room.");
     }
     if (this.bots.has(params.username)) {
       throw new Error(`Bot '${params.username}' is already running.`);
     }
-    const serverPassword = this.serverPassword;
+    const generation = this.connectionGeneration;
     const wasm = await loadWasm();
+    // disconnect changes the generation; leaving/switching rooms changes roomId.
+    // The captured password belongs to this generation, including empty strings.
+    if (generation !== this.connectionGeneration || !this.relayUrl || this.currentRoomId !== roomId) {
+      throw new Error("Cannot spawn bot: relay connection or room changed during initialization.");
+    }
+    if (this.bots.has(params.username)) {
+      throw new Error(`Bot '${params.username}' is already running.`);
+    }
     const entry: BotEntry = {
       params,
       roomId: params.roomId,
@@ -2072,8 +2090,8 @@ class WebServerApi implements IServerApi {
     rememberSpawnedBot(params);
     const connect = () => {
       entry.reconnectTimer = null;
-      if (entry.stopped || !this.relayUrl) {
-        this.bots.delete(params.username);
+      if (entry.stopped || this.bots.get(params.username) !== entry || !this.relayUrl) {
+        if (this.bots.get(params.username) === entry) this.bots.delete(params.username);
         return;
       }
       dlog(`[bot-life ${params.username}] connecting (attempt ${entry.attempt})`);
@@ -2088,9 +2106,16 @@ class WebServerApi implements IServerApi {
         commanderName: current.commanderName,
         agent: current.agent ?? "simple",
       }));
-      const ws = new WebSocket(this.relayUrl);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(this.relayUrl);
+      } catch (error) {
+        bot.free();
+        throw error;
+      }
       entry.ws = ws;
       ws.onopen = () => {
+        if (entry.stopped || this.bots.get(params.username) !== entry || entry.ws !== ws) return;
         dlog(`[bot-life ${params.username}] socket open → authenticating`);
         for (const msg of bot.on_open()) {
           logComms("bot-send", `[${params.username}] ${msg}`);
@@ -2098,6 +2123,7 @@ class WebServerApi implements IServerApi {
         }
       };
       ws.onmessage = (e: MessageEvent) => {
+        if (entry.stopped || this.bots.get(params.username) !== entry || entry.ws !== ws) return;
         if (typeof e.data !== "string") return;
         logComms("bot-recv", `[${params.username}] ${e.data}`);
         const trace = isPromptLoggingEnabled();
@@ -2131,19 +2157,35 @@ class WebServerApi implements IServerApi {
       ws.onerror = () => console.error(`[bot ${params.username}] WebSocket error`);
       ws.onclose = () => {
         bot.free();
+        if (entry.ws !== ws) return;
         entry.ws = null;
-        if (entry.stopped) {
-          this.bots.delete(params.username);
+        if (entry.stopped || this.bots.get(params.username) !== entry) {
+          if (this.bots.get(params.username) === entry) this.bots.delete(params.username);
           return;
         }
         const delay =
           RECONNECT_BACKOFF_MS[Math.min(entry.attempt, RECONNECT_BACKOFF_MS.length - 1)];
         entry.attempt += 1;
         console.warn(`[bot ${params.username}] socket closed; reconnecting in ${delay}ms`);
-        entry.reconnectTimer = setTimeout(connect, delay);
+        entry.reconnectTimer = setTimeout(reconnect, delay);
       };
     };
-    connect();
+    const reconnect = () => {
+      try {
+        connect();
+      } catch (error) {
+        if (entry.stopped || this.bots.get(params.username) !== entry) return;
+        const delay = RECONNECT_BACKOFF_MS[Math.min(entry.attempt++, RECONNECT_BACKOFF_MS.length - 1)];
+        console.warn(`[bot ${params.username}] reconnect initialization failed; retrying`, error);
+        entry.reconnectTimer = setTimeout(reconnect, delay);
+      }
+    };
+    try {
+      connect();
+    } catch (error) {
+      this.stopBot(params.username, false);
+      throw error;
+    }
   }
 
   async updateAiBotDeck(params: SpawnAiBotParams): Promise<void> {
@@ -2173,6 +2215,9 @@ class WebServerApi implements IServerApi {
       };
       const onClose = () => fail("Bot disconnected during deck change.");
       const onMessage = (event: MessageEvent) => {
+        if (entry.stopped || this.bots.get(params.username) !== entry || entry.ws !== ws) {
+          return fail("Bot connection changed during deck change.");
+        }
         if (typeof event.data !== "string") return;
         let message: { type: string; room?: RoomInfo; message?: string };
         try {
@@ -2215,7 +2260,11 @@ class WebServerApi implements IServerApi {
   }
 
   async removeAiBot(username: string): Promise<void> {
-    forgetSpawnedBot(username);
+    this.stopBot(username, true);
+  }
+
+  private stopBot(username: string, forget: boolean): void {
+    if (forget) forgetSpawnedBot(username);
     const entry = this.bots.get(username);
     if (!entry) return;
     entry.stopped = true;
@@ -2224,16 +2273,16 @@ class WebServerApi implements IServerApi {
       entry.reconnectTimer = null;
     }
     if (entry.ws) {
-      // onclose frees the wasm handle and removes the entry.
+      // A late close must not remove a replacement in the same seat.
       entry.ws.close();
-    } else {
-      this.bots.delete(username);
     }
+    this.bots.delete(username);
   }
 
   private stopAllBots(): void {
     for (const username of [...this.bots.keys()]) {
-      void this.removeAiBot(username);
+      // Transport teardown is not a room leave. Keep the saved spawn params.
+      this.stopBot(username, false);
     }
   }
 
