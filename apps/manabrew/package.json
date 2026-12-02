@@ -103,6 +103,7 @@
     "gen:ipad-symbols": "python3 scripts/prepare-ipad-card-symbols.py",
     "gen:ipad-assets": "node scripts/generate-offline-assets.mjs",
     "test:ipad-offline": "node scripts/test-ipad-offline.mjs",
+    "test:ipad-webkit-offline-series": "python3 scripts/test-ipad-webkit-offline-series.py",
     "test:ipad-game": "node scripts/test-ipad-full-game-ui.mjs",
     "test:ipad-deck-start-matrix": "node scripts/test-ipad-deck-start-matrix.mjs",
     "test:ipad-background-game": "node scripts/test-ipad-background-game.mjs",
