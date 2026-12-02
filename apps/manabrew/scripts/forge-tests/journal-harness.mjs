@@ -82,6 +82,15 @@ export function harness({ java = "java", jar, forgeHome, sessionId, javaOptions 
       const raw = await this.call("drainDecisionJournal");
       return raw ? JSON.parse(raw) : null;
     },
+    async killAndWait() {
+      if (pending) throw new Error("Cannot kill a harness with a pending RPC");
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise((resolve) => child.once("exit", resolve));
+        child.kill("SIGKILL");
+        await exited;
+      }
+      lines.close();
+    },
     close() {
       if (pending) clearTimeout(pending.timer);
       if (native) {
