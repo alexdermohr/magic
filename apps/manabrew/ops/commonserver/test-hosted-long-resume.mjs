@@ -3,10 +3,21 @@ import {mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE));
-import {launchOpts,onboard,pickPreset,deckButton,uniqueName} from '../../tests/e2e-ironsmith/lib.mjs';
+import {launchOpts,pickPreset,deckButton,uniqueName} from '../../tests/e2e-ironsmith/lib.mjs';
 if(process.env.BASE!=='http://127.0.0.1:28088'||process.env.MANABREW_ISOLATED_HOSTED_TEST!=='1')throw Error('Requires explicitly isolated loopback fixture');
 const config=await (await fetch(process.env.BASE+'/config.js')).text();
 if(!/relay:\s*\{\s*host:\s*["']127\.0\.0\.1["']\s*,\s*port:\s*29443\b/.test(config))throw Error('Not the expected isolated relay configuration');
+// Live assets can keep the network busy; wait for the actual onboarding control.
+async function onboard(page,nickname) {
+  await page.goto(process.env.BASE+(process.env.ONBOARD_PATH||'/'),{waitUntil:'domcontentloaded',timeout:30000});
+  const rename=page.getByRole('button',{name:/Change name/i}).first();
+  await rename.waitFor({timeout:20000});
+  await page.waitForTimeout(1200);
+  await rename.click();
+  await page.fill('#guest-username',nickname);
+  await page.locator('#guest-username').press('Enter');
+  await page.waitForTimeout(1200);
+}
 const failures=await mkdtemp(join(tmpdir(),'manabrew-hosted-resume-'));
 const b=await chromium.launch(launchOpts());
 const pages=[], contexts=[], errors=[], prompts=[[],[],[],[]], responses=[[],[],[],[]], ids=[[],[],[],[]], timeouts=[];
