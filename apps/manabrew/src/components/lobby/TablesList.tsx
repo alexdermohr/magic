@@ -39,6 +39,10 @@ interface TablesListProps {
   startingGame?: boolean;
   onAddBot?: () => void;
   onRemoveBot?: (username: string) => void;
+  onFillBots?: () => void;
+  onRandomBot?: () => void;
+  onRerollBot?: (username: string) => void;
+  botBusy?: boolean;
   /** Bots this host process spawned — used to show the remove button. The
    *  relay has no isBot field; tracking lives client-local. */
   mySpawnedBots?: string[];
@@ -66,6 +70,10 @@ export function TablesList({
   startingGame = false,
   onAddBot,
   onRemoveBot,
+  onFillBots,
+  onRandomBot,
+  onRerollBot,
+  botBusy,
   mySpawnedBots = [],
 }: TablesListProps) {
   const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
@@ -138,6 +146,10 @@ export function TablesList({
           startingGame={startingGame}
           onAddBot={onAddBot}
           onRemoveBot={onRemoveBot}
+          onFillBots={onFillBots}
+          onRandomBot={onRandomBot}
+          onRerollBot={onRerollBot}
+          botBusy={botBusy}
           mySpawnedBots={mySpawnedBots}
         />
         {formatDialog}

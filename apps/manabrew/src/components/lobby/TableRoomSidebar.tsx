@@ -1,5 +1,15 @@
 import { useState } from "react";
-import { Bot, Check, ChevronDown, Copy, LockKeyhole, LogOut, Shield, UserPlus } from "lucide-react";
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  Copy,
+  LockKeyhole,
+  LogOut,
+  Shield,
+  Shuffle,
+  UserPlus,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InvitePlayersDialog } from "@/components/lobby/InvitePlayersDialog";
@@ -46,6 +56,8 @@ interface TableRoomSidebarProps {
   onSetMaxPlayers?: (maxPlayers: number) => void;
   onOpenDeckDialog: () => void;
   onAddBot?: () => void;
+  onFillBots?: () => void;
+  botBusy?: boolean;
 }
 export function TableRoomSidebar({
   room,
@@ -63,6 +75,8 @@ export function TableRoomSidebar({
   onSetMaxPlayers,
   onOpenDeckDialog,
   onAddBot,
+  onFillBots,
+  botBusy = false,
 }: TableRoomSidebarProps) {
   const [copiedPassword, setCopiedPassword] = useState(false);
   const [inviting, setInviting] = useState(false);
@@ -225,8 +239,13 @@ export function TableRoomSidebar({
             </Button>
           )}
           {inLobby && isController && openSeats > 0 && !isOpenFormat && onAddBot && (
-            <Button variant="outline" onClick={onAddBot}>
+            <Button variant="outline" disabled={botBusy} onClick={onAddBot}>
               <Bot /> Add a bot
+            </Button>
+          )}
+          {inLobby && isController && openSeats > 0 && !isOpenFormat && onFillBots && (
+            <Button variant="outline" disabled={botBusy} onClick={onFillBots}>
+              <Shuffle /> Fill open seats with random bots
             </Button>
           )}
           {inLobby && !isController && myPlayerReady && (

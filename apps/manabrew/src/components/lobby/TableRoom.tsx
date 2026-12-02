@@ -20,6 +20,10 @@ interface TableRoomProps {
   startingGame?: boolean;
   onAddBot?: () => void;
   onRemoveBot?: (username: string) => void;
+  onFillBots?: () => void;
+  onRandomBot?: () => void;
+  onRerollBot?: (username: string) => void;
+  botBusy?: boolean;
   mySpawnedBots?: string[];
 }
 export function TableRoom({
@@ -38,6 +42,10 @@ export function TableRoom({
   startingGame = false,
   onAddBot,
   onRemoveBot,
+  onFillBots,
+  onRandomBot,
+  onRerollBot,
+  botBusy = false,
   mySpawnedBots = [],
 }: TableRoomProps) {
   const myPlayer = room.players.find((player) => player.username === username);
@@ -63,7 +71,11 @@ export function TableRoom({
     isLimitedRoom ||
     !!room.players.find((player) => player.username === controllerName)?.selected_deck_name;
   const canStart =
-    room.status === "Lobby" && !needsFormat && allOtherPlayersReady && controllerHasDeck;
+    room.status === "Lobby" &&
+    !needsFormat &&
+    allOtherPlayersReady &&
+    controllerHasDeck &&
+    !botBusy;
   const needsDeck = !isOpenFormat && !myPlayer?.selected_deck_name;
   const readyCount = room.players.filter(
     (player) => player.ready || player.username === controllerName,
@@ -186,6 +198,13 @@ export function TableRoom({
               youUsername={username}
               removableBots={isController && room.status === "Lobby" ? mySpawnedBots : []}
               onRemoveBot={onRemoveBot}
+              onRandomBot={
+                isController && room.status === "Lobby" && !isOpenFormat ? onRandomBot : undefined
+              }
+              onRerollBot={
+                isController && room.status === "Lobby" && !isOpenFormat ? onRerollBot : undefined
+              }
+              botBusy={botBusy}
               size="room"
               className="max-w-3xl"
               backgroundUrl={boardBackgroundUrl(room.table_style)}
@@ -236,6 +255,8 @@ export function TableRoom({
           onSetMaxPlayers={onSetMaxPlayers}
           onOpenDeckDialog={onOpenDeckDialog}
           onAddBot={onAddBot}
+          onFillBots={onFillBots}
+          botBusy={botBusy}
         />
       </div>
     </div>

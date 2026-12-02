@@ -10,6 +10,7 @@ import type { AvailableAction, PaymentAction } from "@/protocol/prompts/common";
 import type { ClientCardDto } from "@/stores/gameStore.types";
 import type { ManaAbilityActionInfo } from "@/components/game/manaUtils";
 import { GAME_CARD_DEFAULTS } from "@/lib/gameCard";
+import { stripUsernameTag } from "@/lib/username";
 import {
   BREWY_BOT_AVATARS,
   CARD_H,
@@ -112,6 +113,21 @@ export function isBotSeat(
   if (player.isHuman) return false;
   const seat = roomPlayers?.find((roomPlayer) => roomPlayer.username === player.name);
   return seat ? seat.is_bot === true : true;
+}
+
+export function playerDisplayName(
+  player: { name: string; isHuman: boolean },
+  roomPlayers:
+    | readonly { username: string; is_bot?: boolean; selected_deck_name?: string | null }[]
+    | undefined,
+  deckName: string | undefined,
+  isMultiplayer: boolean,
+): string {
+  const seat = roomPlayers?.find((roomPlayer) => roomPlayer.username === player.name);
+  if (!player.isHuman && (seat?.is_bot || (!isMultiplayer && !seat))) {
+    return seat?.selected_deck_name?.trim() || deckName?.trim() || stripUsernameTag(player.name);
+  }
+  return stripUsernameTag(player.name);
 }
 
 export function botAvatarUrl(playerId: string, bots: readonly { id: string }[]): string {
