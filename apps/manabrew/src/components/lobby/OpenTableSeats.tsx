@@ -25,6 +25,9 @@ interface OpenTableSeatsProps {
   youUsername?: string | null;
   removableBots?: readonly string[];
   onRemoveBot?: (username: string) => void;
+  onRandomBot?: () => void;
+  onRerollBot?: (username: string) => void;
+  botBusy?: boolean;
   size?: "card" | "room";
   ornamental?: boolean;
   className?: string;
@@ -41,6 +44,9 @@ export function OpenTableSeats({
   youUsername,
   removableBots = [],
   onRemoveBot,
+  onRandomBot,
+  onRerollBot,
+  botBusy = false,
   size = "card",
   ornamental = false,
   className,
@@ -112,7 +118,20 @@ export function OpenTableSeats({
                 ? () => onRemoveBot?.(player.username)
                 : undefined
             }
-            nameLabel={showSeatLabels && player ? stripUsernameTag(player.username) : undefined}
+            onRandom={!player ? onRandomBot : undefined}
+            onReroll={
+              player && removableBots.includes(player.username) && onRerollBot
+                ? () => onRerollBot(player.username)
+                : undefined
+            }
+            botBusy={botBusy}
+            nameLabel={
+              showSeatLabels && player
+                ? player.is_bot && player.selected_deck_name
+                  ? player.selected_deck_name
+                  : stripUsernameTag(player.username)
+                : undefined
+            }
             statusLabel={statusLabel}
             size={size}
             style={seatStyle(seatIndex, maxPlayers)}

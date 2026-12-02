@@ -27,7 +27,15 @@ import { limitedGameLaunch } from "@/game/limitedSession";
 import { getDeckFingerprint } from "@/lib/decks";
 import { getFormat } from "@/lib/formats";
 import { ROUTES } from "@/lib/constants";
-import { stripUsernameTag } from "@/lib/username";
+import {
+  botUsername,
+  chooseRandomBotDecks,
+  type BotDeckChoice,
+} from "@/components/lobby/randomBotDecks";
+import { usePresetDecks } from "@/stores/usePresetDecksStore";
+import { useCardPool } from "@/hooks/useCardPool";
+import { peekSpawnedBots } from "@/lib/spawnedBots";
+import { validateDeckSections } from "@/lib/formats";
 import { cn } from "@/lib/utils";
 import { getPlatform } from "@/platform";
 import { RELAY_FEATURE, START_GAME_FAILURE_CODES } from "@/types/server";
@@ -73,11 +81,7 @@ function awaitGameStartedAck(roomId: string): Promise<void> {
     );
   });
 }
-interface SelectedAiDeck {
-  name: string;
-  deck: Deck;
-  commanderName?: string;
-}
+
 export default function Lobby() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -165,6 +169,21 @@ export default function Lobby() {
   const [playersDrawerOpen, setPlayersDrawerOpen] = useState(false);
   const [mySpawnedBots, setMySpawnedBots] = useState<string[]>([]);
   const [botDeckTarget, setBotDeckTarget] = useState<string | null>(null);
+  const [botBusy, setBotBusy] = useState(false);
+  const botBusyRef = useRef(false);
+  const botPresets = usePresetDecks(currentRoom?.engine);
+  const botFormat = getFormat(roomFormatId);
+  const botOwnedDecks = savedDecks
+    .map((saved) => saved.deck)
+    .filter((deck) => (deck.format ?? "standard") === roomDeckFormat);
+  const botCardPool = useCardPool(
+    currentRoom && botFormat
+      ? botOwnedDecks.map((deck) => ({
+          input: { deck, commanderName: deck.commanders?.[0]?.identity.name },
+          format: botFormat,
+        }))
+      : [],
+  );
   const [startingLimited, setStartingLimited] = useState(false);
   const [startingGame, setStartingGame] = useState(false);
   const mySelection = useRef<{ deck: Deck; commanderName?: string } | null>(null);
@@ -361,18 +380,17 @@ export default function Lobby() {
   }
   function handleAddAiBot() {
     const room = currentRoom;
-    if (!room || !username) return;
+    if (!room || !username || botBusyRef.current || !botLobby(room.room_id)) return;
     if (room.players.length >= room.max_players) {
       toast.error(`The room is full.`);
       return;
     }
-    const botName = `${stripUsernameTag(username)}-bot-${Date.now().toString(36)}`;
-    setBotDeckTarget(botName);
+    setBotDeckTarget(room.room_id);
     setAiDeckDialogOpen(true);
   }
   async function handleStartGame() {
     const room = currentRoom;
-    if (!room || startingGame) return;
+    if (!room || startingGame || botBusyRef.current) return;
     setStartingGame(true);
     const local = localAiTableLaunch(room, username, hostingForgeRoom, mySelection.current);
     if (local) {
@@ -486,30 +504,154 @@ export default function Lobby() {
       setStartingLimited(false);
     }
   }
-  async function spawnBot(botName: string, deck: SelectedAiDeck) {
-    const room = currentRoom;
-    if (!room || !username || !getPlatform().server) return;
+  function botLobby(roomId: string) {
+    const room = useServerStore.getState().currentRoom;
+    return room?.room_id === roomId &&
+      room.status === "Lobby" &&
+      room.format !== "Any" &&
+      !room.draft_config &&
+      !room.sealed_config &&
+      room.players.find((player) => !player.is_bot)?.username === username
+      ? room
+      : null;
+  }
+
+  async function waitForBotSeat(roomId: string, botName: string, present: boolean) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const room = botLobby(roomId);
+      if (!room) throw new Error("The table changed.");
+      const player = room.players.find((p) => p.username === botName);
+      if (present ? player?.ready && player.selected_deck_name : !player) return;
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(present ? "Bot did not become ready." : "Bot did not leave the table.");
+  }
+
+  async function runBotAction(action: () => Promise<void>) {
+    if (botBusyRef.current || startingGame) return;
+    botBusyRef.current = true;
+    setBotBusy(true);
     try {
-      await getPlatform().server!.spawnAiBot({
-        roomId: room.room_id,
-        roomPassword: roomPasswords[room.room_id] ?? roomPassword ?? null,
-        username: botName,
-        deckName: deck.name,
-        deck: deck.deck,
-        commanderName: deck.commanderName ?? null,
-      });
-      setMySpawnedBots((prev) => [...prev, botName]);
+      await action();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : `Failed to spawn bot.`);
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      botBusyRef.current = false;
+      setBotBusy(false);
     }
   }
-  async function handleRemoveBot(botName: string) {
-    try {
-      await getPlatform().server!.removeAiBot(botName);
-      setMySpawnedBots((prev) => prev.filter((u) => u !== botName));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : `Failed to remove bot.`);
+
+  async function spawnBot(roomId: string, choice: BotDeckChoice) {
+    const room = botLobby(roomId);
+    const server = getPlatform().server;
+    if (!room || !server || room.players.length >= room.max_players) {
+      throw new Error("No open seat at this table.");
     }
+    const botName = botUsername(choice.name, [
+      ...room.players.map((player) => player.username),
+      ...players.map((player) => player.username),
+      ...peekSpawnedBots(roomId).map((bot) => bot.username),
+    ]);
+    await server.spawnAiBot({
+      roomId,
+      roomPassword: roomPasswords[roomId] ?? roomPassword ?? null,
+      username: botName,
+      deckName: choice.name,
+      deck: choice.deck,
+      commanderName: choice.commanderName ?? null,
+    });
+    try {
+      await waitForBotSeat(roomId, botName, true);
+      setMySpawnedBots((prev) => [...prev, botName]);
+    } catch (error) {
+      await server.removeAiBot(botName);
+      throw error;
+    }
+  }
+
+  async function removeBot(roomId: string, botName: string) {
+    const room = botLobby(roomId);
+    const server = getPlatform().server;
+    if (
+      !room ||
+      !server ||
+      !room.players.some((player) => player.is_bot && player.username === botName) ||
+      !mySpawnedBots.includes(botName)
+    ) {
+      throw new Error("This bot is not controlled by you.");
+    }
+    await server.removeAiBot(botName);
+    await waitForBotSeat(roomId, botName, false);
+    setMySpawnedBots((prev) => prev.filter((name) => name !== botName));
+  }
+
+  function handleRemoveBot(botName: string) {
+    if (currentRoom) void runBotAction(() => removeBot(currentRoom.room_id, botName));
+  }
+
+  function handleRandomBots(fill: boolean, replace?: string) {
+    if (!currentRoom || !botFormat) return;
+    const roomId = currentRoom.room_id;
+    const format = botFormat;
+    const asChoice = (deck: Deck): BotDeckChoice => ({
+      name: deck.name,
+      deck,
+      commanderName: deck.commanders?.[0]?.identity.name,
+    });
+    const eligible = (deck: Deck) =>
+      (deck.format ?? "standard") === roomDeckFormat &&
+      deck.cards.length > 0 &&
+      (!format.deckRules.requiresCommander || !!deck.commanders?.[0]?.identity.name);
+    const candidates = [
+      ...botOwnedDecks.filter(
+        (deck) =>
+          eligible(deck) &&
+          validateDeckSections(
+            { deck, commanderName: deck.commanders?.[0]?.identity.name },
+            format,
+            botCardPool,
+          ).legal,
+      ),
+      ...botPresets.filter(eligible),
+    ].map(asChoice);
+    void runBotAction(async () => {
+      const room = botLobby(roomId);
+      if (!room || room.format !== currentRoom.format) return;
+      const count = fill ? room.max_players - room.players.length : 1;
+      const knownBots = peekSpawnedBots(roomId);
+      const chosen = chooseRandomBotDecks(
+        candidates,
+        count,
+        [
+          ...room.players.flatMap((player) =>
+            player.selected_deck_name ? [player.selected_deck_name] : [],
+          ),
+          ...knownBots.map((bot) => bot.deckName),
+        ],
+        [
+          ...knownBots.map((bot) => bot.deck),
+          ...(mySelection.current ? [mySelection.current.deck] : []),
+        ],
+      );
+      if (!chosen.length) {
+        toast.warning("No different eligible deck is available.");
+        return;
+      }
+      if (replace) await removeBot(roomId, replace);
+      for (const choice of chosen) {
+        const live = botLobby(roomId);
+        if (!live || live.format !== room.format || live.players.length >= live.max_players) break;
+        if (
+          live.players.some(
+            (player) =>
+              player.selected_deck_name?.trim().toLowerCase() === choice.name.trim().toLowerCase(),
+          )
+        )
+          continue;
+        await spawnBot(roomId, choice);
+      }
+      if (chosen.length < count) toast.info("Not enough different decks to fill every seat.");
+    });
   }
   async function handleSetMaxPlayers(maxPlayers: number) {
     try {
@@ -590,6 +732,10 @@ export default function Lobby() {
               startingGame={startingGame}
               onAddBot={handleAddAiBot}
               onRemoveBot={handleRemoveBot}
+              onFillBots={() => handleRandomBots(true)}
+              onRandomBot={() => handleRandomBots(false)}
+              onRerollBot={(botName) => handleRandomBots(false, botName)}
+              botBusy={botBusy}
               mySpawnedBots={mySpawnedBots}
             />
           )}
@@ -660,11 +806,13 @@ export default function Lobby() {
         target="bot"
         onStart={(deck, _formatId, commanderName) => {
           if (botDeckTarget) {
-            void spawnBot(botDeckTarget, {
-              name: deck.name,
-              deck,
-              commanderName,
-            });
+            void runBotAction(() =>
+              spawnBot(botDeckTarget, {
+                name: deck.name,
+                deck,
+                commanderName,
+              }),
+            );
             setBotDeckTarget(null);
           }
         }}
