@@ -22,7 +22,17 @@ export function harness({ java = "java", jar, forgeHome, sessionId, javaOptions 
     { stdio: ["pipe", "pipe", "pipe"] },
   );
   let pending,
+    terminalError,
     stderr = "";
+  function fail(error) {
+    terminalError ??= error;
+    const current = pending;
+    pending = null;
+    if (current) {
+      clearTimeout(current.timer);
+      current.reject(terminalError);
+    }
+  }
   child.stderr.on("data", (bytes) => {
     stderr = (stderr + bytes).slice(-8192);
   });
@@ -42,14 +52,19 @@ export function harness({ java = "java", jar, forgeHome, sessionId, javaOptions 
     if (response.ok) current.resolve(response.result);
     else current.reject(new Error(response.error));
   });
-  child.on("error", (error) => pending?.reject(error));
-  child.on("exit", (code) => pending?.reject(new Error(`harness exited ${code}: ${stderr}`)));
+  child.on("error", fail);
+  child.stdin.on("error", fail);
+  child.on("exit", (code, signal) => fail(new Error(`harness exited ${code ?? signal}: ${stderr}`)));
   return {
     call(command, extra = {}) {
+      if (terminalError) return Promise.reject(terminalError);
       assert(!pending, "serialize harness calls");
       return new Promise((resolve, reject) => {
         const timer = setTimeout(
-          () => reject(new Error(`timeout in ${command}: ${stderr}`)),
+          () => {
+            fail(new Error(`timeout in ${command}: ${stderr}`));
+            child.kill("SIGKILL");
+          },
           60_000,
         );
         pending = { resolve, reject, timer };
@@ -82,8 +97,20 @@ export function harness({ java = "java", jar, forgeHome, sessionId, javaOptions 
       const raw = await this.call("drainDecisionJournal");
       return raw ? JSON.parse(raw) : null;
     },
+    async waitForExit() {
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        await new Promise((resolve) => child.once("exit", resolve));
+      }
+      lines.close();
+      return { code: child.exitCode, signal: child.signalCode };
+    },
+    async killAndWait() {
+      fail(new Error("harness killed"));
+      child.kill("SIGKILL");
+      return this.waitForExit();
+    },
     close() {
-      if (pending) clearTimeout(pending.timer);
+      fail(new Error("harness closed"));
       if (native) {
         child.stdin.end();
         const timer = setTimeout(() => child.kill("SIGKILL"), 2000);

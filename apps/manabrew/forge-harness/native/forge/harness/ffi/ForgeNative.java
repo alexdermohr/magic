@@ -4,8 +4,10 @@ import com.google.gson.JsonObject;
 import forge.harness.host.ManaBrewEngineAdapter;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 
 import org.graalvm.nativeimage.IsolateThread;
+import org.graalvm.nativeimage.ProcessProperties;
 import org.graalvm.nativeimage.VMRuntime;
 import org.graalvm.nativeimage.UnmanagedMemory;
 import org.graalvm.nativeimage.c.function.CEntryPoint;
@@ -15,7 +17,8 @@ import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.WordFactory;
 
 public final class ForgeNative {
-    private static final ManaBrewEngineAdapter ADAPTER = new ManaBrewEngineAdapter();
+    private static final ManaBrewEngineAdapter ADAPTER = new ManaBrewEngineAdapter(() ->
+            Path.of(ProcessProperties.getObjectFile("forge_command")));
     private static final StallProbe STALL = new StallProbe();
 
     private ForgeNative() {
