@@ -34,7 +34,7 @@ export function useGameSessionResume() {
   );
   const settled = useRef(false);
   const resyncRequested = useRef(false);
-  const respawnedBots = useRef(new Set<string>());
+  const respawnedBots = useRef(new Map<string, { pending: boolean; retryAt: number }>());
   const cancellationHandled = useRef(false);
   // AppShell owns this subscription even before the game view mounts.
   // Read live state synchronously: a late relay error must not terminate
@@ -162,30 +162,44 @@ export function useGameSessionResume() {
     void getPlatform().server?.requestResync();
   }, [session, connected, currentRoom, username, navigate, recoveringLimitedHost]);
   useEffect(() => {
+    if (!connected) {
+      respawnedBots.current.clear();
+      return;
+    }
     if (!session || session.isHost) return;
-    if (isActiveGameSessionAbandonmentPending()) return;
-    if (!isActiveGameSessionAtPageLoadCurrent()) return;
-    if (!connected || !currentRoom || currentRoom.status !== "InGame") return;
+    if (!currentRoom || currentRoom.status !== "InGame") return;
     if (currentRoom.room_id !== session.roomId) return;
     const server = getPlatform().server;
     if (!server) return;
-    const persisted = peekSpawnedBots(currentRoom.room_id);
-    const bots = persisted.filter(
-      (bot) =>
-        !respawnedBots.current.has(bot.username) &&
-        currentRoom.players.some((p) => p.is_bot && p.username === bot.username && !p.connected),
-    );
-    rlog(
-      `bot-respawn-effect: persisted=[${persisted.map((b) => b.username).join(", ")}]` +
-        ` → respawning=[${bots.map((b) => b.username).join(", ")}]`,
-    );
-    for (const bot of bots) {
-      respawnedBots.current.add(bot.username);
-      rlog(`bot-respawn-effect: spawning '${bot.username}'`);
-      void server.spawnAiBot(bot).catch((error) => {
-        console.warn(`[resume] failed to respawn bot '${bot.username}':`, error);
-      });
-    }
+    const respawn = () => {
+      if (isActiveGameSessionAbandonmentPending() || !isActiveGameSessionAtPageLoadCurrent()) return;
+      const live = useServerStore.getState();
+      const room = live.currentRoom;
+      if (!live.connected || room?.room_id !== session.roomId || room.status !== "InGame") return;
+      const me = live.username ?? session.username;
+      if (!room.players.some((player) => player.username === me && player.connected)) return;
+      for (const bot of peekSpawnedBots(room.room_id)) {
+        if (!room.players.some((p) => p.is_bot && p.username === bot.username && !p.connected)) continue;
+        const previous = respawnedBots.current.get(bot.username);
+        if (previous?.pending || (previous && previous.retryAt > Date.now())) continue;
+        const attempt = { pending: true, retryAt: 0 };
+        respawnedBots.current.set(bot.username, attempt);
+        rlog(`bot-respawn-effect: spawning '${bot.username}'`);
+        void server.spawnAiBot(bot).then(() => {
+          // A successfully started bot owns its socket reconnect loop.
+          attempt.pending = false;
+          attempt.retryAt = Infinity;
+        }).catch((error) => {
+          attempt.pending = false;
+          attempt.retryAt = Date.now() + 2000;
+          console.warn(`[resume] failed to respawn bot '${bot.username}':`, error);
+        });
+      }
+    };
+    respawn();
+    // A transient spawn rejection may produce no room update to re-run the effect.
+    const timer = setInterval(respawn, 2000);
+    return () => clearInterval(timer);
   }, [session, connected, currentRoom]);
   useEffect(() => {
     if (!session || settled.current || !gameStarted) return;
