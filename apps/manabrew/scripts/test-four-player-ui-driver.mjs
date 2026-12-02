@@ -52,10 +52,14 @@ test("progress ignores checkpoint churn but sees turns and elimination", () => {
   );
 });
 test("dismiss only recognizable browsing or inspection dialogs", () => {
-  assert.equal(browsingDialog("Brewy bot 3's Command Zone", false, true), true);
-  assert.equal(browsingDialog("Your Graveyard", false, true), true);
-  assert.equal(browsingDialog("Anowon, the Ruin Thief", true, true), true);
+  assert.equal(browsingDialog("Brewy bot 3's Command Zone", null, true), true);
+  assert.equal(browsingDialog("Your Graveyard", null, true), true);
+  assert.equal(
+    browsingDialog("Anowon, the Ruin Thief", "Inspect Anowon, the Ruin Thief", true),
+    true,
+  );
   for (const title of ["Choose cards", "Choose a target", "Fight!", "Game over"])
-    assert.equal(browsingDialog(title, false, true), false);
-  assert.equal(browsingDialog("Your Command Zone", false, false), false);
+    assert.equal(browsingDialog(title, null, true), false);
+  assert.equal(browsingDialog("Your Command Zone", null, false), false);
+  assert.equal(browsingDialog("Choose cards", "Inspect Anowon, the Ruin Thief", true), false);
 });

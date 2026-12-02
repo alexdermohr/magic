@@ -175,8 +175,10 @@ async function dismissBrowsingDialog() {
     .textContent({ timeout: 2000 })
     .catch(() => "");
   const close = dialog.getByRole("button", { name: "Close dialog", exact: true });
-  const inspector = (await dialog.locator('section[aria-label^="Inspect "]').count()) === 1;
-  if (!browsingDialog(title?.trim(), inspector, (await close.count()) === 1))
+  const inspector = dialog.locator('section[aria-label^="Inspect "]');
+  const inspectorLabel =
+    (await inspector.count()) === 1 ? await inspector.getAttribute("aria-label") : null;
+  if (!browsingDialog(title?.trim(), inspectorLabel, (await close.count()) === 1))
     throw new Error(
       "Unhandled required/unknown dialog: " + (title || (await dialog.innerText()).slice(0, 250)),
     );
@@ -292,11 +294,17 @@ try {
       // Enter is a real UI action even if the Pixi DOM mirror is absent.
       if (resultControlExposed) await menu.click({ timeout: 5000 });
       else await key("Enter");
-      await page.waitForFunction(
-        () => !document.body.innerText.includes("Game board controls"),
-        null,
-        { timeout: 12000 },
-      );
+      await page.waitForURL((url) => url.pathname === "/play", { timeout: 12000 });
+      await page
+        .getByRole("heading", { name: "Ready to play?", exact: true })
+        .waitFor({ state: "visible", timeout: 12000 });
+      await page
+        .getByRole("region", { name: "Play modes", exact: true })
+        .waitFor({ state: "visible", timeout: 12000 });
+      const returned = await state();
+      if (returned.playing || !returned.offline || errors.length)
+        throw new Error("Offline menu return failed: " + JSON.stringify(returned));
+      if (screenshot) await page.screenshot({ path: screenshot + ".menu.png" });
       console.log(
         "FOUR_PLAYER_FULL_GAME_COMPLETE",
         JSON.stringify({
@@ -317,6 +325,7 @@ try {
           terminal: terminal.snapshot,
           resultPersistedForSeconds: 5,
           returnedToMenu: true,
+          menuPath: returned.path,
           errors,
         }),
       );
@@ -336,7 +345,6 @@ try {
     if (now - idleSince >= 45000)
       throw new Error("No semantic progress for 45s; cause unproven: " + JSON.stringify(current));
     if (current.type === "gameOver") {
-      // The final seat frame and worker termination are asynchronous.
       await page.waitForTimeout(200);
       continue;
     }

@@ -1,4 +1,3 @@
-// Only classify evidence from the local seat and observed worker events.
 export function classifyEnd({ prompt, board, events, failures, loopGuards }) {
   if (
     failures.length ||
@@ -35,11 +34,10 @@ export function progressKey(s) {
   ]);
 }
 
-export function browsingDialog(title, isInspector, hasClose) {
-  // Never dismiss a required decision just because it has a close button.
+export function browsingDialog(title, inspectorLabel, hasClose) {
   return (
     hasClose &&
-    (isInspector ||
+    ((!!title && inspectorLabel === "Inspect " + title) ||
       /^(?:Your|(?:Brewy bot(?: \d+)?|Forge AI|Forge bot(?: \d+)?)'s) (?:Command Zone|Graveyard|Exile|Library)$/.test(
         title,
       ))
