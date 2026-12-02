@@ -36,5 +36,8 @@ FROM $runtime
 COPY --from=builder /build/target/release/manabrew-server /usr/local/bin/manabrew-server
 LABEL org.opencontainers.image.revision="$upstream" io.magic.reconnect.patch.sha256="$patch_sha"
 DOCKER
-"$oci" build --platform linux/amd64 --tag "$tag" --file "$tmp/src/Dockerfile.commonserver-relay" "$tmp/src"
+format=()
+# Podman defaults to OCI, which drops the inherited Docker HEALTHCHECK.
+if [[ "$oci" == podman ]]; then format=(--format docker); fi
+"$oci" build "${format[@]}" --platform linux/amd64 --tag "$tag" --file "$tmp/src/Dockerfile.commonserver-relay" "$tmp/src"
 "$oci" image inspect "$tag" --format '{{.Id}}'
