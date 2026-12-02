@@ -270,13 +270,14 @@ crash before/after commit, stale responses, corrupt state and restart identity.
 No production behavior changes until that lifecycle is implemented and tested.
 
 
-The standalone `node scripts/forge-tests/hosted-journal-commit.mjs` regression
+The `yarn test:forge-hosted-journal-commit` regression
 uses a synthetic four-seat Commander fixture and the same dispatcher in
 the JVM interactive server or a supplied `--native <node-binary>` worker.
 It forces a real process exit before decision 42 is committed and after it
 is committed but before acknowledgement. It restores a verified decision-35
 snapshot and replays the already fsynced journal tail, compares the four
 private seat views and public view with the original, verifies every replayed
-entry, accepts a further decision, and rejects a corrupt snapshot. Temporary
+entry, accepts a further decision, and rejects a corrupt snapshot. It also
+checks that a timed-out worker is reaped and cannot accept subsequent RPCs. Temporary
 private checkpoint files are removed. This is an engine-level test, not
 proof that the hosted node already persists a journal or resumes its room.

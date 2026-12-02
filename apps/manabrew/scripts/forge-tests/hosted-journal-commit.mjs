@@ -2,14 +2,13 @@ import assert from "node:assert/strict";
 import {openSync,closeSync,fsyncSync,writeFileSync,readFileSync,renameSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {parseArgs} from "node:util";
+import {mock} from "node:test";
 import {harness} from "./journal-harness.mjs";
 import {join} from "node:path";
 import {scriptedAnswer} from "./journal-fixture.mjs";
 const sessionId="hosted-four-seat-crash-proof";
 const request={gameId:sessionId,variant:"Commander",startingLife:40,seed:424242,snapshotRecording:false,decisionJournal:true,journalRewind:false,decisionJournalCommitBarrier:true,players:Array.from({length:4},(_,i)=>({name:"Seat "+i,ai:false,bot:i!==0,commanderNames:["Ghalta, Primal Hunger"],deck:[...Array.from({length:99},()=>({name:"Forest"})),{name:"Ghalta, Primal Hunger",commander:true}]}))};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-// Use the same native worker entry point as the node, or the JVM interactive
-// server (both dispatch these RPCs through EngineCommands).
 const {values}=parseArgs({options:{
   java:{type:"string",default:"java"},
   jar:{type:"string",default:"forge-harness/target/forge-harness-jar-with-dependencies.jar"},
@@ -33,6 +32,19 @@ async function read(e){const end=Date.now()+30000;while(Date.now()<end){const ra
 async function views(e){const v=[];for(let i=-1;i<4;i++){const raw=JSON.parse(await e.call("getSnapshot",{viewer:i}));delete raw.checkpoints;delete raw.restoreVote;delete raw.decisionHistory;delete raw.snapshotRecording;v.push(raw)}return v}
 let src,restored,invalid;
 try{
+ const stalled=engine();
+ try {
+   mock.timers.enable({apis:["setTimeout"]});
+   const call=stalled.call("getGameOver");
+   const rejected=assert.rejects(call,/timeout in getGameOver/);
+   mock.timers.tick(60_000);
+   await rejected;
+   await assert.rejects(stalled.call("getGameOver"),/timeout in getGameOver/);
+ } finally {
+   mock.timers.reset();
+   await stalled.kill();
+ }
+ console.log("TIMED_OUT_WORKER_REAPED");
  src=engine();await src.call("startGame",{payload:JSON.stringify(request)});
  const m=await read(src);assert(m.commitBarrier&&m.nextSequence===1&&m.startRequest);
  assert.equal(await src.call("getPrompt",{playerIndex:0}),"");
@@ -97,6 +109,6 @@ try{
  await assert.rejects(invalid.call("restoreReplaySnapshot",{payload:JSON.stringify(stored)}),/terminal state.RNG divergence/);
  console.log("CORRUPT_SNAPSHOT_REJECTED");
 }finally{
-  try { for(const e of [src,restored,invalid])if(e)await e.kill(); }
+  try { await Promise.all([src,restored,invalid].filter(Boolean).map(e=>e.kill())); }
   finally { rmSync(directory,{recursive:true,force:true}); }
 }

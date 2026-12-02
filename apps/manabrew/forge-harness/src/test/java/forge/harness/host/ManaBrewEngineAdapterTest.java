@@ -19,8 +19,6 @@ public final class ManaBrewEngineAdapterTest {
     }
 
     private static void recoveryRpcDispatch() {
-        // This exercises the very dispatcher called by forge_command, without
-        // allocating an engine or claiming a complete recovery proof.
         final ManaBrewEngineAdapter adapter = new ManaBrewEngineAdapter();
         for (final String command : new String[] {
                 "readDecisionJournal", "drainDecisionJournal", "exportReplaySnapshot", "acknowledgeDecisionJournal"}) {
