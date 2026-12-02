@@ -124,7 +124,6 @@ const HOVER_ALLOWED_PROMPTS = new Set<PromptType>([
   "chooseBlockers",
   "chooseBoardTargets",
   "payManaCost",
-  "gameOver",
 ]);
 function isManualTabletopApi(runtime: GameRuntime): runtime is GameRuntime & {
   api: ManualTabletopApi;
@@ -383,6 +382,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   const [boardSurfaceEl, setBoardSurfaceEl] = useState<HTMLDivElement | null>(null);
   const activePrompt = manualApi ? null : currentPrompt;
   const promptType = activePrompt?.input.type;
+  const gameResultVisible = !!gameView?.gameOver || promptType === "gameOver";
   useEffect(() => {
     setCombatDetailsOpen(false);
   }, [promptType]);
@@ -1079,10 +1079,10 @@ export default function Game({ exitTo }: GameProps = {}) {
     return false;
   };
 
-  const preview = useCardPreview([viewingZone, abilityPickerState], {
+  const preview = useCardPreview([viewingZone, abilityPickerState, gameResultVisible], {
     useTriggerPreference: true,
   });
-  const commandZonePreview = useCardPreview([viewingZone, abilityPickerState], {
+  const commandZonePreview = useCardPreview([viewingZone, abilityPickerState, gameResultVisible], {
     useTriggerPreference: true,
   });
   const setPreviewSequence = preview.setSequence;
@@ -2096,6 +2096,7 @@ export default function Game({ exitTo }: GameProps = {}) {
     !!livePreviewCard &&
     liveZoneCards.some((card) => card.id === livePreviewCard.id);
   const showInGamePreview =
+    !gameResultVisible &&
     livePreviewCard != null &&
     (livePreviewCard.zoneId !== "hand" || preview.isSticky) &&
     !draggingHandCard &&
@@ -2103,6 +2104,7 @@ export default function Game({ exitTo }: GameProps = {}) {
     !abilityPickerState &&
     preview.phase !== "hidden";
   const showCommandZonePreview =
+    !gameResultVisible &&
     commandPreviewCards.length > 0 &&
     !draggingHandCard &&
     !viewingZone &&
@@ -2520,17 +2522,16 @@ export default function Game({ exitTo }: GameProps = {}) {
             }),
         }
       : null,
-    gameOver:
-      gameView.gameOver || promptType === "gameOver"
-        ? {
-            winnerId: gameView.winnerId,
-            me,
-            opponents,
-            turn: gameRound(gameView.turn, gameView.players.length),
-            engineCrash,
-            onEndGame: () => void endGame(),
-          }
-        : null,
+    gameOver: gameResultVisible
+      ? {
+          winnerId: gameView.winnerId,
+          me,
+          opponents,
+          turn: gameRound(gameView.turn, gameView.players.length),
+          engineCrash,
+          onEndGame: () => void endGame(),
+        }
+      : null,
     modalHidden: promptModalHidden,
     respond: (output) => void respond(output),
     onHideModal: hidePromptModal,
