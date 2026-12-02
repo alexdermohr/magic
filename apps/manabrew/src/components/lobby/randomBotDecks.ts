@@ -27,13 +27,13 @@ export function botDeckFingerprint(deck: Deck): string {
   ]);
 }
 
-export function chooseRandomBotDecks(
-  candidates: readonly BotDeckChoice[],
+export function chooseRandomBotDecks<T extends BotDeckChoice>(
+  candidates: readonly T[],
   count: number,
   occupiedNames: readonly string[],
   occupiedDecks: readonly Deck[],
   random = Math.random,
-): BotDeckChoice[] {
+): T[] {
   const names = new Set(occupiedNames.map(botDeckNameKey));
   const fingerprints = new Set(occupiedDecks.map(botDeckFingerprint));
   const available = candidates.filter((candidate) => {
@@ -44,7 +44,7 @@ export function chooseRandomBotDecks(
     fingerprints.add(fingerprint);
     return true;
   });
-  const result: BotDeckChoice[] = [];
+  const result: T[] = [];
   while (result.length < count && available.length) {
     const index = Math.floor(random() * available.length);
     result.push(available.splice(index, 1)[0]);

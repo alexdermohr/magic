@@ -1012,7 +1012,6 @@ class WorkerBridge {
     const requestId = crypto.randomUUID();
 
     return new Promise((resolve, reject) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
       this.pendingRequests.set(requestId, {
         command,
         resolve: value => { clearTimeout(timer); resolve(value as T); },
@@ -1036,7 +1035,7 @@ class WorkerBridge {
       // Other engines and historical replays retain their longer deadline.
       const timeout = freshForgeStart ? WorkerBridge.FORGE_START_TIMEOUT_MS :
         command === "start_game" ? 3600000 : target === this.fallbackWorker ? 300000 : 30000;
-      timer = setTimeout(() => {
+      const timer = setTimeout(() => {
         if (this.pendingRequests.get(requestId)?.worker !== target) return;
         this.pendingRequests.delete(requestId);
         clearTimeout(timer);
@@ -1514,6 +1513,7 @@ class WebEventBus implements IEventBus {
 // Web Server API (WebSocket-based multiplayer)
 
 interface BotEntry {
+  params: SpawnAiBotParams;
   roomId: string;
   ws: WebSocket | null;
   stopped: boolean;
@@ -2058,18 +2058,10 @@ class WebServerApi implements IServerApi {
     if (this.bots.has(params.username)) {
       throw new Error(`Bot '${params.username}' is already running.`);
     }
+    const serverPassword = this.serverPassword;
     const wasm = await loadWasm();
-    const config = JSON.stringify({
-      username: params.username,
-      password: this.serverPassword,
-      roomId: params.roomId,
-      roomPassword: params.roomPassword ?? null,
-      deckName: params.deckName,
-      deck: params.deck,
-      commanderName: params.commanderName,
-      agent: params.agent ?? "simple",
-    });
     const entry: BotEntry = {
+      params,
       roomId: params.roomId,
       ws: null,
       stopped: false,
@@ -2085,7 +2077,17 @@ class WebServerApi implements IServerApi {
         return;
       }
       dlog(`[bot-life ${params.username}] connecting (attempt ${entry.attempt})`);
-      const bot = new wasm.WasmBot(config);
+      const current = entry.params;
+      const bot = new wasm.WasmBot(JSON.stringify({
+        username: current.username,
+        password: serverPassword,
+        roomId: current.roomId,
+        roomPassword: current.roomPassword ?? null,
+        deckName: current.deckName,
+        deck: current.deck,
+        commanderName: current.commanderName,
+        agent: current.agent ?? "simple",
+      }));
       const ws = new WebSocket(this.relayUrl);
       entry.ws = ws;
       ws.onopen = () => {
@@ -2142,6 +2144,74 @@ class WebServerApi implements IServerApi {
       };
     };
     connect();
+  }
+
+  async updateAiBotDeck(params: SpawnAiBotParams): Promise<void> {
+    const entry = this.bots.get(params.username);
+    const ws = entry?.ws;
+    if (
+      !entry || entry.stopped || entry.roomId !== params.roomId ||
+      this.currentRoomId !== params.roomId || !ws || ws.readyState !== WebSocket.OPEN
+    ) {
+      throw new Error("The bot is not connected to this lobby.");
+    }
+    const next = {
+      ...entry.params,
+      deckName: params.deckName,
+      deck: params.deck,
+      commanderName: params.commanderName,
+    };
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timeout);
+        ws.removeEventListener("message", onMessage);
+        ws.removeEventListener("close", onClose);
+      };
+      const fail = (message: string) => {
+        cleanup();
+        reject(new Error(message));
+      };
+      const onClose = () => fail("Bot disconnected during deck change.");
+      const onMessage = (event: MessageEvent) => {
+        if (typeof event.data !== "string") return;
+        let message: { type: string; room?: RoomInfo; message?: string };
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (message.type === "Error") return fail(message.message ?? "Bot deck change failed.");
+        if (message.type !== "RoomUpdate" || message.room?.room_id !== params.roomId) return;
+        const player = message.room.players.find((p) => p.username === params.username);
+        if (!player?.is_bot || !player.connected || player.selected_deck_name !== next.deckName) {
+          return;
+        }
+        if (entry.params !== next) {
+          entry.params = next;
+          rememberSpawnedBot(next);
+        }
+        if (player.ready) {
+          cleanup();
+          resolve();
+        }
+      };
+      const timeout = setTimeout(() => fail("Bot deck change was not confirmed."), 10000);
+      ws.addEventListener("message", onMessage);
+      ws.addEventListener("close", onClose);
+      try {
+        ws.send(JSON.stringify({
+          type: "SetDeckSelection",
+          deck_name: next.deckName,
+          deck: next.deck,
+          commander_name: next.commanderName,
+          published_deck_id: null,
+          avatar_url: null,
+        }));
+        ws.send(JSON.stringify({ type: "SetReady", ready: true }));
+      } catch {
+        fail("Could not send bot deck change.");
+      }
+    });
   }
 
   async removeAiBot(username: string): Promise<void> {

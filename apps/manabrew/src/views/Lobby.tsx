@@ -516,12 +516,26 @@ export default function Lobby() {
       : null;
   }
 
-  async function waitForBotSeat(roomId: string, botName: string, present: boolean) {
+  async function waitForBotSeat(
+    roomId: string,
+    botName: string,
+    present: boolean,
+    deckName?: string,
+  ) {
     for (let attempt = 0; attempt < 100; attempt++) {
       const room = botLobby(roomId);
       if (!room) throw new Error("The table changed.");
       const player = room.players.find((p) => p.username === botName);
-      if (present ? player?.ready && player.selected_deck_name : !player) return;
+      if (
+        present
+          ? player?.is_bot &&
+            player.connected &&
+            player.ready &&
+            player.selected_deck_name &&
+            (!deckName || player.selected_deck_name === deckName)
+          : !player
+      )
+        return;
       await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
     throw new Error(present ? "Bot did not become ready." : "Bot did not leave the table.");
@@ -561,7 +575,7 @@ export default function Lobby() {
       commanderName: choice.commanderName ?? null,
     });
     try {
-      await waitForBotSeat(roomId, botName, true);
+      await waitForBotSeat(roomId, botName, true, choice.name);
       setMySpawnedBots((prev) => [...prev, botName]);
     } catch (error) {
       await server.removeAiBot(botName);
@@ -637,7 +651,22 @@ export default function Lobby() {
         toast.warning("No different eligible deck is available.");
         return;
       }
-      if (replace) await removeBot(roomId, replace);
+      if (replace) {
+        const server = getPlatform().server;
+        const previous = knownBots.find((bot) => bot.username === replace);
+        if (!server || !previous || !mySpawnedBots.includes(replace)) {
+          throw new Error("This bot is not controlled by you.");
+        }
+        const choice = chosen[0];
+        await server.updateAiBotDeck({
+          ...previous,
+          deckName: choice.name,
+          deck: choice.deck,
+          commanderName: choice.commanderName ?? null,
+        });
+        await waitForBotSeat(roomId, replace, true, choice.name);
+        return;
+      }
       for (const choice of chosen) {
         const live = botLobby(roomId);
         if (!live || live.format !== room.format || live.players.length >= live.max_players) break;

@@ -148,6 +148,9 @@ class TauriServerApi implements IServerApi {
   spawnAiBot(params: SpawnAiBotParams): Promise<void> {
     return this.inner.spawnAiBot(params);
   }
+  updateAiBotDeck(params: SpawnAiBotParams): Promise<void> {
+    return this.inner.updateAiBotDeck(params);
+  }
   removeAiBot(username: string): Promise<void> {
     return this.inner.removeAiBot(username);
   }
@@ -200,7 +203,10 @@ export class TauriPlatform implements IPlatformApi {
         await Promise.race([
           stopping.catch(() => undefined),
           new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("The previous local relay is still stopping.")), 2000);
+            timer = setTimeout(
+              () => reject(new Error("The previous local relay is still stopping.")),
+              2000,
+            );
           }),
         ]);
       } finally {
