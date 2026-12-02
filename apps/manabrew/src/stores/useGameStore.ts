@@ -254,6 +254,7 @@ async function initializeGame({
         await useServerStore.getState().leaveRoom();
         throw new GameLaunchCancelledError();
       }
+      const hostedRoom = useServerStore.getState().currentRoom;
       armActiveGameSession({
         roomId: hostedLaunch.roomId,
         gameId: hostedLaunch.gameId,
@@ -261,6 +262,8 @@ async function initializeGame({
         username: hostedLaunch.username,
         gauntletId: get().gauntletId ?? undefined,
         ownsForgeHost: hostedLaunch.ownsForgeHost,
+        reconnectTimeoutS:
+          hostedRoom?.room_id === hostedLaunch.roomId ? hostedRoom.reconnect_timeout_s : undefined,
         relayHost: hostedLaunch.relay?.host,
         relayPort: hostedLaunch.relay?.port,
         relayPassword: hostedLaunch.relay?.password,
@@ -763,6 +766,7 @@ export const useGameStore = create<GameState>()(
             gauntletId: gauntletId ?? undefined,
             isHost: localIsHost,
             username: server.username ?? "",
+            reconnectTimeoutS: server.currentRoom.reconnect_timeout_s,
           });
         }
         try {

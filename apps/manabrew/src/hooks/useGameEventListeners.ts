@@ -15,14 +15,13 @@ import {
   stageOfflineGameOnPagehide,
 } from "@/lib/offlinePlayRecord";
 import { offlineSeats } from "@/lib/offlineSeats";
-import { resumeReconnectDeadline } from "@/lib/reconnectDeadline";
+import { resumeReconnectDeadline, selfReconnectWindowS } from "@/lib/reconnectDeadline";
 import { clearLocalGame } from "@/lib/localGamePresence";
 import { noteOfflineResumeEvent } from "@/lib/offlineResumeDiagnostics";
 import { reportClientError, setErrorReportingEngine } from "@/lib/errorReporting";
 import { useGameStore } from "@/stores/useGameStore";
 import type { GameState } from "@/stores/useGameStore";
 import { useServerStore } from "@/stores/useServerStore";
-import { SELF_RECONNECT_WINDOW_S } from "@/hooks/useMultiplayerInterruption";
 import { clearActiveGameSession, peekActiveGameSession } from "@/lib/activeGameSession";
 import { FORETELL_LOG_PREFIX, normalizeGameLogPayload, type GameLogEntry } from "@/types/gameLog";
 import {
@@ -120,7 +119,9 @@ async function rejoinAfterRelayRestart() {
   let settle!: () => void;
   const attempt: GuestRejoinAttempt = {
     ...target,
-    settled: new Promise<void>((resolve) => { settle = resolve; }),
+    settled: new Promise<void>((resolve) => {
+      settle = resolve;
+    }),
   };
   rejoinInFlight = attempt;
   const ownsGame = () => rejoinInFlight === attempt && sameTarget(attempt, readTarget());
@@ -128,14 +129,21 @@ async function rejoinAfterRelayRestart() {
   try {
     setReconnectPhase("reconnecting");
     attempt.phase = useServerStore.getState().reconnect;
-    let deadline = Date.now() + SELF_RECONNECT_WINDOW_S * 1000;
+    const room = useServerStore.getState().currentRoom;
+    const session = peekActiveGameSession();
+    const timeoutS =
+      room?.room_id === target.roomId
+        ? room.reconnect_timeout_s
+        : session?.roomId === target.roomId && session.gameId === target.gameId
+          ? session.reconnectTimeoutS
+          : undefined;
+    let deadline = Date.now() + selfReconnectWindowS(timeoutS) * 1000;
     let hiddenSince: number | null = document.hidden ? Date.now() : null;
     onVisibilityChange = () => {
       if (document.hidden) {
         hiddenSince ??= Date.now();
       } else if (hiddenSince !== null) {
-        deadline =
-          resumeReconnectDeadline(deadline, hiddenSince, Date.now()) ?? deadline;
+        deadline = resumeReconnectDeadline(deadline, hiddenSince, Date.now()) ?? deadline;
         hiddenSince = null;
       }
     };
@@ -155,10 +163,7 @@ async function rejoinAfterRelayRestart() {
         if (!ownsGame()) return;
         // game_already_started means the room is InGame with no disconnected
         // seat left for this username — the grace timer forfeited it.
-        if (
-          error instanceof Error &&
-          error.message === SERVER_ERROR_CODE.GameAlreadyStarted
-        ) {
+        if (error instanceof Error && error.message === SERVER_ERROR_CODE.GameAlreadyStarted) {
           setReconnectPhase("idle");
           toast.error(`Your seat was forfeited while you were disconnected.`);
           void useGameStore.getState().endGame();

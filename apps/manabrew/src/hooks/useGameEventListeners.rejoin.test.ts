@@ -2,15 +2,15 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import { selfReconnectWindowS } from "@/lib/reconnectDeadline";
 
 const source = readFileSync(new URL("./useGameEventListeners.ts", import.meta.url), "utf8");
 const start = source.indexOf("async function rejoinAfterRelayRestart()");
 const end = source.indexOf("\nfunction toastOpponentPublicAction", start);
 if (start < 0 || end <= start) throw Error("Missing real room rejoin implementation");
-const code = ts.transpileModule(
-  `let rejoinInFlight = null;\n${source.slice(start, end)}\n`,
-  { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
-).outputText;
+const code = ts.transpileModule(`let rejoinInFlight = null;\n${source.slice(start, end)}\n`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText;
 
 function deferred() {
   let resolve!: () => void;
@@ -22,26 +22,48 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function harness(joinRoom: (...args: unknown[]) => Promise<void>, active = true) {
+function harness(
+  joinRoom: (...args: unknown[]) => Promise<void>,
+  active = true,
+  options: {
+    hidden?: boolean;
+    timeoutS?: number;
+    sessionTimeoutS?: number;
+    roomPresent?: boolean;
+  } = {},
+) {
   const phases: string[] = [];
   const resync = vi.fn();
   const abort = vi.fn();
   const notice = vi.fn();
   const listeners = new Set<() => void>();
   const doc = {
-    hidden: true,
+    hidden: options.hidden ?? true,
     addEventListener: (_event: string, callback: () => void) => listeners.add(callback),
     removeEventListener: (_event: string, callback: () => void) => listeners.delete(callback),
   };
   let game = { isGameActive: active, isMultiplayer: true, isHost: false };
-  let session: { roomId: string; gameId: string } | null = { roomId: "room-1", gameId: "game-1" };
-  let room: { room_id: string } | null = { room_id: "room-1" };
+  let session: { roomId: string; gameId: string; reconnectTimeoutS?: number } | null = {
+    roomId: "room-1",
+    gameId: "game-1",
+    reconnectTimeoutS: options.sessionTimeoutS,
+  };
+  let room: { room_id: string; reconnect_timeout_s?: number } | null =
+    options.roomPresent === false
+      ? null
+      : { room_id: "room-1", reconnect_timeout_s: options.timeoutS };
+  let now = 0;
   let gameId = "game-1";
   let reconnect = { phase: "idle" };
   const ctx = createContext({
-    Date, Error, document: doc, REJOIN_RETRY_DELAY_MS: 2,
-    SELF_RECONNECT_WINDOW_S: 120,
-    useServerStore: { getState: () => ({ currentRoom: room, gameId, reconnect, roomPassword: null, joinRoom }) },
+    Date: { now: () => now },
+    Error,
+    document: doc,
+    REJOIN_RETRY_DELAY_MS: 2,
+    selfReconnectWindowS,
+    useServerStore: {
+      getState: () => ({ currentRoom: room, gameId, reconnect, roomPassword: null, joinRoom }),
+    },
     getState: () => game,
     peekActiveGameSession: () => session,
     setReconnectPhase: (phase: string) => {
@@ -63,7 +85,19 @@ function harness(joinRoom: (...args: unknown[]) => Promise<void>, active = true)
     room = nextGameId ? { room_id: "room-1" } : null;
     gameId = nextGameId ?? "";
   };
-  return { run, phases, resync, abort, listeners, notice, replace, phase: () => reconnect.phase };
+  return {
+    run,
+    phases,
+    resync,
+    abort,
+    listeners,
+    notice,
+    replace,
+    phase: () => reconnect.phase,
+    advance: (ms: number) => {
+      now += ms;
+    },
+  };
 }
 
 describe("hidden guest room rejoin", () => {
@@ -78,7 +112,8 @@ describe("hidden guest room rejoin", () => {
   });
 
   it("retries a temporary relay failure while still hidden", async () => {
-    const joinRoom = vi.fn()
+    const joinRoom = vi
+      .fn()
       .mockRejectedValueOnce(new Error("relay temporarily unreachable"))
       .mockResolvedValueOnce(undefined);
     const h = harness(joinRoom);
@@ -86,6 +121,36 @@ describe("hidden guest room rejoin", () => {
     expect(joinRoom).toHaveBeenCalledTimes(2);
     expect(h.resync).toHaveBeenCalledOnce();
     expect(h.abort).not.toHaveBeenCalled();
+  });
+
+  it("retries beyond 120 seconds using current room or matching session retention", async () => {
+    for (const options of [{ timeoutS: 86_400 }, { roomPresent: false, sessionTimeoutS: 86_400 }]) {
+      let h: ReturnType<typeof harness>;
+      const joinRoom = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          h.advance(121_000);
+          throw new Error("temporary outage");
+        })
+        .mockResolvedValueOnce(undefined);
+      h = harness(joinRoom, true, { hidden: false, ...options });
+      await h.run();
+      expect(joinRoom).toHaveBeenCalledTimes(2);
+      expect(h.resync).toHaveBeenCalledOnce();
+      expect(h.abort).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps the ordinary foreground rejoin limit", async () => {
+    let h: ReturnType<typeof harness>;
+    const joinRoom = vi.fn().mockImplementationOnce(async () => {
+      h.advance(121_000);
+      throw new Error("temporary outage");
+    });
+    h = harness(joinRoom, true, { hidden: false, timeoutS: 90 });
+    await h.run();
+    expect(joinRoom).toHaveBeenCalledOnce();
+    expect(h.abort).toHaveBeenCalledOnce();
   });
 
   it("does not rejoin an already abandoned room", async () => {

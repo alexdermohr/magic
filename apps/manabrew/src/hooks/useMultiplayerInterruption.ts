@@ -4,12 +4,8 @@ import { getPlatform } from "@/platform";
 import { useGameStore } from "@/stores/useGameStore";
 import { useServerStore } from "@/stores/useServerStore";
 import { DEFAULT_RECONNECT_TIMEOUT_S } from "@/types/server";
-import { resumeReconnectDeadline } from "@/lib/reconnectDeadline";
-// When it's our own connection that dropped (relay restart/deploy included),
-// give the full 120s the engine allows before auto-passing prompts, instead of
-// the room's opponent-facing reconnect window. The post-restart rejoin loop
-// shares this deadline.
-export const SELF_RECONNECT_WINDOW_S = 120;
+import { resumeReconnectDeadline, selfReconnectWindowS } from "@/lib/reconnectDeadline";
+import { peekActiveGameSession } from "@/lib/activeGameSession";
 export interface MultiplayerInterruption {
   waiting: boolean;
   reason: "self" | "opponent";
@@ -63,19 +59,30 @@ export function useMultiplayerInterruption(): MultiplayerInterruption {
     !gameOverPrompt &&
     (selfDisconnected || disconnectedNames.length > 0);
   const timeoutS = selfDisconnected
-    ? SELF_RECONNECT_WINDOW_S
+    ? selfReconnectWindowS(
+        currentRoom?.reconnect_timeout_s ?? peekActiveGameSession()?.reconnectTimeoutS,
+      )
     : (currentRoom?.reconnect_timeout_s ?? DEFAULT_RECONNECT_TIMEOUT_S);
   const deadlineRef = useRef<number | null>(null);
   const expiredRef = useRef(false);
+  const deadlinePolicyRef = useRef<{ self: boolean; timeoutS: number } | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   useEffect(() => {
     if (!waiting) {
       deadlineRef.current = null;
+      deadlinePolicyRef.current = null;
       expiredRef.current = false;
       setSecondsLeft(null);
       return;
     }
-    deadlineRef.current ??= Date.now() + timeoutS * 1000;
+    const prior = deadlinePolicyRef.current;
+    if (deadlineRef.current === null || prior?.self !== selfDisconnected) {
+      deadlineRef.current = Date.now() + timeoutS * 1000;
+      expiredRef.current = false;
+    } else if (prior.timeoutS !== timeoutS) {
+      deadlineRef.current += (timeoutS - prior.timeoutS) * 1000;
+    }
+    deadlinePolicyRef.current = { self: selfDisconnected, timeoutS };
     let hiddenSince: number | null = document.hidden ? Date.now() : null;
     const tick = () => {
       const now = Date.now();

@@ -7,6 +7,7 @@ export interface ActiveGameSession {
   isHost: boolean;
   username: string;
   ownsForgeHost?: boolean;
+  reconnectTimeoutS?: number;
   relayHost?: string;
   relayPort?: number;
   relayPassword?: string;
