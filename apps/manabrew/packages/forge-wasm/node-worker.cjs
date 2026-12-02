@@ -23,6 +23,14 @@ function runScript(file) {
 }
 
 globalThis.self = globalThis;
+const events = new EventTarget();
+globalThis.addEventListener = events.addEventListener.bind(events);
+globalThis.removeEventListener = events.removeEventListener.bind(events);
+process.on("unhandledRejection", (reason, promise) => {
+  const event = new Event("unhandledrejection", { cancelable: true });
+  Object.defineProperties(event, { reason: { value: reason }, promise: { value: promise } });
+  if (events.dispatchEvent(event)) throw reason;
+});
 globalThis.location = { href: workerScript };
 globalThis.Worker = class {
   constructor(script) {
@@ -31,7 +39,15 @@ globalThis.Worker = class {
       argv: ["--serve"],
     });
     this.worker.on("message", (data) => this.onmessage?.({ data }));
-    this.worker.on("error", (error) => this.onerror?.(error));
+    this.worker.on("error", (error) => {
+      const event = new Event("error", { cancelable: true });
+      Object.defineProperties(event, {
+        message: { value: error instanceof Error ? error.message : String(error) },
+        error: { value: error },
+      });
+      this.onerror?.(event);
+      if (!event.defaultPrevented) throw error;
+    });
   }
   postMessage(message) {
     this.worker.postMessage(message);
