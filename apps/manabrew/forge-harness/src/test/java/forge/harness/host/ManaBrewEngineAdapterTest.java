@@ -5,7 +5,41 @@ import forge.card.CardDb;
 public final class ManaBrewEngineAdapterTest {
     private ManaBrewEngineAdapterTest() {}
 
+    private static void rejectsCommand(final ManaBrewEngineAdapter adapter, final String request,
+            final Class<? extends RuntimeException> expected, final String message) {
+        try {
+            EngineCommands.execute(adapter, request);
+        } catch (RuntimeException error) {
+            if (expected.isInstance(error) && (message == null || error.getMessage().contains(message))) {
+                return;
+            }
+            throw new AssertionError("Unexpected recovery RPC error", error);
+        }
+        throw new AssertionError("Invalid recovery RPC was accepted");
+    }
+
+    private static void recoveryRpcDispatch() {
+        // This exercises the very dispatcher called by forge_command, without
+        // allocating an engine or claiming a complete recovery proof.
+        final ManaBrewEngineAdapter adapter = new ManaBrewEngineAdapter();
+        for (final String command : new String[] {
+                "readDecisionJournal", "drainDecisionJournal", "exportReplaySnapshot", "acknowledgeDecisionJournal"}) {
+            rejectsCommand(adapter, "{\"command\":\"" + command + "\",\"sessionId\":\"missing-recovery-session\","
+                    + "\"payload\":\"{}\",\"sequence\":\"0\"}",
+                    IllegalArgumentException.class, "unknown sessionId");
+            rejectsCommand(adapter, "{\"command\":\"" + command + "\"}",
+                    IllegalArgumentException.class, "missing required field: sessionId");
+        }
+        rejectsCommand(adapter, "{\"command\":\"acknowledgeDecisionJournal\",\"sessionId\":\"missing-recovery-session\",\"sequence\":\"1.5\"}",
+                ArithmeticException.class, null);
+        rejectsCommand(adapter, "{\"command\":\"restoreReplaySnapshot\"}",
+                IllegalArgumentException.class, "missing required field: payload");
+        rejectsCommand(adapter, "{\"command\":\"restoreReplaySnapshot\",\"payload\":\"{\\\"version\\\":0}\"}",
+                IllegalArgumentException.class, "replay snapshot version");
+    }
+
     public static void main(final String[] args) {
+        recoveryRpcDispatch();
         final ManaBrewEngineAdapter.CardIdentity identity =
                 new ManaBrewEngineAdapter.CardIdentity("Forest", "EOE", "266", true);
         final CardDb.CardRequest request = CardDb.CardRequest.fromString(

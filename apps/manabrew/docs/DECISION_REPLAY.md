@@ -246,3 +246,25 @@ game ID and state/decision continuation, not merely a board screenshot.
 **Unverified:** The user's real Safari Home Screen PWA, iPadOS background
 process death, low-memory reloads, WebKit storage eviction and restore
 across an application update. Chromium success is not Safari evidence.
+
+
+## Hosted native crash recovery: transport prerequisite
+
+The private native `forge_command` dispatcher now exposes the same journal
+read/acknowledge, drain and snapshot export/restore calls as the JVM interactive
+server. The sequence parser rejects fractional and out-of-range values. These
+are engine-local calls, not player or relay RPCs. The adapter regression checks
+routing and malformed input rejection without claiming a live restore.
+
+The hosted node still enables interactive rewind rather than a durable
+commit barrier. Do not enable both modes: the journal has one delivery owner.
+A complete hosted crash recovery implementation must pin the exact engine and
+assets, persist the private journal/start request and verified prompt boundary
+atomically, acknowledge only after durable commit, and bind the restored engine
+to the existing game/room/seat identities before accepting actions. Explicit
+leave/game-over must invalidate the save; a crash or client disconnect must
+not. A failed or incompatible replay must retain the last valid checkpoint and
+must not fabricate resumed state. Verify in independent processes with a real
+four-seat Commander game, including bot reconnection, post-restore actions,
+crash before/after commit, stale responses, corrupt state and restart identity.
+No production behavior changes until that lifecycle is implemented and tested.
