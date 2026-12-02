@@ -254,10 +254,17 @@ The private native `forge_command` dispatcher now exposes the same journal
 read/acknowledge, drain and snapshot export/restore calls as the JVM interactive
 server. Native initialization pins the digest of the shared library containing
 `forge_command`, resolved by GraalVM, before ordinary game startup. The replay
-identity combines that pinned digest with assets and preferences; those must
-remain immutable during the worker lifetime. A replaced library cannot change
-the pinned digest. JVM snapshots retain the existing packaged-JAR identity.
-Unavailable artifact identity fails closed for replay without disabling ordinary play. The sequence parser rejects fractional and out-of-range values. These
+identity combines that pinned digest with assets and preferences. The supported
+hosted Rust node links the library at build time (`build.rs`: `dylib=forgeharness`);
+it does not use a Node.js FFI loader or `RTLD_LOCAL` plugin loading. The runtime
+Dockerfile copies the library and assets into the image. Recovery requires those
+files to remain immutable from process launch through worker exit. In-place
+replacement between dynamic linking and initialization is not supported or
+verified; replacement after initialization cannot alter the pinned digest.
+Deploy upgrades by replacing the process/container, not its mapped library.
+JVM snapshots retain the existing packaged-JAR identity.
+Unavailable artifact identity fails closed for replay without disabling ordinary
+play. The sequence parser rejects fractional and out-of-range values. These
 are engine-local calls, not player or relay RPCs. The adapter regression checks
 routing and malformed input rejection without claiming a live restore.
 
@@ -287,3 +294,19 @@ checks that a timed-out worker exits automatically with SIGKILL before caller
 cleanup and cannot accept subsequent RPCs. Temporary
 private checkpoint files are removed. This is an engine-level test, not
 proof that the hosted node already persists a journal or resumes its room.
+
+### Native verification (2026-12-02)
+
+Commit `a69943b1803a6fa83b5900e456fab3c5d5d96d63`: the JVM and the
+actual Rust hosted node's GraalVM 24 G1 shared-library worker both passed the
+regression above (including snapshot export and restore through `forge_command`,
+42 replayed decisions, a further accepted decision, wrong artifact and corrupt
+snapshot rejection, and timeout termination). The native library was rebuilt
+from the modified harness classes over the compatible packaged Forge jar; the
+existing compatible Rust node binary was run in an isolated container without
+network or a JVM. Library SHA-256:
+`3e7c1373b9df3e17031f8df8884826b9de48f446bb1ba45eb3a3fa3af25ef747`.
+Task `a61365fa12a74f1aa92a490b`, lifecycle receipt
+`b5b823ff26f76881586bf6528f3ea257bd0560bc6b9fd58b8d88bf96aebbfa0c`.
+This verifies the supported native loader, not arbitrary loaders, live file
+replacement, a full fresh Docker build, or production rollout.
