@@ -8,7 +8,8 @@ import { TablePickerDialog } from "@/components/lobby/TablePickerDialog";
 import { DeckSelectionCard } from "./DeckSelectionCard";
 import { useIsShortScreen, useIsTouch } from "@/hooks/useBreakpoints";
 import { useTheme } from "@/hooks/useTheme";
-import { cn, pickRandom } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { chooseRandomBotDecks } from "./randomBotDecks";
 import { toast } from "sonner";
 import { ROUTES } from "@/lib/constants";
 import { resolveAiOpponent } from "@/lib/aiOpponent";
@@ -427,7 +428,7 @@ export function DeckVsSelector({
     if (!selectedFormat && entry.formatId) setSelectedFormat(entry.formatId);
     assignDeck(entry);
   }
-  function handleRandomOpponent(seatId: string) {
+  function handleRandomOpponent(seatId?: string) {
     if (!deckFormat) return;
     const candidates = [
       ...formatFilteredPresets.map(
@@ -443,12 +444,23 @@ export function DeckVsSelector({
       ),
       ...formatFilteredUserDecks,
     ].filter((selected) => !offlineSelectionError(selected, deckFormat, cardPool));
-    const random = pickRandom(candidates);
-    if (!random) {
-      toast.error("No playable decks are available for this format.");
+    const targets = roster.seats.filter(
+      (seat) => seat.id !== PLAYER_SEAT_ID && (seatId ? seat.id === seatId : !seat.deck),
+    );
+    const occupied = roster.seats.flatMap((seat) => (seat.deck ? [seat.deck] : []));
+    const chosen = chooseRandomBotDecks(
+      candidates.map((selected) => ({ name: selected.name, deck: selected.sourceDeck, selected })),
+      targets.length,
+      occupied.map((deck) => deck.name),
+      occupied.map((deck) => deck.sourceDeck),
+    );
+    if (!chosen.length) {
+      toast.info("No different playable deck is available.");
       return;
     }
-    assignDeck(random, seatId);
+    chosen.forEach((choice, index) => assignDeck(choice.selected, targets[index].id));
+    if (chosen.length < targets.length)
+      toast.info("Not enough different decks to fill every seat.");
   }
   function handleFight() {
     if (!isReady || starting) return;
@@ -795,6 +807,7 @@ export function DeckVsSelector({
             dispatchRoster({ type: "remove", seatId });
           }}
           onRandom={handleRandomOpponent}
+          onFillRandom={() => handleRandomOpponent()}
           onAdd={() => {
             invalidateHubSelection();
             dispatchRoster({ type: "add" });
