@@ -1,11 +1,73 @@
 package forge.harness.host;
 
 import forge.card.CardDb;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 
 public final class ManaBrewEngineAdapterTest {
     private ManaBrewEngineAdapterTest() {}
 
-    public static void main(final String[] args) {
+    private static void rejectsCommand(final ManaBrewEngineAdapter adapter, final String request,
+            final Class<? extends RuntimeException> expected, final String message) {
+        try {
+            EngineCommands.execute(adapter, request);
+        } catch (RuntimeException error) {
+            if (expected.isInstance(error) && (message == null || error.getMessage().contains(message))) {
+                return;
+            }
+            throw new AssertionError("Unexpected recovery RPC error", error);
+        }
+        throw new AssertionError("Invalid recovery RPC was accepted");
+    }
+
+    private static void recoveryRpcDispatch() {
+        final ManaBrewEngineAdapter adapter = new ManaBrewEngineAdapter();
+        for (final String command : new String[] {
+                "readDecisionJournal", "drainDecisionJournal", "exportReplaySnapshot", "acknowledgeDecisionJournal"}) {
+            rejectsCommand(adapter, "{\"command\":\"" + command + "\",\"sessionId\":\"missing-recovery-session\","
+                    + "\"payload\":\"{}\",\"sequence\":\"0\"}",
+                    IllegalArgumentException.class, "unknown sessionId");
+            rejectsCommand(adapter, "{\"command\":\"" + command + "\"}",
+                    IllegalArgumentException.class, "missing required field: sessionId");
+        }
+        rejectsCommand(adapter, "{\"command\":\"acknowledgeDecisionJournal\",\"sessionId\":\"missing-recovery-session\",\"sequence\":\"1.5\"}",
+                ArithmeticException.class, null);
+        rejectsCommand(adapter, "{\"command\":\"restoreReplaySnapshot\"}",
+                IllegalArgumentException.class, "missing required field: payload");
+        rejectsCommand(adapter, "{\"command\":\"restoreReplaySnapshot\",\"payload\":\"{\\\"version\\\":0}\"}",
+                IllegalArgumentException.class, "replay snapshot version");
+    }
+
+    private static void nativeArtifactPin() throws java.io.IOException {
+        final Path directory = Files.createTempDirectory("forge-artifact-pin");
+        final Path artifact = directory.resolve("engine.so");
+        try {
+            Files.writeString(artifact, "loaded version");
+            final byte[] pinned = GameCheckpoint.nativeArtifactDigest(() -> artifact);
+            final byte[] expected = pinned.clone();
+            Files.writeString(artifact, "replacement version");
+            if (!Arrays.equals(expected, pinned)
+                    || Arrays.equals(pinned, GameCheckpoint.nativeArtifactDigest(() -> artifact))) {
+                throw new AssertionError("artifact digest did not pin the original bytes");
+            }
+            for (final Path invalid : new Path[] {directory, directory.resolve("missing.so")}) {
+                try {
+                    GameCheckpoint.nativeArtifactDigest(() -> invalid);
+                    throw new AssertionError("invalid native artifact accepted");
+                } catch (IllegalStateException expectedFailure) {
+                    if (!expectedFailure.getMessage().contains("cannot identify native replay engine")) throw expectedFailure;
+                }
+            }
+        } finally {
+            Files.deleteIfExists(artifact);
+            Files.deleteIfExists(directory);
+        }
+    }
+
+    public static void main(final String[] args) throws java.io.IOException {
+        nativeArtifactPin();
+        recoveryRpcDispatch();
         final ManaBrewEngineAdapter.CardIdentity identity =
                 new ManaBrewEngineAdapter.CardIdentity("Forest", "EOE", "266", true);
         final CardDb.CardRequest request = CardDb.CardRequest.fromString(

@@ -261,6 +261,7 @@ async function initializeGame({
         username: hostedLaunch.username,
         gauntletId: get().gauntletId ?? undefined,
         ownsForgeHost: hostedLaunch.ownsForgeHost,
+        reconnectTimeoutS: hostedLaunch.reconnectTimeoutS,
         relayHost: hostedLaunch.relay?.host,
         relayPort: hostedLaunch.relay?.port,
         relayPassword: hostedLaunch.relay?.password,
@@ -763,6 +764,7 @@ export const useGameStore = create<GameState>()(
             gauntletId: gauntletId ?? undefined,
             isHost: localIsHost,
             username: server.username ?? "",
+            reconnectTimeoutS: server.currentRoom.reconnect_timeout_s,
           });
         }
         try {

@@ -246,3 +246,67 @@ game ID and state/decision continuation, not merely a board screenshot.
 **Unverified:** The user's real Safari Home Screen PWA, iPadOS background
 process death, low-memory reloads, WebKit storage eviction and restore
 across an application update. Chromium success is not Safari evidence.
+
+
+## Hosted native crash recovery: transport prerequisite
+
+The private native `forge_command` dispatcher now exposes the same journal
+read/acknowledge, drain and snapshot export/restore calls as the JVM interactive
+server. Native initialization pins the digest of the shared library containing
+`forge_command`, resolved by GraalVM, before ordinary game startup. The replay
+identity combines that pinned digest with assets and preferences. The supported
+hosted Rust node links the library at build time (`build.rs`: `dylib=forgeharness`);
+it does not use a Node.js FFI loader or `RTLD_LOCAL` plugin loading. The runtime
+Dockerfile copies the library and assets into the image. Recovery requires those
+files to remain immutable from process launch through worker exit. In-place
+replacement between dynamic linking and initialization is not supported or
+verified; replacement after initialization cannot alter the pinned digest.
+Deploy upgrades by replacing the process/container, not its mapped library.
+JVM snapshots retain the existing packaged-JAR identity.
+Unavailable artifact identity fails closed for replay without disabling ordinary
+play. The sequence parser rejects fractional and out-of-range values. These
+are engine-local calls, not player or relay RPCs. The adapter regression checks
+routing and malformed input rejection without claiming a live restore.
+
+The hosted node still enables interactive rewind rather than a durable
+commit barrier. Do not enable both modes: the journal has one delivery owner.
+A complete hosted crash recovery implementation must pin the exact engine and
+assets, persist the private journal/start request and verified prompt boundary
+atomically, acknowledge only after durable commit, and bind the restored engine
+to the existing game/room/seat identities before accepting actions. Explicit
+leave/game-over must invalidate the save; a crash or client disconnect must
+not. A failed or incompatible replay must retain the last valid checkpoint and
+must not fabricate resumed state. Verify in independent processes with a real
+four-seat Commander game, including bot reconnection, post-restore actions,
+crash before/after commit, stale responses, corrupt state and restart identity.
+No production behavior changes until that lifecycle is implemented and tested.
+
+
+The `yarn test:forge-hosted-journal-commit` regression
+uses a synthetic four-seat Commander fixture and the same dispatcher in
+the JVM interactive server or a supplied `--native <node-binary>` worker.
+It forces a real process exit before decision 42 is committed and after it
+is committed but before acknowledgement. It restores a verified decision-35
+snapshot and replays the already fsynced journal tail, compares the four
+private seat views and public view with the original, verifies every replayed
+entry, accepts a further decision, and rejects a corrupt snapshot. It also
+checks that a timed-out worker exits automatically with SIGKILL before caller
+cleanup and cannot accept subsequent RPCs. Temporary
+private checkpoint files are removed. This is an engine-level test, not
+proof that the hosted node already persists a journal or resumes its room.
+
+### Native verification (2026-12-02)
+
+Commit `a69943b1803a6fa83b5900e456fab3c5d5d96d63`: the JVM and the
+actual Rust hosted node's GraalVM 24 G1 shared-library worker both passed the
+regression above (including snapshot export and restore through `forge_command`,
+42 replayed decisions, a further accepted decision, wrong artifact and corrupt
+snapshot rejection, and timeout termination). The native library was rebuilt
+from the modified harness classes over the compatible packaged Forge jar; the
+existing compatible Rust node binary was run in an isolated container without
+network or a JVM. Library SHA-256:
+`3e7c1373b9df3e17031f8df8884826b9de48f446bb1ba45eb3a3fa3af25ef747`.
+Task `a61365fa12a74f1aa92a490b`, lifecycle receipt
+`b5b823ff26f76881586bf6528f3ea257bd0560bc6b9fd58b8d88bf96aebbfa0c`.
+This verifies the supported native loader, not arbitrary loaders, live file
+replacement, a full fresh Docker build, or production rollout.
