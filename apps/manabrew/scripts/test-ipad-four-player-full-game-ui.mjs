@@ -1,4 +1,5 @@
 import { seatObserverInit } from "./seat-observer.mjs";
+import { browsingDialog, classifyEnd, observeEnd, progressKey } from "./four-player-ui-driver.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 
 const origin = process.argv[2] ?? "http://127.0.0.1:8088";
@@ -32,46 +33,109 @@ const context = await chromium.launchPersistentContext(
 );
 // The telemetry ring records the last answered decision, not the current
 // prompt. Observe the actual read-only seat frames used by the board.
-await context.addInitScript({ content: seatObserverInit(() => {
-  const NativeWorker = window.Worker;
-  window.__fourPlayerPrompt = null;
-  window.Worker = class extends NativeWorker {
-    constructor(url, options) {
-      super(url, options);
-      if (!String(url).includes("seat-reader")) return;
-      observeSeatReader(this, (message) => {
-        try {
-          if (message.kind === "prompt") {
-            window.__fourPlayerPrompt = {
-              id: message.prompt?.promptId ?? null,
-              type: message.prompt?.input?.type ?? null,
-            };
+await context.addInitScript({
+  content: seatObserverInit(() => {
+    const NativeWorker = window.Worker;
+    window.__fourPlayerPrompt = null;
+    window.__fourPlayerTrace = {
+      board: null,
+      events: [],
+      failures: [],
+      loopGuards: [],
+      frames: 0,
+      decisions: 0,
+    };
+    window.Worker = class extends NativeWorker {
+      constructor(url, options) {
+        super(url, options);
+        const trace = window.__fourPlayerTrace;
+        if (String(url).includes("forge-engine.worker")) {
+          this.addEventListener("error", (event) =>
+            trace.failures.push(event.message || "worker error"),
+          );
+          this.addEventListener("messageerror", () => trace.failures.push("worker messageerror"));
+          this.addEventListener("message", ({ data }) => {
+            if (data?.type !== "event") return;
+            if (
+              ["game:over", "game:forced_end", "game:error", "forge:engine_crash"].includes(
+                data.event,
+              )
+            )
+              trace.events.push(data.event);
+            if (data.event === "forge:decision") trace.decisions++;
+            if (data.event === "forge:log" && /loop[ -]?guard/i.test(data.payload?.text ?? ""))
+              trace.loopGuards.push(data.payload.text.slice(0, 250));
+          });
+        }
+        if (!String(url).includes("seat-reader")) return;
+        observeSeatReader(this, (message) => {
+          try {
+            trace.frames++;
+            if (message.kind === "error") trace.failures.push(message.error?.code ?? "seat error");
+            if (message.kind === "state" && message.state?.gameView) {
+              const v = message.state.gameView;
+              trace.board = {
+                turn: v.turn,
+                step: v.step,
+                activePlayerId: v.activePlayerId,
+                gameOver: v.gameOver,
+                winnerId: v.winnerId,
+                players: v.players?.map(({ id, name, life, status }) => ({
+                  id,
+                  name,
+                  life,
+                  status,
+                })),
+              };
+            }
+            if (message.kind === "prompt") {
+              window.__fourPlayerPrompt = {
+                id: message.prompt?.promptId ?? null,
+                type: message.prompt?.input?.type ?? null,
+              };
+            }
+          } catch {
+            /* not a seat prompt */
           }
-        } catch { /* not a seat prompt */ }
-      });
-    }
-  };
-}) });
+        });
+      }
+    };
+  }),
+});
 const page = context.pages()[0] ?? (await context.newPage());
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
+page.on("crash", () => errors.push("browser page crashed"));
+page.on("console", (message) => {
+  if (/loop[ -]?guard/i.test(message.text())) {
+    errors.push("loop guard: " + message.text().slice(0, 250));
+  }
+});
 
 const state = () =>
   page.evaluate(() => {
     const body = document.body.innerText;
     const prompt = window.__fourPlayerPrompt;
-    const life = [...body.matchAll(/Inspect (you|Forge AI|Forge bot(?: \d+)?|Brewy bot(?: \d+)?), (-?\d+) life/g)].map((m) => ({
+    const life = [
+      ...body.matchAll(
+        /Inspect (you|Forge AI|Forge bot(?: \d+)?|Brewy bot(?: \d+)?), (-?\d+) life/g,
+      ),
+    ].map((m) => ({
       name: m[1] === "you" ? "You" : m[1],
       amount: Number(m[2]),
       eliminated: false,
     }));
     // A player can lose to commander damage or poison despite positive life.
-    for (const row of body.matchAll(/\b(You|Forge AI|Forge bot(?: \d+)?|Brewy bot(?: \d+)?): (-?\d+) life \(eliminated\)/g)) {
+    for (const row of body.matchAll(
+      /\b(You|Forge AI|Forge bot(?: \d+)?|Brewy bot(?: \d+)?): (-?\d+) life \(eliminated\)/g,
+    )) {
       const existing = life.find((seat) => seat.name === row[1]);
       if (existing) existing.eliminated = true;
       else life.push({ name: row[1], amount: Number(row[2]), eliminated: true });
     }
     return {
+      ...window.__fourPlayerTrace,
+      prompt,
       playing: body.includes("Game board controls"),
       offline: !navigator.onLine,
       path: location.pathname,
@@ -92,7 +156,42 @@ let passes = 0;
 let reveals = 0;
 let modalConfirms = 0;
 let terminal = null;
+let terminalSince = null;
 let idleSince = Date.now();
+let lastProgress = null;
+let dialogDismissals = 0;
+const key = async (value) => {
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  await page.keyboard.press(value);
+};
+async function dismissBrowsingDialog() {
+  const dialog = page.getByRole("dialog").filter({ visible: true });
+  if (!(await dialog.count())) return false;
+  if ((await dialog.count()) !== 1) throw new Error("Ambiguous active dialog");
+  const title = await dialog
+    .getByRole("heading", { level: 2 })
+    .first()
+    .textContent({ timeout: 2000 })
+    .catch(() => "");
+  const close = dialog.getByRole("button", { name: "Close dialog", exact: true });
+  const inspector = dialog.locator('section[aria-label^="Inspect "]');
+  const inspectorLabel =
+    (await inspector.count()) === 1 ? await inspector.getAttribute("aria-label") : null;
+  if (!browsingDialog(title?.trim(), inspectorLabel, (await close.count()) === 1))
+    throw new Error(
+      "Unhandled required/unknown dialog: " + (title || (await dialog.innerText()).slice(0, 250)),
+    );
+  await close.click({ timeout: 5000 });
+  await dialog.waitFor({ state: "hidden", timeout: 5000 });
+  await page.evaluate(
+    () => document.activeElement instanceof HTMLElement && document.activeElement.blur(),
+  );
+  dialogDismissals++;
+  console.log("FOUR_PLAYER_DIALOG_DISMISSED", JSON.stringify({ title, dialogDismissals }));
+  return true;
+}
 
 try {
   await context.setOffline(true);
@@ -108,9 +207,15 @@ try {
     .click();
   // Since 3.80, a Commander pod is configured in the roster, not after Fight.
   await page.getByRole("button", { name: /^Add bot$/ }).click();
-  await page.getByRole("button", { name: /^Gahiji, Honored One/ }).first().click();
+  await page
+    .getByRole("button", { name: /^Gahiji, Honored One/ })
+    .first()
+    .click();
   await page.getByRole("button", { name: /^Add bot$/ }).click();
-  await page.getByRole("button", { name: /^Anowon, the Ruin Thief/ }).first().click();
+  await page
+    .getByRole("button", { name: /^Anowon, the Ruin Thief/ })
+    .first()
+    .click();
   await page
     .getByRole("button", { name: /^Fight!?$/ })
     .first()
@@ -122,45 +227,100 @@ try {
   // 3.81's Keep/Mulligan buttons are native Pixi controls, not old DOM
   // uppercase KEEP. Space is the real configured confirm keyboard action.
   await page.waitForFunction(
-    () => document.body.innerText.includes("Game board controls") &&
+    () =>
+      document.body.innerText.includes("Game board controls") &&
       window.__fourPlayerPrompt?.type === "mulligan",
     null,
     { timeout: 180000 },
   );
-  await page.keyboard.press("Space");
-  await page.waitForFunction(
-    () => window.__fourPlayerPrompt?.type === "chooseAction",
-    null,
-    { timeout: 110000 },
-  );
+  await key("Space");
+  await page.waitForFunction(() => window.__fourPlayerPrompt?.type === "chooseAction", null, {
+    timeout: 110000,
+  });
   for (let index = 0; index < 1200; index++) {
     const current = await state();
     if (!current.offline) throw new Error("Browser connected during offline game");
-    const eliminated = current.life.filter((seat) => seat.amount <= 0 || seat.eliminated);
-    if (eliminated.length >= 3 && !terminal) {
-      const alive = current.life.filter((seat) => seat.amount > 0 && !seat.eliminated);
+    if (errors.length) throw new Error("Browser failure: " + JSON.stringify(errors));
+    const end = observeEnd(current, terminalSince, Date.now());
+    terminalSince = end.since;
+    const outcome = end.outcome;
+    if (["failed", "loop-guard", "terminal-timeout"].includes(outcome))
+      throw new Error(
+        "Non-natural conclusion (" + outcome + "): " + JSON.stringify({ end, current }),
+      );
+    if (outcome === "natural") {
+      const winner = current.board.players.find((p) => p.id === current.board.winnerId);
       terminal = {
-        winner: alive.length === 1 ? alive[0].name : null,
-        eliminated: eliminated.map((seat) => seat.name),
-        actions,
+        winner: winner.name,
+        eliminated: current.board.players.filter((p) => p.status === "lost").map((p) => p.name),
         snapshot: current,
       };
+      const menu = page
+        .getByRole("button", { name: /^RETURN TO MENU$/i })
+        .filter({ visible: true });
+      // Pixi exposes its accessibility controls on keyboard navigation; touch
+      // does not guarantee a persistent native button in the DOM. Activate
+      // the actual keyboard path, not a synthetic Pixi or engine callback.
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(500);
+      const resultA11y = await page.evaluate(() =>
+        Array.from(document.querySelectorAll("[aria-label],[title]"))
+          .map((el) => el.getAttribute("aria-label") || el.getAttribute("title"))
+          .filter((label) => /game over|return to menu|won on turn/i.test(label ?? ""))
+          .slice(0, 20),
+      );
+      console.log(
+        "FOUR_PLAYER_NATURAL_END",
+        JSON.stringify({
+          winner: terminal.winner,
+          actions,
+          decisions: current.decisions,
+          board: current.board,
+          events: current.events,
+          resultA11y,
+        }),
+      );
+      const screenshot = process.env.MANABREW_FULLGAME_SCREENSHOT;
+      if (screenshot) await page.screenshot({ path: screenshot + ".initial.png" });
       await page.waitForTimeout(5100);
       const finalScene = await state();
-      if (!finalScene.playing || !finalScene.offline) {
-        throw new Error("The offline result closed before the player could read it");
-      }
-      if (process.env.MANABREW_FULLGAME_SCREENSHOT) {
-        await page.screenshot({ path: process.env.MANABREW_FULLGAME_SCREENSHOT });
-      }
-      // The Pixi game-over modal changes height with the number of players.
-      // Enter invokes its visible RETURN TO MENU action for both 1v1 and pods.
-      await page.keyboard.press("Enter");
-      await page.waitForFunction(
-        () => !document.body.innerText.includes("Game board controls"),
-        null,
-        { timeout: 12000 },
-      );
+      if (
+        !finalScene.playing ||
+        !finalScene.offline ||
+        classifyEnd(finalScene) !== "natural" ||
+        errors.length ||
+        progressKey(finalScene) !== progressKey(current)
+      )
+        throw new Error("Final result did not persist cleanly: " + JSON.stringify(finalScene));
+      const activePreviews = await page
+        .locator("[data-card-preview]")
+        .filter({ visible: true })
+        .count();
+      const closePreviewControls = await page
+        .getByRole("button", { name: "Close card preview", exact: true })
+        .filter({ visible: true })
+        .count();
+      console.log("RESULT_PREVIEW_CHECK", JSON.stringify({ activePreviews, closePreviewControls }));
+      if (activePreviews || closePreviewControls)
+        throw new Error("Card preview obscures terminal result");
+      if (screenshot) await page.screenshot({ path: screenshot });
+      const resultControlExposed = (await menu.count()) === 1;
+      const returnRoute = resultControlExposed ? "accessible-button" : "keyboard";
+      // PromptLayer's documented game-over primary action requires modalOpen.
+      // Enter is a real UI action even if the Pixi DOM mirror is absent.
+      if (resultControlExposed) await menu.click({ timeout: 5000 });
+      else await key("Enter");
+      await page.waitForURL((url) => url.pathname === "/play", { timeout: 12000 });
+      await page
+        .getByRole("heading", { name: "Ready to play?", exact: true })
+        .waitFor({ state: "visible", timeout: 12000 });
+      await page
+        .getByRole("region", { name: "Play modes", exact: true })
+        .waitFor({ state: "visible", timeout: 12000 });
+      const returned = await state();
+      if (returned.playing || !returned.offline || errors.length)
+        throw new Error("Offline menu return failed: " + JSON.stringify(returned));
+      if (screenshot) await page.screenshot({ path: screenshot + ".menu.png" });
       console.log(
         "FOUR_PLAYER_FULL_GAME_COMPLETE",
         JSON.stringify({
@@ -173,16 +333,42 @@ try {
           discards,
           reveals,
           modalConfirms,
+          dialogDismissals,
+          resultA11y,
+          resultControlExposed,
+          returnRoute,
           elapsedSeconds: Math.round((Date.now() - start) / 1000),
           terminal: terminal.snapshot,
           resultPersistedForSeconds: 5,
           returnedToMenu: true,
+          menuPath: returned.path,
           errors,
         }),
       );
       if (errors.length) process.exitCode = 1;
       break;
     }
+    const now = Date.now();
+    const fingerprint = progressKey(current);
+    if (fingerprint !== lastProgress) {
+      idleSince = now;
+      lastProgress = fingerprint;
+    }
+    if (now - start > Number(process.env.MANABREW_FULLGAME_LIMIT_MS ?? 720000))
+      throw new Error(
+        "Four-player time budget exhausted (not a freeze diagnosis): " + JSON.stringify(current),
+      );
+    if (now - idleSince >= 45000)
+      throw new Error("No semantic progress for 45s; cause unproven: " + JSON.stringify(current));
+    if (outcome === "settling") {
+      await page.waitForTimeout(200);
+      continue;
+    }
+    if (
+      ["chooseAction", "chooseBlockers", "chooseAttackers"].includes(current.type) &&
+      (await dismissBrowsingDialog())
+    )
+      continue;
     if (!current.playing) {
       throw new Error("Returned to game menu without a terminal life total");
     } else if (current.type === "chooseCards" && current.step === "Cleanup" && current.hand > 7) {
@@ -191,9 +377,10 @@ try {
       // A real touch followed by the user-facing Enter confirmation was
       // verified to advance the offline Forge decision journal.
       await page.waitForFunction(
-        () => [...document.querySelectorAll("canvas")].some(
-          (canvas) => canvas.width === 1180 && canvas.height === 820,
-        ),
+        () =>
+          [...document.querySelectorAll("canvas")].some(
+            (canvas) => canvas.width === 1180 && canvas.height === 820,
+          ),
         null,
         { timeout: 15000 },
       );
@@ -204,7 +391,7 @@ try {
         await touch([330, 590, 850][selected % 3], selected < 3 ? 270 : 610);
         await page.waitForTimeout(200);
       }
-      await page.keyboard.press("Enter");
+      await key("Enter");
       discards++;
     } else if (current.type === "chooseCards") {
       // A game effect can ask the human to choose cards outside the cleanup
@@ -213,7 +400,7 @@ try {
       // real UI; never synthesize an engine response or inspect hidden cards.
       const skip = page.getByRole("button", { name: /^SKIP$/ });
       if (await skip.count()) {
-        await page.keyboard.press("Enter");
+        await key("Enter");
       } else {
         const available = page.locator('button[aria-label="Activate to select this card"]');
         if (await available.count()) {
@@ -224,36 +411,37 @@ try {
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
           });
         }
-        await page.keyboard.press("Enter");
+        await key("Enter");
       }
       modalConfirms++;
-    } else if ([
-      "revealCards", "reorder", "chooseBoolean", "chooseFromSelection", "scry",
-      "chooseColor", "chooseDamageAssignmentOrder", "chooseCombatDamageAssignment",
-      "diceRolled",
-    ].includes(current.type)) {
+    } else if (
+      [
+        "revealCards",
+        "reorder",
+        "chooseBoolean",
+        "chooseFromSelection",
+        "scry",
+        "chooseColor",
+        "chooseDamageAssignmentOrder",
+        "chooseCombatDamageAssignment",
+        "diceRolled",
+      ].includes(current.type)
+    ) {
       // These prompts have an Enter confirmation in PromptLayer; choices that
       // need more input remain blocked and trigger the idle guard below.
-      await page.keyboard.press("Enter");
+      await key("Enter");
       if (current.type === "revealCards") reveals++;
       modalConfirms++;
     } else if (current.type === "chooseAction" || current.type === "chooseBlockers") {
       // The priority cluster moves as the board and viewport change. Space
       // is the real pass-priority binding (also confirms empty blockers).
-      // A browsing dialog intentionally blocks it: report that distinctly
-      // from an engine stall instead of repeatedly tapping the board.
-      const dialog = page.getByRole("dialog").filter({ visible: true });
-      if (await dialog.count()) {
-        throw new Error("Unexpected dialog during priority/blockers: " +
-          (await dialog.first().innerText()).slice(0, 500));
-      }
-      await page.keyboard.press("Space");
+      await key("Space");
       passes++;
     } else if (current.type === "chooseAttackers") {
       // Space does not confirm an empty attack assignment. Use the actual
       // accessible Pass control exposed by PromptButton, not a fixed point.
       const pass = page.getByRole("button", { name: /^Pass$/i }).filter({ visible: true });
-      if (await pass.count() === 1) {
+      if ((await pass.count()) === 1) {
         await pass.click({ timeout: 5000 });
         passes++;
       } else {
@@ -276,26 +464,32 @@ try {
           promptId: updated.promptId,
           step: updated.step,
           life: updated.life,
+          turn: updated.board?.turn,
+          frames: updated.frames,
+          decisions: updated.decisions,
         }),
       );
     }
-    const advanced =
-      updated.promptId !== current.promptId ||
-      updated.step !== current.step ||
-      updated.life.map((seat) => seat.amount).join() !==
-        current.life.map((seat) => seat.amount).join();
-    if (advanced) idleSince = Date.now();
-    // The last observed prompt may remain while Forge computes other seats.
-    // A 3-10s pause is not a frozen Pixi input.
-    if (Date.now() - idleSince >= 45_000 && !terminal) {
-      throw new Error("No game state progress for 45s: " + JSON.stringify(updated));
-    }
-    if (Date.now() - start > Number(process.env.MANABREW_FULLGAME_LIMIT_MS ?? 720000))
-      throw new Error("Four-player full-game time limit: " + JSON.stringify(current));
     if (index === 1199)
       throw new Error("Four-player action limit reached: " + JSON.stringify(current));
   }
   if (!terminal) throw new Error("No natural four-player Commander conclusion");
+} catch (error) {
+  console.error(
+    "FOUR_PLAYER_FAILURE",
+    JSON.stringify({
+      message: error.message,
+      actions,
+      dialogDismissals,
+      errors,
+      state: await state().catch(() => null),
+    }),
+  );
+  if (process.env.MANABREW_FULLGAME_SCREENSHOT)
+    await page
+      .screenshot({ path: process.env.MANABREW_FULLGAME_SCREENSHOT + ".failure.png" })
+      .catch(() => {});
+  throw error;
 } finally {
   await context.close();
 }
