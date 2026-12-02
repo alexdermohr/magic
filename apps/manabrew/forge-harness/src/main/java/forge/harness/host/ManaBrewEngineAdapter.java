@@ -57,6 +57,8 @@ public final class ManaBrewEngineAdapter {
     private volatile boolean initialized;
     private String assetsDir;
     private String replayIdentity;
+    private byte[] nativeArtifactDigest;
+    private IllegalStateException nativeArtifactFailure;
 
     public ManaBrewEngineAdapter() {
         this(GameCheckpoint::sha256);
@@ -90,6 +92,14 @@ public final class ManaBrewEngineAdapter {
             throw new IllegalArgumentException("assetsDir is required");
         }
         this.assetsDir = assetsDir;
+        if (replayArtifact != null) {
+            try {
+                nativeArtifactDigest = GameCheckpoint.nativeArtifactDigest(replayArtifact);
+            } catch (IllegalStateException error) {
+                // Ordinary play remains available, but this worker may never export or restore snapshots.
+                nativeArtifactFailure = error;
+            }
+        }
         GuiBase.setInterface(new HeadlessGuiBase(assetsDir));
         FModel.initialize(null, prefs -> {
             prefs.setPref(ForgePreferences.FPref.LOAD_CARD_SCRIPTS_LAZILY, true);
@@ -336,10 +346,12 @@ public final class ManaBrewEngineAdapter {
     }
 
     synchronized String replayIdentity() {
+        requireInitialized();
+        if (nativeArtifactFailure != null) throw nativeArtifactFailure;
         if (replayIdentity == null) {
             replayIdentity = replayArtifact == null
                     ? GameCheckpoint.identity(assetsDir)
-                    : GameCheckpoint.nativeIdentity(assetsDir, replayArtifact);
+                    : GameCheckpoint.nativeIdentity(assetsDir, nativeArtifactDigest);
         }
         return replayIdentity;
     }

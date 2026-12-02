@@ -252,10 +252,12 @@ across an application update. Chromium success is not Safari evidence.
 
 The private native `forge_command` dispatcher now exposes the same journal
 read/acknowledge, drain and snapshot export/restore calls as the JVM interactive
-server. Native snapshot identity hashes the actual shared library containing
-`forge_command`, resolved by GraalVM, together with the assets and preferences;
-JVM snapshots retain the existing packaged-JAR identity. Unavailable artifact
-identity fails closed. The sequence parser rejects fractional and out-of-range values. These
+server. Native initialization pins the digest of the shared library containing
+`forge_command`, resolved by GraalVM, before ordinary game startup. The replay
+identity combines that pinned digest with assets and preferences; those must
+remain immutable during the worker lifetime. A replaced library cannot change
+the pinned digest. JVM snapshots retain the existing packaged-JAR identity.
+Unavailable artifact identity fails closed for replay without disabling ordinary play. The sequence parser rejects fractional and out-of-range values. These
 are engine-local calls, not player or relay RPCs. The adapter regression checks
 routing and malformed input rejection without claiming a live restore.
 
@@ -281,6 +283,7 @@ is committed but before acknowledgement. It restores a verified decision-35
 snapshot and replays the already fsynced journal tail, compares the four
 private seat views and public view with the original, verifies every replayed
 entry, accepts a further decision, and rejects a corrupt snapshot. It also
-checks that a timed-out worker is reaped and cannot accept subsequent RPCs. Temporary
+checks that a timed-out worker exits automatically with SIGKILL before caller
+cleanup and cannot accept subsequent RPCs. Temporary
 private checkpoint files are removed. This is an engine-level test, not
 proof that the hosted node already persists a journal or resumes its room.

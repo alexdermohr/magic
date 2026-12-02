@@ -247,30 +247,40 @@ final class GameCheckpoint {
             if (!Files.isRegularFile(engine) || !engine.equals(forgeArtifact)) {
                 throw new IllegalArgumentException("replay snapshots require the packaged harness jar");
             }
-            return artifactIdentity(assetsDir, engine, false);
+            final MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            hashTree(hash, engine);
+            return environmentIdentity(assetsDir, hash);
         } catch (Exception error) {
             throw new IllegalStateException("cannot identify replay engine", error);
         }
     }
 
-    static String nativeIdentity(final String assetsDir,
-            final java.util.function.Supplier<Path> replayArtifact) {
+    static byte[] nativeArtifactDigest(final java.util.function.Supplier<Path> replayArtifact) {
         try {
             final Path engine = replayArtifact.get().toRealPath();
             if (!Files.isRegularFile(engine)) {
                 throw new IllegalArgumentException("native replay requires the loaded engine library");
             }
-            return artifactIdentity(assetsDir, engine, true);
+            final MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            hashTree(hash, engine);
+            return hash.digest();
         } catch (Exception error) {
             throw new IllegalStateException("cannot identify native replay engine", error);
         }
     }
 
-    private static String artifactIdentity(final String assetsDir, final Path engine,
-            final boolean nativeEngine) throws Exception {
-        final MessageDigest hash = MessageDigest.getInstance("SHA-256");
-        if (nativeEngine) hash.update("native\n".getBytes(StandardCharsets.UTF_8));
-        hashTree(hash, engine);
+    static String nativeIdentity(final String assetsDir, final byte[] artifactDigest) {
+        try {
+            final MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            hash.update("native-v2\n".getBytes(StandardCharsets.UTF_8));
+            hash.update(artifactDigest);
+            return environmentIdentity(assetsDir, hash);
+        } catch (Exception error) {
+            throw new IllegalStateException("cannot identify native replay environment", error);
+        }
+    }
+
+    private static String environmentIdentity(final String assetsDir, final MessageDigest hash) throws Exception {
         hashTree(hash, Path.of(assetsDir, "res"));
         for (final ForgePreferences.FPref pref : ForgePreferences.FPref.values()) {
             hash.update((pref.name() + "=" + FModel.getPreferences().getPref(pref) + "\n").getBytes(StandardCharsets.UTF_8));

@@ -40,6 +40,12 @@ try{
    mock.timers.tick(60_000);
    await rejected;
    await assert.rejects(stalled.call("getGameOver"),/timeout in getGameOver/);
+   mock.timers.reset();
+   let deadline;
+   try {
+     const exit = await Promise.race([stalled.waitForExit(),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error("timed-out worker remained alive")),5000);})]);
+     assert.equal(exit.signal,"SIGKILL");
+   } finally { clearTimeout(deadline); }
  } finally {
    mock.timers.reset();
    await stalled.kill();

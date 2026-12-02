@@ -1,6 +1,9 @@
 package forge.harness.host;
 
 import forge.card.CardDb;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 
 public final class ManaBrewEngineAdapterTest {
     private ManaBrewEngineAdapterTest() {}
@@ -36,7 +39,34 @@ public final class ManaBrewEngineAdapterTest {
                 IllegalArgumentException.class, "replay snapshot version");
     }
 
-    public static void main(final String[] args) {
+    private static void nativeArtifactPin() throws java.io.IOException {
+        final Path directory = Files.createTempDirectory("forge-artifact-pin");
+        final Path artifact = directory.resolve("engine.so");
+        try {
+            Files.writeString(artifact, "loaded version");
+            final byte[] pinned = GameCheckpoint.nativeArtifactDigest(() -> artifact);
+            final byte[] expected = pinned.clone();
+            Files.writeString(artifact, "replacement version");
+            if (!Arrays.equals(expected, pinned)
+                    || Arrays.equals(pinned, GameCheckpoint.nativeArtifactDigest(() -> artifact))) {
+                throw new AssertionError("artifact digest did not pin the original bytes");
+            }
+            for (final Path invalid : new Path[] {directory, directory.resolve("missing.so")}) {
+                try {
+                    GameCheckpoint.nativeArtifactDigest(() -> invalid);
+                    throw new AssertionError("invalid native artifact accepted");
+                } catch (IllegalStateException expectedFailure) {
+                    if (!expectedFailure.getMessage().contains("cannot identify native replay engine")) throw expectedFailure;
+                }
+            }
+        } finally {
+            Files.deleteIfExists(artifact);
+            Files.deleteIfExists(directory);
+        }
+    }
+
+    public static void main(final String[] args) throws java.io.IOException {
+        nativeArtifactPin();
         recoveryRpcDispatch();
         final ManaBrewEngineAdapter.CardIdentity identity =
                 new ManaBrewEngineAdapter.CardIdentity("Forest", "EOE", "266", true);

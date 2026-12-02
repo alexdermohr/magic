@@ -61,7 +61,10 @@ export function harness({ java = "java", jar, forgeHome, sessionId, javaOptions 
       assert(!pending, "serialize harness calls");
       return new Promise((resolve, reject) => {
         const timer = setTimeout(
-          () => fail(new Error(`timeout in ${command}: ${stderr}`)),
+          () => {
+            fail(new Error(`timeout in ${command}: ${stderr}`));
+            child.kill("SIGKILL");
+          },
           60_000,
         );
         pending = { resolve, reject, timer };
@@ -94,14 +97,17 @@ export function harness({ java = "java", jar, forgeHome, sessionId, javaOptions 
       const raw = await this.call("drainDecisionJournal");
       return raw ? JSON.parse(raw) : null;
     },
-    async killAndWait() {
-      fail(new Error("harness killed"));
+    async waitForExit() {
       if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-        const exited = new Promise((resolve) => child.once("exit", resolve));
-        child.kill("SIGKILL");
-        await exited;
+        await new Promise((resolve) => child.once("exit", resolve));
       }
       lines.close();
+      return { code: child.exitCode, signal: child.signalCode };
+    },
+    async killAndWait() {
+      fail(new Error("harness killed"));
+      child.kill("SIGKILL");
+      return this.waitForExit();
     },
     close() {
       fail(new Error("harness closed"));
