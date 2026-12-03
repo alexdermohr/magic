@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isBotSeat, playerDisplayName } from "./game.utils";
 
 describe("isBotSeat", () => {
@@ -37,3 +37,6 @@ describe("playerDisplayName", () => {
     );
   });
 });
+
+// These data/logic tests do not instantiate the browser audio runtime.
+vi.mock("@/lib/soundRuntime", () => ({ playSound: vi.fn(), applySoundPreferences: vi.fn() }));

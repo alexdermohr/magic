@@ -207,6 +207,18 @@ COPY --from=native-builder /build/forge-harness/native/build/lib*.so \
 COPY forge/forge-gui/res/ /build/forge/forge-gui/res/
 COPY public/preset_decks/ /build/public/preset_decks/
 
+# Git does not track read bits or directory modes. A private checkout (umask
+# 077) must produce the same readable immutable assets as a CI checkout.
+# Keep writes root-owned; the non-root Forge process only reads these paths.
+# Give the Commonserver's explicit UID/GID 1000 a real writable-profile home
+# (mounted as tmpfs on read-only deployments), independent of the container
+# runtime's synthesized passwd entry. Do not change the default runtime user
+# for upstream deployments.
+RUN chmod -R a+rX /build/forge/forge-gui/res /build/public/preset_decks && \
+    groupadd --gid 1000 forge && \
+    useradd --uid 1000 --gid 1000 --home-dir /home/forge --create-home \
+      --shell /usr/sbin/nologin forge
+
 WORKDIR /build
 
 ENV SELF_HOSTED_NODE_ENGINE_BACKEND=forge

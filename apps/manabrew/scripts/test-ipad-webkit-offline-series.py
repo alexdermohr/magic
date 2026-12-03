@@ -66,26 +66,41 @@ def probe():
                 page.get_by_role("heading",name="Ready to play?").wait_for(timeout=30000)
                 page.locator('a[href="/play/offline/constructed"]').first.click(timeout=30000)
                 page.wait_for_url("**/play/offline/constructed")
-                doc=next(x["instanceId"] for x in reversed(diag()["events"]) if x["event"]=="document_start");passed=0
-                for cycle in range(1,9):
+                doc=next(x["instanceId"] for x in reversed(diag()["events"]) if x["event"]=="document_start");passed=0;selected=0
+                for cycle in range(1,17):
                     d=diag() or {"events":[]}
                     prior=next((x["at"] for x in reversed(d["events"]) if x["event"]=="offline_start_acknowledged"),"")
                     launch=page.evaluate("()=>new Date().toISOString()")
-                    before=page.evaluate('()=>({m:(window.__engineDecisions??[]).filter(x=>x.type==="mulligan").length,c:(window.__engineDecisions??[]).filter(x=>x.type==="chooseAction").length})')
-                    page.get_by_role("button",name=re.compile("^Kaalia of the Vast")).first.click(timeout=30000)
+                    before=page.evaluate('()=>({m:(window.__engineDecisions??[]).filter(x=>x.type==="mulligan").length,c:(window.__engineDecisions??[]).filter(x=>x.type==="chooseAction").length,start:(window.__engineDecisions??[]).filter(x=>x.type==="chooseStartingPlayer").length})')
+                    page.get_by_role("button",name=re.compile("^Anowon, the Ruin Thief")).first.click(timeout=30000)
                     bot=page.get_by_role("button",name=re.compile("^Choose deck for Bot 1$"))
                     if bot.count():bot.click()
-                    page.get_by_role("button",name=re.compile("^Hearthhull, the Worldseed")).first.click()
+                    page.get_by_role("button",name=re.compile("^Gahiji, Honored One")).first.click()
                     page.get_by_role("button",name=re.compile("^Fight!?$")).first.click()
                     page.get_by_role("dialog").get_by_role("button",name=re.compile("^Fight!?$")).click()
                     seats=page.get_by_role("dialog").get_by_role("button",name=re.compile("1v1"))
                     if seats.count():seats.click()
                     print("SERIAL_FIGHT",cycle,flush=True)
+                    page.wait_for_function('p=>{const d=JSON.parse(localStorage.getItem("manabrew.offlineResumeDiagnostics.v1")??"null");return d?.events?.some(x=>x.event==="offline_start_failed"&&x.at>=p.launch)||d?.events?.some(x=>x.event==="offline_start_acknowledged"&&x.at>p.prior&&x.at>=p.launch)&&document.body.innerText.includes("Game board controls")&&(document.body.innerText.includes("Your hand, 7 cards")||(window.__engineDecisions??[]).filter(x=>x.type==="chooseStartingPlayer").length>p.start)}',arg={"launch":launch,"prior":prior,"start":before["start"]},timeout=60000)
+                    start_player_prompt=page.evaluate('n=>(window.__engineDecisions??[]).filter(x=>x.type==="chooseStartingPlayer").length>n',before["start"])
+                    if start_player_prompt:
+                        # Upstream #1319 displays a Pixi selection modal before
+                        # opening hands. At the fixed 1180x820 iPad viewport,
+                        # select "You" then CONFIRM via real touchscreen taps.
+                        # The observed layout is centered, with first row at
+                        # y=370 and confirm at x=502,y=509.
+                        page.wait_for_timeout(600)
+                        page.touchscreen.tap(380,370)
+                        page.wait_for_timeout(350)
+                        page.touchscreen.tap(502,509)
                     page.wait_for_function('p=>{const d=JSON.parse(localStorage.getItem("manabrew.offlineResumeDiagnostics.v1")??"null");return d?.events?.some(x=>x.event==="offline_start_failed"&&x.at>=p.launch)||d?.events?.some(x=>x.event==="offline_start_acknowledged"&&x.at>p.prior&&x.at>=p.launch)&&document.body.innerText.includes("Game board controls")&&document.body.innerText.includes("Your hand, 7 cards")}',arg={"launch":launch,"prior":prior},timeout=60000)
                     d=diag();fail=[x for x in d["events"] if x["event"]=="offline_start_failed" and x["at"]>=launch];assert not fail,fail
                     ack=[x for x in d["events"] if x["event"]=="offline_start_acknowledged" and x["at"]>prior and x["at"]>=launch][-1]
                     assert ack["instanceId"]==doc and ack["selectedRelease"]==expected,ack
                     m=page.evaluate('()=>(window.__engineDecisions??[]).filter(x=>x.type==="mulligan").length');assert m>before["m"]
+                    if start_player_prompt:
+                        selected+=1;print("SERIAL_START_PLAYER_SELECTED",cycle,flush=True)
+                    page.wait_for_timeout(3500)
                     keep_before=page.evaluate('()=>(window.__engineDecisions??[]).filter(x=>x.type==="chooseAction").length')
                     page.keyboard.press("Space")
                     page.wait_for_function('n=>(window.__engineDecisions??[]).filter(x=>x.type==="chooseAction").length>n',arg=keep_before,timeout=45000)
@@ -103,11 +118,12 @@ def probe():
                     page.wait_for_url(re.compile(r"/play(?:\?.*)?$"),timeout=30000)
                     page.get_by_role("heading",name="Ready to play?").wait_for(timeout=45000)
                     passed+=1;print("SERIAL_END_PASS",cycle,json.dumps({"instance":doc,"events":[x for x in end["events"] if x["at"]>=launch]}),flush=True)
-                    if cycle<8:
+                    if passed>=8 and selected: break
+                    if cycle<16:
                         page.locator('a[href="/play/offline/constructed"]').first.click(timeout=30000)
                         page.wait_for_url("**/play/offline/constructed")
-                assert passed==8 and not crashes and not errors and not forge_errors, {"passed":passed,"crashes":crashes,"errors":errors,"forgeErrors":forge_errors}
-                print("WEBKIT27_UI_ORIGIN_DOWN_RESULT",json.dumps({"version":browser.version,"manifest":expected,"passed":passed,"instance":doc,"pageErrors":errors,"warnings":warnings,"crashes":crashes,"forgeErrors":forge_errors}),flush=True)
+                assert passed>=8 and selected>=1 and not crashes and not errors and not forge_errors, {"passed":passed,"crashes":crashes,"errors":errors,"forgeErrors":forge_errors}
+                print("WEBKIT27_UI_ORIGIN_DOWN_RESULT",json.dumps({"version":browser.version,"manifest":expected,"passed":passed,"selectedStartPlayer":selected,"instance":doc,"pageErrors":errors,"warnings":warnings,"crashes":crashes,"forgeErrors":forge_errors}),flush=True)
             except Exception as e:
                 try:diagnostics=diag()
                 except Exception:diagnostics=None

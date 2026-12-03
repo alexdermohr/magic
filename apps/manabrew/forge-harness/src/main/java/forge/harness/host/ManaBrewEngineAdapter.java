@@ -104,9 +104,6 @@ public final class ManaBrewEngineAdapter {
         FModel.initialize(null, prefs -> {
             prefs.setPref(ForgePreferences.FPref.LOAD_CARD_SCRIPTS_LAZILY, true);
             prefs.setPref(ForgePreferences.FPref.DECKGEN_CARDBASED, false);
-            // Skips the tap/untap/mana replacement scan of zones other than
-            // battlefield and command (Card-Forge/forge#11160).
-            prefs.setPref(ForgePreferences.FPref.PERFORMANCE_MODE, true);
             return null;
         });
         // The patch 24 runaway caps default to 25k per turn, sized for the heap. A
@@ -127,11 +124,11 @@ public final class ManaBrewEngineAdapter {
         Objects.requireNonNull(request, "request");
         requireInitialized();
 
-        if (request.journalStart != null && !request.experimentalInternalAiReplay
+        if (request.journalStart != null && request.forgeAiPolicy == null && !request.experimentalInternalAiReplay
                 && request.getPlayers().stream().anyMatch(PlayerConfig::isAi)) {
             // Internal Forge AI has not been exhaustively verified for replay.
             // Only explicit, opt-in proof runs may use the journal with AI seats.
-            throw new IllegalArgumentException("decision journal requires external decisions unless experimentalInternalAiReplay is enabled");
+            throw new IllegalArgumentException("decision journal with Forge AI requires deterministic-v1 or an explicit synchronous legacy proof run");
         }
         if (request.experimentalInternalAiReplay && !forge.util.ThreadUtil.isSynchronous()) {
             // The normal JVM AI-eval thread gets an unseeded ThreadLocal
@@ -159,6 +156,9 @@ public final class ManaBrewEngineAdapter {
         final GameRules rules = new GameRules(gameType);
         rules.setAppliedVariants(variants);
         rules.setSimTimeout(120);
+        if (request.forgeAiPolicy == ForgeAiPolicy.DETERMINISTIC_V1 || request.experimentalInternalAiReplay) {
+            rules.setAiWorkLimit(20000);
+        }
         final boolean pauperCommander = PAUPER_COMMANDER.equals(request.getVariant());
         if (pauperCommander) {
             rules.setCommanderDamageToLose(PAUPER_COMMANDER_DAMAGE_TO_LOSE);
@@ -383,7 +383,7 @@ public final class ManaBrewEngineAdapter {
         return session;
     }
 
-    private static Deck buildDeck(final PlayerConfig playerConfig,
+    static Deck buildDeck(final PlayerConfig playerConfig,
             final List<CardCosmeticBindings.DeckEntry> entries) {
         Deck deck = new Deck(playerConfig.getName());
         CardPool main = deck.getOrCreate(DeckSection.Main);
@@ -630,6 +630,14 @@ public final class ManaBrewEngineAdapter {
         final StartGameRequest request = new StartGameRequest(
                 gameId, variant, startingLife, seed, snapshotRecording, players);
         request.startingLifeSpecified = root.has("startingLife");
+        if (root.has("forgeAiPolicy")) {
+            final JsonElement policy = root.get("forgeAiPolicy");
+            if (!policy.isJsonPrimitive() || !policy.getAsJsonPrimitive().isString()
+                    || !"deterministic-v1".equals(policy.getAsString())) {
+                throw new IllegalArgumentException("forgeAiPolicy must be \"deterministic-v1\"");
+            }
+            request.forgeAiPolicy = ForgeAiPolicy.DETERMINISTIC_V1;
+        }
         request.checkpointMetrics = root.has("checkpointMetrics") && root.get("checkpointMetrics").getAsBoolean();
         request.forgeTeacherTrace = root.has("forgeTeacherTrace") && root.get("forgeTeacherTrace").getAsBoolean();
         request.journalRewind = root.has("journalRewind") && root.get("journalRewind").getAsBoolean();
@@ -702,6 +710,10 @@ public final class ManaBrewEngineAdapter {
         return object.get(key).getAsString();
     }
 
+    private enum ForgeAiPolicy {
+        DETERMINISTIC_V1
+    }
+
     public static final class StartGameRequest {
         private boolean journalRewind;
         private boolean durableBrowserResume;
@@ -717,6 +729,7 @@ public final class ManaBrewEngineAdapter {
         private boolean forgeTeacherTrace;
         private String journalStart;
         private boolean journalCommitBarrier;
+        private ForgeAiPolicy forgeAiPolicy;
         private final List<PlayerConfig> players;
 
         public StartGameRequest(

@@ -120,7 +120,7 @@ async function roundTrip(request, atDecision, continuation) {
     const base = { ...request, decisionJournal: true, journalRewind: false };
     await assert.rejects(
       source.call("startGame", { payload: JSON.stringify(base) }),
-      /decision journal requires external decisions/,
+      /decision journal with Forge AI requires deterministic-v1/,
     );
     const optIn = { ...base, experimentalInternalAiReplay: true };
     await source.call("startGame", { payload: JSON.stringify(optIn) });

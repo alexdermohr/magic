@@ -11,11 +11,11 @@ import { engineReportGameId, reportEngineStats } from "@/lib/engineStatsReport";
 import {
   cancelOfflinePagehide,
   currentOfflineGameId,
-  reportOfflineGame,
   stageOfflineGameOnPagehide,
 } from "@/lib/offlinePlayRecord";
 import { offlineSeats } from "@/lib/offlineSeats";
 import { resumeReconnectDeadline, selfReconnectWindowS } from "@/lib/reconnectDeadline";
+import { closeOfflineGame } from "@/lib/closeOfflineGame";
 import { clearLocalGame } from "@/lib/localGamePresence";
 import { noteOfflineResumeEvent } from "@/lib/offlineResumeDiagnostics";
 import { reportClientError, setErrorReportingEngine } from "@/lib/errorReporting";
@@ -155,7 +155,11 @@ async function rejoinAfterRelayRestart() {
       try {
         await useServerStore
           .getState()
-          .joinRoom(target.roomId, useServerStore.getState().roomPassword ?? undefined);
+          .joinRoom(
+            target.roomId,
+            useServerStore.getState().roomPassword ?? undefined,
+            getState().isSpectator,
+          );
         if (!ownsGame()) return;
         void getPlatform().server?.requestResync();
         setReconnectPhase("idle");
@@ -245,27 +249,37 @@ function reportHostOutcome(state: GameState): void {
       fatal_message: state.fatalError ?? undefined,
       turns: view?.turn,
     })
+    .then(() => {
+      if (
+        over &&
+        !state.fatalError &&
+        !state.engineCrash &&
+        server.hasRelayFeature(RELAY_FEATURE.GameRematch) &&
+        !server.currentRoom?.draft_config &&
+        !server.currentRoom?.sealed_config &&
+        server.currentRoom?.format !== "Draft" &&
+        server.currentRoom?.format !== "Sealed"
+      ) {
+        return getPlatform().server?.finishGame(gameId);
+      }
+    })
     .catch(() => undefined);
 }
 /** Close the book on the current game. Safe to call more than once. */
 function reportEngineGame(): void {
   const state = useGameStore.getState();
+  if (!state.isGameActive) {
+    clearLocalGame();
+    return;
+  }
+  if (state.isSpectator) return;
   // Read before the offline record is closed: reporting the game clears it, and
   // the engine report below needs the same id to file itself against.
   const offlineGameId = currentOfflineGameId();
   const localRelayGame = !!peekActiveGameSession()?.relayHost;
   if (state.isMultiplayer) reportHostOutcome(state);
   if (!state.isMultiplayer) clearLocalGame();
-  if (!state.isMultiplayer || localRelayGame) {
-    const seats = offlineSeats(state.gameView);
-    const winnerId = state.gameView?.winnerId ?? null;
-    reportOfflineGame({
-      gameOver: isOver(state),
-      winner: seats.find((seat) => seat.seatId === winnerId)?.username ?? null,
-      seats,
-      engineError: state.engineCrash,
-    });
-  }
+  closeOfflineGame(state, localRelayGame);
   reportEngineStats({
     multiplayer: state.isMultiplayer,
     seats: Object.keys(state.gameDecks).length || 2,
@@ -321,6 +335,7 @@ function noticeRepeatVote(vote: RepeatVoteDto, state: GameState) {
 
 export function useGameEventListeners() {
   useEffect(() => {
+    const gameInstanceId = useGameStore.getState().gameInstanceId;
     const handlePageHide = (event?: PageTransitionEvent) => {
       const state = getState();
       if (!event?.persisted && !state.isMultiplayer && !isOver(state)) {
@@ -334,10 +349,8 @@ export function useGameEventListeners() {
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("pageshow", cancelOfflinePagehide);
     document.addEventListener("visibilitychange", cancelPendingPagehide);
-    // A finished game is reported the moment it finishes, not at teardown:
-    // teardown is three seconds later, and by then the tab may be gone, the
-    // socket closed or a pooled hosted room recycled out from under the seat.
-    // Reporting twice is free — the summary is drained by the first caller.
+    // A finished game is reported immediately; a rematch can open the next record
+    // before this board unmounts.
     const unsubscribe = useGameStore.subscribe((state, previous) => {
       if (isOver(state) && !isOver(previous)) reportEngineGame();
     });
@@ -346,7 +359,7 @@ export function useGameEventListeners() {
       window.removeEventListener("pageshow", cancelOfflinePagehide);
       document.removeEventListener("visibilitychange", cancelPendingPagehide);
       unsubscribe();
-      handlePageHide();
+      if (useGameStore.getState().gameInstanceId === gameInstanceId) handlePageHide();
     };
   }, []);
   useEffect(() => {
@@ -354,6 +367,7 @@ export function useGameEventListeners() {
     const runtime = getSelectedGameRuntime();
     const unsubscribers: (() => void)[] = [];
     const fetchInitialState = async () => {
+      if (getState().isSpectator) return;
       try {
         const prompt = normalizeEnginePrompt(await runtime.api.getPrompt());
         if (prompt && prompt.promptId !== getState().currentPrompt?.promptId) {
@@ -564,7 +578,13 @@ export function useGameEventListeners() {
           const roomId =
             peekActiveGameSession()?.roomId ?? useServerStore.getState().currentRoom?.room_id;
           if (roomId && payload.room_id !== roomId) return;
-          if (state.gameView?.gameOver || isGameOverPrompt(state.currentPrompt)) return;
+          if (
+            state.gameView?.gameOver ||
+            isGameOverPrompt(state.currentPrompt) ||
+            (state.isSpectator &&
+              state.deferredQueue.some((snapshot) => snapshot.gameView?.gameOver))
+          )
+            return;
           toast.error(`Game aborted \u2014 a player did not reconnect.`);
           void useGameStore.getState().endGame();
         }),
@@ -574,6 +594,8 @@ export function useGameEventListeners() {
           reason: string;
           message: string;
         }>("game:forced_end", (payload) => {
+          const state = getState();
+          if (!state.isGameActive || state.isRestartingGame || isOver(state)) return;
           const message = payload?.message ?? `Forced game exit`;
           if (payload?.reason === "worker_error" && getState().engineCrash) {
             reportEngineGame();
@@ -583,6 +605,13 @@ export function useGameEventListeners() {
           }
           const { isMultiplayer, isHost } = getState();
           const activeSession = peekActiveGameSession();
+          closeOfflineGame(
+            {
+              ...state,
+              engineCrash: state.engineCrash ?? `forced_end ${payload?.reason}: ${message}`,
+            },
+            !!activeSession?.relayHost,
+          );
           clearActiveGameSession();
           setErrorReportingEngine(null);
           setState({

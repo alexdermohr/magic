@@ -114,7 +114,8 @@ public final class WasmMain {
                         () -> adapter.drainCheckpointMetrics(gameId),
                         () -> adapter.drainDecisionJournal(gameId),
                         (seat, count) -> adapter.getLibraryTop(gameId, seat, count),
-                        () -> adapter.browserRecoveryBoundary(gameId));
+                        () -> adapter.browserRecoveryBoundary(gameId),
+                        start.has("publicSnapshots") && start.get("publicSnapshots").getAsBoolean());
                 ManaBrewInteractiveSession.setBridge(transport);
                 final String result = adapter.startGameJson(start.toString());
                 // startGameJson blocks for the whole game, so reaching this

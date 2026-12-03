@@ -14,22 +14,27 @@ import forge.harness.protocol.CardDto;
 import forge.harness.protocol.CardIdentity;
 import forge.harness.protocol.ClassLevelDto;
 import forge.harness.protocol.SagaChapterDto;
+import forge.harness.protocol.StationLevelDto;
 import forge.harness.protocol.ManaColor;
 import forge.harness.protocol.RoomDoor;
 import forge.harness.protocol.ZoneKind;
 
+import com.google.common.collect.Multimap;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import forge.ImageKeys;
 import forge.card.ColorSet;
 import forge.card.CardStateName;
+import forge.card.CardTypeView;
 import forge.card.MagicColor;
 import forge.card.mana.ManaAtom;
 import forge.game.Game;
 import forge.game.GameEntity;
+import forge.ai.AiCache;
 import forge.ai.ComputerUtilCombat;
 import forge.game.card.Card;
+import forge.game.card.CardState;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CounterEnumType;
 import forge.game.card.CounterType;
@@ -42,11 +47,13 @@ import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.spellability.TargetChoices;
+import forge.game.staticability.StaticAbility;
 import forge.game.trigger.Trigger;
 import forge.game.zone.ZoneType;
 import forge.item.IPaperCard;
 import forge.item.PaperToken;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -167,7 +174,7 @@ public final class InteractiveSnapshotExtractor {
                     secretChoiceVisibility));
             final List<Card> commandZone = new ArrayList<>();
             for (final Card card : player.getCardsIn(ZoneType.Command)) {
-                if (!card.isImmutable()) {
+                if (!card.isImmutable() || !card.getSpellAbilities().isEmpty()) {
                     commandZone.add(card);
                 }
             }
@@ -542,6 +549,7 @@ public final class InteractiveSnapshotExtractor {
         dto.isPrototyped = null;
         dto.classLevels = Collections.emptyList();
         dto.sagaChapters = Collections.emptyList();
+        dto.stationLevels = null;
         dto.choices = Collections.emptyList();
         dto.identity = new CardIdentity("", "", "", false, null);
         dto.cosmetics = null;
@@ -775,15 +783,16 @@ public final class InteractiveSnapshotExtractor {
         final CardDto dto = new CardDto();
         dto.id = SnapshotExtractor.javaCardId(card);
         dto.zone = card.getZone() == null ? null : cardZoneKind(card.getZone().getZoneType());
-        final IPaperCard paper = card.getPaperCard();
-        final String name = paper != null && (card.isFaceDown() || card.getName().isEmpty())
-                ? paper.getName() : card.getName();
+        final Card face = card.isImmutable() && card.getEffectSource() != null ? card.getEffectSource() : card;
+        final IPaperCard paper = face.getPaperCard();
+        final String name = paper != null && (face.isFaceDown() || face.getName().isEmpty())
+                ? paper.getName() : face.getName();
         dto.identity = new CardIdentity(
                 normalizeCardName(name),
-                paper != null ? paper.getEdition() : card.getSetCode(),
+                paper != null ? paper.getEdition() : face.getSetCode(),
                 paper != null ? paper.getCollectorNumber() : "",
-                card.isToken(),
-                tokenScript(card, paper));
+                face.isToken(),
+                tokenScript(face, paper));
         dto.color = colorString(card.getColor());
         dto.manaCost = card.getManaCost() == null ? "" : card.getManaCost().toString();
         dto.cmc = card.getCMC();
@@ -805,9 +814,10 @@ public final class InteractiveSnapshotExtractor {
                 dto.classLevel = card.getClassLevel();
             }
         }
-        dto.classLevels = classLevels(card);
-        dto.sagaChapters = sagaChapters(card);
-        dto.text = normalizedOracle(card);
+        dto.classLevels = classLevels(card.getCurrentState());
+        dto.sagaChapters = sagaChapters(card.getCurrentState());
+        dto.stationLevels = stationLevels(card.getCurrentState());
+        dto.text = normalizedOracle(card.getCurrentState());
         dto.choices = choices(game, card, viewerPlayer, secretChoiceVisibility);
         dto.controllerId = "player-" + SnapshotExtractor.playerIndex(game, card.getController());
         dto.ownerId = "player-" + ownerIndex;
@@ -893,8 +903,7 @@ public final class InteractiveSnapshotExtractor {
             // never calls it from; an escaped exception kills the game thread.
             if (attacking || combat.isBlocking(card)) {
                 try {
-                    dto.wouldDieInCombat =
-                            ComputerUtilCombat.combatantWouldBeDestroyed(card.getController(), card, combat);
+                    dto.wouldDieInCombat = CombatPreview.wouldBeDestroyed(game, card, combat);
                 } catch (final RuntimeException ignored) {
                     dto.wouldDieInCombat = false;
                 }
@@ -904,6 +913,63 @@ public final class InteractiveSnapshotExtractor {
             dto.effectiveManaCost = effectiveManaCost(card);
         }
         return dto;
+    }
+
+    private static final class CombatPreview {
+        private static final Map<Game, Multimap<String, List<Object>>> AI_CACHES = getAiCaches();
+
+        @SuppressWarnings("unchecked")
+        private static Map<Game, Multimap<String, List<Object>>> getAiCaches() {
+            try {
+                final Field field = AiCache.class.getDeclaredField("byGame");
+                field.setAccessible(true);
+                return (Map<Game, Multimap<String, List<Object>>>) field.get(null);
+            } catch (final ReflectiveOperationException error) {
+                throw new ExceptionInInitializerError(error);
+            }
+        }
+
+        private static boolean wouldBeDestroyed(final Game game, final Card card, final Combat combat) {
+            // Forge has no uncached entry point; hold its lock while using a private cache for the forecast.
+            synchronized (AI_CACHES) {
+                final var aiCache = AI_CACHES.remove(game);
+                try {
+                    return ComputerUtilCombat.combatantWouldBeDestroyed(card.getController(), card, combat);
+                } finally {
+                    if (aiCache == null) {
+                        AI_CACHES.remove(game);
+                    } else {
+                        AI_CACHES.put(game, aiCache);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void alternateState(final CardDto dto, final Card card, final CardState face) {
+        dto.isFaceDown = false;
+        dto.faceIndex = stackFaceIndex(null, face.getStateName());
+        dto.color = colorString(face.getColor());
+        dto.manaCost = face.getManaCost().toString();
+        dto.cmc = face.getManaCost().getCMC();
+        dto.types = coreTypes(face.getType());
+        dto.subtypes = subtypes(face.getType());
+        dto.supertypes = supertypes(face.getType());
+        if (face.getType().isCreature()) {
+            dto.power = String.valueOf(face.getBasePower());
+            dto.toughness = String.valueOf(face.getBaseToughness());
+            dto.basePower = face.getBasePower();
+            dto.baseToughness = face.getBaseToughness();
+        }
+        dto.classLevels = classLevels(face);
+        dto.sagaChapters = sagaChapters(face);
+        dto.stationLevels = stationLevels(face);
+        dto.text = normalizedOracle(face);
+        final List<KeywordInterface> keywords = card.getKeywords(face);
+        keywords(keywords, dto);
+        dto.flashbackCost = keywordCost(keywords, "Flashback");
+        dto.kickerCost = keywordCost(keywords, "Kicker");
+        dto.madnessCost = keywordCost(keywords, "Madness");
     }
 
     static ZoneKind cardZoneKind(final ZoneType zone) {
@@ -933,18 +999,43 @@ public final class InteractiveSnapshotExtractor {
         }
     }
 
-    private static String normalizedOracle(final Card card) {
-        return card.getOracleText().replace("\\n", "\n");
+    private static String normalizedOracle(final CardState state) {
+        return state.getOracleText().replace("\\n", "\n");
     }
 
-    private static List<ClassLevelDto> classLevels(final Card card) {
-        if (!card.isClassCard() || card.isFaceDown()) {
+    private static List<StationLevelDto> stationLevels(final CardState state) {
+        final CardTypeView type = state.getType();
+        if (!type.hasSubtype("Spacecraft") && !type.hasSubtype("Planet")) {
+            return null;
+        }
+        TreeMap<Integer, StationLevelDto> levels = null;
+        for (final StaticAbility ability : state.getStaticAbilities()) {
+            if (!ability.isIntrinsic() || !ability.hasParam("Station")) {
+                continue;
+            }
+            final int threshold;
+            try {
+                threshold = Integer.parseInt(ability.getParam("Station").trim());
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            if (levels == null) {
+                levels = new TreeMap<>();
+            }
+            levels.put(threshold, new StationLevelDto(
+                    threshold, ability.getParam("SetPower"), ability.getParam("SetToughness")));
+        }
+        return levels == null ? null : new ArrayList<>(levels.values());
+    }
+
+    private static List<ClassLevelDto> classLevels(final CardState state) {
+        if (!state.getType().hasStringType("Class")) {
             return Collections.emptyList();
         }
         final List<ClassLevelDto> levels = new ArrayList<>();
         levels.add(new ClassLevelDto(1, "", null));
         int current = 0;
-        for (final String rawLine : normalizedOracle(card).split("\\R")) {
+        for (final String rawLine : normalizedOracle(state).split("\\R")) {
             final String line = rawLine.trim();
             if (line.isEmpty()) {
                 continue;
@@ -973,13 +1064,13 @@ public final class InteractiveSnapshotExtractor {
         return levels;
     }
 
-    private static List<SagaChapterDto> sagaChapters(final Card card) {
-        if (!card.getType().hasSubtype("Saga") || card.isFaceDown()) {
+    private static List<SagaChapterDto> sagaChapters(final CardState state) {
+        if (!state.getType().hasSubtype("Saga")) {
             return Collections.emptyList();
         }
         final List<SagaChapterDto> chapters = new ArrayList<>();
         SagaChapterDto current = null;
-        for (final String rawLine : normalizedOracle(card).split("\\R")) {
+        for (final String rawLine : normalizedOracle(state).split("\\R")) {
             final String line = rawLine.trim();
             if (line.isEmpty()) {
                 continue;
@@ -1048,7 +1139,11 @@ public final class InteractiveSnapshotExtractor {
     }
 
     private static String keywordCost(final Card card, final String name) {
-        for (final KeywordInterface keyword : card.getKeywords()) {
+        return keywordCost(card.getKeywords(), name);
+    }
+
+    private static String keywordCost(final List<KeywordInterface> keywords, final String name) {
+        for (final KeywordInterface keyword : keywords) {
             final String original = keyword.getOriginal();
             if (original == null || !original.startsWith(name)) {
                 continue;
@@ -1111,40 +1206,56 @@ public final class InteractiveSnapshotExtractor {
     }
 
     private static List<String> coreTypes(final Card card) {
+        return coreTypes(card.getType());
+    }
+
+    private static List<String> coreTypes(final CardTypeView cardType) {
         final List<String> out = new ArrayList<>();
-        for (final Object type : card.getType().getCoreTypes()) {
+        for (final Object type : cardType.getCoreTypes()) {
             out.add(String.valueOf(type));
         }
         return out;
     }
 
     private static List<String> subtypes(final Card card) {
+        return subtypes(card.getType());
+    }
+
+    private static List<String> subtypes(final CardTypeView cardType) {
         final List<String> out = new ArrayList<>();
-        for (final String subtype : card.getType().getSubtypes()) {
+        for (final String subtype : cardType.getSubtypes()) {
             out.add(subtype);
         }
         return out;
     }
 
     private static List<String> supertypes(final Card card) {
+        return supertypes(card.getType());
+    }
+
+    private static List<String> supertypes(final CardTypeView cardType) {
         final List<String> out = new ArrayList<>();
-        for (final Object supertype : card.getType().getSupertypes()) {
+        for (final Object supertype : cardType.getSupertypes()) {
             out.add(String.valueOf(supertype));
         }
         return out;
     }
 
     private static void keywords(final Card card, final CardDto dto) {
+        keywords(card.getKeywords(), dto);
+    }
+
+    private static void keywords(final List<KeywordInterface> keywords, final CardDto dto) {
         dto.keywords = new ArrayList<>();
         dto.keywordLabels = new TreeMap<>();
         dto.grantedKeywords = new ArrayList<>();
         final Set<String> intrinsic = new HashSet<>();
-        for (final KeywordInterface keyword : card.getKeywords()) {
+        for (final KeywordInterface keyword : keywords) {
             if (keyword.isIntrinsic()) {
                 intrinsic.add(keyword.getOriginal());
             }
         }
-        for (final KeywordInterface keyword : card.getKeywords()) {
+        for (final KeywordInterface keyword : keywords) {
             final String original = keyword.getOriginal();
             dto.keywords.add(original);
             dto.keywordLabels.put(original, keyword.getTitle());
@@ -1209,18 +1320,19 @@ public final class InteractiveSnapshotExtractor {
             stackItem.put("ownerId", source != null && source.getOwner() != null
                     ? "player-" + SnapshotExtractor.playerIndex(game, source.getOwner())
                     : "");
+            final String text = item.getStackDescription();
             if (visibleSource != null) {
                 stackItem.put("sourceCard", stackSourceCard(game, visibleSource, sa, viewerPlayer));
             } else if (source == null) {
-                stackItem.put("identity", new CardIdentity(item.getStackDescription(), "", "", false, null));
+                stackItem.put("identity", new CardIdentity(text, "", "", false, null));
             }
-            stackItem.put("text", item.getStackDescription());
+            stackItem.put("text", text);
             if (visibleSource != null) {
-                putIfNotBlank(stackItem, "sourceAbilityText", sourceAbilityText(sa));
+                putIfNotBlank(stackItem, "sourceAbilityText", sourceAbilityText(sa, text));
             }
             stackItem.put("isPermanentSpell", source != null && item.isSpell() && source.isPermanent());
             stackItem.put("isCasting", false);
-            stackItem.put("targets", stackTargets(game, item.getSpellAbility()));
+            stackItem.put("targets", stackTargets(game, sa, item, text));
             out.add(stackItem);
             index++;
         }
@@ -1266,13 +1378,14 @@ public final class InteractiveSnapshotExtractor {
         if (visibleSource != null) {
             stackItem.put("sourceCard", stackSourceCard(game, visibleSource, castingAbility, viewerPlayer));
         }
-        stackItem.put("text", castingAbility.getStackDescription());
-        if (visibleSource != null) {
-            putIfNotBlank(stackItem, "sourceAbilityText", sourceAbilityText(castingAbility));
+        final String text = visibleSource == null ? "Casting a spell" : castingAbility.toString();
+        stackItem.put("text", text);
+        if (visibleSource != null && !source.isPermanent()) {
+            putIfNotBlank(stackItem, "sourceAbilityText", text.trim());
         }
         stackItem.put("isPermanentSpell", castingAbility.isSpell() && source.isPermanent());
         stackItem.put("isCasting", true);
-        stackItem.put("targets", stackTargets(game, castingAbility));
+        stackItem.put("targets", stackTargets(game, castingAbility, null, text));
         return stackItem;
     }
 
@@ -1315,6 +1428,10 @@ public final class InteractiveSnapshotExtractor {
     }
 
     static String sourceAbilityText(final SpellAbility ability) {
+        return sourceAbilityText(ability, null);
+    }
+
+    private static String sourceAbilityText(final SpellAbility ability, final String stackText) {
         if (ability == null) {
             return null;
         }
@@ -1322,7 +1439,7 @@ public final class InteractiveSnapshotExtractor {
             final Trigger trigger = ability.getTrigger();
             String text = trigger.toString(true);
             if (text.contains("ABILITY")) {
-                text = trigger.replaceAbilityText(text, ability, true);
+                text = stackText == null ? trigger.replaceAbilityText(text, ability, true) : stackText;
             }
             return text.trim();
         }
@@ -1359,16 +1476,19 @@ public final class InteractiveSnapshotExtractor {
                 || state == CardStateName.Secondary ? 1 : 0;
     }
 
-    private static List<Map<String, Object>> stackTargets(final Game game, final SpellAbility ability) {
+    private static List<Map<String, Object>> stackTargets(final Game game, final SpellAbility ability,
+            final SpellAbilityStackInstance item, final String text) {
         final List<Map<String, Object>> out = new ArrayList<>();
         // Mirror Forge's StackItemView (and the Rust collect_stack_targets): targets
         // live per ability node, so walk the sub-ability chain, not just the root.
-        for (SpellAbility sa = ability; sa != null; sa = sa.getSubAbility()) {
+        SpellAbilityStackInstance node = item;
+        for (SpellAbility sa = ability; sa != null;
+                sa = sa.getSubAbility(), node = node == null ? null : node.getSubInstance()) {
             final TargetChoices targets = sa.getTargets();
-            if (targets == null) {
+            if (targets == null || targets.isEmpty()) {
                 continue;
             }
-            final String oracle = sa.getStackDescription();
+            final String oracle = node == null || node == item ? text : node.getStackDescription();
             for (final Card card : targets.getTargetCards()) {
                 out.add(stackTarget("card", SnapshotExtractor.javaCardId(card), oracle));
             }

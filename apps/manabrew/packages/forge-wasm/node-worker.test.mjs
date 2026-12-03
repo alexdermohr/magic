@@ -25,6 +25,7 @@ async function fixture(
   const messages = [];
   let failure;
   let hasFailure = false;
+  let exitCode;
   let wake;
   worker.on("message", (message) => {
     messages.push(message);
@@ -35,6 +36,10 @@ async function fixture(
     hasFailure = true;
     wake?.();
   });
+  worker.on("exit", (code) => {
+    exitCode = code;
+    wake?.();
+  });
   t.after(async () => {
     await worker.terminate();
     await rm(dir, { recursive: true, force: true });
@@ -43,9 +48,14 @@ async function fixture(
     for (;;) {
       const result = messages.find(predicate);
       if (result !== undefined) return result;
-      if (hasFailure) {
-        if (expectError) return failure;
-        throw failure;
+      if (hasFailure && expectError) return failure;
+      // The error and message events can arrive in either order. The worker's
+      // exit event is the delivery boundary: all posted messages precede it.
+      // Do not discard a real onerror-handler message just because the expected
+      // uncaught error reached this thread first.
+      if (exitCode !== undefined) {
+        if (hasFailure) throw failure;
+        throw new Error(`Worker exited (${exitCode}) before the expected event`);
       }
       await new Promise((resolve) => {
         wake = resolve;

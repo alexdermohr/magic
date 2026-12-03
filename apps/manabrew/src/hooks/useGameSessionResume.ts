@@ -29,9 +29,10 @@ export function useGameSessionResume() {
   const gameRoomId = useServerStore((s) => s.gameRoomId);
   const session = activeGameSessionAtPageLoad();
   const limitedMatchReturn = useMultiplayerLimitedStore((state) => state.matchReturn);
-  const recoveringLimitedHost = Boolean(
-    session?.isHost && limitedMatchReturn?.roomId === session.roomId,
-  );
+  const limitedRoomEngine = useMultiplayerLimitedStore((state) => state.originalRoom?.engine);
+  const hasLimitedReturn = session != null && limitedMatchReturn?.roomId === session.roomId;
+  const recoveringLegacyLimited = hasLimitedReturn && limitedRoomEngine === "Manabrew";
+  const recoveringLimitedMatch = recoveringLegacyLimited || (hasLimitedReturn && session.isHost);
   const settled = useRef(false);
   const resyncRequested = useRef(false);
   const respawnedBots = useRef(new Map<string, { pending: boolean; retryAt: number }>());
@@ -50,7 +51,7 @@ export function useGameSessionResume() {
     rlog("mount: session marker =", session);
   }, [session]);
   useEffect(() => {
-    if (!session || recoveringLimitedHost || !isActiveGameSessionAtPageLoadCurrent()) return;
+    if (!session || recoveringLimitedMatch || !isActiveGameSessionAtPageLoadCurrent()) return;
     let cancelled = false;
     void (async () => {
       if (getPlatform().type === "tauri" && (session.ownsForgeHost || session.relayHost)) {
@@ -108,7 +109,7 @@ export function useGameSessionResume() {
     return () => {
       cancelled = true;
     };
-  }, [session, navigate, recoveringLimitedHost]);
+  }, [session, navigate, recoveringLimitedMatch]);
   useEffect(() => {
     if (!session) return;
     rlog(
@@ -130,7 +131,7 @@ export function useGameSessionResume() {
     }
   }, [session, connected, currentRoom, gameStarted]);
   useEffect(() => {
-    if (!session || recoveringLimitedHost || settled.current || !connected || !currentRoom) return;
+    if (!session || recoveringLimitedMatch || settled.current || !connected || !currentRoom) return;
     if (isActiveGameSessionAbandonmentPending()) return;
     if (!isActiveGameSessionAtPageLoadCurrent()) return;
     if (useGameStore.getState().isGameActive) return;
@@ -140,13 +141,15 @@ export function useGameSessionResume() {
       return;
     }
     const me = username ?? session.username;
-    if (!currentRoom.players.some((p) => p.username === me)) {
+    if (!session.spectator && !currentRoom.players.some((p) => p.username === me)) {
       rlog(
         `resync-effect: '${me}' NOT among room players [${currentRoom.players.map((p) => p.username).join(", ")}] — membership check failed`,
       );
       return;
     }
-    if (session.isHost) {
+    // A replicated engine (Ironsmith) outlives its host: the relay has handed
+    // the room to another seat, so this seat rejoins it like any guest.
+    if (session.isHost && currentRoom.host === me) {
       rlog("resync-effect: session.isHost=true → force-ending game and kicking to lobby");
       settled.current = true;
       clearActiveGameSession();
@@ -160,15 +163,16 @@ export function useGameSessionResume() {
     rlog(`resync-effect: reseated as '${me}', requesting resync`);
     resyncRequested.current = true;
     void getPlatform().server?.requestResync();
-  }, [session, connected, currentRoom, username, navigate, recoveringLimitedHost]);
+  }, [session, connected, currentRoom, username, navigate, recoveringLimitedMatch]);
   useEffect(() => {
     if (!connected) {
       respawnedBots.current.clear();
       return;
     }
-    if (!session || session.isHost) return;
+    if (!session || recoveringLegacyLimited) return;
     if (!currentRoom || currentRoom.status !== "InGame") return;
     if (currentRoom.room_id !== session.roomId) return;
+    if (session.isHost && currentRoom.host === (username ?? session.username)) return;
     const server = getPlatform().server;
     if (!server) return;
     const respawn = () => {
@@ -177,6 +181,7 @@ export function useGameSessionResume() {
       const room = live.currentRoom;
       if (!live.connected || room?.room_id !== session.roomId || room.status !== "InGame") return;
       const me = live.username ?? session.username;
+      if (session.isHost && room.host === me) return;
       if (!room.players.some((player) => player.username === me && player.connected)) return;
       for (const bot of peekSpawnedBots(room.room_id)) {
         if (!room.players.some((p) => p.is_bot && p.username === bot.username && !p.connected)) continue;
@@ -200,9 +205,9 @@ export function useGameSessionResume() {
     // A transient spawn rejection may produce no room update to re-run the effect.
     const timer = setInterval(respawn, 2000);
     return () => clearInterval(timer);
-  }, [session, connected, currentRoom]);
+  }, [session, connected, currentRoom, username, recoveringLegacyLimited]);
   useEffect(() => {
-    if (!session || settled.current || !gameStarted) return;
+    if (!session || recoveringLegacyLimited || settled.current || !gameStarted) return;
     if (isActiveGameSessionAbandonmentPending()) return;
     if (!isActiveGameSessionAtPageLoadCurrent()) return;
     if (gameRoomId !== session.roomId) return;
@@ -212,8 +217,8 @@ export function useGameSessionResume() {
       useServerStore.setState({ gameStarted: false });
       return;
     }
-    if (session.isHost) return;
     const server = useServerStore.getState();
+    if (session.isHost && currentRoom.host === (server.username ?? session.username)) return;
     const launch = buildEngineGameRouteState(
       server.username,
       server.currentRoom,
@@ -233,9 +238,9 @@ export function useGameSessionResume() {
     }
     rlog("gameStarted-effect: navigating to /play");
     navigate("/play", { state: launch.state });
-  }, [session, gameStarted, gameRoomId, currentRoom, navigate]);
+  }, [session, gameStarted, gameRoomId, currentRoom, navigate, recoveringLegacyLimited]);
   useEffect(() => {
-    if (!session || recoveringLimitedHost || settled.current || !connected) return;
+    if (!session || recoveringLimitedMatch || settled.current || !connected) return;
     if (isActiveGameSessionAbandonmentPending()) return;
     if (!isActiveGameSessionAtPageLoadCurrent()) return;
     rlog(`fallback-timer: armed, will check in ${NO_GAME_FOUND_AFTER_MS}ms`);
@@ -266,5 +271,5 @@ export function useGameSessionResume() {
       navigate("/lobby", { replace: true });
     }, NO_GAME_FOUND_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [session, connected, navigate, recoveringLimitedHost]);
+  }, [session, connected, navigate, recoveringLimitedMatch]);
 }

@@ -5,7 +5,12 @@
  * The game engine runs in a Web Worker for non-blocking UI.
  */
 
+import { sendBufferDrained, socketIsStale } from "./keepalive";
+import { useGameStore } from "@/stores/useGameStore";
+import { useServerStore } from "@/stores/useServerStore";
 import { deckHasCardCosmetics, normalizeCardCosmetics } from "@/lib/cardCosmetics";
+import type { WasmBot } from "@/wasm/wasm";
+import type * as WasmModule from "@/wasm/wasm";
 import { reportClientError } from "@/lib/errorReporting";
 import { workerError } from "@/lib/workerError";
 import type { EngineGameStats } from "@/lib/engineTelemetry";
@@ -38,13 +43,16 @@ import type {
   SpawnAiBotParams,
   SendChatParams,
   InviteToRoomParams,
+  EnterQueueParams,
 } from "./types";
 import {
   DUPLICATE_USERNAME_ERROR_FRAGMENT,
+  RELAY_FEATURE,
   SERVER_ERROR_CODE,
   TOKEN_EXPIRED_ERROR_FRAGMENT,
   type GameOutcomeReport,
   type LocalGameKind,
+  type RematchIntent,
 } from "@/types/server";
 import type { RoomInfo, RoomRelayEnvelope, StateEnvelope } from "@/types/server";
 import { PROTOCOL_VERSION } from "@/protocol";
@@ -120,6 +128,7 @@ import {
 
 const DEBUG_TRANSPORT = false;
 const seatReaderLastSignalAt = new WeakMap<Worker, number>();
+const FORGE_AI_REWIND_OPTIONS = { forgeAiPolicy: "deterministic-v1", snapshotRecording: false };
 
 let wasmReady: Promise<typeof import("@/wasm/wasm")> | null = null;
 
@@ -932,6 +941,7 @@ class WorkerBridge {
         }
       }
     } else if (message.type === "event") {
+      if (message.event === "game:forced_end" && this.workerIsForgeWasm) this.terminate();
       this.eventBus.emit(message.event, message.payload);
     }
   }
@@ -1076,9 +1086,10 @@ class WorkerBridge {
     this.stopLocalBots();
     // Response listener stays installed — terminate() is per-game, and a
     // second game on this (singleton) bridge still needs it.
+    const error = new Error("Game worker terminated.");
     for (const [requestId, pending] of this.pendingRequests) {
       if (pending.worker !== this.fallbackWorker) {
-        pending.reject(new Error("Game worker terminated."));
+        pending.reject(error);
         this.pendingRequests.delete(requestId);
       }
     }
@@ -1240,8 +1251,10 @@ class WebGameApi implements IGameApi {
         !params.recovery,
       ),
     } : null;
+    const forgeAi = params.aiController === "forge";
+    const journalRewind = params.engine === "Forge";
     this.bridge.setLocalBotSlots(
-      params.engine === "Forge" && params.aiController !== "forge"
+      params.engine === "Forge" && !forgeAi
         ? (params.opponentDecks?.length ? params.opponentDecks : [params.deck]).map(
             (_, index) => `player-${index + 1}`,
           )
@@ -1257,16 +1270,13 @@ class WebGameApi implements IGameApi {
       commanderName: params.commanderName,
       opponentDecks: params.opponentDecks,
       engine: params.engine,
-      forgeAi: params.aiController === "forge",
-      decisionJournal: durableRecovery ||
-        (params.engine === "Forge" && params.aiController !== "forge"),
-      journalRewind: durableRecovery ||
-        (params.engine === "Forge" && params.aiController !== "forge"),
+      forgeAi,
+      decisionJournal: journalRewind,
+      journalRewind,
+      ...(journalRewind && forgeAi && FORGE_AI_REWIND_OPTIONS),
       experimentalInternalAiReplay: durableRecovery,
       durableBrowserResume: durableRecovery,
-      ...(params.recovery
-        ? { replaySnapshot: params.recovery.replaySnapshot, gameId: params.recovery.gameId }
-        : {}),
+      ...(params.recovery ? { replaySnapshot: params.recovery.replaySnapshot, gameId: params.recovery.gameId } : {}),
     });
     } catch (error) {
       // A fatal event or explicit abort may already have detached this
@@ -1306,6 +1316,9 @@ class WebGameApi implements IGameApi {
       const forgeAi =
         params.engine === "Forge" && usePreferencesStore.getState().aiController === "forge";
       const botSeats = (params.botPlayerSlots ?? []).map(seatIndexOf);
+      const { currentRoom } = useServerStore.getState();
+      const hasForgeBots = forgeAi && botSeats.length > 0;
+      const journalRewind = params.engine === "Forge" && (!hasForgeBots || !currentRoom?.hosted);
       const limited = useMultiplayerLimitedStore.getState();
       const virtualBotNames = new Set(
         limited.matchReturn
@@ -1324,14 +1337,16 @@ class WebGameApi implements IGameApi {
       // Host runs the engine; the worker posts back one SAB per remote
       // seat (see the game:remote_sab handler in WorkerBridge).
       await this.bridge.invoke("start_multiplayer_game", {
+        publicSnapshots: currentRoom?.allow_spectators === true,
         decks: params.decks,
         commanderNames: params.commanderNames,
         playerNames: params.playerNames,
         enginePlayerIndex: params.enginePlayerIndex,
         botSeats,
         forgeAiSeats: forgeAi ? botSeats : [],
-        decisionJournal: params.engine === "Forge" && (!forgeAi || botSeats.length === 0),
-        journalRewind: params.engine === "Forge" && (!forgeAi || botSeats.length === 0),
+        decisionJournal: journalRewind,
+        journalRewind,
+        ...(journalRewind && hasForgeBots && FORGE_AI_REWIND_OPTIONS),
         startingLife: params.startingLife,
         engine: params.engine,
       });
@@ -1516,8 +1531,11 @@ class WebEventBus implements IEventBus {
 // Web Server API (WebSocket-based multiplayer)
 
 interface BotEntry {
-  params: SpawnAiBotParams;
   roomId: string;
+  params: SpawnAiBotParams;
+  bot: WasmBot | null;
+  status: RoomInfo["status"] | null;
+  deckSelectionPending: boolean;
   ws: WebSocket | null;
   stopped: boolean;
   attempt: number;
@@ -1546,6 +1564,9 @@ class WebServerApi implements IServerApi {
   private bots = new Map<string, BotEntry>();
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private lastInboundAt = 0;
+  // The last keepalive tick at which the socket's send buffer had shrunk.
+  private lastDrainAt = 0;
+  private lastBufferedAmount = 0;
   private lastKeepaliveTickAt = 0;
   private connectParams: ServerConnectParams | null = null;
   private connectedAt: number | null = null;
@@ -1558,6 +1579,7 @@ class WebServerApi implements IServerApi {
     { state: StateUpdate; json: string; fingerprint: string }
   >();
   private relayStateSequence = 0;
+  private latestPublicState: StateUpdate | null = null;
   private deltaBases = new Map<string, { state: StateUpdate; fingerprint: string }>();
   private pendingRelayPrompts = new Map<string, Record<string, unknown>>();
   private pendingRelayDirectives = new Map<string, Record<string, unknown>>();
@@ -1569,6 +1591,7 @@ class WebServerApi implements IServerApi {
   private relayRttMs: number | null = null;
   private planeQualityReporting = false;
   private cardCosmeticsVersion: 0 | 1 | 2 | 3 = 0;
+  private roomSeats = false;
   private pingSentAt: number | null = null;
   private directTransportOptIn = usePreferencesStore.getState().directTransport;
   private roomTransport = false;
@@ -1581,6 +1604,25 @@ class WebServerApi implements IServerApi {
       if (prefs.directTransport === this.directTransportOptIn) return;
       this.directTransportOptIn = prefs.directTransport;
       this.onDirectTransportPreference();
+    });
+
+    eventBus.on<StateUpdate>("game:public_state", (state) => {
+      if (!useGameStore.getState().isHost || !this.currentRoomId) return;
+      this.latestPublicState = state;
+      if (this.ws?.readyState !== WebSocket.OPEN) return;
+      const json = JSON.stringify(state);
+      const previous = this.lastRelayStates.get("");
+      if (previous?.json === json) return;
+      const fingerprint = `browser-${++this.relayStateSequence}`;
+      const patch = previous ? diffStateDelta(previous.state, state) : undefined;
+      this.lastRelayStates.set("", { state, json, fingerprint });
+      this.send({
+        type: "BroadcastState",
+        state:
+          previous && patch !== undefined
+            ? { kind: "stateDelta", base: previous.fingerprint, fingerprint, patch }
+            : { kind: "state", state, fingerprint },
+      });
     });
 
     eventBus.on<RelayMessage>("game:relay_message", ({ forPlayer, msg }) => {
@@ -1655,6 +1697,7 @@ class WebServerApi implements IServerApi {
 
   private async openSocket(params: ServerConnectParams, generation: number): Promise<void> {
     this.cardCosmeticsVersion = 0;
+    this.roomSeats = false;
     const forceRemint = this.sessionTokenRejected;
     this.sessionTokenRejected = false;
     const identity = await resolveRelayIdentity(this.sessionIdentity, params.username, forceRemint);
@@ -1740,6 +1783,7 @@ class WebServerApi implements IServerApi {
     this.ws = null;
     this.connectedAt = null;
     this.cardCosmeticsVersion = 0;
+    this.roomSeats = false;
 
     if (this.manualDisconnect) {
       this.eventBus.emit("server:disconnected", { terminal: true });
@@ -1810,17 +1854,32 @@ class WebServerApi implements IServerApi {
   private startKeepalive(): void {
     this.stopKeepalive();
     this.lastInboundAt = Date.now();
+    this.lastDrainAt = Date.now();
+    this.lastBufferedAmount = 0;
     this.lastKeepaliveTickAt = Date.now();
     this.keepaliveTimer = setInterval(() => {
       const now = Date.now();
       const sinceTick = now - this.lastKeepaliveTickAt;
       this.lastKeepaliveTickAt = now;
       if (this.ws?.readyState !== WebSocket.OPEN) return;
+      // Our pings queue behind anything already being uploaded, so a seat sending
+      // a large payload hears no pong until it is through. A buffer that keeps
+      // shrinking is a slow link, not a dead one.
+      const buffered = this.ws.bufferedAmount;
+      if (sendBufferDrained(this.lastBufferedAmount, buffered)) this.lastDrainAt = now;
+      this.lastBufferedAmount = buffered;
       // A background tab throttles timers to roughly once a minute, so a late tick
       // says nothing about the socket. Re-baseline instead of reading it as death.
       if (sinceTick > KEEPALIVE_INTERVAL_MS * 2) {
         this.lastInboundAt = now;
-      } else if (now - this.lastInboundAt > KEEPALIVE_SILENCE_MS) {
+      } else if (
+        socketIsStale({
+          now,
+          lastInboundAt: this.lastInboundAt,
+          lastDrainAt: this.lastDrainAt,
+          silenceMs: KEEPALIVE_SILENCE_MS,
+        })
+      ) {
         this.failStaleSocket();
         return;
       }
@@ -1856,6 +1915,7 @@ class WebServerApi implements IServerApi {
     this.sessionIdentity = null;
     this.sessionTokenRejected = false;
     this.cardCosmeticsVersion = 0;
+    this.roomSeats = false;
     this.stopKeepalive();
     this.stopAllBots();
     const ws = this.ws;
@@ -1909,6 +1969,48 @@ class WebServerApi implements IServerApi {
     this.send({ type: "InviteToRoom", username: params.username });
   }
 
+  async enterQueue(params: EnterQueueParams): Promise<void> {
+    this.send({
+      type: "EnterQueue",
+      format: params.format,
+      pod_sizes: params.podSizes,
+      decks: params.decks,
+      can_host: params.canHost,
+    });
+  }
+
+  async acceptQueueStep(bracket: number): Promise<void> {
+    this.send({ type: "AcceptQueueStep", bracket });
+  }
+
+  async setQueueSteps(steps: number[]): Promise<void> {
+    this.send({ type: "SetQueueSteps", steps });
+  }
+
+  async acceptBotFill(): Promise<void> {
+    this.send({ type: "AcceptBotFill" });
+  }
+
+  async acceptMatch(deckIndex?: number): Promise<void> {
+    this.send({ type: "AcceptMatch", deck_index: deckIndex });
+  }
+
+  async declineMatch(): Promise<void> {
+    this.send({ type: "DeclineMatch" });
+  }
+
+  async announceTable(bracket: number | null): Promise<void> {
+    this.send({ type: "AnnounceTable", bracket });
+  }
+
+  async answerTableCall(roomId: string, join: boolean, deckIndex?: number): Promise<void> {
+    this.send({ type: "AnswerTableCall", room_id: roomId, join, deck_index: deckIndex });
+  }
+
+  async leaveQueue(): Promise<void> {
+    this.send({ type: "LeaveQueue" });
+  }
+
   async createRoom(params: CreateRoomParams): Promise<string | null> {
     if (params.engine === "Forge" && !isForgeWasmHostingEnabled()) {
       throw new Error("Forge engine is not supported on the web");
@@ -1932,6 +2034,10 @@ class WebServerApi implements IServerApi {
 
   async stopRoom(): Promise<void> {
     // No embedded room host on web — the relay owns room lifecycle.
+  }
+
+  async setAllowSpectators(allow: boolean): Promise<void> {
+    this.send({ type: "SetAllowSpectators", allow });
   }
 
   async joinRoom(params: JoinRoomParams): Promise<void> {
@@ -1969,6 +2075,18 @@ class WebServerApi implements IServerApi {
   }
 
   async setDeckSelection(params: SetDeckSelectionParams): Promise<void> {
+    this.validateDeckSelection(params);
+    this.send({
+      type: "SetDeckSelection",
+      deck_name: params.deckName,
+      deck: params.deck,
+      published_deck_id: params.publishedDeckId ?? null,
+      commander_name: params.commanderName,
+      avatar_url: params.avatarUrl ?? null,
+    });
+  }
+
+  private validateDeckSelection(params: SetDeckSelectionParams): void {
     if (this.cardCosmeticsVersion === 0 && deckHasCardCosmetics(params.deck)) {
       throw new Error(
         "This server does not support customized cards. Update the server before selecting this deck.",
@@ -1999,14 +2117,6 @@ class WebServerApi implements IServerApi {
         "This server does not support this deck's printing calibration. Update the server before selecting this deck.",
       );
     }
-    this.send({
-      type: "SetDeckSelection",
-      deck_name: params.deckName,
-      deck: params.deck,
-      published_deck_id: params.publishedDeckId ?? null,
-      commander_name: params.commanderName,
-      avatar_url: params.avatarUrl ?? null,
-    });
   }
 
   async setFormat(params: SetFormatParams): Promise<void> {
@@ -2024,6 +2134,18 @@ class WebServerApi implements IServerApi {
   async endGame(gameId: string): Promise<void> {
     this.stopRoomBots(this.currentRoomId);
     this.send({ type: "EndGame", game_id: gameId });
+  }
+
+  async finishGame(gameId: string): Promise<void> {
+    this.send({ type: "FinishGame", game_id: gameId });
+  }
+
+  async setRematchIntent(gameId: string, intent: RematchIntent): Promise<void> {
+    this.send({ type: "SetRematchIntent", game_id: gameId, intent });
+  }
+
+  async returnToLobby(gameId: string): Promise<void> {
+    this.send({ type: "ReturnToLobby", game_id: gameId });
   }
 
   async reportEngineStats(stats: EngineGameStats, gameId?: string | null): Promise<void> {
@@ -2050,7 +2172,8 @@ class WebServerApi implements IServerApi {
     this.send({ type: "BroadcastState", state, target_player: targetPlayer });
   }
 
-  async sendRoomMessage(message: RoomRelayEnvelope): Promise<void> {
+  async sendRoomMessage(message: RoomRelayEnvelope, options?: { direct?: boolean }): Promise<void> {
+    if (options?.direct && this.webrtc?.trySendDirect(message, message.targetPlayer)) return;
     this.send({ type: "BroadcastState", state: message, target_player: message.targetPlayer });
   }
 
@@ -2065,29 +2188,52 @@ class WebServerApi implements IServerApi {
     if (roomId !== params.roomId) {
       throw new Error("Cannot spawn bot: not in the requested room.");
     }
-    if (this.bots.has(params.username)) {
-      throw new Error(`Bot '${params.username}' is already running.`);
-    }
-    const generation = this.connectionGeneration;
-    const wasm = await loadWasm();
-    // disconnect changes the generation; leaving/switching rooms changes roomId.
-    // The captured password belongs to this generation, including empty strings.
-    if (generation !== this.connectionGeneration || !this.relayUrl || this.currentRoomId !== roomId) {
-      throw new Error("Cannot spawn bot: relay connection or room changed during initialization.");
+    if (params.seatIndex !== undefined && !this.roomSeats) {
+      throw new Error("Update the relay before adding a bot to a selected seat.");
     }
     if (this.bots.has(params.username)) {
       throw new Error(`Bot '${params.username}' is already running.`);
+    }
+    if ((params.deck === undefined) !== (params.deckName === undefined)) {
+      throw new Error("A bot deck and deck name must be assigned together.");
+    }
+    if (params.deck && params.deckName !== undefined) {
+      this.validateDeckSelection({
+        ...params,
+        deck: params.deck,
+        deckName: params.deckName,
+        commanderName: params.commanderName ?? null,
+      });
     }
     const entry: BotEntry = {
-      params,
       roomId: params.roomId,
+      params: { ...params },
+      bot: null,
+      status: null,
+      deckSelectionPending: ("deckSelectionPending" in params && params.deckSelectionPending === true),
       ws: null,
       stopped: false,
       attempt: 0,
       reconnectTimer: null,
     };
+    const generation = this.connectionGeneration;
     this.bots.set(params.username, entry);
-    rememberSpawnedBot(params);
+    rememberSpawnedBot(params, ("deckSelectionPending" in params && params.deckSelectionPending === true));
+    let wasm: typeof WasmModule;
+    try {
+      wasm = await loadWasm();
+    } catch (error) {
+      if (this.bots.get(params.username) === entry) {
+        this.bots.delete(params.username);
+        forgetSpawnedBot(params.username);
+      }
+      throw error;
+    }
+    if (generation !== this.connectionGeneration || !this.relayUrl ||
+        this.currentRoomId !== roomId || this.bots.get(params.username) !== entry || entry.stopped) {
+      if (this.bots.get(params.username) === entry) this.stopBot(params.username, false);
+      throw new Error("Cannot spawn bot: relay connection or room changed during initialization.");
+    }
     const connect = () => {
       entry.reconnectTimer = null;
       if (entry.stopped || this.bots.get(params.username) !== entry || !this.relayUrl) {
@@ -2095,17 +2241,16 @@ class WebServerApi implements IServerApi {
         return;
       }
       dlog(`[bot-life ${params.username}] connecting (attempt ${entry.attempt})`);
-      const current = entry.params;
-      const bot = new wasm.WasmBot(JSON.stringify({
-        username: current.username,
-        password: serverPassword,
-        roomId: current.roomId,
-        roomPassword: current.roomPassword ?? null,
-        deckName: current.deckName,
-        deck: current.deck,
-        commanderName: current.commanderName,
-        agent: current.agent ?? "simple",
-      }));
+      const bot = new wasm.WasmBot(
+        JSON.stringify({
+          ...entry.params,
+          password: serverPassword,
+          agent: entry.params.agent ?? "simple",
+        }),
+      );
+      if (entry.deckSelectionPending) {
+        bot.set_deck_selection(JSON.stringify(entry.params));
+      }
       let ws: WebSocket;
       try {
         ws = new WebSocket(this.relayUrl);
@@ -2113,6 +2258,7 @@ class WebServerApi implements IServerApi {
         bot.free();
         throw error;
       }
+      entry.bot = bot;
       entry.ws = ws;
       ws.onopen = () => {
         if (entry.stopped || this.bots.get(params.username) !== entry || entry.ws !== ws) return;
@@ -2159,6 +2305,7 @@ class WebServerApi implements IServerApi {
         bot.free();
         if (entry.ws !== ws) return;
         entry.ws = null;
+        entry.bot = null;
         if (entry.stopped || this.bots.get(params.username) !== entry) {
           if (this.bots.get(params.username) === entry) this.bots.delete(params.username);
           return;
@@ -2244,19 +2391,61 @@ class WebServerApi implements IServerApi {
       ws.addEventListener("message", onMessage);
       ws.addEventListener("close", onClose);
       try {
-        ws.send(JSON.stringify({
-          type: "SetDeckSelection",
-          deck_name: next.deckName,
-          deck: next.deck,
-          commander_name: next.commanderName,
-          published_deck_id: null,
-          avatar_url: null,
-        }));
-        ws.send(JSON.stringify({ type: "SetReady", ready: true }));
+        if (!next.deck || next.deckName === undefined) throw new Error("Missing bot deck.");
+        void this.setAiBotDeck(params.username, {
+          deck: next.deck, deckName: next.deckName, commanderName: next.commanderName ?? null,
+        }).catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
       } catch {
         fail("Could not send bot deck change.");
       }
     });
+  }
+
+  async restoreAiBots(roomId: string): Promise<string[]> {
+    await Promise.all(
+      peekSpawnedBots(roomId).map(async (params) => {
+        if (this.bots.has(params.username)) return;
+        await this.spawnAiBot(params);
+        if (params.deckSelectionPending && params.deck && params.deckName !== undefined) {
+          await this.setAiBotDeck(params.username, {
+            ...params,
+            deck: params.deck,
+            deckName: params.deckName,
+            commanderName: params.commanderName ?? null,
+          });
+        }
+      }),
+    );
+    return [...this.bots]
+      .filter(([, bot]) => bot.roomId === roomId && !bot.stopped)
+      .map(([username]) => username);
+  }
+
+  async setAiBotDeck(username: string, params: SetDeckSelectionParams): Promise<void> {
+    const entry = this.bots.get(username);
+    if (!entry || entry.stopped || entry.roomId !== this.currentRoomId) {
+      throw new Error(`Bot '${username}' is not owned in the current room.`);
+    }
+    if (entry.status !== null && entry.status !== "Lobby") {
+      throw new Error("Bot decks can only be changed in the lobby.");
+    }
+    this.validateDeckSelection(params);
+    const replies = entry.bot?.set_deck_selection(JSON.stringify(params)) ?? [];
+    for (const message of replies) {
+      if (entry.ws?.readyState !== WebSocket.OPEN) {
+        throw new Error("Bot connection closed while assigning its deck.");
+      }
+      logComms("bot-send", `[${username}] ${message}`);
+      entry.ws.send(message);
+    }
+    entry.params = {
+      ...entry.params,
+      ...params,
+      publishedDeckId: params.publishedDeckId,
+      avatarUrl: params.avatarUrl,
+    };
+    entry.deckSelectionPending = true;
+    rememberSpawnedBot(entry.params, true);
   }
 
   async removeAiBot(username: string): Promise<void> {
@@ -2461,6 +2650,14 @@ class WebServerApi implements IServerApi {
     });
   }
 
+  private resendPublicState(): void {
+    const state = this.latestPublicState;
+    if (!state || !this.currentRoomId || !useGameStore.getState().isHost) return;
+    const fingerprint = `browser-${++this.relayStateSequence}`;
+    this.lastRelayStates.set("", { state, json: JSON.stringify(state), fingerprint });
+    this.send({ type: "BroadcastState", state: { kind: "state", state, fingerprint } });
+  }
+
   private send(msg: Record<string, unknown>): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       console.error("[WebServerApi] Not connected");
@@ -2484,6 +2681,22 @@ class WebServerApi implements IServerApi {
    *   slice of it and not a second serialisation of the parsed message.
    */
   private handleServerMessage(msg: Record<string, unknown>, frameAt?: number, raw?: string): void {
+    if (msg.type === "MatchFound") {
+      const room = msg.room as RoomInfo;
+      this.eventBus.emit("server:match_found", {
+        room,
+        host: msg.host,
+        bracket: msg.bracket,
+        deck_name: msg.deck_name,
+      });
+      msg = {
+        type: "RoomCreated",
+        room_id: room.room_id,
+        room_name: room.room_name,
+        room,
+        resume_token: msg.resume_token,
+      };
+    }
     const type = msg.type as string;
     // The heartbeat would evict real traffic from the bug-report ring buffer.
     if (type === "Pong") {
@@ -2495,6 +2708,10 @@ class WebServerApi implements IServerApi {
     }
     logComms("recv", raw ?? msg);
     if (type === "AuthResult") {
+      this.roomSeats =
+        msg.success === true &&
+        Array.isArray(msg.features) &&
+        msg.features.includes(RELAY_FEATURE.RoomSeats);
       this.cardCosmeticsVersion =
         msg.success && Array.isArray(msg.features)
           ? msg.features.includes("card_cosmetics_v3")
@@ -2505,6 +2722,9 @@ class WebServerApi implements IServerApi {
                 ? 1
                 : 0
           : 0;
+    }
+    if (type === "AuthResult" && msg.success && msg.reconnected) {
+      this.resendPublicState();
     }
     if (type === "AuthResult" && msg.success) {
       this.peerSignalling =
@@ -2694,8 +2914,30 @@ class WebServerApi implements IServerApi {
     }
 
     if (type === "RoomUpdate" || type === "RoomResumed") {
-      const room = msg.room as { room_id?: string } | undefined;
+      const room = msg.room as RoomInfo | undefined;
       const roomId = String(room?.room_id ?? "");
+      if (room) {
+        for (const bot of this.bots.values()) {
+          if (bot.roomId !== roomId) continue;
+          bot.status = room.status;
+          const player = room.players.find((player) => player.username === bot.params.username);
+          if (!player) continue;
+          let changed = false;
+          if (
+            bot.params.seatIndex !== undefined &&
+            player.seat_index !== undefined &&
+            bot.params.seatIndex !== player.seat_index
+          ) {
+            bot.params.seatIndex = player.seat_index;
+            changed = true;
+          }
+          if (bot.deckSelectionPending && player.selected_deck_name === bot.params.deckName) {
+            bot.deckSelectionPending = false;
+            changed = true;
+          }
+          if (changed) rememberSpawnedBot(bot.params, bot.deckSelectionPending);
+        }
+      }
       const limited = useMultiplayerLimitedStore.getState();
       const activeRoomId = this.currentRoomId ?? limited.matchReturn?.roomId;
       const inactiveLimitedRoom = limited.originalRoom && activeRoomId && activeRoomId !== roomId;
@@ -2706,14 +2948,20 @@ class WebServerApi implements IServerApi {
     }
 
     if (type === "GameStarted") {
+      for (const bot of this.bots.values()) {
+        if (bot.roomId === msg.room_id) bot.status = "InGame";
+      }
       this.lastRelayStates.clear();
+      this.latestPublicState = null;
       this.pendingRelayPrompts.clear();
       this.pendingRelayDirectives.clear();
       this.deltaBases.clear();
     }
 
     if (type === "RoomResumed") {
+      this.resendPublicState();
       for (const [playerSlot, { state, fingerprint }] of this.lastRelayStates) {
+        if (playerSlot === "") continue;
         const targetPlayer = this.enginePlayerName(playerSlot);
         if (targetPlayer) {
           void this.broadcastState(
@@ -2818,6 +3066,37 @@ class WebServerApi implements IServerApi {
       ChatHistory: [
         "server:chat_history",
         { scope: msg.scope, room_id: msg.room_id, messages: msg.messages },
+      ],
+      QueueStatus: [
+        "server:queue_status",
+        { queued: msg.queued, brackets: msg.brackets, waiting: msg.waiting },
+      ],
+      QueueStepOffer: [
+        "server:queue_step_offer",
+        { down: msg.down, up: msg.up, waiting: msg.waiting },
+      ],
+      QueueBotFillOffer: ["server:queue_bot_fill_offer", { players: msg.players }],
+      MatchProposal: [
+        "server:match_proposal",
+        {
+          bracket: msg.bracket,
+          pod_size: msg.pod_size,
+          players: msg.players,
+          expires_s: msg.expires_s,
+          busy: msg.busy ?? 0,
+        },
+      ],
+      MatchProposalAccepts: ["server:match_proposal_accepts", { accepted: msg.accepted }],
+      TableCall: [
+        "server:table_call",
+        {
+          room_id: msg.room_id,
+          host: msg.host,
+          bracket: msg.bracket,
+          seats: msg.seats,
+          pod_size: msg.pod_size,
+          expires_s: msg.expires_s,
+        },
       ],
       RoomInvite: [
         "server:room_invite",

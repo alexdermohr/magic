@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 
 # Keep the pinned Forge checkout clean. Compile the WebImage overlays into a
 # disposable copy of the harness jar.
-patch_kinds=(replay-clock forced-attacks)
+patch_kinds=(forced-attacks)
 if [[ -n "${MANABREW_FORGE_AI_PATCH:-}" ]]; then
   case "$MANABREW_FORGE_AI_PATCH" in
     commander-pressure) patch_kinds+=(commander-pressure) ;;
@@ -48,16 +48,6 @@ original_jar="$REPO_ROOT/forge-harness/target/forge-harness-jar-with-dependencie
 patched_sources=()
 for kind in "${patch_kinds[@]}"; do
   case "$kind" in
-    replay-clock)
-      source_paths=(
-        forge-core/src/main/java/forge/util/AITimeoutTracker.java
-        forge-ai/src/main/java/forge/ai/AiController.java
-        forge-ai/src/main/java/forge/ai/AvailableActions.java
-        forge-ai/src/main/java/forge/ai/simulation/FlatMonteCarloPicker.java
-        forge-ai/src/main/java/forge/ai/simulation/StormSolver.java
-      )
-      patch="$REPO_ROOT/patches/forge-ai-replay-clock.patch"
-      ;;
     forced-attacks)
       source_paths=(forge-ai/src/main/java/forge/ai/AiAttackController.java)
       patch="$REPO_ROOT/patches/forge-ai-forced-attacks.patch"

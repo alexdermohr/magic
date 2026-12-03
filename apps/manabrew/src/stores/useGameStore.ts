@@ -5,6 +5,8 @@ import {
 } from "@/lib/offlineResumeDiagnostics";
 import { beginGame, noteAnswerSent } from "@/lib/engineTelemetry";
 import { setErrorReportingEngine } from "@/lib/errorReporting";
+import { relayUsername } from "@/lib/relayUsername";
+import { clientMultiplayerSource, trackClientMatchRequested } from "@/lib/clientAnalyticsFunnel";
 import {
   engineReportGameId,
   forgeHostLabel,
@@ -15,17 +17,18 @@ import {
 import {
   abandonOfflineGame,
   beginOfflineGame,
+  chainNextOfflineGame,
   currentOfflineGameId,
-  reportOfflineGame,
 } from "@/lib/offlinePlayRecord";
-import { offlineSeats } from "@/lib/offlineSeats";
 import { announceLocalGame, clearLocalGame } from "@/lib/localGamePresence";
+import { closeOfflineGame } from "@/lib/closeOfflineGame";
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
 import { toast } from "sonner";
 import {
   BroadcastRoomHost,
   getSelectedGameRuntime,
+  getSelectedGameRuntimeKind,
   resetSelectedGameRuntime,
   selectGameRuntime,
   startManualRoomSync,
@@ -65,12 +68,14 @@ import { usePreferencesStore } from "./usePreferencesStore";
 import type { ClientCardDto, ClientGameView, GameState } from "./gameStore.types";
 import type { DirectiveInput, Prompt, PromptOutput } from "@/protocol";
 import type { Deck, DeckCard } from "@/protocol/deck";
-import type { EngineKind } from "@/types/server";
+import { MANABREW_ENGINE_UNAVAILABLE } from "@/types/server";
+import type { AiController, EngineKind } from "@/types/server";
 import type { ForgeRecoverySave } from "@/lib/forgeAutoResumeStore";
 import { GAME_CARD_DEFAULTS } from "@/lib/gameCard";
 import { normalizeCardCosmetics } from "@/lib/cardCosmetics";
 import type { GameRuntime, ManualTabletopApi } from "@/game";
 import { withResolvedDeckName } from "@/lib/deckName";
+import { createSinglePlayerSetup } from "@/game/singlePlayerSetup";
 export type { GameConfig, GameState, DeferredSnapshot } from "./gameStore.types";
 let gameLaunchGeneration = 0;
 let gameLaunchInFlight: number | null = null;
@@ -105,6 +110,7 @@ async function waitForGameEnd(): Promise<boolean> {
     if (timer !== undefined) clearTimeout(timer);
   }
 }
+const pendingGameCleanup = new Set<Promise<unknown>>();
 export function cancelPendingGameLaunch(): void {
   if (gameLaunchInFlight !== null || gameLaunchWaiting > 0) {
     if (!useGameStore.getState().isMultiplayer)
@@ -192,6 +198,7 @@ async function initializeGame({
   commanderName,
   engine,
   recovery,
+  aiController,
   isLaunchCurrent,
 }: {
   deck: Deck;
@@ -201,6 +208,7 @@ async function initializeGame({
   engine?: EngineKind;
   recovery?: ForgeRecoverySave;
   set: (partial: Partial<GameState>) => void;
+  aiController: AiController;
   get: () => GameState;
   isLaunchCurrent: () => boolean;
 }): Promise<void> {
@@ -247,7 +255,7 @@ async function initializeGame({
         opponentDecks,
         formatId: selectedFormatId,
         commanderName: commanderName ?? null,
-        aiController: usePreferencesStore.getState().aiController,
+        aiController,
       });
       hosted = hostedLaunch;
       if (!isLaunchCurrent()) {
@@ -371,7 +379,7 @@ async function initializeGame({
       commanderName: commanderName ?? null,
       opponentDecks: opponentDecks ?? null,
       engine,
-      aiController: recovery ? "forge" : usePreferencesStore.getState().aiController,
+      aiController: recovery ? "forge" : aiController,
       formatId: selectedFormatId,
       gauntletId: get().gauntletId,
       recovery,
@@ -428,6 +436,7 @@ async function initializeGame({
         get,
         commanderName,
         engine,
+        aiController,
         isLaunchCurrent,
       });
     }
@@ -449,6 +458,9 @@ export const useGameStore = create<GameState>()(
       currentPrompt: null,
       protocolError: null,
       isGameActive: false,
+      gamePurpose: null,
+      gameLaunchReady: false,
+      gameLaunchHandle: null,
       activeEngine: null,
       debugInfo: "",
       fatalError: null,
@@ -466,8 +478,12 @@ export const useGameStore = create<GameState>()(
       repeatVote: null,
       gameConfig: null,
       gauntletId: null,
+      singlePlayerSetup: null,
+      isRestartingGame: false,
+      gameInstanceId: null,
       selfConceded: false,
       isMultiplayer: false,
+      isSpectator: false,
       isHost: false,
       myPlayerSlot: null,
       gameDecks: {},
@@ -491,12 +507,14 @@ export const useGameStore = create<GameState>()(
       setGameConfig: (config) => set({ gameConfig: config }),
       dismissIronsmithDeckError: () => set({ ironsmithDeckError: null }),
       startGame: async (
+        purpose,
         deck,
         formatId,
         commanderName,
         opponentDecks,
         engine,
         gauntletId,
+        setup,
         recovery,
       ) => {
         if (gameEndInFlight) {
@@ -511,28 +529,72 @@ export const useGameStore = create<GameState>()(
           }
         }
         if (get().isGameActive) return false;
-        if (gameLaunchInFlight !== null) {
+        if (gameLaunchInFlight !== null || pendingGameCleanup.size > 0) {
           toast.info(`The previous game is still closing. Try again in a moment.`);
           return false;
         }
         toast.dismiss(FORGE_COMPILE_RECOVERY_TOAST);
+        noteOfflineResumeEvent("offline_start_requested");
+        const requestedEngine = setup?.engine ?? engine;
+        if (purpose !== "manual" && requestedEngine === "Manabrew") {
+          toast.error(MANABREW_ENGINE_UNAVAILABLE);
+          return false;
+        }
         const launchGeneration = ++gameLaunchGeneration;
         gameLaunchInFlight = launchGeneration;
-        set({ gauntletId: gauntletId ?? null });
-        noteOfflineResumeEvent("offline_start_requested");
+        if (purpose === "match")
+          trackClientMatchRequested(gauntletId ? "gauntlet" : "offline_setup");
+        set({
+          gamePurpose: purpose,
+          gameLaunchReady: false,
+          gameLaunchHandle: relayUsername(),
+        });
+        const runtimeKind =
+          setup?.runtimeKind ??
+          (requestedEngine === "Ironsmith" ? "ironsmith" : getSelectedGameRuntimeKind());
+        const launchEngine =
+          requestedEngine ??
+          (runtimeKind === "ironsmith" ? "Ironsmith" : purpose === "manual" ? "Manabrew" : "Forge");
+        const launchOpponents =
+          opponentDecks?.length || runtimeKind === "manual-tabletop"
+            ? (opponentDecks ?? [])
+            : [deck];
+        const singlePlayerSetup = structuredClone(
+          setup ??
+            createSinglePlayerSetup({
+              deck,
+              opponentDecks: launchOpponents,
+              formatId: formatId ?? deck.format ?? "standard",
+              commanderName,
+              engine: launchEngine,
+              runtimeKind,
+              aiController: usePreferencesStore.getState().aiController,
+            }),
+        );
+        singlePlayerSetup.runtimeKind = runtimeKind;
+        singlePlayerSetup.aiController = recovery ? "forge" : (singlePlayerSetup.aiController ?? usePreferencesStore.getState().aiController);
+        set({
+          gauntletId: gauntletId ?? null,
+          singlePlayerSetup,
+          isRestartingGame: false,
+          gameInstanceId: crypto.randomUUID(),
+        });
         try {
+          selectGameRuntime(runtimeKind);
           await initializeGame({
             deck,
-            opponentDecks,
+            opponentDecks: launchOpponents,
             formatId,
             commanderName,
-            engine,
+            engine: launchEngine,
+            aiController: singlePlayerSetup.aiController,
             recovery,
             set,
             get,
             isLaunchCurrent: () => launchGeneration === gameLaunchGeneration,
           });
           noteOfflineResumeEvent("offline_start_acknowledged");
+          set({ gameLaunchReady: true });
           return true;
         } catch (e) {
           if (e instanceof GameLaunchCancelledError) {
@@ -544,6 +606,7 @@ export const useGameStore = create<GameState>()(
           setErrorReportingEngine(null);
           set({
             isGameActive: false,
+            gameLaunchReady: false,
             activeEngine: null,
             gauntletId: null,
             debugInfo: `Start failed: ${e}`,
@@ -591,6 +654,35 @@ export const useGameStore = create<GameState>()(
           if (gameLaunchInFlight === launchGeneration) gameLaunchInFlight = null;
         }
       },
+      restartGame: async () => {
+        const { singlePlayerSetup, isRestartingGame } = get();
+        const purpose = get().gamePurpose ?? "match";
+        if (!singlePlayerSetup || isRestartingGame || gameLaunchInFlight !== null) return false;
+        set({ isRestartingGame: true });
+        chainNextOfflineGame(true);
+        try {
+          await get().endGame();
+          const player = singlePlayerSetup.seats[0]?.deck;
+          if (!player) return false;
+          selectGameRuntime(
+            singlePlayerSetup.runtimeKind ??
+              (singlePlayerSetup.engine === "Ironsmith" ? "ironsmith" : "manabrew"),
+          );
+          return await get().startGame(
+            purpose,
+            player.sourceDeck,
+            singlePlayerSetup.formatId,
+            player.commanderName,
+            singlePlayerSetup.seats.slice(1).map((seat) => seat.deck.sourceDeck),
+            singlePlayerSetup.engine,
+            undefined,
+            singlePlayerSetup,
+          );
+        } finally {
+          chainNextOfflineGame(false);
+          set({ isRestartingGame: false });
+        }
+      },
       startManualTabletopGame: async (deck, formatId, commanderName) => {
         if (gameEndInFlight) {
           const generation = gameLaunchGeneration;
@@ -604,6 +696,7 @@ export const useGameStore = create<GameState>()(
         if (get().isGameActive || gameLaunchInFlight !== null) return;
         selectGameRuntime("manual-tabletop");
         const started = await get().startGame(
+          "manual",
           deck,
           formatId ?? deck.format ?? "standard",
           commanderName,
@@ -653,6 +746,7 @@ export const useGameStore = create<GameState>()(
         }
         set({
           isMultiplayer: true,
+          singlePlayerSetup: null,
           activeEngine: null,
           isHost: true,
           myPlayerSlot: localPlayerSlot,
@@ -699,8 +793,12 @@ export const useGameStore = create<GameState>()(
         }
         set({
           isGameActive: true,
+          gamePurpose: "manual",
+          gameLaunchReady: false,
+          gameLaunchHandle: null,
           activeEngine: null,
           isMultiplayer: true,
+          singlePlayerSetup: null,
           isHost: false,
           myPlayerSlot: localPlayerSlot,
           debugInfo: "Manual room client connected. Waiting for table state...",
@@ -738,12 +836,13 @@ export const useGameStore = create<GameState>()(
         // causing every recv_action in game 1 to return Concede and any
         // user clicks made between the two starts to queue in game 2's
         // channel where they'll be misrouted by `await_display_ack`.
-        if (get().isGameActive || gameLaunchInFlight !== null) {
+        if (get().isGameActive || gameLaunchInFlight !== null || pendingGameCleanup.size > 0) {
           console.warn(
             "[store] startMultiplayerGame called while a game is already active — ignoring duplicate.",
           );
           return false;
         }
+        const isSpectator = enginePlayerIndex < 0;
         const launchGeneration = ++gameLaunchGeneration;
         gameLaunchInFlight = launchGeneration;
         const gameDecks: Record<string, Deck> = {};
@@ -752,17 +851,25 @@ export const useGameStore = create<GameState>()(
         });
         const server = useServerStore.getState();
         const session = peekActiveGameSession();
+        if (server.currentRoom?.status === "Finished") localIsHost = false;
         const gauntletId =
           session?.roomId === server.currentRoom?.room_id && session?.gameId === server.gameId
             ? (session?.gauntletId ?? null)
             : null;
         set({ gauntletId });
+        trackClientMatchRequested(clientMultiplayerSource(server.currentRoom, server.username));
+        set({
+          gamePurpose: "match",
+          gameLaunchReady: false,
+          gameLaunchHandle: relayUsername(),
+        });
         if (server.currentRoom) {
           armActiveGameSession({
             roomId: server.currentRoom.room_id,
             gameId: server.gameId,
             gauntletId: gauntletId ?? undefined,
             isHost: localIsHost,
+            spectator: isSpectator,
             username: server.username ?? "",
             reconnectTimeoutS: server.currentRoom.reconnect_timeout_s,
           });
@@ -771,9 +878,14 @@ export const useGameStore = create<GameState>()(
           set({
             isGameActive: true,
             activeEngine: engine ?? server.currentRoom?.engine ?? null,
+            fatalError: null,
             isMultiplayer: true,
+            singlePlayerSetup: null,
+            isRestartingGame: false,
+            gameInstanceId: server.gameId || crypto.randomUUID(),
+            isSpectator,
             isHost: localIsHost,
-            myPlayerSlot: `player-${enginePlayerIndex}`,
+            myPlayerSlot: isSpectator ? null : `player-${enginePlayerIndex}`,
             ironsmithDeckError: null,
             engineCrash: null,
             gameView: null,
@@ -793,6 +905,11 @@ export const useGameStore = create<GameState>()(
             isRenderingCards: false,
             gameDecks,
           });
+          if (isSpectator) {
+            resetSelectedGameRuntime();
+            set({ debugInfo: "Watching live game." });
+            return true;
+          }
           const limited = useMultiplayerLimitedStore.getState();
           if (limited.matchReturn && limited.matchReturn.roomId === server.currentRoom?.room_id) {
             useMultiplayerLimitedStore.setState({
@@ -827,15 +944,17 @@ export const useGameStore = create<GameState>()(
             await runtime.api.endGame();
             return false;
           }
-          set({ debugInfo: "Multiplayer game started." });
+          set({ gameLaunchReady: true, debugInfo: "Multiplayer game started." });
           return true;
         } catch (e) {
           if (launchGeneration !== gameLaunchGeneration) return false;
           setErrorReportingEngine(null);
           set({
             isGameActive: false,
+            gameLaunchReady: false,
             activeEngine: null,
             isMultiplayer: false,
+            isSpectator: false,
             isHost: false,
             myPlayerSlot: null,
             debugInfo: `Multiplayer start failed: ${e}`,
@@ -855,6 +974,7 @@ export const useGameStore = create<GameState>()(
         }
       },
       respond: async (output) => {
+        if (get().isSpectator) return;
         if (get().isMultiplayer && useServerStore.getState().reconnect.phase !== "idle") {
           console.warn(`[store] respond(${output.type}) ignored — reconnecting`);
           return;
@@ -904,6 +1024,7 @@ export const useGameStore = create<GameState>()(
         }
       },
       concede: async () => {
+        if (get().isSpectator) return;
         const runtime = getSelectedGameRuntime();
         if (runtime.capabilities.concedeBehavior === "end-session") {
           await get().endGame();
@@ -922,12 +1043,13 @@ export const useGameStore = create<GameState>()(
           throw e;
         }
       },
-      endGame: async () => {
+      endGame: async (options) => {
         if (gameEndInFlight) return gameEndInFlight;
         gameLaunchGeneration += 1;
         const activeSession = peekActiveGameSession();
         const runtime = getSelectedGameRuntime();
-        const wasMultiplayer = get().isMultiplayer;
+        const wasMultiplayer = get().isMultiplayer || (get().isRestartingGame && !!activeSession);
+        const wasSpectator = get().isSpectator;
         if (!wasMultiplayer && (get().isGameActive || gameLaunchInFlight !== null)) {
           noteOfflineResumeEvent(
             "offline_end_requested",
@@ -946,7 +1068,8 @@ export const useGameStore = create<GameState>()(
         });
         gameEndInFlight = closing;
         void (async () => {
-          clearActiveGameSession();
+          closeOfflineGame(get(), !!activeSession?.relayHost);
+          if (!options?.preserveRoom) clearActiveGameSession();
           if (peekGauntletMatch() && !get().gameView?.gameOver) {
             // The local marker is removed synchronously. Its IndexedDB mirror
             // is serialized with subsequent Limited writes, not engine starts.
@@ -957,7 +1080,7 @@ export const useGameStore = create<GameState>()(
           // Before the state is cleared: how the engine performed. A game the
           // relay knows about is reported to it; anything else goes to the hub.
           // Never throws, never blocks the teardown.
-          reportEngineStats({
+          if (!wasSpectator) reportEngineStats({
             multiplayer: wasMultiplayer,
             seats: Object.keys(get().gameDecks).length || 2,
             format: get().gameConfig?.formatId ?? null,
@@ -973,23 +1096,16 @@ export const useGameStore = create<GameState>()(
                 }
               : undefined,
           });
-          if (!wasMultiplayer) {
-            const state = get();
-            const seats = offlineSeats(state.gameView);
-            reportOfflineGame({
-              gameOver:
-                (state.gameView?.gameOver ?? false) ||
-                state.currentPrompt?.input.type === "gameOver",
-              winner:
-                seats.find((seat) => seat.seatId === state.gameView?.winnerId)?.username ?? null,
-              seats,
-              engineError: state.engineCrash,
-            });
-            clearLocalGame();
-          }
+          if (!wasMultiplayer) clearLocalGame();
           setErrorReportingEngine(null);
           set({
             isGameActive: false,
+            gamePurpose: null,
+            gameLaunchReady: false,
+            gameLaunchHandle: null,
+            singlePlayerSetup: options?.preserveRoom ? get().singlePlayerSetup : null,
+            isRestartingGame: options?.preserveRoom || get().isRestartingGame,
+            isSpectator: false,
             activeEngine: null,
             gauntletId: null,
             gameView: null,
@@ -1018,6 +1134,9 @@ export const useGameStore = create<GameState>()(
             label: string,
             timeoutMs = 2000,
           ): Promise<T | void> => {
+            pendingGameCleanup.add(promise);
+            const clearPending = () => { pendingGameCleanup.delete(promise); };
+            void promise.then(clearPending, clearPending);
             let clearTimer: () => void = () => undefined;
             const timeout = new Promise<void>((resolve) => {
               const timer = setTimeout(() => {
@@ -1030,10 +1149,10 @@ export const useGameStore = create<GameState>()(
           };
           // Invoke the runtime before any network wait, so its synchronous
           // detach cannot run after an unrelated same-tick state writer.
-          const runtimeEnd = withTimeout(runtime.api.endGame(), "runtime.endGame()", 4000).catch(
+          const runtimeEnd = withTimeout(wasSpectator ? Promise.resolve() : runtime.api.endGame(), "runtime.endGame()", 4000).catch(
             (e) => console.warn("runtime.endGame() failed:", e),
           );
-          if (wasMultiplayer && !useMultiplayerLimitedStore.getState().matchReturn) {
+          if (wasMultiplayer && !options?.preserveRoom && !useMultiplayerLimitedStore.getState().matchReturn) {
             try {
               await withTimeout(useServerStore.getState().leaveRoom(), "leaveRoom()");
             } catch (e) {
@@ -1043,7 +1162,7 @@ export const useGameStore = create<GameState>()(
           // IGameApi.endGame detaches synchronously; only old bookkeeping
           // may remain pending after the deadline.
           await runtimeEnd;
-          if (activeSession?.relayHost) {
+          if (activeSession?.relayHost && !options?.preserveRoom) {
             // The native relay stop is submitted before this barrier opens.
             // Tauri serializes reuse of that relay independently of game starts.
             void stopLocalHostedAiRelay().catch((e) =>
@@ -1065,6 +1184,7 @@ export const useGameStore = create<GameState>()(
       setMultiplayerState: (isMultiplayer, isHost, myPlayerSlot) => {
         set({
           isMultiplayer,
+          ...(isMultiplayer && gameLaunchInFlight === null ? { singlePlayerSetup: null } : {}),
           isHost,
           myPlayerSlot,
           activeEngine: isMultiplayer

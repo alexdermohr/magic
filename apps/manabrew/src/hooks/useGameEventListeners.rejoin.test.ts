@@ -113,7 +113,7 @@ describe("hidden guest room rejoin", () => {
     const joinRoom = vi.fn().mockResolvedValue(undefined);
     const h = harness(joinRoom);
     await h.run();
-    expect(joinRoom).toHaveBeenCalledExactlyOnceWith("room-1", undefined);
+    expect(joinRoom).toHaveBeenCalledExactlyOnceWith("room-1", undefined, undefined);
     expect(h.resync).toHaveBeenCalledOnce();
     expect(h.phases).toEqual(["reconnecting", "idle"]);
     expect(h.listeners.size).toBe(0);

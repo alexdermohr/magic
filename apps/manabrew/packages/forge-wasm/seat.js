@@ -23,6 +23,7 @@ export const SIGNAL_PROMPT_READY = 1;
 export const SIGNAL_RESPONSE_READY = 2;
 /** We took the message, and have not answered yet. */
 export const SIGNAL_PROMPT_ACKNOWLEDGED = 3;
+/** One part of a message larger than the buffer; more follow. Keep in sync with SabTransport.send. */
 export const SIGNAL_PROMPT_PART = 4;
 
 const HEADER_BYTES = 8;

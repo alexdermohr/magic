@@ -87,8 +87,8 @@ describe("automatic Forge resume navigation", () => {
       replace: true, state: { exitTo: "/gauntlet/gauntlet-resume-proof" },
     });
     expect(mocks.startGame).toHaveBeenCalledWith(
-      saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
-      "Forge", "gauntlet-resume-proof", saved,
+      "match", saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
+      "Forge", "gauntlet-resume-proof", undefined, saved,
     );
     expect(phase).toBe("idle");
   });
@@ -147,8 +147,8 @@ describe("automatic Forge resume navigation", () => {
     expect(mocks.startGame).not.toHaveBeenCalled();
     await act(async () => retry());
     expect(mocks.startGame).toHaveBeenCalledWith(
-      saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
-      "Forge", undefined, saved,
+      "match", saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
+      "Forge", undefined, undefined, saved,
     );
     expect(phase).toBe("idle");
   });
@@ -174,8 +174,8 @@ describe("automatic Forge resume navigation", () => {
     await act(async () => { root.render(createElement(Harness)); });
     expect(mocks.navigate).toHaveBeenCalledWith("/play/offline/constructed", { replace: true });
     expect(mocks.startGame).toHaveBeenCalledWith(
-      saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
-      "Forge", undefined, saved,
+      "match", saved.launch.deck, "draft", undefined, saved.launch.opponentDecks,
+      "Forge", undefined, undefined, saved,
     );
     expect(phase).toBe("idle");
   });

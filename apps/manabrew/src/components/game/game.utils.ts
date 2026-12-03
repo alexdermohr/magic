@@ -12,7 +12,6 @@ import type { ManaAbilityActionInfo } from "@/components/game/manaUtils";
 import { GAME_CARD_DEFAULTS } from "@/lib/gameCard";
 import { stripUsernameTag } from "@/lib/username";
 import {
-  BREWY_BOT_AVATARS,
   CARD_H,
   CARD_W,
   GAME_CARD_SIZES,
@@ -128,10 +127,6 @@ export function playerDisplayName(
     return seat?.selected_deck_name?.trim() || deckName?.trim() || stripUsernameTag(player.name);
   }
   return stripUsernameTag(player.name);
-}
-
-export function botAvatarUrl(playerId: string, bots: readonly { id: string }[]): string {
-  return BREWY_BOT_AVATARS[bots.findIndex((bot) => bot.id === playerId) % BREWY_BOT_AVATARS.length];
 }
 
 export function getInitials(name: string): string {

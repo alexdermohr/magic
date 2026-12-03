@@ -10,6 +10,14 @@ Vor eigener Manabrew-Implementierung `python3 scripts/manabrew-upstream-audit.py
 
 **Nächste Reihenfolge:** (1) integrierter Upstream-Kandidat mit #1221 (retained tables/rematch), #1280 (browser bot rewind, nicht native Persistenz) und #1276 (deprecates Rust rules engine, not ManaBot); vorhandene eigene Hybrid-/Transportkorrekturen prüfen statt doppeln; (2) native dauerhafte Spielpersistenz und Identität, physisches iPad und natürliche Viererpartien; (3) messen und gezielt verbessern, bestehende Benchmarks und Deckanalyse nutzen. Neue eigene Features erst nach aktueller Upstream-Basis. Keine zweite Regelengine, kein zweiter Deckeditor oder Rematch.
 
+## Integrationskandidat v3.101.0 (3. Dezember 2026)
+
+Basis `165c8a7`, Upstream `8a417965`, Forge `9e2a4032`. Alle Mergekonflikte im App-Baum bearbeitet. Der eigene Replay-Clock-Patch wird durch das deterministische Upstream-Arbeitsbudget ersetzt; Zwangsangriff-Patch bleibt aufgrund nachgewiesenen Gegenfalls erhalten (14/14). Optionale Commander-Overlays auf neuem Forge-Pin geprüft.
+
+Kandidatenabnahme: 396 Frontend-Tests, 59 Worker/Transport/Recovery-Tests, 48 Relay-Tests, 37 ManaBot-Tests, Java-Harness inklusive Regelregressionen, Rust-Node-Kompilierung, WebImage-Build und PWA-Build erfolgreich. Offline-Install und echte automatische Spielwiederaufnahme mit weiterem persistiertem Zug in Chromium bestanden. Vierer-WebImage-Replay 100→135→145 Entscheidungen über drei Prozesse mit exakten Replay-Grenzen bestanden. Kandidatenrelease `19dda1c1457f41f51822`, WebImage SHA256 `1f52ee1ab929074cfb35b046cd5117f75aad52b08032400c72a2bfc2c99c15da`. 44 Deck-Quellhashes und IDs unverändert (generierte Kartenmetadaten ändern sich). Belege: Grabowski-Tasks `18ca1dbd88224c8ba42fd091`, `286e527498d544a69fa32a48`, `d1ccfe76e2a9453890c410f1`, `3aeb05b6a6a74727af422bc1`.
+
+**Nicht freigegeben:** WebKit 27.2 mit ausgeschaltetem Origin: erster Start/Spiel/Ende bestanden; zweiter Start bestätigt, UI-Wartebedingung auf sieben Handkarten nach 60 s nicht erfüllt. Card-Render-Worker meldet Ladefehler. Neuer Startspielerprompt als mögliche Testlücke noch zu prüfen; Freeze-Ursache nicht bewiesen. Task `1798698ca2bd4030b22da317`. Physisches iPad, natürliche Vollpartie, isolierter Online-/Rematch-Nutzerweg sowie Review und Rollout offen. Produktionsversion und alte Spielstände unberührt. Die Baseline-Änderung ist Teil des Integrationskandidaten, erst Merge macht sie zu Main-Wahrheit. #128 bleibt offen.
+
 ## Ziel und Grenzen
 
 Ein zuverlässiges, vollständig offline spielbares Commander-Labor für Linux und iPad, mit 44 persönlichen Decks (Stand heute), vorzugsweise vier Spielern und Deckentwicklung im Bracket 3. Forge bleibt Regelinstanz und Standardgegner. ManaBot ist ein messbarer strategischer Herausforderer; keine zweite Regelengine, kein Sprachmodell im Zugloop. Kein Reset persönlicher Daten oder stiller Engine-Wechsel bei laufender Partie.

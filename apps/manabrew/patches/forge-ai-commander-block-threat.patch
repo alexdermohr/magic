@@ -1,11 +1,14 @@
 diff --git a/forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java b/forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java
 --- a/forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java
 +++ b/forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java
-@@ -368,6 +368,22 @@
-         List<Card> res = Lists.newArrayList();
-         for (Card c : combat.getAttackers()) {
-             if (c.isCommander() && combat.isAttacking(c, ai)) {
-+                final List<Card> blockers = combat.getBlockers(c);
+@@ -401,14 +401,22 @@
+                 if (currentCommanderDamage >= ai.getGame().getRules().getCommanderDamageToLose()) {
+                     return Collections.emptyList();
+                 }
+-                if (c.hasKeyword(Keyword.TRAMPLE)) {
+-                    int dmgAfterShielding = getAttack(c) - totalShieldDamage(c, blockers);
+-                    if (dmgAfterShielding > 0) {
+-                        currentCommanderDamage += dmgAfterShielding;
 +                final boolean blocked = combat.isBlocked(c) || !blockers.isEmpty();
 +                final boolean asUnblocked = StaticAbilityAssignCombatDamageAsUnblocked.assignCombatDamageAsUnblocked(c)
 +                        || StaticAbilityAssignCombatDamageAsUnblocked.assignCombatDamageAsUnblocked(c, false);
@@ -18,10 +21,13 @@ diff --git a/forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java b/forge-ai/
 +                    for (Card blocker : blockers) {
 +                        int lethal = Math.max(0, shieldDamage(c, blocker));
 +                        requiredBlockerDamage += c.hasKeyword(Keyword.DEATHTOUCH) ? Math.min(1, lethal) : lethal;
-+                    }
+                     }
+-                } else if (blockers.isEmpty()) {
+-                    currentCommanderDamage += damageIfUnblocked(c, ai, combat, false);
+-                }
 +                    potentialDamage = Math.max(0, potentialDamage - requiredBlockerDamage);
 +                }
-                 int currentCommanderDamage = ai.getCommanderDamage(c);
--                if (damageIfUnblocked(c, ai, combat, false) + currentCommanderDamage >= ai.getGame().getRules().getCommanderDamageToLose()) {
-+                if (potentialDamage + currentCommanderDamage >= ai.getGame().getRules().getCommanderDamageToLose()) {
++                currentCommanderDamage += potentialDamage;
+                 if (currentCommanderDamage >= ai.getGame().getRules().getCommanderDamageToLose()) {
                      res.add(c);
+                 }
