@@ -1063,10 +1063,13 @@ fn record_seated(
 }
 
 fn requeue(state: &Arc<ServerState>, members: Vec<QueueEntry>) {
-    let mut queue = state.queue.lock().expect("queue lock");
-    for entry in members {
-        queue.enter(entry);
-    }
+    let ids = {
+        let mut queue = state.queue.lock().expect("queue lock");
+        queue.requeue(members)
+    };
+    // Seating happens after the tick's proposal/status dispatch. Notify the
+    // restored clients now, before the next tick can propose them again.
+    send_statuses(state, ids.iter());
 }
 
 fn pool_room_is_free(room: &Room) -> bool {
@@ -1360,6 +1363,82 @@ mod tests {
 
     fn names(pod: &Pod) -> Vec<&str> {
         pod.members.iter().map(|m| m.username.as_str()).collect()
+    }
+
+    #[test]
+    fn failed_seating_notifies_clients_before_retry_proposal() {
+        use crate::state::ConnectedPlayer;
+        use tokio::sync::mpsc;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let state = Arc::new(ServerState::new(
+            "test-key".into(),
+            0,
+            None,
+            crate::analytics::AnalyticsHandle::disabled(),
+            None,
+            None,
+        ));
+        let now = Instant::now();
+        let mut members = vec![entry("first", 90, false), entry("second", 60, false)];
+        let mut receivers = Vec::new();
+        for member in &mut members {
+            member.pod_sizes = vec![2];
+            let (sender, receiver) = mpsc::unbounded_channel();
+            state.players.insert(
+                member.player_id.clone(),
+                ConnectedPlayer {
+                    player_id: member.player_id.clone(),
+                    username: member.username.clone(),
+                    room_id: None,
+                    sender,
+                    last_client_rtt_ms: None,
+                    connected: true,
+                    generation: 0,
+                    last_seen: now,
+                    disconnected_at: None,
+                    is_service: false,
+                    identity: Vec::new(),
+                    name_verified: false,
+                    qualification: None,
+                    avatar_url: None,
+                    client: Default::default(),
+                    local_game: None,
+                    last_chat_at: None,
+                    client_ip: "127.0.0.1".into(),
+                    seal: None,
+                },
+            );
+            receivers.push(receiver);
+        }
+        // No room capacity: an accepted pod must return to the queue.
+        seat_pod(
+            &state,
+            Pod {
+                bracket: 3,
+                pod_size: 2,
+                members,
+                bot_fill: false,
+            },
+        );
+        assert_eq!(state.queue.lock().unwrap().entries.len(), 2);
+
+        // A non-status tick may immediately propose the same two players.
+        run_tick(&state, now, false);
+        for receiver in &mut receivers {
+            let first = receiver
+                .try_recv()
+                .expect("queued status before new proposal");
+            let second = receiver.try_recv().expect("replacement proposal");
+            let decode = |msg: Message| -> serde_json::Value {
+                serde_json::from_str(msg.to_text().unwrap()).unwrap()
+            };
+            let first = decode(first);
+            let second = decode(second);
+            assert_eq!(first["type"], "QueueStatus");
+            assert_eq!(first["queued"], true);
+            assert_eq!(second["type"], "MatchProposal");
+        }
     }
 
     #[test]
