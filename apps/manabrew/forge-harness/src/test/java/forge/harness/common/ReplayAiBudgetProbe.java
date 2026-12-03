@@ -23,11 +23,11 @@ public final class ReplayAiBudgetProbe {
     }
 
     private static int exhaustedAfter(final long delayMillis) throws InterruptedException {
-        ReplayAiClock.begin();
-        final long key = AITimeoutTracker.key(1, 1);
-        final long budget = 25_000_000L;
-        AITimeoutTracker.begin(key, budget);
-        final Object token = AITimeoutTracker.arm(AITimeoutTracker.deadlineNanos(key, budget), false);
+        final boolean owner = AITimeoutTracker.beginWork(25);
+        final Object token = AITimeoutTracker.arm(System.nanoTime() - 1_000_000L, false);
+        if (!owner || AITimeoutTracker.beginWork(1000)) {
+            throw new AssertionError("nested work budget must retain the outer limit");
+        }
         try {
             for (int checks = 0; checks < 100; checks++) {
                 if (delayMillis > 0) {
@@ -42,8 +42,7 @@ public final class ReplayAiBudgetProbe {
             throw new AssertionError("AI work budget never expires");
         } finally {
             AITimeoutTracker.disarm(token);
-            AITimeoutTracker.end(key);
-            ReplayAiClock.end();
+            AITimeoutTracker.endWork(owner);
         }
     }
 }

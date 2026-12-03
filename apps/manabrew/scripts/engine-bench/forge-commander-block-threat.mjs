@@ -12,7 +12,7 @@ const jar = resolve(process.argv[3] ?? join(root, "forge-harness", "target", "fo
 const patch = join(root, "patches", "forge-ai-commander-block-threat.patch");
 const probe = join(root, "forge-harness", "src", "test", "java", "forge", "harness", "common", "CommanderBlockThreatProbe.java");
 const rel = join("forge-ai", "src", "main", "java", "forge", "ai", "ComputerUtilCombat.java");
-const pin = "be9e0c8a5b561ae3e909c2f9a8bdac0a7fa2b097";
+const pin = run("bash", [join(root, "scripts", "bootstrap-forge.sh"), "--print-pin"]);
 const java = name => process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", name) : name;
 
 function run(binary, args, cwd = root) {
@@ -51,7 +51,7 @@ try {
     return match.slice(1).map(Number);
   };
   const baseline = measure([]);
-  assert.deepEqual(baseline, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "Unpatched Forge must reproduce false lethal threat after blocking");
+  assert.deepEqual(baseline, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], "Upstream handles blocked threats, but misses deathtouch trample and as-unblocked cases");
   run(java("javac"), ["-cp", jar, "-d", compiledOverlay, patchedFile]);
   const patched = measure([compiledOverlay]);
   assert.deepEqual(patched, [1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1], "Patch must preserve unblocked/trample threats and clear blocked-only threat");

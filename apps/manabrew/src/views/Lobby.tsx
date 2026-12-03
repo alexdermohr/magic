@@ -4,11 +4,13 @@ import type { ConnectionState } from "@/components/lobby/UserList";
 import { TableSetup } from "@/components/lobby/TableSetup";
 import { TableCreatingSplash } from "@/components/lobby/TableCreatingSplash";
 import { CreateGameDialog } from "@/components/lobby/CreateGameDialog";
+import { useLobbyDeckSelection } from "@/components/lobby/useLobbyDeckSelection";
 import { LeaveGameModal } from "@/components/game/modals";
 import { Button } from "@/components/ui/button";
 import { useEffect, useState, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useIsDesktop, useIsTouch } from "@/hooks/useBreakpoints";
+import { leaveRoomWithClientAnalytics } from "@/lib/clientAnalyticsLobby";
 import { useServerStore } from "@/stores/useServerStore";
 import { useInviteStore } from "@/stores/useInviteStore";
 import { useMultiplayerDraftStore } from "@/stores/useMultiplayerDraftStore";
@@ -23,7 +25,7 @@ import { buildEngineGameRouteState } from "@/game/engineGameLaunch";
 import { localAiTableLaunch } from "@/game/localAiTable";
 import { useGameStore } from "@/stores/useGameStore";
 import { startMpSealed } from "@/game/sealedStart";
-import { limitedGameLaunch } from "@/game/limitedSession";
+import { limitedGameLaunch, peekLimitedMatchReturn } from "@/game/limitedSession";
 import { getDeckFingerprint } from "@/lib/decks";
 import { getFormat } from "@/lib/formats";
 import { ROUTES } from "@/lib/constants";
@@ -40,7 +42,6 @@ import { cn } from "@/lib/utils";
 import { getPlatform } from "@/platform";
 import { RELAY_FEATURE, START_GAME_FAILURE_CODES } from "@/types/server";
 import type {
-  BotFailedPayload,
   DraftConfig,
   GameFormat,
   GameStartedPayload,
@@ -52,6 +53,10 @@ import { toast } from "sonner";
 import { Settings, Users } from "lucide-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { findOrHostLanRelay, isUnreachable } from "@/lib/lanRelay";
+import { useTableAutoStart } from "@/components/lobby/useTableAutoStart";
+import { tableController } from "@/components/lobby/tables.utils";
+import { commanderQueueDecks } from "@/lib/queueDecks";
+import { trackClientUiAction } from "@/lib/clientAnalyticsFunnel";
 
 const START_GAME_ACK_TIMEOUT_MS = 5000;
 function awaitGameStartedAck(roomId: string): Promise<void> {
@@ -81,7 +86,6 @@ function awaitGameStartedAck(roomId: string): Promise<void> {
     );
   });
 }
-
 export default function Lobby() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -106,7 +110,7 @@ export default function Lobby() {
     error,
     username,
     playerId,
-    rooms,
+    rooms: relayRooms,
     currentRoom,
     roomPassword,
     hostingForgeRoom,
@@ -131,6 +135,7 @@ export default function Lobby() {
     startGame,
     relayFeatures,
   } = useServerStore();
+  const rooms = relayRooms.filter((room) => room.engine !== "Manabrew");
   const chatEnabled = relayFeatures.includes(RELAY_FEATURE.Chat);
   const pendingInviteCount = useInviteStore((s) => s.invites.length);
   const invitesEnabled = relayFeatures.includes(RELAY_FEATURE.RoomInvites);
@@ -163,12 +168,8 @@ export default function Lobby() {
     (lastPlayedSavedDeck && (lastPlayedSavedDeck.deck.format ?? "standard") === roomDeckFormat
       ? lastPlayedSavedDeck.id
       : undefined);
-  const [deckDialogOpen, setDeckDialogOpen] = useState(false);
-  const [aiDeckDialogOpen, setAiDeckDialogOpen] = useState(false);
   const [refreshingLobby, setRefreshingLobby] = useState(false);
   const [playersDrawerOpen, setPlayersDrawerOpen] = useState(false);
-  const [mySpawnedBots, setMySpawnedBots] = useState<string[]>([]);
-  const [botDeckTarget, setBotDeckTarget] = useState<string | null>(null);
   const [botBusy, setBotBusy] = useState(false);
   const botBusyRef = useRef(false);
   const botPresets = usePresetDecks(currentRoom?.engine);
@@ -186,9 +187,15 @@ export default function Lobby() {
   );
   const [startingLimited, setStartingLimited] = useState(false);
   const [startingGame, setStartingGame] = useState(false);
+  const tableAnnouncement = useRef(0);
   const mySelection = useRef<{ deck: Deck; commanderName?: string } | null>(null);
-  const [roomPasswords, setRoomPasswords] = useState<Record<string, string>>({});
   const [confirmLeaveHostedGame, setConfirmLeaveHostedGame] = useState(false);
+  const deckSelection = useLobbyDeckSelection({
+    room: currentRoom,
+    username,
+    onSelectPlayerDeck: (deck, commanderName, publishedDeckId) =>
+      handleDeckSelection(deck.name, deck, commanderName, publishedDeckId),
+  });
   useEffect(() => {
     if (currentRoom) {
       setPlayersDrawerOpen(false);
@@ -196,23 +203,18 @@ export default function Lobby() {
     }
   }, [currentRoom]);
   useEffect(() => {
-    return getPlatform().events.on<BotFailedPayload>("server:bot_failed", (payload) => {
-      setMySpawnedBots((prev) => prev.filter((name) => name !== payload.username));
-      toast.error(`Bot couldn't join the table: ${payload.reason}`);
-    });
-  }, []);
-  useEffect(() => {
     if (!initialPreferredSavedDeckId && !initialPreferredHubDeckId) return;
     navigate(location.pathname, { replace: true, state: null });
   }, [initialPreferredHubDeckId, initialPreferredSavedDeckId, location.pathname, navigate]);
   // Leaving tears down the embedded Forge node (stopRoom), which kills the
   // game for everyone still playing — by design. Make the host confirm it.
   const handleLeaveRoom = () => {
+    trackClientUiAction("lobby_leave");
     if (hostingForgeRoom && currentRoom?.status === "InGame") {
       setConfirmLeaveHostedGame(true);
       return;
     }
-    void leaveRoom();
+    void leaveRoomWithClientAnalytics();
   };
   const draftMode = useMultiplayerDraftStore((s) => s.mode);
   const draftSessionId = useMultiplayerDraftStore((s) => s.sessionId);
@@ -275,8 +277,10 @@ export default function Lobby() {
   }, [connected, listRooms, listPlayers]);
   useEffect(() => {
     if (!gameStarted || playerOrder.length === 0) return;
-    if (!currentRoom) return;
+    if (!currentRoom || currentRoom.status !== "InGame") return;
     if (gameRoomId !== currentRoom.room_id) return;
+    if (currentRoom.engine === "Manabrew" && peekLimitedMatchReturn()?.roomId === gameRoomId)
+      return;
     const limitedLaunch = limitedGameLaunch({
       room_id: gameRoomId,
       game_id: useServerStore.getState().gameId,
@@ -348,11 +352,35 @@ export default function Lobby() {
     }
   }
   async function handleJoinRoom(roomId: string, password?: string, format?: GameFormat) {
+    trackClientUiAction("lobby_join");
     await joinRoom(roomId, password);
-    if (password) {
-      setRoomPasswords((prev) => ({ ...prev, [roomId]: password }));
-    }
     if (format) await setFormat(format);
+  }
+  async function announceTable(deck: Deck) {
+    const request = ++tableAnnouncement.current;
+    const { currentRoom: room, username: currentUsername } = useServerStore.getState();
+    const server = getPlatform().server;
+    if (!room || !server || tableController(room) !== currentUsername) return;
+    if (room.matchmade_bracket || room.status !== "Lobby") return;
+    if (room.format !== "Commander" && room.format !== "Any") return;
+    if (room.password_protected || room.draft_config || room.sealed_config) return;
+    if (!useServerStore.getState().hasRelayFeature(RELAY_FEATURE.Matchmaking)) return;
+    try {
+      await server.announceTable(null);
+      const [queued] = await commanderQueueDecks([deck]);
+      const current = useServerStore.getState().currentRoom;
+      if (
+        request !== tableAnnouncement.current ||
+        current?.room_id !== room.room_id ||
+        current.status !== "Lobby" ||
+        tableController(current) !== useServerStore.getState().username
+      )
+        return;
+      if (queued) await server.announceTable(queued.bracket);
+    } catch {
+      if (request === tableAnnouncement.current)
+        toast.error("Could not find queued players for your table. You can still invite friends.");
+    }
   }
   async function handleDeckSelection(
     deckName: string,
@@ -360,37 +388,20 @@ export default function Lobby() {
     commanderName?: string,
     publishedDeckId?: string,
   ) {
-    try {
-      await setDeckSelection(deckName, deck, commanderName, publishedDeckId);
-      mySelection.current = { deck, commanderName };
-      const fingerprint = getDeckFingerprint(deck);
-      const savedId = savedDecks.find(
-        (saved) => getDeckFingerprint(saved.deck) === fingerprint,
-      )?.id;
-      if (savedId) prefs.setLastPlayedDeckId(savedId);
-      const controllerName =
-        currentRoom?.players.find((player) => !player.is_bot)?.username ??
-        currentRoom?.players[0]?.username;
-      if (username && username === controllerName) {
-        await setReady(true);
-      }
-    } catch (error) {
-      toast.error(`Failed to set deck: ${String(error)}`);
+    await setDeckSelection(deckName, deck, commanderName, publishedDeckId);
+    mySelection.current = { deck, commanderName };
+    const fingerprint = getDeckFingerprint(deck);
+    const savedId = savedDecks.find((saved) => getDeckFingerprint(saved.deck) === fingerprint)?.id;
+    if (savedId) prefs.setLastPlayedDeckId(savedId);
+    if (currentRoom && username === tableController(currentRoom)) {
+      await setReady(true);
     }
-  }
-  function handleAddAiBot() {
-    const room = currentRoom;
-    if (!room || !username || botBusyRef.current || !botLobby(room.room_id)) return;
-    if (room.players.length >= room.max_players) {
-      toast.error(`The room is full.`);
-      return;
-    }
-    setBotDeckTarget(room.room_id);
-    setAiDeckDialogOpen(true);
+    void announceTable(deck);
   }
   async function handleStartGame() {
     const room = currentRoom;
-    if (!room || startingGame || botBusyRef.current) return;
+    if (!room || startingGame || botBusyRef.current || deckSelection.busy) return;
+    trackClientUiAction("lobby_start");
     setStartingGame(true);
     const local = localAiTableLaunch(room, username, hostingForgeRoom, mySelection.current);
     if (local) {
@@ -398,6 +409,7 @@ export default function Lobby() {
         const started = await useGameStore
           .getState()
           .startGame(
+            "match",
             local.playerDeck,
             local.formatId,
             local.commanderName,
@@ -542,7 +554,7 @@ export default function Lobby() {
   }
 
   async function runBotAction(action: () => Promise<void>) {
-    if (botBusyRef.current || startingGame) return;
+    if (botBusyRef.current || startingGame || deckSelection.busy) return;
     botBusyRef.current = true;
     setBotBusy(true);
     try {
@@ -555,7 +567,7 @@ export default function Lobby() {
     }
   }
 
-  async function spawnBot(roomId: string, choice: BotDeckChoice) {
+  async function spawnBot(roomId: string, choice: BotDeckChoice, seatIndex?: number) {
     const room = botLobby(roomId);
     const server = getPlatform().server;
     if (!room || !server || room.players.length >= room.max_players) {
@@ -566,9 +578,10 @@ export default function Lobby() {
       ...players.map((player) => player.username),
       ...peekSpawnedBots(roomId).map((bot) => bot.username),
     ]);
-    await server.spawnAiBot({
+    await deckSelection.spawnBot({
       roomId,
-      roomPassword: roomPasswords[roomId] ?? roomPassword ?? null,
+      roomPassword: useServerStore.getState().roomPassword,
+      ...(seatIndex !== undefined && relayFeatures.includes(RELAY_FEATURE.RoomSeats) ? { seatIndex } : {}),
       username: botName,
       deckName: choice.name,
       deck: choice.deck,
@@ -576,34 +589,13 @@ export default function Lobby() {
     });
     try {
       await waitForBotSeat(roomId, botName, true, choice.name);
-      setMySpawnedBots((prev) => [...prev, botName]);
     } catch (error) {
-      await server.removeAiBot(botName);
+      await deckSelection.removeBot(botName);
       throw error;
     }
   }
 
-  async function removeBot(roomId: string, botName: string) {
-    const room = botLobby(roomId);
-    const server = getPlatform().server;
-    if (
-      !room ||
-      !server ||
-      !room.players.some((player) => player.is_bot && player.username === botName) ||
-      !mySpawnedBots.includes(botName)
-    ) {
-      throw new Error("This bot is not controlled by you.");
-    }
-    await server.removeAiBot(botName);
-    await waitForBotSeat(roomId, botName, false);
-    setMySpawnedBots((prev) => prev.filter((name) => name !== botName));
-  }
-
-  function handleRemoveBot(botName: string) {
-    if (currentRoom) void runBotAction(() => removeBot(currentRoom.room_id, botName));
-  }
-
-  function handleRandomBots(fill: boolean, replace?: string) {
+  function handleRandomBots(fill: boolean, replace?: string, seatIndex?: number) {
     if (!currentRoom || !botFormat) return;
     const roomId = currentRoom.room_id;
     const format = botFormat;
@@ -640,10 +632,10 @@ export default function Lobby() {
           ...room.players.flatMap((player) =>
             player.selected_deck_name ? [player.selected_deck_name] : [],
           ),
-          ...knownBots.map((bot) => bot.deckName),
+          ...knownBots.flatMap((bot) => bot.deckName ? [bot.deckName] : []),
         ],
         [
-          ...knownBots.map((bot) => bot.deck),
+          ...knownBots.flatMap((bot) => bot.deck ? [bot.deck] : []),
           ...(mySelection.current ? [mySelection.current.deck] : []),
         ],
       );
@@ -654,7 +646,7 @@ export default function Lobby() {
       if (replace) {
         const server = getPlatform().server;
         const previous = knownBots.find((bot) => bot.username === replace);
-        if (!server || !previous || !mySpawnedBots.includes(replace)) {
+        if (!server || !previous || !deckSelection.ownedBots.includes(replace)) {
           throw new Error("This bot is not controlled by you.");
         }
         const choice = chosen[0];
@@ -677,18 +669,43 @@ export default function Lobby() {
           )
         )
           continue;
-        await spawnBot(roomId, choice);
+        if (seatIndex !== undefined && live.players.some((player, index) =>
+          (player.seat_index ?? index) === seatIndex)) {
+          throw new Error("The selected seat is no longer open.");
+        }
+        await spawnBot(roomId, choice, seatIndex);
       }
       if (chosen.length < count) toast.info("Not enough different decks to fill every seat.");
     });
   }
   async function handleSetMaxPlayers(maxPlayers: number) {
+    trackClientUiAction("lobby_max_players");
     try {
       await setMaxPlayers(maxPlayers);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : `Failed to change player count.`);
     }
   }
+  useTableAutoStart({
+    room: currentRoom,
+    username,
+    spawnBot: async (botName, deck) => {
+      if (!currentRoom) return;
+      try {
+        await deckSelection.spawnBot({
+          roomId: currentRoom.room_id,
+          roomPassword,
+          username: botName,
+          deckName: deck.name,
+          deck: deck.deck,
+          commanderName: deck.commanderName ?? null,
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Failed to spawn bot.");
+      }
+    },
+    start: handleStartGame,
+  });
   return (
     <div className="flex h-full w-full min-h-0 pb-[max(0px,calc(100dvh-var(--visual-viewport-height)-var(--visual-viewport-top)))]">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -737,35 +754,71 @@ export default function Lobby() {
             />
           ) : creatingLabel ? (
             <TableCreatingSplash label={creatingLabel} />
+          ) : currentRoom?.matchmade_bracket && !currentRoom.table_bracket ? (
+            <TableCreatingSplash label="Starting your game" />
           ) : (
             <TablesList
+              onWatchRoom={(roomId, password) =>
+                useServerStore.getState().joinRoom(roomId, password, true)
+              }
               rooms={rooms}
               currentRoom={currentRoom}
               roomPassword={roomPassword}
               username={username}
-              onNewGame={() => setSettingUp(true)}
-              onRefresh={refreshLobbyData}
+              onNewGame={() => {
+                trackClientUiAction("lobby_new_table");
+                setSettingUp(true);
+              }}
+              onRefresh={() => {
+                trackClientUiAction("lobby_refresh");
+                return refreshLobbyData();
+              }}
               refreshing={refreshingLobby}
               refreshDisabled={!connected || connecting}
               disabled={!connected || connecting}
               onJoinRoom={handleJoinRoom}
               onLeaveRoom={handleLeaveRoom}
-              onSetReady={setReady}
-              onSetFormat={setFormat}
+              onSetReady={(ready) => {
+                trackClientUiAction("lobby_ready");
+                return setReady(ready);
+              }}
+              onSetFormat={(format) => {
+                trackClientUiAction("lobby_format");
+                return setFormat(format);
+              }}
               onSetMaxPlayers={handleSetMaxPlayers}
-              onOpenDeckDialog={() => setDeckDialogOpen(true)}
+              deckSelection={{
+                selectedUsername: deckSelection.selectedUsername,
+                onSelectSeat: (...args: Parameters<typeof deckSelection.selectSeat>) => {
+                  trackClientUiAction("lobby_seat");
+                  return deckSelection.selectSeat(...args);
+                },
+                busy: deckSelection.busy,
+              }}
               onStartGame={handleStartGame}
-              onStartDraft={handleStartDraft}
-              onStartSealed={handleStartSealed}
+              onStartDraft={() => {
+                trackClientUiAction("lobby_start_limited");
+                return handleStartDraft();
+              }}
+              onStartSealed={() => {
+                trackClientUiAction("lobby_start_limited");
+                return handleStartSealed();
+              }}
               startingLimited={startingLimited}
               startingGame={startingGame}
-              onAddBot={handleAddAiBot}
-              onRemoveBot={handleRemoveBot}
+              onAddBot={(seatIndex) => {
+                trackClientUiAction("lobby_add_bot");
+                return deckSelection.addBot(seatIndex);
+              }}
+              onRemoveBot={(botUsername) => {
+                trackClientUiAction("lobby_remove_bot");
+                return deckSelection.removeBot(botUsername);
+              }}
               onFillBots={() => handleRandomBots(true)}
-              onRandomBot={() => handleRandomBots(false)}
+              onRandomBot={(seatIndex) => handleRandomBots(false, undefined, seatIndex)}
               onRerollBot={(botName) => handleRandomBots(false, botName)}
-              botBusy={botBusy}
-              mySpawnedBots={mySpawnedBots}
+              botBusy={botBusy || deckSelection.busy}
+              mySpawnedBots={deckSelection.ownedBots}
             />
           )}
         </div>
@@ -811,41 +864,30 @@ export default function Lobby() {
         </Sheet>
       )}
 
-      <CreateGameDialog
-        open={deckDialogOpen}
-        onOpenChange={setDeckDialogOpen}
-        mode="lobby"
-        engineKind={currentRoom?.engine}
-        forcedFormatId={roomFormatId}
-        preSelectedDeckId={deckDialogPreSelectedId}
-        preSelectedHubDeckId={preferredHubDeckId}
-        onStart={(deck, _formatId, commanderName, _playerCount, publishedDeckId) => {
-          void handleDeckSelection(deck.name, deck, commanderName, publishedDeckId);
-        }}
-      />
-      <CreateGameDialog
-        open={aiDeckDialogOpen}
-        onOpenChange={(open) => {
-          setAiDeckDialogOpen(open);
-          if (!open) setBotDeckTarget(null);
-        }}
-        mode="lobby"
-        engineKind={currentRoom?.engine}
-        forcedFormatId={roomFormatId}
-        target="bot"
-        onStart={(deck, _formatId, commanderName) => {
-          if (botDeckTarget) {
-            void runBotAction(() =>
-              spawnBot(botDeckTarget, {
-                name: deck.name,
-                deck,
-                commanderName,
-              }),
-            );
-            setBotDeckTarget(null);
+      {currentRoom && deckSelection.open && (
+        <CreateGameDialog
+          open
+          onOpenChange={deckSelection.setOpen}
+          mode="lobby"
+          engineKind={currentRoom.engine}
+          forcedFormatId={roomFormatId}
+          preSelectedDeck={deckSelection.selectedDeck}
+          preSelectedDeckId={
+            deckSelection.selectedUsername === username ? deckDialogPreSelectedId : undefined
           }
-        }}
-      />
+          preSelectedHubDeckId={
+            deckSelection.selectedUsername === username ? preferredHubDeckId : undefined
+          }
+          target={deckSelection.selectedUsername === username ? "player" : "bot"}
+          onStart={(deck, _formatId, commanderName, _playerCount, publishedDeckId) => {
+            trackClientUiAction(
+              deckSelection.selectedUsername === username ? "lobby_deck" : "lobby_bot_deck",
+            );
+            return deckSelection.selectDeck(deck, commanderName, publishedDeckId);
+          }}
+        />
+      )}
+
       {confirmLeaveHostedGame && (
         <LeaveGameModal
           onStay={() => setConfirmLeaveHostedGame(false)}

@@ -1,7 +1,7 @@
 diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/src/main/java/forge/ai/AiAttackController.java
 --- a/forge-ai/src/main/java/forge/ai/AiAttackController.java
 +++ b/forge-ai/src/main/java/forge/ai/AiAttackController.java
-@@ -820,6 +820,7 @@
+@@ -878,6 +878,7 @@
          if (trackTimer) {
              AITimeoutTracker.begin(id, timeoutNanos);
          }
@@ -9,7 +9,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
          try {
              // something prevents attacking, try another
              if (this.attackers.isEmpty() && ai.getOpponents().size() > 1) {
-@@ -850,7 +851,7 @@
+@@ -908,7 +909,7 @@
                  }
                  refreshCombatants(defender);
              }
@@ -18,7 +18,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
                  return aiAggression;
              }
  
-@@ -858,8 +859,10 @@
+@@ -916,8 +917,10 @@
              // check with the local limitations vs. the chosen defender
              // could still be null
              Integer attackMax = ObjectUtils.firstNonNull(restrict.getMax(), restrict.getDefenderMax().get(defender));
@@ -31,9 +31,9 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
                  return aiAggression;
              }
  
-@@ -900,16 +903,25 @@
-                 final long deadline = AITimeoutTracker.deadlineNanos(id, timeoutNanos);
-                 final AtomicBoolean combatClosed = new AtomicBoolean(false);
+@@ -958,16 +961,25 @@
+                 final long deadline = budgeted ? 0 : AITimeoutTracker.deadlineNanos(id, timeoutNanos);
+                 final AtomicBoolean combatClosed = budgeted ? null : new AtomicBoolean(false);
  
 -                for (final Card attacker : this.attackers) {
 +                final List<Card> forcedCandidates = new ArrayList<>(this.attackers);
@@ -47,7 +47,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
 +                }
 +                for (final Card attacker : forcedCandidates) {
                      final GameEntity finalDefender = defender;
-                     tasks.add(withDeadline(deadline, () -> {
+                     final Runnable task = () -> {
                          GameEntity mustAttackDef = null;
 -                        if (attacker.getSVar("MustAttack").equals("True")) {
 +                        if (preferredDefenderAvailable && this.attackers.contains(attacker) && attacker.getSVar("MustAttack").equals("True")) {
@@ -61,8 +61,8 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
                              //TODO: if there are other ways to tap this creature (like mana creature), then don't need to attack
                              mustAttackDef = finalDefender;
                          } else {
-@@ -943,6 +955,9 @@
-                             for (Pair<GameEntity, Integer> e : reqs) {
+@@ -1004,6 +1016,9 @@
+                                 }
                                  if (e.getRight() == 0) continue;
                                  GameEntity mustAttackDefMaybe = e.getLeft();
 +                                if (fullDeclaration && Integer.valueOf(0).equals(restrict.getDefenderMax().get(mustAttackDefMaybe))) {
@@ -71,7 +71,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
                                  if (canAttackWrapper(attacker, mustAttackDefMaybe) && CombatUtil.getAttackCost(ai.getGame(), attacker, mustAttackDefMaybe) == null) {
                                      mustAttackDef = mustAttackDefMaybe;
                                      break;
-@@ -994,7 +1009,7 @@
+@@ -1062,7 +1077,7 @@
                      }
                  }
  

@@ -69,3 +69,6 @@ describe("deck editor saved snapshots", () => {
     expect(buildDeckSnapshot(deck(changed))).not.toBe(buildDeckSnapshot(deck(original)));
   });
 });
+
+// These data/logic tests do not instantiate the browser audio runtime.
+vi.mock("@/lib/soundRuntime", () => ({ playSound: vi.fn(), applySoundPreferences: vi.fn() }));

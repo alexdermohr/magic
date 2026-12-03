@@ -84,3 +84,6 @@ describe("Forge token identities", () => {
     expect(asDeckCard(deck, card).identity.id).toBe("token:white");
   });
 });
+
+// These data/logic tests do not instantiate the browser audio runtime.
+vi.mock("@/lib/soundRuntime", () => ({ playSound: vi.fn(), applySoundPreferences: vi.fn() }));

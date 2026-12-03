@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deriveCardPresentation } from "@/components/game/cardPresentation";
 import { getDisplayedManaAbilities } from "@/components/game/manaUtils";
 import { GAME_CARD_DEFAULTS } from "@/lib/gameCard";
@@ -217,3 +217,6 @@ describe("stack ability highlight", () => {
     expect(stackHighlightEntry(sourceAbility, hermitDruid)).toBeNull();
   });
 });
+
+// These data/logic tests do not instantiate the browser audio runtime.
+vi.mock("@/lib/soundRuntime", () => ({ playSound: vi.fn(), applySoundPreferences: vi.fn() }));

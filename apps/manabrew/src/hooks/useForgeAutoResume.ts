@@ -118,12 +118,14 @@ export function useForgeAutoResume(): {
         ...(gauntletId ? { state: { exitTo: `/gauntlet/${gauntletId}` } } : {}),
       });
       const started = await useGameStore.getState().startGame(
+        "match",
         launch.deck,
         launch.formatId,
         launch.commanderName ?? undefined,
         launch.opponentDecks ?? undefined,
         "Forge",
         gauntletId,
+        undefined,
         save,
       );
       if (!cancelled) setPhase(started ? "idle" : "failed");

@@ -4,7 +4,9 @@ import { isFeatureEnabled } from "@/featureFlags";
 import { useServerStore } from "@/stores/useServerStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useRoomInvites } from "@/hooks/useRoomInvites";
+import { useMatchmakingWatcher } from "@/hooks/useMatchmakingWatcher";
 import { useGameStore } from "@/stores/useGameStore";
+import { useClientAnalytics } from "@/hooks/useClientAnalytics";
 import { cn } from "@/lib/utils";
 import { useGameSessionResume } from "@/hooks/useGameSessionResume";
 import { useForgeAutoResume } from "@/hooks/useForgeAutoResume";
@@ -27,6 +29,7 @@ import { useStatusBanner } from "@/hooks/useStatusBanner";
 import { useDesktopUpdater } from "@/hooks/useDesktopUpdater";
 import { useEngineHostCloseGuard } from "@/hooks/useEngineHostCloseGuard";
 import { useLocalDeckAccountSync } from "@/hooks/useLocalDeckAccountSync";
+import { useDeckBracketWarmup } from "@/hooks/useDeckBracketWarmup";
 import { useSoundPreferencesRuntime } from "@/hooks/useSoundPreferencesRuntime";
 import { ROUTES } from "@/lib/constants";
 import { flushPublishedDeckPlayReports } from "@/lib/deckPlayEvidence";
@@ -77,13 +80,13 @@ export function AppShell() {
     pathname.startsWith(ROUTES.HUB) ||
     pathname.startsWith(ROUTES.DESIGN_SYSTEM) ||
     pathname === "/card-mock";
-  const hideNavChrome = isGameRoute;
   const activeTopBarOverride =
     topBarOverride?.locationKey === location.key &&
     topBarOverride.pathname === location.pathname &&
     topBarOverride.search === location.search
       ? topBarOverride
       : undefined;
+  const hideNavChrome = isGameRoute || activeTopBarOverride?.hidden;
 
   // Durable, local-only lifecycle evidence: a new WebKit process must not
   // masquerade as a resumed engine. No game data is persisted by this logger.
@@ -110,6 +113,8 @@ export function AppShell() {
 
   useEffect(() => useChatStore.getState().setupListeners(), []);
   useRoomInvites();
+  useMatchmakingWatcher();
+  useClientAnalytics();
 
   useEffect(() => {
     if (accountsEnabled) void useAuthStore.getState().hydrate();
@@ -144,6 +149,7 @@ export function AppShell() {
   useDesktopUpdater();
   useEngineHostCloseGuard();
   useLocalDeckAccountSync();
+  useDeckBracketWarmup(!isGameActive);
   useSoundPreferencesRuntime();
 
   function goToAdjacentPage(delta: number) {

@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 forge="$root/forge"
-pin="62aec217f311b54bf93ef6d6cc455d7c85c29950"
+pin="9e2a4032f7bbdaf2d5fa50b4d323534d1da45bec"
 url="https://github.com/witchesofthehill/forge.git"
 
 if [[ "${1:-}" == "--print-pin" ]]; then

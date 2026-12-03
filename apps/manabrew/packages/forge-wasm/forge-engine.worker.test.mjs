@@ -507,7 +507,9 @@ test("failed fresh Forge replay start resets its worker and releases tab ownersh
   const start = web.indexOf("  async startGame(params: StartGameParams)", cls);
   const end = web.indexOf("\n  async startMultiplayerGame(", start);
   assert(cls >= 0 && start > cls && end > start);
-  const source = `class TestRecoveryApi {
+  const policy = web.match(/^const FORGE_AI_REWIND_OPTIONS = .*;$/m)?.[0];
+  assert(policy);
+  const source = policy + "\n" + `class TestRecoveryApi {
     currentRecovery = null;
     releaseRecoveryOwnership = null;
     isMultiplayer = false;
@@ -613,7 +615,9 @@ test("cold recovery reads the current checkpoint only after acquiring the tab lo
   const start = web.indexOf("  async startGame(params: StartGameParams)", cls);
   const end = web.indexOf("\n  async startMultiplayerGame(", start);
   assert(cls >= 0 && start > cls && end > start);
-  const source = `class TestRecoveryApi {
+  const policy = web.match(/^const FORGE_AI_REWIND_OPTIONS = .*;$/m)?.[0];
+  assert(policy);
+  const source = policy + "\n" + `class TestRecoveryApi {
     currentRecovery = null;
     releaseRecoveryOwnership = null;
     isMultiplayer = false;
@@ -648,6 +652,7 @@ test("cold recovery reads the current checkpoint only after acquiring the tab lo
       enqueue() {}, flush: async () => {}, dispose() {},
     }),
     forgeRecoveryStoredReleaseId: async () => null,
+    waitForForgeRecoveryWrites: async () => {},
   });
   vm.runInContext(code, ctx);
   const commands = [];
@@ -691,7 +696,9 @@ test("pre-prompt Forge failure and timeout cannot strand a new save or clear a p
   const retain = web.indexOf("  private retainRecoveryAfterUnexpectedEnd()", cls);
   const end = web.indexOf("  async startMultiplayerGame(", retain);
   assert(qStart >= 0 && qEnd > qStart && retain > cls && end > retain);
-  const source = store.slice(qStart, qEnd).replace("export function", "function") +
+  const policy = web.match(/^const FORGE_AI_REWIND_OPTIONS = .*;$/m)?.[0];
+  assert(policy);
+  const source = policy + "\n" + store.slice(qStart, qEnd).replace("export function", "function") +
     "\nclass RecoveryApi {\n" +
     "currentRecovery = null; retainedRecoveryAfterCrash = false; retainedRecoveryGameId = null;\n" +
     "releaseRecoveryOwnership = null; recoveryDrain = null; isMultiplayer = false;\n" +
@@ -1339,7 +1346,7 @@ test("a local Forge CompileError offers only a guarded explicit reload", async (
   visit(tree);
   assert(startGame && id);
   const code = transpileModule(
-    id + "\nlet gameLaunchGeneration=0, gameLaunchInFlight=null, gameEndInFlight=null, gameLaunchWaiting=0;" +
+    id + "\nlet gameLaunchGeneration=0, gameLaunchInFlight=null, gameEndInFlight=null, gameLaunchWaiting=0; const pendingGameCleanup=new Set();" +
     "\nglobalThis.store = {\n" + startGame + "};" +
     "\nglobalThis.newGeneration=()=>{gameLaunchGeneration++};" +
     "\nglobalThis.setClosing=()=>{gameEndInFlight=Promise.resolve()};",
@@ -1359,6 +1366,15 @@ test("a local Forge CompileError offers only a guarded explicit reload", async (
         info() {},
         dismiss: (id) => dismissed.push(id),
       },
+      MANABREW_ENGINE_UNAVAILABLE: "The legacy engine is no longer available.",
+      relayUsername: () => "tester",
+      trackClientMatchRequested() {},
+      getSelectedGameRuntimeKind: () => "manabrew",
+      selectGameRuntime() {},
+      createSinglePlayerSetup: (setup) => ({...setup}),
+      usePreferencesStore: { getState: () => ({aiController: "forge"}) },
+      structuredClone,
+      crypto: {randomUUID: () => "test-instance"},
       initializeGame: async () => {
         if (fail) throw new WebAssembly.CompileError("synthetic compiler rejection");
         state.isGameActive = true;
@@ -1378,7 +1394,7 @@ test("a local Forge CompileError offers only a guarded explicit reload", async (
       ctx, state, notifications, dismissed, events, location,
       reloads: () => reloads,
       session: (v) => { activeSession = v; },
-      start: () => ctx.store.startGame({}, "commander", undefined, [{}], engine, gauntletId, recovery),
+      start: () => ctx.store.startGame("match", {}, "commander", undefined, [{}], engine, gauntletId, undefined, recovery),
       succeed: () => { fail = false; },
     };
   };

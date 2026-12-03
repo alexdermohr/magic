@@ -1577,7 +1577,18 @@ impl BotAgent for SimpleAi {
             .unwrap_or_default()
             .to_ascii_lowercase();
         match prompt.input {
-        PromptInput::Mulligan(manabrew_protocol::prompts::mulligan::MulliganInput {
+            PromptInput::ChooseStartingPlayer(input) => {
+                use manabrew_protocol::prompts::ChooseStartingPlayerOutput;
+                let player_id = if input.player_ids.contains(&deciding_player_id) {
+                    deciding_player_id
+                } else {
+                    input.player_ids.into_iter().next()?
+                };
+                Some(PromptOutput::ChooseStartingPlayer(
+                    ChooseStartingPlayerOutput::ChooseStartingPlayerDecision { player_id },
+                ))
+            }
+            PromptInput::Mulligan(manabrew_protocol::prompts::mulligan::MulliganInput {
                 hand_card_ids,
                 mulligan_count,
             }) => {
@@ -1695,7 +1706,14 @@ impl BotAgent for SimpleAi {
                     )
                 };
                 let mut assignments = Vec::new();
-                if !reprompted {
+                if reprompted {
+                    assignments.extend(attackers.iter().filter_map(|a| {
+                        a.suggested_target_id.as_ref().map(|target_id| AttackAssignment {
+                            attacker_id: a.attacker_id.clone(),
+                            target_id: target_id.clone(),
+                        })
+                    }));
+                } else {
                     for a in &attackers {
                         if keep.contains(&a.attacker_id) && !a.must_attack {
                             continue;
@@ -2074,12 +2092,14 @@ mod commander_pressure_tests {
     // merely the internal target score. The engine still owns all legal IDs.
     fn declare_attacks(ai: &mut SimpleAi, attacker_ids: &[&str]) -> HashMap<String, String> {
         let input = PromptInput::ChooseAttackers(ChooseAttackersInput {
+            error: None,
             attackers: attacker_ids
                 .iter()
                 .map(|id| AttackerOptionDto {
                     attacker_id: (*id).into(),
                     valid_target_ids: vec!["player-1".into(), "player-2".into()],
                     must_attack: false,
+                    suggested_target_id: None,
                 })
                 .collect(),
             attack_targets: ["player-1", "player-2"]
@@ -2548,6 +2568,7 @@ mod color_choice_tests {
             card_name: "Malcolm".to_string(),
             mana_cost: "{2}{U}".to_string(),
             can_confirm_from_pool: false,
+            cancellable: true,
             actions: vec![PaymentAction {
                 id: "three-tree-city-expensive".to_string(),
                 kind: PaymentActionKind::ActivateManaAbility(ActivatableAbilityInfo {

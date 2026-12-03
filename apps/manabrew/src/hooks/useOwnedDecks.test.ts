@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { uniqueOwnedDecks } from "@/hooks/useOwnedDecks";
 import type { SavedDeck } from "@/stores/useDeckStore";
 
@@ -77,3 +77,6 @@ describe("uniqueOwnedDecks", () => {
     expect(visible[0].id).toBe("local:a");
   });
 });
+
+// These data/logic tests do not instantiate the browser audio runtime.
+vi.mock("@/lib/soundRuntime", () => ({ playSound: vi.fn(), applySoundPreferences: vi.fn() }));
