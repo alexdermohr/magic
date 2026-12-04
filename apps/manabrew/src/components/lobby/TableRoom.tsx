@@ -21,6 +21,7 @@ interface TableRoomProps {
   onSetMaxPlayers?: (maxPlayers: number) => void;
   deckSelection?: TableRoomDeckSelection;
   onStartGame: () => void;
+  onResumeGame?: () => void;
   onStartDraft?: () => void;
   onStartSealed?: () => void;
   startingLimited?: boolean;
@@ -45,6 +46,7 @@ export function TableRoom({
   onSetMaxPlayers,
   deckSelection,
   onStartGame,
+  onResumeGame,
   onStartDraft,
   onStartSealed,
   startingLimited = false,
@@ -110,6 +112,19 @@ export function TableRoom({
       ? () => setInviting(true)
       : undefined;
   function renderPrimaryAction() {
+    if (room.status === "InGame" && onResumeGame) {
+      return (
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={onResumeGame}
+          disabled={startingGame}
+          className="w-full sm:w-auto"
+        >
+          <Swords /> {startingGame ? "Opening game..." : "Resume game"}
+        </Button>
+      );
+    }
     if (room.status !== "Lobby") {
       return (
         <div className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5 text-center sm:text-right">
