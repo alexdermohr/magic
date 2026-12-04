@@ -96,6 +96,17 @@ explicitly counted as unavailable for action statistics. Win counts still includ
 prompt with the seat's view and the decision as one JSON line on stderr; a
 game the engine ends with an exception reports `outcome.reason` `engine_error`.
 
+## Forge Commander lethal (default)
+
+The WebImage and hosted native build apply the narrow commander-lethal overlay
+after forced-attacks. The actual full AI controller may prioritize a legal,
+unblocked, sufficient commander attack in the Commander variant when only one
+creature can attack. It does not force an all-creature assault, alter prediction
+calls, sum partner damage, or choose historically damaged opponents without
+an attainable kill. Build probes cover the actual legal declaration and
+negative cases in three- and four-seat games. The broad historical pressure
+overlay is now diagnostic-only; its isolated benchmark remains available.
+
 ## Forge Commander target selection (experimental)
 
 After preparing the pinned Forge source and building the JVM harness, run

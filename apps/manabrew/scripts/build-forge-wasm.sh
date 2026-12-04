@@ -17,11 +17,12 @@ cd "$REPO_ROOT"
 
 # Keep the pinned Forge checkout clean. Compile the WebImage overlays into a
 # disposable copy of the harness jar.
-patch_kinds=(forced-attacks commander-block)
+patch_kinds=(forced-attacks commander-lethal commander-block)
 if [[ -n "${MANABREW_FORGE_AI_PATCH:-}" ]]; then
   case "$MANABREW_FORGE_AI_PATCH" in
     commander-block) ;;
-    commander-pressure|commander-pressure,commander-block) patch_kinds+=(commander-pressure) ;;
+    commander-pressure|commander-pressure,commander-block)
+      echo "Historical commander-pressure overlay is diagnostic-only; use yarn test:forge-commander-pressure." >&2; exit 1 ;;
     *) echo "Unknown MANABREW_FORGE_AI_PATCH: $MANABREW_FORGE_AI_PATCH" >&2; exit 1 ;;
   esac
 fi
@@ -51,9 +52,9 @@ for kind in "${patch_kinds[@]}"; do
       source_paths=(forge-ai/src/main/java/forge/ai/AiAttackController.java)
       patch="$REPO_ROOT/patches/forge-ai-forced-attacks.patch"
       ;;
-    commander-pressure)
+    commander-lethal)
       source_paths=(forge-ai/src/main/java/forge/ai/AiAttackController.java)
-      patch="$REPO_ROOT/patches/forge-ai-commander-pressure.patch"
+      patch="$REPO_ROOT/patches/forge-ai-commander-lethal.patch"
       ;;
     commander-block)
       source_paths=(forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java)
@@ -78,7 +79,8 @@ mkdir -p "$scratch/probe"
 "$JAVA_HOME/bin/javac" -cp "$HARNESS_JAR" -d "$scratch/probe" \
   forge-harness/src/test/java/forge/harness/common/ReplayAiBudgetProbe.java \
   forge-harness/src/test/java/forge/harness/common/ForcedAttackProbe.java \
-  forge-harness/src/test/java/forge/harness/common/CommanderBlockThreatProbe.java
+  forge-harness/src/test/java/forge/harness/common/CommanderBlockThreatProbe.java \
+  forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java
 "$JAVA_HOME/bin/java" -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ReplayAiBudgetProbe
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ForcedAttackProbe "$forge/forge-gui")
@@ -86,6 +88,8 @@ block_result="$(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dfo
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.CommanderBlockThreatProbe "$forge/forge-gui")"
 printf '%s\n' "$block_result"
 grep -Fxq 'COMMANDER_BLOCK_THREAT unblocked=1 assigned=0 blocked=0 danger=0 serious=0 trample=1 shielded=0 tallShield=0 deathtouchTrample=1 mandatoryAsUnblocked=1 optionalAsUnblocked=1' <<< "$block_result"
+(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
+  -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.CommanderLethalAttackProbe "$forge/forge-gui")
 echo "Forge AI patches isolated for WebImage: ${patch_kinds[*]} ($pin)"
 
 RES=forge/forge-gui/res
