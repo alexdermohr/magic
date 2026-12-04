@@ -13,7 +13,7 @@
 1 Ertai Resurrected
 1 Mulldrifter
 1 Accursed Marauder
-1 Body Launderer
+1 Slip Out the Back
 1 Spark Double
 1 Kokusho, the Evening Star
 1 Syr Konrad, the Grim
@@ -28,7 +28,7 @@
 1 Ophiomancer
 1 Imperial Recruiter
 1 Spellseeker
-1 Inti, Seneschal of the Sun
+1 Gev, Scaled Scorch
 1 Braids, Arisen Nightmare
 1 Sol Ring
 1 Arcane Signet
@@ -47,7 +47,7 @@
 1 Goblin Bombardment
 1 Rhystic Study
 1 Plumb the Forbidden
-1 Vampiric Tutor
+1 Cyclonic Rift
 1 Mana Drain
 1 Swan Song
 1 Deflecting Swat
