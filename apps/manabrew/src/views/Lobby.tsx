@@ -32,6 +32,8 @@ import { ROUTES } from "@/lib/constants";
 import {
   botUsername,
   chooseRandomBotDecks,
+  chooseRandomBracketBotDecks,
+  type BotBracketFilter,
   type BotDeckChoice,
 } from "@/components/lobby/randomBotDecks";
 import { usePresetDecks } from "@/stores/usePresetDecksStore";
@@ -45,6 +47,7 @@ import type {
   DraftConfig,
   GameFormat,
   GameStartedPayload,
+  RoomInfo,
   ServerErrorCode,
   ServerErrorPayload,
 } from "@/types/server";
@@ -55,7 +58,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { findOrHostLanRelay, isUnreachable } from "@/lib/lanRelay";
 import { useTableAutoStart } from "@/components/lobby/useTableAutoStart";
 import { tableController } from "@/components/lobby/tables.utils";
-import { commanderQueueDecks } from "@/lib/queueDecks";
+import { ANALYSIS_CONCURRENCY, commanderQueueDecks, deckBracket } from "@/lib/queueDecks";
 import { trackClientUiAction } from "@/lib/clientAnalyticsFunnel";
 
 const START_GAME_ACK_TIMEOUT_MS = 5000;
@@ -171,6 +174,7 @@ export default function Lobby() {
   const [refreshingLobby, setRefreshingLobby] = useState(false);
   const [playersDrawerOpen, setPlayersDrawerOpen] = useState(false);
   const [botBusy, setBotBusy] = useState(false);
+  const [botBracketFilter, setBotBracketFilter] = useState<BotBracketFilter>("3");
   const botBusyRef = useRef(false);
   const botPresets = usePresetDecks(currentRoom?.engine);
   const botFormat = getFormat(roomFormatId);
@@ -581,7 +585,9 @@ export default function Lobby() {
     await deckSelection.spawnBot({
       roomId,
       roomPassword: useServerStore.getState().roomPassword,
-      ...(seatIndex !== undefined && relayFeatures.includes(RELAY_FEATURE.RoomSeats) ? { seatIndex } : {}),
+      ...(seatIndex !== undefined && relayFeatures.includes(RELAY_FEATURE.RoomSeats)
+        ? { seatIndex }
+        : {}),
       username: botName,
       deckName: choice.name,
       deck: choice.deck,
@@ -624,29 +630,60 @@ export default function Lobby() {
       const room = botLobby(roomId);
       if (!room || room.format !== currentRoom.format) return;
       const count = fill ? room.max_players - room.players.length : 1;
-      const knownBots = peekSpawnedBots(roomId);
-      const chosen = chooseRandomBotDecks(
+      const filter = room.format === "Commander" ? botBracketFilter : "all";
+      const occupied = (live: RoomInfo) => {
+        const bots = peekSpawnedBots(roomId);
+        return {
+          names: [
+            ...live.players.flatMap((player) =>
+              player.selected_deck_name ? [player.selected_deck_name] : [],
+            ),
+            ...bots.flatMap((bot) => (bot.deckName ? [bot.deckName] : [])),
+          ],
+          decks: [
+            ...bots.flatMap((bot) => (bot.deck ? [bot.deck] : [])),
+            ...(mySelection.current ? [mySelection.current.deck] : []),
+          ],
+        };
+      };
+      const initial = occupied(room);
+      const selection = await chooseRandomBracketBotDecks(
         candidates,
         count,
-        [
-          ...room.players.flatMap((player) =>
-            player.selected_deck_name ? [player.selected_deck_name] : [],
-          ),
-          ...knownBots.flatMap((bot) => bot.deckName ? [bot.deckName] : []),
-        ],
-        [
-          ...knownBots.flatMap((bot) => bot.deck ? [bot.deck] : []),
-          ...(mySelection.current ? [mySelection.current.deck] : []),
-        ],
+        initial.names,
+        initial.decks,
+        filter,
+        deckBracket,
+        ANALYSIS_CONCURRENCY,
       );
+      const latest = botLobby(roomId);
+      if (!latest || latest.format !== room.format) return;
+      const knownBots = peekSpawnedBots(roomId);
+      const liveOccupied = occupied(latest);
+      const chosen = chooseRandomBotDecks(
+        selection.chosen,
+        fill ? latest.max_players - latest.players.length : 1,
+        liveOccupied.names,
+        liveOccupied.decks,
+      );
+      if (selection.unrated) toast.info("Some decks could not be rated and were excluded.");
       if (!chosen.length) {
-        toast.warning("No different eligible deck is available.");
+        toast.warning(
+          filter === "all"
+            ? "No different eligible deck is available."
+            : "No different eligible deck matches the selected bracket.",
+        );
         return;
       }
       if (replace) {
         const server = getPlatform().server;
         const previous = knownBots.find((bot) => bot.username === replace);
-        if (!server || !previous || !deckSelection.ownedBots.includes(replace)) {
+        if (
+          !server ||
+          !previous ||
+          !deckSelection.ownedBots.includes(replace) ||
+          !latest.players.some((player) => player.username === replace && player.is_bot)
+        ) {
           throw new Error("This bot is not controlled by you.");
         }
         const choice = chosen[0];
@@ -669,13 +706,20 @@ export default function Lobby() {
           )
         )
           continue;
-        if (seatIndex !== undefined && live.players.some((player, index) =>
-          (player.seat_index ?? index) === seatIndex)) {
+        if (
+          seatIndex !== undefined &&
+          live.players.some((player, index) => (player.seat_index ?? index) === seatIndex)
+        ) {
           throw new Error("The selected seat is no longer open.");
         }
         await spawnBot(roomId, choice, seatIndex);
       }
-      if (chosen.length < count) toast.info("Not enough different decks to fill every seat.");
+      if (chosen.length < count)
+        toast.info(
+          filter === "all"
+            ? "Not enough different decks to fill every seat."
+            : "Not enough different decks in the selected bracket to fill every seat.",
+        );
     });
   }
   async function handleSetMaxPlayers(maxPlayers: number) {
@@ -814,6 +858,8 @@ export default function Lobby() {
                 trackClientUiAction("lobby_remove_bot");
                 return deckSelection.removeBot(botUsername);
               }}
+              botBracketFilter={botBracketFilter}
+              onBotBracketFilterChange={setBotBracketFilter}
               onFillBots={() => handleRandomBots(true)}
               onRandomBot={(seatIndex) => handleRandomBots(false, undefined, seatIndex)}
               onRerollBot={(botName) => handleRandomBots(false, botName)}

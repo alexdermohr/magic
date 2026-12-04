@@ -6,6 +6,8 @@ import { tableController, tableStartsAutomatically } from "@/components/lobby/ta
 import { TableRoomHeader } from "@/components/lobby/TableRoomHeader";
 import { InvitePlayersDialog } from "@/components/lobby/InvitePlayersDialog";
 import { Button } from "@/components/ui/button";
+import { AppSelect, AppSelectOption } from "@/components/ui/AppSelect";
+import { BOT_BRACKET_FILTERS, type BotBracketFilter } from "./randomBotDecks";
 import { RELAY_FEATURE, type GameFormat, type RoomInfo } from "@/types/server";
 import { useServerStore } from "@/stores/useServerStore";
 import type { TableRoomDeckSelection } from "./tableRoom.types";
@@ -25,6 +27,8 @@ interface TableRoomProps {
   startingGame?: boolean;
   onAddBot?: (seatIndex: number) => void;
   onRemoveBot?: (username: string) => void;
+  botBracketFilter?: BotBracketFilter;
+  onBotBracketFilterChange?: (filter: BotBracketFilter) => void;
   onFillBots?: () => void;
   onRandomBot?: (seatIndex: number) => void;
   onRerollBot?: (username: string) => void;
@@ -47,6 +51,8 @@ export function TableRoom({
   startingGame = false,
   onAddBot,
   onRemoveBot,
+  botBracketFilter,
+  onBotBracketFilterChange,
   onFillBots,
   onRandomBot,
   onRerollBot,
@@ -238,10 +244,14 @@ export function TableRoom({
               onRemoveBot={botBusy || deckSelection?.busy ? undefined : onRemoveBot}
               selectedUsername={canChooseDeck ? deckSelection?.selectedUsername : undefined}
               onSelectSeat={
-                canChooseDeck && !botBusy && !deckSelection?.busy ? deckSelection?.onSelectSeat : undefined
+                canChooseDeck && !botBusy && !deckSelection?.busy
+                  ? deckSelection?.onSelectSeat
+                  : undefined
               }
               onAddBot={
-                canChooseDeck && isController && !botBusy && !deckSelection?.busy ? onAddBot : undefined
+                canChooseDeck && isController && !botBusy && !deckSelection?.busy
+                  ? onAddBot
+                  : undefined
               }
               onInvitePlayer={onInvitePlayer}
               onRandomBot={
@@ -303,9 +313,38 @@ export function TableRoom({
             >
               <LogOut /> Leave table
             </Button>
+            {isController &&
+              canChooseDeck &&
+              room.format === "Commander" &&
+              botBracketFilter &&
+              onBotBracketFilterChange && (
+                <AppSelect
+                  value={botBracketFilter}
+                  prefix="Bot bracket"
+                  aria-label="Bot bracket (estimated)"
+                  title="Filter random bot decks by estimated Commander bracket"
+                  disabled={botBusy || deckSelection?.busy || startingGame}
+                  onValueChange={(value) => {
+                    const option = BOT_BRACKET_FILTERS.find((entry) => entry.value === value);
+                    if (option) onBotBracketFilterChange(option.value);
+                  }}
+                >
+                  {BOT_BRACKET_FILTERS.map(({ value, label }) => (
+                    <AppSelectOption key={value} value={value}>
+                      {label}
+                    </AppSelectOption>
+                  ))}
+                </AppSelect>
+              )}
             {isController && canChooseDeck && onFillBots && openSeats > 0 && (
-              <Button variant="outline" size="sm" disabled={botBusy || deckSelection?.busy}
-                onClick={onFillBots}>Fill random bots</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={botBusy || deckSelection?.busy}
+                onClick={onFillBots}
+              >
+                Fill random bots
+              </Button>
             )}
             {renderPrimaryAction()}
           </div>
