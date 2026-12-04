@@ -59,6 +59,7 @@ public final class ManaBrewInteractiveControllerTest {
         });
 
         final List<String> failures = new ArrayList<>();
+        run("animateTargetIntent", ManaBrewInteractiveControllerTest::animateTargetIntent, failures);
         run("trampleAssignsPastKorFirewalker", () -> trampleAssignsPastBlockerByToughness("Kor Firewalker", 2), failures);
         run("trampleAssignsPastDarksteelMyr", () -> trampleAssignsPastBlockerByToughness("Darksteel Myr", 1), failures);
         run("costedTriggerIsNotConfirmedUpFront", ManaBrewInteractiveControllerTest::costedTriggerIsNotConfirmedUpFront, failures);
@@ -85,6 +86,42 @@ public final class ManaBrewInteractiveControllerTest {
         } catch (final AssertionError | RuntimeException e) {
             System.out.println("FAIL " + name + ": " + e);
             failures.add(name);
+        }
+    }
+
+    private static void animateTargetIntent() {
+        final Fixture f = new Fixture();
+        final Card source = f.add("Kitesail Larcenist", f.p, ZoneType.Battlefield);
+        final Card own = f.add("Grizzly Bears", f.p, ZoneType.Battlefield);
+        final Card opponent = f.add("Grizzly Bears", f.game.getPlayers().get(1), ZoneType.Battlefield);
+        final String destructive = source.getSVar("TrigAnimate");
+        if (destructive == null || destructive.isEmpty()) throw new AssertionError("card script not loaded");
+        assertIntent(f, source, own, opponent, destructive, "debuff", true);
+        assertIntent(f, source, own, opponent, "AB$ Animate | Cost$ 0 | ValidTgts$ Artifact,Creature | Types$ Creature | Power$ 4 | Toughness$ 4 | Duration$ UntilEndOfTurn", "buff", false);
+        assertIntent(f, source, own, opponent, "AB$ Animate | Cost$ 0 | ValidTgts$ Artifact,Creature | RemoveAllAbilities$ True | RemoveCardTypes$ True | Types$ Creature,Elk | Power$ 3 | Toughness$ 3 | Duration$ Permanent", "buff", false);
+        assertIntent(f, source, own, opponent, "AB$ Animate | Cost$ 0 | ValidTgts$ Artifact,Creature | RemoveCardTypes$ True | Types$ Artifact,Treasure | Duration$ Permanent", "buff", false);
+    }
+
+    private static void assertIntent(final Fixture f, final Card source, final Card own,
+            final Card opponent, final String script, final String expected, final boolean hostile) {
+        final SpellAbility ability = AbilityFactory.getAbility(script, source);
+        ability.setActivatingPlayer(f.p);
+        try {
+            final var method = ManaBrewInteractiveSession.class.getDeclaredMethod(
+                    "publishTargetPrompt", int.class, SpellAbility.class, List.class, boolean.class);
+            method.setAccessible(true);
+            final List<org.apache.commons.lang3.tuple.Pair<forge.game.GameEntity, forge.game.GameObject>> candidates = List.of(
+                    org.apache.commons.lang3.tuple.Pair.of(own, own),
+                    org.apache.commons.lang3.tuple.Pair.of(opponent, opponent));
+            method.invoke(f.session, 0, ability, candidates, false);
+            final JsonObject input = f.session.openPrompt().getAsJsonObject("input");
+            if (!expected.equals(input.get("intent").getAsString())
+                    || hostile != input.get("hostile").getAsBoolean()
+                    || input.getAsJsonArray("candidates").size() != 2) {
+                throw new AssertionError("expected " + expected + "/" + hostile + " but got " + input);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 
@@ -294,6 +331,7 @@ public final class ManaBrewInteractiveControllerTest {
         final Player p;
         final ScriptedBridge bridge = new ScriptedBridge();
         final ManaBrewInteractiveController controller;
+        final ManaBrewInteractiveSession session;
 
         Fixture() {
             final List<RegisteredPlayer> players = new ArrayList<>();
@@ -308,7 +346,7 @@ public final class ManaBrewInteractiveControllerTest {
             game.getPhaseHandler().devModeSet(PhaseType.MAIN1, p);
             game.getPhaseHandler().onStackResolved();
             ManaBrewInteractiveSession.setBridge(bridge);
-            final ManaBrewInteractiveSession session = new ManaBrewInteractiveSession("test", bytes -> {
+            session = new ManaBrewInteractiveSession("test", bytes -> {
                     try {
                         return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
                     } catch (java.security.NoSuchAlgorithmException e) {

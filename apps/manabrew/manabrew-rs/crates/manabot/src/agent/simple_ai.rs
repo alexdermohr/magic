@@ -809,16 +809,97 @@ impl SimpleAi {
         }
     }
 
-    fn wasted_activation(&self, info: &ActivatableAbilityInfo) -> bool {
+    fn useful_land_fetch(&self, info: &ActivatableAbilityInfo, player_id: &str) -> bool {
+        let Some(cost) = info.cost.as_deref() else {
+            return false;
+        };
+        match cost.to_ascii_lowercase().as_str() {
+            "{t}, sacrifice cardname" => {}
+            "{t}, pay 1 life, sacrifice cardname" => {
+                if !self.view.as_ref().is_some_and(|view| {
+                    view.players
+                        .iter()
+                        .any(|player| player.id == player_id && player.life > 1)
+                }) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        if self.card_zone(&info.card_id) != Some(ZoneKind::Battlefield)
+            || !self.card(&info.card_id).is_some_and(|card| {
+                card.controller_id == player_id && card.types.iter().any(|ty| ty == "Land")
+            })
+        {
+            return false;
+        }
+        let description = info.description.to_ascii_lowercase();
+        let Some(target) = description
+            .split_once(": ")
+            .and_then(|(_, effect)| {
+                effect.strip_prefix("search your library for a ")
+                    .or_else(|| effect.strip_prefix("search your library for an "))
+            })
+            .and_then(|effect| {
+                effect.strip_suffix(" card, put it onto the battlefield, then shuffle.")
+                    .or_else(|| effect.strip_suffix(" card, put it onto the battlefield tapped, then shuffle."))
+            })
+        else {
+            return false;
+        };
+        matches!(target, "land" | "basic land")
+            || target.split(" or ").all(|ty| {
+                matches!(ty, "plains" | "island" | "swamp" | "mountain" | "forest")
+            })
+    }
+
+    fn wasted_activation(&self, info: &ActivatableAbilityInfo, player_id: &str) -> bool {
         let text = info.description.to_ascii_lowercase();
-        if info
+        if (info
             .cost
             .as_deref()
             .is_some_and(|cost| cost.to_ascii_lowercase().contains("sac"))
+            && !self.useful_land_fetch(info, player_id))
             || text.contains("any player may activate")
             || (text.contains(" loses ") && !text.contains("life"))
         {
             return true;
+        }
+        let pure_combat_buff = text
+            .split_once(": ")
+            .and_then(|(_, effect)| effect.strip_suffix(" until end of turn."))
+            .and_then(|effect| effect.split_once(" gains "))
+            .filter(|(target, keyword)| {
+                matches!(*target, "target creature" | "target legendary creature")
+                    && matches!(
+                        *keyword,
+                        "fear" | "intimidate" | "flying" | "menace" | "trample"
+                            | "first strike" | "double strike" | "haste" | "vigilance"
+                    )
+            });
+        if let Some((target, _)) = pure_combat_buff {
+            let legendary = target == "target legendary creature";
+            if self.view.as_ref().is_some_and(|view| {
+                view.active_player_id == player_id
+                    && view.zones.iter().any(|zone| {
+                        zone.zone == ZoneKind::Battlefield && zone.owner_id == player_id
+                    })
+                    && !view.zones.iter().any(|zone| {
+                        zone.zone == ZoneKind::Battlefield
+                            && zone.owner_id == player_id
+                            && (zone.count != zone.cards.len()
+                                || zone.cards.iter().any(|card| match card {
+                                    CardView::Hidden { .. } => true,
+                                    CardView::Visible(card) => {
+                                        card.types.iter().any(|ty| ty == "Creature")
+                                            && (!legendary
+                                                || card.supertypes.iter().any(|ty| ty == "Legendary"))
+                                    }
+                                }))
+                    })
+            }) {
+                return true;
+            }
         }
         let main_phase = self
             .view
@@ -1636,7 +1717,7 @@ impl BotAgent for SimpleAi {
                             && !self.attempted_actions.contains(&Self::action_key(action))
                             && !matches!(
                                 &action.kind,
-                                AvailableActionKind::ActivateAbility(info) if self.wasted_activation(info)
+                                AvailableActionKind::ActivateAbility(info) if self.wasted_activation(info, &deciding_player_id)
                             )
                             && self.sane(action, &deciding_player_id)
                     })
@@ -1765,8 +1846,9 @@ impl BotAgent for SimpleAi {
                 Some(PromptOutput::ChooseBlockers(ChooseBlockersOutput::DeclareBlockers { assignments }))
             }
             PromptInput::ChooseBoardTargets(manabrew_protocol::prompts::choose_board_targets::ChooseBoardTargetsInput {
-                candidates, hostile, min_targets, max_targets, chosen_targets, ..
+                candidates, hostile, intent, min_targets, max_targets, chosen_targets, ..
             }) => {
+                let required = (min_targets - chosen_targets).max(0) as usize;
                 let take = (max_targets - chosen_targets).max(min_targets - chosen_targets).max(0)
                     as usize;
                 let damage = prompt
@@ -1784,7 +1866,19 @@ impl BotAgent for SimpleAi {
                     })
                 });
                 Some(PromptOutput::ChooseBoardTargets(ChooseBoardTargetsOutput::BoardTargets {
-                    chosen: candidates.into_iter().take(take).collect(),
+                    chosen: candidates.into_iter().enumerate()
+                        .filter(|(index, target)| {
+                            *index < required
+                                || !hostile
+                                || !matches!(intent, TargetingIntent::Debuff)
+                                || !matches!(target.kind, TargetKind::Card)
+                                || !self.card(&target.id).is_some_and(|card| {
+                                    card.controller_id == deciding_player_id
+                                })
+                        })
+                        .map(|(_, target)| target)
+                        .take(take)
+                        .collect(),
                 }))
             }
             PromptInput::Scry(manabrew_protocol::prompts::scry::ScryInput { cards, zones, .. }) => {
@@ -2902,5 +2996,435 @@ mod color_choice_tests {
         assert_eq!(SimpleAi::color_code("Blue"), Some('U'));
         assert_eq!(SimpleAi::color_code("Black"), Some('B'));
         assert_eq!(SimpleAi::color_code("C"), None);
+    }
+}
+#[cfg(test)]
+mod beneficial_activation_tests {
+    use super::*;
+    use manabrew_protocol::game::ZoneDto;
+    use manabrew_protocol::prompts::choose_action::ChooseActionInput;
+
+    const LEGENDARY_BUFF: &str =
+        "{B}, {T}: Target legendary creature gains fear until end of turn.";
+    const ORDINARY_BUFF: &str = "{U}, {T}: Target creature gains flying until end of turn.";
+
+    fn creature(legendary: bool) -> CardView {
+        CardView::Visible(CardDto {
+            id: "own-creature".into(),
+            controller_id: "player-0".into(),
+            types: vec!["Creature".into()],
+            supertypes: if legendary {
+                vec!["Legendary".into()]
+            } else {
+                vec![]
+            },
+            power: Some("3".into()),
+            toughness: Some("3".into()),
+            ..Default::default()
+        })
+    }
+
+    fn chose_activation(
+        description: &str,
+        own_zone: Option<(Vec<CardView>, usize)>,
+        active_player: &str,
+    ) -> bool {
+        let zones = own_zone
+            .into_iter()
+            .map(|(cards, count)| ZoneDto {
+                zone: ZoneKind::Battlefield,
+                owner_id: "player-0".into(),
+                cards,
+                count,
+            })
+            .collect();
+        let mut ai = SimpleAi::new();
+        ai.observe(GameViewDto {
+            active_player_id: active_player.into(),
+            priority_player_id: "player-0".into(),
+            step: StepKind::Upkeep,
+            zones,
+            ..Default::default()
+        });
+        let input = PromptInput::ChooseAction(ChooseActionInput {
+            actions: vec![AvailableAction {
+                id: "buff".into(),
+                kind: AvailableActionKind::ActivateAbility(ActivatableAbilityInfo {
+                    card_id: "source".into(),
+                    ability_index: 1,
+                    description: description.into(),
+                    is_mana_ability: false,
+                    level_up: None,
+                    cost: Some("{B}, {T}".into()),
+                    produced_mana: None,
+                }),
+            }],
+        });
+        let output = ai
+            .decide(AgentPrompt {
+                prompt_id: 1,
+                deciding_player_id: "player-0".into(),
+                source_card: None,
+                source_ability_text: None,
+                input: input.clone(),
+            })
+            .expect("legal action decision");
+        assert_eq!(input.validate_response(&output), Ok(()));
+        matches!(output, PromptOutput::ChooseAction(ChooseActionOutput::Act {action_id}) if action_id == "buff")
+    }
+
+    #[test]
+    fn legendary_combat_buff_requires_a_possible_friendly_target() {
+        assert!(!chose_activation(
+            LEGENDARY_BUFF,
+            Some((vec![], 0)),
+            "player-0"
+        ));
+        assert!(!chose_activation(
+            LEGENDARY_BUFF,
+            Some((vec![creature(false)], 1)),
+            "player-0"
+        ));
+        assert!(chose_activation(
+            LEGENDARY_BUFF,
+            Some((vec![creature(true)], 1)),
+            "player-0"
+        ));
+    }
+
+    #[test]
+    fn ordinary_combat_buff_accepts_nonlegendary_creatures() {
+        assert!(!chose_activation(
+            ORDINARY_BUFF,
+            Some((vec![], 0)),
+            "player-0"
+        ));
+        assert!(chose_activation(
+            ORDINARY_BUFF,
+            Some((vec![creature(false)], 1)),
+            "player-0"
+        ));
+    }
+
+    #[test]
+    fn unknown_own_battlefield_does_not_count_as_empty() {
+        assert!(chose_activation(LEGENDARY_BUFF, None, "player-0"));
+        assert!(chose_activation(
+            LEGENDARY_BUFF,
+            Some((vec![], 1)),
+            "player-0"
+        ));
+        assert!(chose_activation(
+            LEGENDARY_BUFF,
+            Some((
+                vec![CardView::Hidden {
+                    id: "hidden".into()
+                }],
+                1
+            )),
+            "player-0"
+        ));
+    }
+
+    #[test]
+    fn mixed_effects_and_other_turns_remain_eligible() {
+        assert!(chose_activation(
+            &format!("{LEGENDARY_BUFF} Draw a card."),
+            Some((vec![], 0)),
+            "player-0"
+        ));
+        assert!(chose_activation(
+            LEGENDARY_BUFF,
+            Some((vec![], 0)),
+            "player-1"
+        ));
+        assert!(chose_activation(
+            "{B}, {T}: Destroy target creature.",
+            Some((vec![], 0)),
+            "player-0"
+        ));
+        assert!(chose_activation(
+            "Equip {1} ({1}: Attach to target creature you control. Equip only as a sorcery.)",
+            Some((vec![creature(false)], 1)),
+            "player-0"
+        ));
+    }
+}
+
+#[cfg(test)]
+mod fetchland_activation_tests {
+    use super::*;
+    use manabrew_protocol::game::{PlayerDto, ZoneDto};
+    use manabrew_protocol::prompts::choose_action::ChooseActionInput;
+    use serde_json::json;
+
+    const FETCH_COST: &str = "{T}, Pay 1 life, Sacrifice CARDNAME";
+    const FETCH_EFFECT: &str = "{T}, Pay 1 life, Sacrifice Test Fetch: Search your library for a Island or Mountain card, put it onto the battlefield, then shuffle.";
+
+    fn activates(
+        cost: &str,
+        description: &str,
+        life: Option<i32>,
+        source_owner: &str,
+        source_type: &str,
+        zone: ZoneKind,
+    ) -> bool {
+        let card = CardDto {
+            id: "fetch".into(),
+            controller_id: source_owner.into(),
+            types: vec![source_type.into()],
+            ..Default::default()
+        };
+        let players = life
+            .into_iter()
+            .map(|life| {
+                serde_json::from_value::<PlayerDto>(json!({
+                    "id": "player-0", "name": "player-0", "status": "playing",
+                    "isHuman": false, "life": life, "counters": {}, "manaPool": {},
+                    "commanderDamage": {}, "hasCityBlessing": false, "hasEnduringStory": false,
+                    "ringLevel": 0, "speed": 0
+                }))
+                .unwrap()
+            })
+            .collect();
+        let mut ai = SimpleAi::new();
+        ai.observe(GameViewDto {
+            active_player_id: "player-0".into(),
+            priority_player_id: "player-0".into(),
+            step: StepKind::Upkeep,
+            players,
+            zones: vec![ZoneDto {
+                zone,
+                owner_id: source_owner.into(),
+                cards: vec![CardView::Visible(card)],
+                count: 1,
+            }],
+            ..Default::default()
+        });
+        let input = PromptInput::ChooseAction(ChooseActionInput {
+            actions: vec![AvailableAction {
+                id: "fetch".into(),
+                kind: AvailableActionKind::ActivateAbility(ActivatableAbilityInfo {
+                    card_id: "fetch".into(),
+                    ability_index: 0,
+                    description: description.into(),
+                    is_mana_ability: false,
+                    level_up: None,
+                    cost: Some(cost.into()),
+                    produced_mana: None,
+                }),
+            }],
+        });
+        let output = ai
+            .decide(AgentPrompt {
+                prompt_id: 1,
+                deciding_player_id: "player-0".into(),
+                source_card: None,
+                source_ability_text: None,
+                input: input.clone(),
+            })
+            .unwrap();
+        assert_eq!(input.validate_response(&output), Ok(()));
+        matches!(output, PromptOutput::ChooseAction(ChooseActionOutput::Act {action_id}) if action_id == "fetch")
+    }
+
+    fn own_land(cost: &str, description: &str, life: Option<i32>) -> bool {
+        activates(
+            cost,
+            description,
+            life,
+            "player-0",
+            "Land",
+            ZoneKind::Battlefield,
+        )
+    }
+
+    #[test]
+    fn fetchland_can_exchange_itself_for_a_land() {
+        assert!(own_land(FETCH_COST, FETCH_EFFECT, Some(14)));
+        assert!(own_land("{T}, Sacrifice CARDNAME", "{T}, Sacrifice Test Fetch: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.", Some(1)));
+    }
+
+    #[test]
+    fn lethal_or_unknown_life_payment_stays_blocked() {
+        assert!(!own_land(FETCH_COST, FETCH_EFFECT, Some(1)));
+        assert!(!own_land(FETCH_COST, FETCH_EFFECT, None));
+    }
+
+    #[test]
+    fn does_not_allow_sacrificing_other_permanents_or_mixed_effects() {
+        assert!(!own_land(
+            "{T}, Sacrifice another creature",
+            FETCH_EFFECT,
+            Some(14)
+        ));
+        assert!(!own_land(
+            "{T}, Pay 2 life, Sacrifice CARDNAME",
+            FETCH_EFFECT,
+            Some(14)
+        ));
+        assert!(!own_land(
+            FETCH_COST,
+            &format!("{FETCH_EFFECT} Draw a card."),
+            Some(14)
+        ));
+        assert!(!own_land(FETCH_COST, "{T}, Pay 1 life, Sacrifice Test Fetch: Search your library for a creature card, put it onto the battlefield, then shuffle.", Some(14)));
+    }
+
+    #[test]
+    fn requires_controlled_battlefield_land() {
+        assert!(!activates(
+            FETCH_COST,
+            FETCH_EFFECT,
+            Some(14),
+            "player-1",
+            "Land",
+            ZoneKind::Battlefield
+        ));
+        assert!(!activates(
+            FETCH_COST,
+            FETCH_EFFECT,
+            Some(14),
+            "player-0",
+            "Artifact",
+            ZoneKind::Battlefield
+        ));
+        assert!(!activates(
+            FETCH_COST,
+            FETCH_EFFECT,
+            Some(14),
+            "player-0",
+            "Land",
+            ZoneKind::Graveyard
+        ));
+    }
+}
+
+#[cfg(test)]
+mod optional_debuff_targets_tests {
+    use super::*;
+    use manabrew_protocol::game::ZoneDto;
+    use manabrew_protocol::prompts::choose_board_targets::ChooseBoardTargetsInput;
+    use manabrew_protocol::prompts::common::PromptPresentation;
+
+    fn select(
+        ids: &[&str],
+        intent: TargetingIntent,
+        hostile: bool,
+        min: i32,
+        max: i32,
+        already: i32,
+    ) -> Vec<String> {
+        let own = CardDto {
+            id: "own".into(),
+            controller_id: "player-0".into(),
+            types: vec!["Creature".into()],
+            power: Some("3".into()),
+            toughness: Some("3".into()),
+            ..Default::default()
+        };
+        let opponent = CardDto {
+            id: "other".into(),
+            controller_id: "player-1".into(),
+            types: vec!["Creature".into()],
+            power: Some("5".into()),
+            toughness: Some("5".into()),
+            ..Default::default()
+        };
+        let mut ai = SimpleAi::new();
+        ai.observe(GameViewDto {
+            zones: vec![
+                ZoneDto {
+                    zone: ZoneKind::Battlefield,
+                    owner_id: "player-0".into(),
+                    cards: vec![CardView::Visible(own)],
+                    count: 1,
+                },
+                ZoneDto {
+                    zone: ZoneKind::Battlefield,
+                    owner_id: "player-1".into(),
+                    cards: vec![CardView::Visible(opponent)],
+                    count: 1,
+                },
+            ],
+            ..Default::default()
+        });
+        let input = PromptInput::ChooseBoardTargets(ChooseBoardTargetsInput {
+            presentation: PromptPresentation {
+                title: "Choose targets".into(),
+                description: None,
+                text: None,
+                targets: vec![],
+            },
+            candidates: ids
+                .iter()
+                .map(|id| TargetRef {
+                    kind: TargetKind::Card,
+                    id: (*id).into(),
+                    intent: None,
+                    oracle: None,
+                })
+                .collect(),
+            hostile,
+            intent,
+            min_targets: min,
+            max_targets: max,
+            chosen_targets: already,
+            cancellable: false,
+        });
+        let output = ai
+            .decide(AgentPrompt {
+                prompt_id: 1,
+                deciding_player_id: "player-0".into(),
+                source_card: None,
+                source_ability_text: None,
+                input: input.clone(),
+            })
+            .unwrap();
+        assert_eq!(input.validate_response(&output), Ok(()));
+        let PromptOutput::ChooseBoardTargets(ChooseBoardTargetsOutput::BoardTargets { chosen }) =
+            output
+        else {
+            panic!("expected targets")
+        };
+        chosen.into_iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn optional_debuff_avoids_own_cards() {
+        assert!(select(&["own"], TargetingIntent::Debuff, true, 0, 3, 0).is_empty());
+        assert_eq!(
+            select(&["own", "other"], TargetingIntent::Debuff, true, 0, 3, 0),
+            vec!["other"]
+        );
+        assert!(select(&["own"], TargetingIntent::Debuff, true, 1, 3, 1).is_empty());
+    }
+
+    #[test]
+    fn required_debuff_keeps_legal_minimum() {
+        assert_eq!(
+            select(&["own"], TargetingIntent::Debuff, true, 1, 3, 0),
+            vec!["own"]
+        );
+        assert_eq!(
+            select(&["own", "other"], TargetingIntent::Debuff, true, 2, 3, 0).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn unrelated_targeting_keeps_existing_semantics() {
+        assert_eq!(
+            select(&["own"], TargetingIntent::Buff, false, 0, 3, 0),
+            vec!["own"]
+        );
+        assert_eq!(
+            select(&["own"], TargetingIntent::Sacrifice, true, 0, 3, 0),
+            vec!["own"]
+        );
+        assert_eq!(
+            select(&["unknown"], TargetingIntent::Debuff, true, 0, 3, 0),
+            vec!["unknown"]
+        );
     }
 }
