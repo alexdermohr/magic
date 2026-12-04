@@ -1398,7 +1398,9 @@ async fn authenticate(
             let _session_guard = state.lock_session(&username);
             if let Some(session) = state.session_by_username(&username) {
                 let claimed = identity::same_owner(&session.identity, &identities);
-                let displaces = name_verified && !session.name_verified;
+                // A verified name can displace an unverified lobby name, not a room seat.
+                let displaces =
+                    name_verified && !session.name_verified && session.room_id.is_none();
                 let reclaimable =
                     !session.connected || session.sender_closed || claimed || displaces;
 
