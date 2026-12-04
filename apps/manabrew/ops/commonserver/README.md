@@ -75,3 +75,27 @@ For the dedicated private relay, set `MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S=
 The deployed relay is based on upstream 3.68.1, commit 23804ec6c226b13307f64ee7c91b20e6e57b3560. Run ./build-relay-reconnect.sh from this directory to build a candidate with the same upstream runtime image, a pinned amd64 Rust builder, the SHA-256-checked source archive and the versioned relay-reconnect.patch. This only builds a local image; it does not change any container. --prepare-only verifies the archive and patch without building. Record the resulting image ID and retain the original digest for rollback. The running node image and protocol are unchanged.
 
 The browser regression test-hosted-long-resume.mjs expects a disposable local web fixture at http://127.0.0.1:28088 whose runtime config points only to relay port 29443, the native Forge node and the relay configured for 86400 seconds. Set MANABREW_ISOLATED_HOSTED_TEST=1, BASE=http://127.0.0.1:28088, ONBOARD_PATH=/play and PLAYWRIGHT_MODULE to the installed Playwright module. It starts four synthetic human browser seats, closes all four documents for 105 seconds, then requires the exact same game ID for every seat and accepts four real mulligan decisions until the first priority prompt. With `MANABREW_PARTIAL_HOSTED_TEST=1`, the same test instead closes only the seat with the pending mulligan for 130 seconds, requires three other connected seats and no premature priority prompt, then resumes the same game and accepts all four keeps. The companion test-hosted-bot-long-resume.mjs uses the same isolated fixture and environment, starts a native Forge game with one human browser and three browser-owned bots, closes that browser document for 130 seconds, requires the identical game ID and original three bot identities to be connected again, and checks that the human mulligan decision reaches the next priority prompt. Both tests leave real user games untouched. Neither test establishes a full 24-hour absence or native-worker restart persistence.
+
+## Account identity across devices
+
+The private frontdoor group credential does not identify a player. The existing
+web Hub bridge serves the official Manabrew account API. On a relay build with
+the room-owner identity-upgrade guard, configure
+`MANABREW_HUB_JWKS_URL=https://api.manabrew.app/api/auth/jwks` to verify its
+Ed25519 identity tokens. Confirm the same issuer, audience and key endpoint as
+the web account API, and confirm the relay container can fetch the public keys.
+Use the same verified Manabrew account on both devices; a guest or unsigned
+session remains device-bound. A room-bound device session can be upgraded with
+a matching device proof, never by a matching name alone. Do not copy device
+secrets, refresh tokens or private game payloads into logs.
+
+The focused relay regression suite is
+`cargo test --locked -p manabrew-server --test session_ownership` from
+`apps/manabrew`. It uses local synthetic signed identities and a local JWKS
+endpoint to test same-account room reclaim, negative identity proofs and
+device-bound room upgrades. This verifies the relay identity boundary, not a
+complete native Forge game across devices. Cross-device recovery of browser-owned
+bots and a real two-browser game continuation require separate tests before
+claiming complete recovery. Apply the relay configuration only through the
+coordinated release with an empty lobby, retained rollback and post-switch
+functional checks.
