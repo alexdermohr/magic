@@ -35,13 +35,13 @@ Deck
 1 Research the Deep
 1 Whirlpool Whelm
 1 Scattering Stroke
-1 Revive the Fallen
+1 Brainsurge
 1 Hoarder's Greed
 1 Counterspell
 1 Arcane Denial
 1 Broken Ambitions
 1 Pongify
-1 Rapid Hybridization
+1 March of Swirling Mist
 1 Feed the Swarm
 1 Cyclonic Rift
 1 Snuff Out
@@ -49,7 +49,7 @@ Deck
 1 Toxic Deluge
 1 Lórien Revealed
 1 Troll of Khazad-dûm
-1 Boon of the Wish-Giver
+1 Sea Gate Restoration // Sea Gate, Reborn
 1 Dig Through Time
 1 Treasure Cruise
 1 Commit // Memory
@@ -59,12 +59,12 @@ Deck
 1 One with the Multiverse
 1 Breach the Multiverse
 1 Archon of Cruelty
-1 Diluvian Primordial
-1 Sepulchral Primordial
-1 Ancient Silver Dragon
+1 Hidetsugu and Kairi
+1 Dream Harvest
+1 Ancient Cellarspawn
 1 Decree of Pain
 1 Incarnation Technique
-1 Sire of Stagnation
+1 Doom Whisperer
 1 Command Tower
 1 Watery Grave
 1 Underground Sea
