@@ -13,6 +13,7 @@ interface PhaseStopsHelpModalProps {
   gameView: ClientGameView;
   localPlayerId: string;
   turnColor: string;
+  playerDisplayNames?: Readonly<Record<string, string>>;
   onClose: () => void;
 }
 
@@ -20,6 +21,7 @@ export function PhaseStopsHelpModal({
   gameView,
   localPlayerId,
   turnColor,
+  playerDisplayNames,
   onClose,
 }: PhaseStopsHelpModalProps) {
   const { playerColors } = useTheme().gameTheme;
@@ -39,7 +41,7 @@ export function PhaseStopsHelpModal({
     },
     ...opponentsInTurnOrder(gameView.players, localPlayerId).map((player, index) => ({
       id: player.id,
-      name: stripUsernameTag(player.name),
+      name: playerDisplayNames?.[player.id] ?? stripUsernameTag(player.name),
       color: opponentColors[index] ?? playerColors.opponent1,
       stops: opponentStops.get(player.id) ?? DEFAULT_OPPONENT_STOPS,
       toggle: (step: string) => toggleOpponentStop(player.id, step),

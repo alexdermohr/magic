@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { isBotSeat, playerDisplayName } from "./game.utils";
+import { roomPlayerDisplayName } from "@/lib/username";
 
 describe("isBotSeat", () => {
   it("keeps multiplayer human opponents distinct from bots even when isHuman marks only the viewer", () => {
@@ -14,6 +15,17 @@ describe("isBotSeat", () => {
   it("falls back to AI without a relay roster, but never misclassifies the local human", () => {
     expect(isBotSeat({ name: "Forge bot", isHuman: false }, undefined)).toBe(true);
     expect(isBotSeat({ name: "You", isHuman: true }, undefined)).toBe(false);
+  });
+});
+
+describe("roomPlayerDisplayName", () => {
+  it("uses the current deck label and leaves stable bot usernames untouched", () => {
+    const seat = { username: "Old deck@1234", is_bot: true, selected_deck_name: "New deck" };
+    expect(roomPlayerDisplayName(seat)).toBe("New deck");
+    expect(roomPlayerDisplayName({ ...seat, selected_deck_name: "Third deck" })).toBe("Third deck");
+    expect(seat.username).toBe("Old deck@1234");
+    expect(roomPlayerDisplayName({ ...seat, selected_deck_name: " " })).toBe("Old deck");
+    expect(roomPlayerDisplayName({ ...seat, is_bot: false })).toBe("Old deck");
   });
 });
 

@@ -2,11 +2,11 @@ import type { CSSProperties } from "react";
 import { Crown, Plus, Shuffle, User, X } from "lucide-react";
 import { TableSeatActions } from "@/components/lobby/TableSeatActions";
 import { usePlayerAvatar } from "@/hooks/usePlayerAvatar";
-import { stripUsernameTag } from "@/lib/username";
+import { roomPlayerDisplayName } from "@/lib/username";
 import { cn } from "@/lib/utils";
 import type { RoomPlayerInfo } from "@/types/server";
 function seatInitials(username: string) {
-  return stripUsernameTag(username).slice(0, 2).toUpperCase();
+  return username.slice(0, 2).toUpperCase();
 }
 interface TableSeatChipProps {
   seatIndex: number;
@@ -130,10 +130,7 @@ export function TableSeatChip({
       trigger
     );
   }
-  const name =
-    player.is_bot && player.selected_deck_name
-      ? player.selected_deck_name
-      : stripUsernameTag(player.username);
+  const name = roomPlayerDisplayName(player);
   const label = player.is_bot ? `${name} (bot)` : isHost ? `${name} (table host)` : name;
   const accessibleLabel = statusLabel ? `${label}, ${statusLabel}` : label;
   return (
@@ -170,7 +167,7 @@ export function TableSeatChip({
             className="absolute inset-0 h-full w-full rounded-full object-cover"
           />
         ) : (
-          <span className="relative">{seatInitials(player.username)}</span>
+          <span className="relative">{seatInitials(name)}</span>
         )}
         {isHost && (
           <Crown

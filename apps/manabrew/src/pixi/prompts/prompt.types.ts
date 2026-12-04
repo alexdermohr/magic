@@ -54,6 +54,7 @@ export interface PromptOverlaySpec {
   currentPrompt: Prompt | null;
   localPlayerId: string;
   gameView: ClientGameView;
+  playerDisplayNames?: Readonly<Record<string, string>>;
   playerAvatars?: Readonly<Record<string, string | null>>;
   turnColor: string;
   turnHandoff: TurnHandoffSpec | null;

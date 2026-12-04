@@ -78,7 +78,7 @@ import { useMultiplayerInterruption } from "@/hooks/useMultiplayerInterruption";
 import { useLiveGameNavigationGuard } from "@/hooks/useLiveGameNavigationGuard";
 import { GameBoard } from "@/components/game/GameBoard";
 import { buildCombatRows } from "@/components/game/combatRows";
-import { stripUsernameTag } from "@/lib/username";
+import { playerDisplayName } from "@/components/game/game.utils";
 import { readableTextColor, withAlpha } from "@/themes/gameTheme";
 import { useTheme } from "@/hooks/useTheme";
 import { boardBackgroundDarken, boardBackgroundUrl } from "@/pixi/board/boardBackgrounds";
@@ -2459,10 +2459,16 @@ export default function Game({ exitTo }: GameProps = {}) {
     gameView.decidingPlayerId !== me.id
       ? gameView.players.find((player) => player.id === gameView.decidingPlayerId)
       : undefined;
+  const displayName = (player: ClientPlayerDto) =>
+    playerDisplayName(player, roomPlayers, gameDecks[player.id]?.name, isMultiplayer);
+  const playerDisplayNames = Object.fromEntries(
+    gameView.players.map((player) => [player.id, displayName(player)]),
+  );
   const promptOverlaySpec: PromptOverlaySpec = {
     currentPrompt: activePrompt,
     localPlayerId: me.id,
     gameView,
+    playerDisplayNames,
     playerAvatars: Object.fromEntries(
       gameView.players.map((player) => [player.id, seatAvatarUrl(player)]),
     ),
@@ -2478,7 +2484,7 @@ export default function Game({ exitTo }: GameProps = {}) {
             label:
               activeFlash.playerId === me.id && !isSpectator
                 ? "Your turn"
-                : `${stripUsernameTag(turnHandoffPlayer.name)}'s turn`,
+                : `${displayName(turnHandoffPlayer)}'s turn`,
             avatarUrl: seatAvatarUrl(turnHandoffPlayer),
           }
         : null,
@@ -2494,7 +2500,7 @@ export default function Game({ exitTo }: GameProps = {}) {
           (gameView.priorityPlayerId !== me.id || promptType === "mulligan")),
       waitingFor: decidingPlayer
         ? {
-            name: stripUsernameTag(decidingPlayer.name),
+            name: displayName(decidingPlayer),
             color: playerColorMap.get(decidingPlayer.id) ?? themeColors.playerColors.self,
             avatarUrl: seatAvatarUrl(decidingPlayer),
           }
@@ -2600,25 +2606,24 @@ export default function Game({ exitTo }: GameProps = {}) {
             }),
         }
       : null,
-    gameOver:
-      gameResultVisible
-        ? {
-            spectator: isSpectator,
-            winnerId: gameView.winnerId,
-            me,
-            opponents,
-            turn: gameRound(gameView.turn, gameView.players.length),
-            engineCrash,
-            statusMessage: postGame.statusMessage,
-            playerStatuses: postGame.playerStatuses,
-            rematchRequests: postGame.rematchRequests,
-            ready: postGame.ready,
-            busy: postGame.busy,
-            onPlayAgain: postGame.onPlayAgain,
-            onChangeDeck: postGame.onChangeDeck,
-            onHome: postGame.onHome,
-          }
-        : null,
+    gameOver: gameResultVisible
+      ? {
+          spectator: isSpectator,
+          winnerId: gameView.winnerId,
+          me,
+          opponents,
+          turn: gameRound(gameView.turn, gameView.players.length),
+          engineCrash,
+          statusMessage: postGame.statusMessage,
+          playerStatuses: postGame.playerStatuses,
+          rematchRequests: postGame.rematchRequests,
+          ready: postGame.ready,
+          busy: postGame.busy,
+          onPlayAgain: postGame.onPlayAgain,
+          onChangeDeck: postGame.onChangeDeck,
+          onHome: postGame.onHome,
+        }
+      : null,
     modalHidden: promptModalHidden,
     respond: (output) => void respond(output),
     onHideModal: hidePromptModal,
@@ -2930,6 +2935,7 @@ export default function Game({ exitTo }: GameProps = {}) {
           gameView={gameView}
           localPlayerId={me.id}
           turnColor={promptOverlaySpec.turnColor}
+          playerDisplayNames={playerDisplayNames}
           onClose={() => setPhaseStopsHelpOpen(false)}
         />
       )}

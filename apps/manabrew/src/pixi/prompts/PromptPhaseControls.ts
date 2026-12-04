@@ -67,7 +67,7 @@ export class PromptPhaseControls extends Container {
       { id: spec.localPlayerId, name: "You", color: playerColors.self, stops: stops.selfStops },
       ...opponents.map((player, index) => ({
         id: player.id,
-        name: stripUsernameTag(player.name),
+        name: spec.playerDisplayNames?.[player.id] ?? stripUsernameTag(player.name),
         color: opponentColors[index] ?? playerColors.opponent1,
         stops: stops.opponentStops.get(player.id) ?? DEFAULT_OPPONENT_STOPS,
       })),
