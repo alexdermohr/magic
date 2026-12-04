@@ -1,0 +1,357 @@
+# Decision journal and rewind
+
+PvP and external Manabot games use `decisionJournal` and `journalRewind`.
+The Journal tab shows redacted consumed decisions in journal games and snapshots
+in legacy games. Both come from `gameView.checkpoints`.
+Browser Play vs AI and browser-hosted tables use journal rewind by default
+with built-in Forge AI, including rematches. Their private engine start request
+sets `forgeAiPolicy: "deterministic-v1"` and disables legacy snapshot recording.
+Native and node-hosted launchers still use legacy snapshots with built-in Forge AI.
+The policy is not sent to the relay.
+
+The policy pins a 20,000-unit work limit per Forge AI search, applied through
+`GameRules.setAiWorkLimit` before match creation. Journal mode requires the
+policy when a game includes built-in Forge AI. An absent policy preserves legacy
+AI behavior. The engine rejects any value other than `"deterministic-v1"`,
+including null and non-string values.
+Changing the work limit requires a new policy version.
+
+The exact policy remains in the journal's original start request and applies to
+both live play and reconstruction. Replay requires the same harness/Forge artifact,
+assets and effective preferences, with the same seed and policy. Replay does not
+support crossing artifacts, versions or runtimes. Prompt, state and RNG
+verification and the single-game isolation requirement still apply.
+
+Magic also retains the explicit synchronous experimentalInternalAiReplay proof path and private durable browser recovery boundaries. These are compatibility paths, not evidence that old saved games can replay across engine artifacts. The integrated browser and native launch paths require independent recovery and rematch regression tests.
+
+Legacy `GameSnapshot` rewind has a control-restoration limitation. After an
+assimilated permanent returns to its owner through Saga chapter III, restoring
+an earlier snapshot can place it in the saved controller's battlefield without
+restoring `Card.controller`. This affects the Forge AI snapshot path; verify
+Assimilate rewind through isolated journal reconstruction, not legacy copying.
+
+## Reconstruction and promotion
+
+An approved restore vote freezes the authoritative engine. A fresh worker/process
+replays the selected prefix from the original start request and seed, checking
+every prompt, deciding seat, state witness and RNG position. The candidate becomes
+authoritative only after terminal verification and publication of its final views.
+Then the source is terminated. Failure disposes of the candidate and resumes the
+source. There is no idle spare or shadow engine.
+
+- Browser/WebView: `forge-engine.worker.js` supervises the engine and buffers
+  candidate SABs until `forge:replay_ready`. Directive lanes and queued directives
+  survive promotion; prompt IDs advance so stale responses cannot be accepted.
+  The supervisor cancels owned child-worker error events and forwards the failure,
+  preventing a second propagated report at the page's worker boundary.
+  A child failure before startup returns the supervisor to its command handler
+  so the same client can start another game. A client-side startup timeout
+  terminates the hosting worker even if the child has not published its SABs.
+  The browser also discards the worker after a forced end, including when
+  Forge rejects the game after publishing buffers but before its first prompt.
+- JVM/native: `journal_engine.rs` owns subprocess reconstruction and promotion.
+  Replay has a 120-second total deadline; subprocess RPCs have 60-second deadlines
+  and poll cancellation every 20 ms. Failed transports are killed and reaped,
+  because their uncorrelated late replies cannot safely be reused.
+- Ending the game or losing the authoritative worker cancels reconstruction.
+  A queued non-restore directive prevents native promotion.
+
+Forge global IDs and caches require one journal game per worker/process. Never
+reconstruct inside the authoritative engine. Rewind temporarily holds two engines
+and their card databases; container memory must allow for concurrent candidates.
+
+## History and verification
+
+`DecisionHistory` retains at most 64 MiB or 50,000 consumed inputs. Reaching the cap
+stops recording but preserves rewind within the retained prefix. Successful rewind
+discards the abandoned suffix. Votes and rewind requests are orchestration, not
+recorded gameplay inputs. Full journals and witnesses contain hidden information
+and must remain private to the engine host.
+
+Interactive rewind exposes the latest 200 checkpoints, independently of the
+retained journal prefix. Select a checkpoint that is still published.
+
+Verification covers canonical prompts, every seat's view, spectator state, ordered
+card identities in all zones (including libraries), and the primitive RNG stream.
+It is not a serialization of every Forge field: delayed triggers and stack locals
+are reconstructed by execution. Tests must compare continued play, not only the
+restored board. Cross-runtime, cross-artifact and cross-version replay are unsupported.
+
+Threaded RPCs read immutable views published by the game thread before prompts,
+revisions and game over; they must never traverse live Forge zones. During replay,
+UI views and checkpoint rows are deferred until the destination. Per-input
+verification and remembered-hand updates still run.
+
+Snapshot stack entries read descriptions cached on `SpellAbilityStackInstance`.
+Calling `SpellAbility.getStackDescription()` for Fanatical Offering can allocate
+a token prototype and advance Forge's card ID counter during live publication.
+Replay defers those publications, so the next real token would get a different ID.
+
+## Delivery API
+
+`DecisionJournal` records inputs before dispatch. Version 2 batches contain the
+exact `startRequest`, then ordered entries with `sequence`, `playerIndex`,
+`prompt`, `action` and `verification`. Consumers choose either drained delivery or
+`readDecisionJournal` plus cumulative `acknowledgeDecisionJournal`; never mix modes.
+Acknowledgement cannot exceed the prefix already read. Retries and duplicate
+acknowledgements are supported.
+
+The delivery queue is limited to 4096 entries or 8 MiB. Overflow or legacy snapshot
+restoration invalidates delivery explicitly. This queue is separate from retained
+interactive history. `decisionJournalCommitBarrier` holds startup until sequence 0
+is acknowledged and holds each decision until its own acknowledgement; acknowledge
+only after durable receipt. Interactive rewind owns delivery and rejects this flag.
+
+`exportReplaySnapshot` packages a pending boundary and prefix;
+`restoreReplaySnapshot` reconstructs and verifies it in an isolated JVM. Export is
+queued on the game thread, so acknowledge pending commit barriers first. Snapshots
+pin the harness artifact, assets and effective preferences; these must remain
+immutable during a session. Durable storage and host takeover are separate work.
+
+## Regression check
+
+`JournalRewindTest` (run by `yarn build:harness`) plays a seeded two-seat game with
+dungeon venture and +1/+1 counters through turn 12 in one harness process,
+rewinds to the first decision of turn 10, and reconstructs it in a second process.
+Every later prompt and every seat's and the spectator's view must match the original
+through the end of turn 12. A fixture that no longer adds counters or dungeon progress
+after the target fails rather than passing with weaker coverage.
+`ReplayOrderingTest` keeps Room choice order independent of JVM identity hashes.
+
+The Forge AI case in `JournalRewindTest` uses two human seats and one built-in AI.
+It requires bot attacks and paid, targeted casts on both sides of the rewind
+target, compares continuation prompts, views and state/RNG witnesses, and checks
+that a corrupt witness rejects the candidate without discarding the source.
+
+`HarnessPlayPlumbingTest` forces the AI to exhaust its combat budget and verifies
+that a required menace block uses a legal helper when another candidate cannot
+block with that group.
+
+Run the worker regressions against artifacts built from the same checkout:
+
+```sh
+yarn test:forge-rewind
+yarn test:forge-rewind --forge-ai
+yarn test:forge-rewind --forge-ai --native target/debug/self-hosted-node
+yarn test:forge-webimage-rewind
+```
+
+`test:forge-rewind` defaults to the JVM harness jar. The native command needs
+`libforgeharness` and a node binary built with `graal-forge`. Both check continued
+play, corrupt replay rejection and concession during a pending rewind. For the
+Web Image test, stage `forgeharness.js` and `forgeharness.js.wasm` in
+`packages/forge-wasm/`, or pass `--launcher <path> --wasm <path>` to use build
+outputs directly. It runs the Node package with real workers and SABs, checks bot
+combat and targeting after the rewind target, then compares continued play after
+the supervisor promotes the candidate.
+It also rewinds a solo Jund Wildfire game to the resolution of Fanatical
+Offering and checks that the Map token retains its original ID.
+
+Web Image forwards Java stderr as `forge:log` at error level. The rewind test
+allows only the known nonfatal ID-reset and future-edition notices; other error
+logs and worker failures remain fatal.
+
+Qualify each runtime before enabling its launcher. A macOS native build uses
+Serial GC and does not qualify the Linux hosted build, which uses G1.
+
+`journal_engine` unit tests cover node promotion, hung or crashed candidates and process
+cleanup. `yarn test:forge-supervisor` covers browser worker promotion and teardown.
+
+
+**Proof receipt (9 November 2026, JVM only):** Two independent seeds
+per fixture passed: Constructed after 35 decisions and 8 further
+actions, Commander Anowon vs Gahiji after 55 decisions and 20 further
+actions. The original game process was killed before replay and
+corrupt terminal witnesses were rejected. The proof JAR was made by
+compiling the changed Java classes against a pinned existing JVM
+harness, without touching the production PWA.
+
+**Reliability boundary:** A later real replay of the persisted Constructed
+fixture at seed 424244 failed at decision 26 with **state=different,
+rng=equal**; the verification is computed on the engine game thread,
+so this was not merely a discrepancy between two cached UI views.
+A subsequent independent replay of that same seed passed. This proves
+an intermittent nondeterministic state path that is **not captured by
+the ReplayRandom stream**, although its concrete source is still open.
+The debug-only JVM property manabrew.replay.debugWitness adds separate
+view/zone digests to classify a future divergence without revealing
+private card data. The --seed-start argument reruns one specific seed.
+
+**Plausible root mechanism, confirmed in Forge source:** In JVM mode,
+AiController evaluates card choices in a separate Game AI Eval thread.
+MyRandom is a ThreadLocal that defaults to SecureRandom unless explicitly
+seeded on the specific thread. AiController also branches on wall-clock
+eval/combat deadlines. Those two mechanisms are not fully represented
+by the ReplayRandom witness. WasmMain, by contrast, already sets
+forge.synchronous=true *before* Forge classes initialize, making the
+AI evaluation use the seeded game thread. Two isolated A/B proofs with
+three seeds per fixture (six runs each) passed: explicitly passing the
+game RNG into the AI eval thread and running synchronously via
+forge.synchronous=true. A third proof using an isolated AI class with
+both synchronous eval and no wall-clock cutoff also passed three seeds.
+This supports the mechanism but does not independently prove which
+path caused the specific intermittent divergence.
+
+**Enforced boundary:** experimentalInternalAiReplay now rejects a
+non-synchronous JVM before starting the match. The regression explicitly
+verifies this negative path; the three-seed synchronous replay matrix
+passed with this guard. A subsequent isolated WebImage build and real
+Chromium IndexedDB/replay-continuation test establish the browser source
+path below, but **physical iPadOS Safari Home-Screen verification remains
+open**. Matching seeds are not a substitute for full engine state and
+RNG verification. Any replay mismatch must abort restoration.
+
+
+### Synchronous WebImage AI budgets
+
+The pinned WebImage build overlays AI deadline, candidate-scan and search-clock
+reads with the session-local `ReplayAiClock`. In a synchronous journaled game,
+each budget-clock read consumes one fixed work tick (one virtual millisecond).
+Existing deadline checks and bounded searches remain in force, rather than
+choosing different actions based on the speed of the device or JIT. Outside the
+journaled game thread the clock delegates to the original wall/monotonic clocks.
+The overlay is compiled into a copy of the harness jar; the Forge checkout is
+not modified. The build runs a probe of the actual cooperative timeout guard at
+two different real execution speeds.
+
+This does not migrate earlier saved games: their exact engine release remains
+pinned. Resource-pressure fallbacks and other nondeterministic engine behavior
+are not proven deterministic by this clock change. Full prompt, state and RNG
+verification and the worker replay deadline remain necessary; a failed replay
+must preserve the previous checkpoint.
+
+### Long WebImage replay regression
+
+With the current source-built Forge WASM and its generated personal-decks
+fixture, run `yarn test:forge-webimage-replay --personal-decks <file>`
+(optionally `--webimage-dir <directory>`). The same four-seat seeded
+Commander fixture records 310 decisions in a separate Liftoff process,
+reconstructs them in normal V8 and continues 35 decisions, then reconstructs
+the extended journal in a fresh Liftoff process and continues another 10.
+It checks the real terminal prompt, state/RNG witness, complete original
+journal prefix and normalized seat view on each reconstruction. Counts and seed
+are configurable; `--replay-heap-mib` optionally restricts V8's old-space
+heap in both restore processes for a separate stress probe. Small heap limits
+can make compilation or replay miss the deadline; they are not a recommended
+production configuration. It reports actual response latency and process
+RSS without printing private journal contents. Temporary synthetic journals
+are removed on completion or failure. This tests real WebImage engine behavior
+in Node, not physical Safari or the browser UI.
+
+## Automatic offline WebImage recovery (10 November 2026)
+
+**Scope:** Installed, version-pinned offline browser PWA, local Forge WebImage
+with internal Forge AI, single-player only. Rust engine, other bots, external
+hosts, multiplayer and old engine versions do not silently use this path.
+
+- Each live prompt has an authoritative game-thread decision boundary:
+  only decisions not already delivered, the current prompt, and the
+  state/RNG witness. The original start request is emitted exactly once,
+  even when no action has yet been consumed. Internal Forge AI runs
+  synchronously and records all consumed inputs under its seeded RNG.
+- The local-only ForgeAutoResume IndexedDB database commits the decision
+  delta and last known-good boundary in a strict atomic transaction.
+  Hidden card data remains private to this browser origin, never relayed,
+  logged or included in analytics. Failed writes keep the older valid save.
+- On a complete document restart the AppShell automatically checks for
+  a checkpoint bound to the exact offline-assets manifest version,
+  restarts a fresh WebImage worker, verifies the full decision history,
+  prompts, state and RNG witnesses, then exposes the board and accepts
+  the next player action. No restore button is required. An incompatible
+  or corrupt snapshot fails closed instead of simulating a recovered game.
+- A legitimate game over or deliberate leave clears the save. Background
+  page disposal and an engine crash preserve the last committed checkpoint.
+  Cross-version restores and storage eviction are not supported.
+
+**Evidence:** TypeScript passed; 44 Vitest files / 249 tests passed;
+9 Forge supervisor unit tests passed; full real Maven harness build and
+existing JVM regressions plus BrowserRecoveryDeltaTest passed;
+new Oracle GraalVM WebImage built with pinned Forge sources;
+actual Chrome IndexedDB transaction and full reload tests verified.
+Using the generated candidate offline PWA, the browser cached all
+3,521 files, ran Anowon against Gahiji without network, fully reloaded,
+and automatically restored exactly the same game ID. The fresh engine
+accepted another player input and committed a newer decision to the
+local journal. Independent process-reopen proof advanced the persisted
+cursor from sequence 8 to 9 for game forge-1794323092812; the second
+reproducible run reported REAL_OFFLINE_FORGE_AUTO_RESUME_PASS for game
+forge-1794324078349, with identical ID, release and in-game life state.
+
+Candidate manifest version: 7b84a2bf2cee1288bed4;
+3,521 files, 405,489,476 bytes. Fresh Forge WebImage WASM SHA-256:
+28159c46730b2d82cd1bef4ab1facaec496aa12b438fa20f63a88310bfa9be6c.
+
+**Reproduce:** First install an isolated candidate release through
+scripts/test-ipad-offline.mjs using a fresh MANABREW_TEST_PROFILE.
+Then run scripts/test-ipad-recovery-reload.mjs with the same profile
+and origin disconnected from the network. The narrower IDB transaction
+countercheck is scripts/test-ipad-recovery-storage.mjs. Require a real
+game ID and state/decision continuation, not merely a board screenshot.
+
+**Unverified:** The user's real Safari Home Screen PWA, iPadOS background
+process death, low-memory reloads, WebKit storage eviction and restore
+across an application update. Chromium success is not Safari evidence.
+
+
+## Hosted native crash recovery: transport prerequisite
+
+The private native `forge_command` dispatcher now exposes the same journal
+read/acknowledge, drain and snapshot export/restore calls as the JVM interactive
+server. Native initialization pins the digest of the shared library containing
+`forge_command`, resolved by GraalVM, before ordinary game startup. The replay
+identity combines that pinned digest with assets and preferences. The supported
+hosted Rust node links the library at build time (`build.rs`: `dylib=forgeharness`);
+it does not use a Node.js FFI loader or `RTLD_LOCAL` plugin loading. The runtime
+Dockerfile copies the library and assets into the image. Recovery requires those
+files to remain immutable from process launch through worker exit. In-place
+replacement between dynamic linking and initialization is not supported or
+verified; replacement after initialization cannot alter the pinned digest.
+Deploy upgrades by replacing the process/container, not its mapped library.
+JVM snapshots retain the existing packaged-JAR identity.
+Unavailable artifact identity fails closed for replay without disabling ordinary
+play. The sequence parser rejects fractional and out-of-range values. These
+are engine-local calls, not player or relay RPCs. The adapter regression checks
+routing and malformed input rejection without claiming a live restore.
+
+The hosted node still enables interactive rewind rather than a durable
+commit barrier. Do not enable both modes: the journal has one delivery owner.
+A complete hosted crash recovery implementation must pin the exact engine and
+assets, persist the private journal/start request and verified prompt boundary
+atomically, acknowledge only after durable commit, and bind the restored engine
+to the existing game/room/seat identities before accepting actions. Explicit
+leave/game-over must invalidate the save; a crash or client disconnect must
+not. A failed or incompatible replay must retain the last valid checkpoint and
+must not fabricate resumed state. Verify in independent processes with a real
+four-seat Commander game, including bot reconnection, post-restore actions,
+crash before/after commit, stale responses, corrupt state and restart identity.
+No production behavior changes until that lifecycle is implemented and tested.
+
+
+The `yarn test:forge-hosted-journal-commit` regression
+uses a synthetic four-seat Commander fixture and the same dispatcher in
+the JVM interactive server or a supplied `--native <node-binary>` worker.
+It forces a real process exit before decision 42 is committed and after it
+is committed but before acknowledgement. It restores a verified decision-35
+snapshot and replays the already fsynced journal tail, compares the four
+private seat views and public view with the original, verifies every replayed
+entry, accepts a further decision, and rejects a corrupt snapshot. It also
+checks that a timed-out worker exits automatically with SIGKILL before caller
+cleanup and cannot accept subsequent RPCs. Temporary
+private checkpoint files are removed. This is an engine-level test, not
+proof that the hosted node already persists a journal or resumes its room.
+
+### Native verification (2026-12-02)
+
+Commit `a69943b1803a6fa83b5900e456fab3c5d5d96d63`: the JVM and the
+actual Rust hosted node's GraalVM 24 G1 shared-library worker both passed the
+regression above (including snapshot export and restore through `forge_command`,
+42 replayed decisions, a further accepted decision, wrong artifact and corrupt
+snapshot rejection, and timeout termination). The native library was rebuilt
+from the modified harness classes over the compatible packaged Forge jar; the
+existing compatible Rust node binary was run in an isolated container without
+network or a JVM. Library SHA-256:
+`3e7c1373b9df3e17031f8df8884826b9de48f446bb1ba45eb3a3fa3af25ef747`.
+Task `a61365fa12a74f1aa92a490b`, lifecycle receipt
+`b5b823ff26f76881586bf6528f3ea257bd0560bc6b9fd58b8d88bf96aebbfa0c`.
+This verifies the supported native loader, not arbitrary loaders, live file
+replacement, a full fresh Docker build, or production rollout.

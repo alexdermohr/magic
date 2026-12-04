@@ -1,12 +1,33 @@
-# Analyse: The Master, Multiplied — Bracket 3, V5 (18. Oktober 2026)
+# Analyse: The Master, Multiplied — Bracket 3, V7 (2. Dezember 2026)
 
-## Ziel, Faktenlage, Scope
+## Aktueller Stand V7 — ein gezielter Wechsel (2. Dezember 2026)
+
+**Tibalt's Trickery → Return the Favor** auf ausdrücklichen Nutzerwunsch nach erster Partie mit V6. Return the Favor kopiert Spontanzauber, Hexereien sowie aktivierte oder ausgelöste Fähigkeiten; der zweite Modus ändert das Ziel eines Zaubers oder einer Fähigkeit mit genau einem Ziel, wenn ein anderes legales Ziel existiert. Im Viererspiel liefert ein kopierter Myriad-Trigger des Masters zwei weitere Tokenkopien, sofern die Gegner noch im Spiel sind. Kosten {1}{R}{R} bzw. {2}{R}{R} für beide Modi, mit Ruby Medallion um {1} reduziert. Gegenargument: kein universeller Counter gegen nicht zielende Boardwipes; zwei rote Mana erforderlich. [Kartentext und Rulings](https://mtg.wtf/card/otj/142/Return-the-Favor). Alle übrigen 99 Slots bleiben unverändert. V6 ist bytegenau in `versions/2026-12-02-b3-v6.txt` archiviert.
+
+## Historisch V6 — fünf gezielte Wechsel (2. Dezember 2026)
+
+Ziel: unverändert Bracket 3 im Viererspiel, 100 Karten, 36 Land-Vorderseiten plus Malakir Rebirth, neun Mana-Artefakte plus Ruby Medallion als Kostenreduzierer. Drei Game Changer unverändert: Ancient Tomb, Demonic Tutor, Jeska's Will. Die bisherige V5 ist bytegenau in `versions/2026-10-18-b3-v5.txt` archiviert.
+
+| Heraus | Hinein | Abwägung |
+|---|---|---|
+| Hall of Echoes | Talon Gates of Madara | Tauscht die teure zusätzliche Kopie gegen Rettung einer Kreatur vor einem Wipe bzw. temporäre Blockerentfernung. Phasing des letzten Masters deaktiviert seine statischen Fähigkeiten bis zur Rückkehr; übrige Tokens sind nicht mitgeschützt. |
+| Command Beacon | Plaza of Heroes | Frühes Farbfixing für Legenden und einmaliger gezielter Schutz, statt später einmalig Commander-Steuer zu umgehen. Kein Schutz gegen globales Exil, Opfer oder -X/-X. |
+| Splinter Twin | Ruby Medallion | Kostenreduktion ab Zug zwei statt entfernungsanfälliger Vier-Mana-Aura. Master und viele rote Engines profitieren. Verlust einer wiederholbaren Copy-Engine; Jaxis, Orthion, Rionya, Delina, Fable und Flameshadow bleiben. The Fire Crystal wurde verworfen: vier Mana, sechs Mana pro Kopie, verzögerter Opfertrigger ohne Master (außer eine Master-Kopie schützt sich selbst). |
+| Electroduplicate | Relic of Legends | Mehr dauerhaftes Mana statt zusätzlicher temporärer Kopie. Legendäre Kreaturen ohne Einsatzverzögerungsproblem für diese Relic-Fähigkeit verwendbar, aber nur wenn ungetappt. Verlust von Flashback und unmittelbarer Haste-Kopie. |
+| Aggravated Assault | Tibalt's Trickery | Antwort auf einen entscheidenden Wipe oder Combozauber und Entfernung der selbstfinanzierenden Combat-Schleife mit Goldlust Triad; gegnerischer kostenloser Zufallszauber bleibt Risiko. Karlach und Great Train Heist erhalten Extrakämpfe. |
+
+Kein behaupteter Winrate-Gewinn und kein Multiplayer-Spieltest. Kartentexte: [Talon Gates](https://mtg.wtf/card/m3c/82/Talon-Gates-of-Madara), [Plaza](https://mtg.wtf/card/dmu/252/Plaza-of-Heroes), [Relic](https://mtg.wtf/card/dmu/236/Relic-of-Legends), [Ruby](https://mtg.wtf/card/mh3/295/Ruby-Medallion), [Trickery](https://mtg.wtf/card/sld/7027/Tibalts-Trickery), [Fire Crystal](https://mtg.wtf/card/pfin/135s/The-Fire-Crystal), [Commander-Brackets](https://www.magic.wizards.com/en/formats/commander).
+
+Die historischen Abschnitte dokumentieren V1–V6 und ihre damaligen Annahmen; dortige Aussagen zu aktiven Slots gelten nicht für V7. Die geordnete Einzelkarten-Tabelle weiter unten ist hingegen auf V7 aktualisiert.
+
+
+## Historischer Stand V5: Ziel, Faktenlage, Scope
 
 Die aktive V5 baut auf der gezielt auf **Commander Bracket 3 (Upgraded)** optimierten V4 auf. V1–V4 sind als tatsächlich existierende Listen archiviert. Liste und Versionen sind im selben Ordner. Drei Game Changer: **Ancient Tomb, Demonic Tutor, Jeska's Will**. Keine angezielte, schnelle deterministische Zwei-Karten-Endloskombination, kein Mass-Land-Denial, keine Extra-Turn-Kette. Stärke gegen typische Vierergruppen, keine unbewiesenen Winraten.
 
 **Regelanker:** Offizielle Doctor-Who-Release-Notes https://magic.wizards.com/en/news/feature/magic-the-gathering-doctor-who-release-notes · Commander-Brackets-Original https://magic.wizards.com/en/news/announcements/introducing-commander-brackets-beta · offizielle Bracket-Aktualisierungen https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026 · Live-Scryfall-Daten über validate.py.
 
-## Vier Änderungen V4 → V5 (aktuelle Entscheidung)
+## Historisch: vier Änderungen V4 → V5
 
 | Heraus | Hinein | Begründung und stärkstes Gegenargument |
 |---|---|---|
@@ -97,7 +118,7 @@ Diese drei Aussagen wurden gegen die derzeitigen Scryfall-Oracle-Texte vergliche
 | **Enduring Courage** | Wiederkehrende Haste-Unterstützung und +2/+0 für ETB-Wesen; vier Mana und kein sofortiger Kartenvorteil. Regalia löst die derzeit knappere Blocker-/Schutzfrage. |
 | **Wheel vs. The One Ring** | Wheel zählt aktuell nicht zu den Game Changern; Ring ist einer. Ring würde eine Neuallokation eines der drei aktiven GC-Plätze und einen Last-/Lebensverlustplan erfordern. |
 
-## Risikoanalyse und Gegenmaßnahmen
+## Historische Risikoanalyse V5 und Gegenmaßnahmen
 
 1. **Tempo und Farbkosten:** Ein Sechs-Mana-Commander plus mehrfach 5–6-Mana-Kreaturen bleibt anspruchsvoll. 36 Länder, jetzt **acht Mana-Artefakte**, Ancient Tomb/Arena of Glory, Jeska's Will und Treasure-Synergien tragen die Beschleunigung. Triple Black für Massacre Wurm und {B}{R}{R} für Ingris erfordern bewusstes Farbmanagement; Liquimetal Torque liefert **farbloses**, kein Rakdos-Mana.
 2. **Boardwipes und Exil:** Nach Wegfall von Dolmen Gate ist das geblockte **Original** anfälliger; Master-Tokens können sich durch ihre eigene statische Fähigkeit weiterhin halten. Lightning Greaves, Swiftfoot Boots, Deflecting Swat und Malakir Rebirth helfen gegen einzelne Antworten. Plumb the Forbidden verwandelt ein verloren gehendes Board in Karten; Goblin Bombardment wandelt bedrohte Tokens in Schaden um. Saw in Half kann ein **einzelnes zerstörbares Zielwesen** in zwei Tokens umwandeln, schützt aber nicht gegen einen anschließend resolvierenden Mass-Wipe. Exilierende Boardwipes bleiben gefährlich.
@@ -106,9 +127,9 @@ Diese drei Aussagen wurden gegen die derzeitigen Scryfall-Oracle-Texte vergliche
 5. **Meta-Abhängigkeit:** Splinter Twin ist eine Aura mit 2-für-1-Risiko; Reanimate benötigt passende Friedhöfe. Gegen removalstarkes Meta kann Twin zu langsam werden, während Wheel dem Gegner neue Antworten liefert. Hate/Removal und Game-Changer-Begrenzungen gelten weiter.
 6. **Spielgeschwindigkeit:** Keine dokumentierten Partietests, keine Behauptung über genaue Siegrunde oder Winrate. Beobachte in einer Serie von Viererpartien Anteil Spiele mit farblich rechtzeitigem Master, erster nützlicher Kopie bis Zug 6, Draw-Versorgung bis Zug 8, durchschnittlich durch Wheel an Gegner vergebene Karten und durch Wipes verlorene Boards.
 
-## Einzelkarten-Revision der aktiven V5
+## Einzelkarten-Revision der aktiven V7
 
-Alle 100 aktuellen V5-Kartenslots, inklusive mehrfacher Basisländer, sind berücksichtigt. „Risiko“ nennt jeweils den stärksten Grund, warum ein Slot trotz seines Nutzens noch ersetzbar sein könnte.
+Alle 100 aktuellen V7-Kartenslots, inklusive mehrfacher Basisländer, sind berücksichtigt. „Risiko“ nennt jeweils den stärksten Grund, warum ein Slot trotz seines Nutzens noch ersetzbar sein könnte.
 
 | # | Karte | Konkreter Nutzen | Wichtigster Einwand |
 |---:|---|---|---|
@@ -132,7 +153,7 @@ Alle 100 aktuellen V5-Kartenslots, inklusive mehrfacher Basisländer, sind berü
 | 18 | Saw in Half | Sofort zwei Kreaturentokens mit ETB-Auslösern durch Zerstören einer **eigenen** zerstörbaren Kreatur, auch ohne Master | Original stirbt; bei Indestructible entstehen keine Kopien; halbierte P/T mit Aufrundung beachten |
 | 19 | Redoubled Stormsinger | Verdoppelt im selben Angriff frisch erzeugte Myriad-Tokens, wenn Trigger passend gestapelt | Mit dem Commander anzugreifen ist nötig, anfällig vor Combat |
 | 20 | Delina, Wild Mage | Jeder eigene Angriff kann mehrere dauerhafte Kreaturenkopien erzeugen | Würfelabhängig, muss angreifen |
-| 21 | Splinter Twin | Wiederholbare Tap-Kopien eigener ETB-/Myriad-Kreaturen; Master bewahrt Token trotz verzögertem Exiltrigger | Vier Mana für Aura; Removal kann verzaubertes Wesen samt Aura zerstören |
+| 21 | Ruby Medallion | 2-Mana-Kostenreduktion für rote Zauber einschließlich Master und Commander-Steuer; kann mehrere Zauber pro Zug verbilligen | Kein Mana-Artefakt im engeren Sinn, hilft nicht bei rein schwarzen Zaubern |
 | 22 | Karlach, Fury of Avernus | Zusätzlicher Kampf samt Enttappen beim ersten Combat; legendär kopierbar | Funktioniert nicht mehrfach pro Runde allein durch Kopien im späteren Combat |
 | 23 | Bitter Reunion | Zwei Karten nach Abwurf und optional Eile für alle Kreaturen | Einmalige Eile-Aktivierung mit Opferkosten |
 | 24 | Roaming Throne | Verdoppelt mit Wahl 'Time Lord' die Master-Myriad-Angriffsauslösung | Vier Mana, Typwahl unterstützt nicht automatisch restliche Kreaturen |
@@ -159,12 +180,12 @@ Alle 100 aktuellen V5-Kartenslots, inklusive mehrfacher Basisländer, sind berü
 | 45 | Shredder, Shadow Master | **Beim Angriff auf einen Spieler** erzeugt er Kopien gegen die anderen Gegner; Treffer halbieren deren verbleibende Lebenspunkte; Master hält Tokens | Kein Kopiertrigger beim Angriff auf Planeswalker/Battles; fünf Mana und Kampfschaden nötig |
 | 46 | Black Market Connections | Treasure, Karten oder Shapeshifter flexibel jede Runde | Lebenspunkte-Tax kann gefährlich eskalieren |
 | 47 | Goblin Bombardment | Antwort auf Exil/Wipe und punktgenauer Abschluss durch Tokenopfer | Opferkosten werden vom Master nicht verhindert |
-| 48 | Aggravated Assault | Unbegrenzt oft aktivierbares 5-Mana-Kampfplus bei genügend Ressourcen, enttappt alle Kreaturen | Manaintensiv; gefährliche Kombinationen mit speziellen Manaquellen daher gemieden |
+| 48 | Return the Favor | Kopiert Myriad, ETB-Trigger, andere Fähigkeiten oder Instants/Sorceries; leitet Einzelziel-Removal um | Zwei rote Mana, ein Modus kostet drei Mana; kein universeller Counter gegen ungezielte Wipes; Umleiten erfordert anderes legales Ziel |
 | 49 | Brotherhood Regalia | Legendärer Master oder Shredder kann für 1 Equip Ward 2 und Unblockbarkeit bekommen; frühe Absicherung | Keine Eile und keine Wirkung auf ungerüstete Myriad-Tokens |
 | 50 | Demonic Tutor | Flexibler Tutor findet die benötigte Engine oder Antwort | Einer der drei offiziellen Game Changer |
 | 51 | Jeska's Will | Großer roter Mana- und Kartenburst für Commander oder Finisher | Einer der drei Game Changer; schwankt mit gegnerischer Hand |
 | 52 | Twinflame | Zwei-Mana-Eile-Kopie eigener Kreatur, spätere zusätzlichen Ziele möglich | Nur eigene Kreaturen und Kopien ohne Master vergänglich |
-| 53 | Electroduplicate | Kopiert Kreatur mit Eile und kann aus Friedhof erneut wirken | Drei-Mana-Einzelkopie beim ersten Mal |
+| 53 | Relic of Legends | Drei-Mana-Rock; zusätzlich ungetappte legendäre Kreaturen einschließlich frisch erzeugter Tokens als Manaquellen | Bereits getappte Angreifer liefern kein Mana; Mana statt Angriff kann Tempo kosten |
 | 54 | Great Train Heist | Spree-Extra-Combat für **{2}{R}{R}** (Grundkosten {R} plus {2}{R}); enttappt alle eigenen Kreaturen, zusätzlicher Combat nur beim Wirken während eigener Kampfphase | Zwei rote Quellen erforderlich; zusätzliche Kampfphase, aber keine neue Mainphase |
 | 55 | Reanimate | Extrem effiziente Wiederherstellung eines Payoff aus jedem Friedhof | Lebensverlust nach Manawert und anfällig für Graveyard-Hate |
 | 56 | Deadly Rollick | Exilt störende Kreatur im kritischen Angriff | Nur mit tatsächlichem Commander kostenlos, nicht bloß Master-Token |
@@ -191,8 +212,8 @@ Alle 100 aktuellen V5-Kartenslots, inklusive mehrfacher Basisländer, sind berü
 | 77 | Mana Confluence | Jede Farbe ungetappt | Lebensverlust bei Farbe |
 | 78 | Exotic Orchard | Je nach Gegnern meist beide Rakdos-Farben | Gegnerabhängigkeit |
 | 79 | Ancient Tomb | Commander ein bis zwei Züge früher casten | Game Changer und Leben gegen farblosen Ramp |
-| 80 | Hall of Echoes | Im Spätspiel für fünf Mana selbst zur Master-Kopie werden und Legendenregel aussetzen | Farblos; fünf Mana und eigene Kreatur erforderlich |
-| 81 | Command Beacon | Umgeht spätere Commander-Steuer einmalig über Hand | Farblos bis zur Aktivierung |
+| 80 | Talon Gates of Madara | Land mit ETB-Phasing einer Kreatur; für vier Mana aus der Hand direkt ins Spiel | Nur eine Kreatur, nicht ganze Armee; ausgephaster Master wirkt nicht; Farbproduktion kostet zusätzlich ein Mana |
+| 81 | Plaza of Heroes | Farbloses Mana oder Farbfixing für legendäre Zauber, Schutz für eine Legende durch Exilieren der Plaza | Schützt nicht vor globalem Exil oder -X/-X; einmalig und kostet Land |
 | 82 | Arena of Glory | Beschleunigt rote Kreatur und kann ihr Eile geben | Exert verhindert Enttappen im nächsten Untap-Step |
 | 83 | Shizo, Death's Storehouse | Schwarzes Land mit Fear-Evasion für legendäre Master-Karten und Tokens | Fear kann von Schwarz/Artefakt geblockt werden |
 | 84 | War Room | Zieht unabhängig von Master Karten als Farblos-Land, ohne zusätzlichen Spellslot | Aktivierung kostet 3 Mana, Tappen und 2 Leben |
@@ -220,7 +241,7 @@ python3 decks/the-master-multiplied/validate.py
 python3 decks/the-master-multiplied/validate.py --oracle
 ```
 
-Diese Tests validieren importierbare Listen, V1/V2/V3/V4-Archivierung und aktuelle Oracle-Namen, Commander-Legalität, Farbidentität, Landzählung, Game-Changer-Flags und Manakurve. Sie simulieren weder einen vollständigen Magic-Priority-/State-Based-Action-Stack noch echte Multiplayer-Partien. Ohne solche Partietests werden keine Kampfabläufe als end-to-end „getestet“ bezeichnet.
+Diese Tests validieren importierbare Listen, V1–V6-Archivierung und aktuelle Oracle-Namen, Commander-Legalität, Farbidentität, Landzählung, Game-Changer-Flags und Manakurve. Sie simulieren weder einen vollständigen Magic-Priority-/State-Based-Action-Stack noch echte Multiplayer-Partien. Ohne solche Partietests werden keine Kampfabläufe als end-to-end „getestet“ bezeichnet.
 
 
 ## Integrations- und Review-Nachprüfung vom 20.10.2026

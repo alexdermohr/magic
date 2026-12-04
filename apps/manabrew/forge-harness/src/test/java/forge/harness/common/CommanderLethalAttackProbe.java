@@ -1,0 +1,167 @@
+package forge.harness.common;
+
+import forge.StaticData;
+import forge.ai.AiAttackController;
+import forge.ai.LobbyPlayerAi;
+import forge.ai.PlayerControllerAi;
+import forge.deck.Deck;
+import forge.game.Game;
+import forge.game.GameRules;
+import forge.game.GameStage;
+import forge.game.GameType;
+import forge.game.Match;
+import forge.game.card.Card;
+import forge.game.card.CounterType;
+import forge.game.combat.Combat;
+import forge.game.combat.CombatUtil;
+import forge.game.phase.PhaseType;
+import forge.game.player.Player;
+import forge.game.player.RegisteredPlayer;
+import forge.game.zone.ZoneType;
+import forge.gui.GuiBase;
+import forge.item.IPaperCard;
+import forge.localinstance.properties.ForgePreferences.FPref;
+import forge.model.FModel;
+import forge.util.MyRandom;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Random;
+
+public final class CommanderLethalAttackProbe {
+    private static Card load(String name, Player owner, Game game) {
+        IPaperCard paper = FModel.getMagicDb().getCommonCards().getCard(name);
+        if (paper == null) {
+            StaticData.instance().attemptToLoadCard(name);
+            paper = FModel.getMagicDb().getCommonCards().getCard(name);
+        }
+        if (paper == null) throw new AssertionError(name);
+        Card card = Card.fromPaperCard(paper, owner);
+        card.setGameTimestamp(game.getNextTimestamp());
+        owner.getZone(ZoneType.Battlefield).add(card);
+        card.setSickness(false);
+        return card;
+    }
+
+    private static void run(String mode, boolean candidate, int seats) throws Exception {
+        MyRandom.setRandom(new Random(9472));
+        List<RegisteredPlayer> players = new ArrayList<>();
+        for (int i = 0; i < seats; i++) {
+            players.add(new RegisteredPlayer(new Deck()).setPlayer(new LobbyPlayerAi("player-" + i, null)));
+        }
+        GameType variant = mode.equals("noncommander") ? GameType.Brawl : GameType.Commander;
+        GameRules rules = new GameRules(variant);
+        rules.addAppliedVariant(variant);
+        rules.setAiWorkLimit(20000);
+        Game game = new Game(players, rules, new Match(rules, players, "CommanderLethalAttackProbe"));
+        game.setAge(GameStage.Play);
+        Player ai = game.getPlayers().get(0);
+        Player wounded = game.getPlayers().get(1);
+        Player other = game.getPlayers().get(2);
+        for (Player p : game.getPlayers()) {
+            p.setStartingLife(40);
+            p.setLife(40, null);
+        }
+        game.getPhaseHandler().devModeSet(PhaseType.COMBAT_DECLARE_ATTACKERS, ai);
+        game.getPhaseHandler().onStackResolved();
+        Card cmd = load("Isamaru, Hound of Konda", ai, game);
+        ai.addCommander(cmd);
+        wounded.addCommanderDamage(cmd, mode.equals("insufficient") || mode.equals("partner") ? 10 : 20);
+        Card ordinary = null;
+        Card pw = load("Jace, the Mind Sculptor", other, game);
+        pw.setCounters(CounterType.getType("LOYALTY"), 3);
+        switch (mode) {
+            case "tapped" -> {
+                cmd.setTapped(true);
+                ordinary = load("Grizzly Bears", ai, game);
+                other.setLife(2, null);
+                other.getZone(ZoneType.Battlefield).remove(pw);
+            }
+            case "blocked" -> load("Grizzly Bears", wounded, game);
+            case "sick" -> cmd.setSickness(true);
+            case "tax" -> load("Propaganda", wounded, game);
+            case "protected" -> wounded.addChangedKeywords(List.of("Protection:Card"),
+                List.of(), game.getNextTimestamp(), 0);
+            case "noattacks" -> load("Crawlspace", wounded, game).addStaticAbility(
+                "Mode$ AttackRestrict | MaxAttackers$ 0 | ValidDefender$ You");
+            case "multiple" -> ordinary = load("Grizzly Bears", ai, game);
+            case "partner" -> {
+                Card second = load("Rograkh, Son of Rohgahh", ai, game);
+                ai.addCommander(second);
+                wounded.addCommanderDamage(second, 10);
+                second.setTapped(true);
+            }
+            case "command" -> {
+                ai.getZone(ZoneType.Battlefield).remove(cmd);
+                ai.getZone(ZoneType.Command).add(cmd);
+            }
+            case "stolen" -> {
+                ai.getZone(ZoneType.Battlefield).remove(cmd);
+                cmd.setController(other, game.getNextTimestamp());
+                other.getZone(ZoneType.Battlefield).add(cmd);
+            }
+            case "noloss" -> load("Platinum Angel", wounded, game).setTapped(true);
+            default -> { }
+        }
+        Combat combat = new Combat(ai);
+        game.getPhaseHandler().setCombat(combat);
+        if (mode.equals("tax") && CombatUtil.getAttackCost(game, cmd, wounded) == null)
+            throw new AssertionError("tax fixture");
+        if (mode.equals("protected") && !AiAttackController.isDamageProtected(wounded, cmd))
+            throw new AssertionError("protection fixture");
+        if (mode.equals("noattacks") && !Integer.valueOf(0).equals(
+                combat.getAttackConstraints().getGlobalRestrictions().getDefenderMax().get(wounded)))
+            throw new AssertionError("restriction fixture");
+        if (mode.equals("blocked") && !CombatUtil.canBeBlocked(cmd,
+                AiAttackController.getOpponentCreatures(wounded), combat))
+            throw new AssertionError("block fixture");
+        if (mode.equals("stolen") && (!cmd.getController().equals(other) || ai.getCreaturesInPlay().contains(cmd)))
+            throw new AssertionError("control fixture");
+        if (mode.equals("noloss") && !wounded.cantLose())
+            throw new AssertionError("cannot lose fixture");
+
+        if (candidate) {
+            var method = AiAttackController.class.getDeclaredMethod("findCommanderLethalDefender", Combat.class);
+            method.setAccessible(true);
+            var result = method.invoke(new AiAttackController(ai), combat);
+            if (!Objects.equals(result, mode.equals("ready") ? wounded : null))
+                throw new AssertionError("guard " + mode + " got " + result);
+            if (mode.equals("ready") &&
+                    (method.invoke(new AiAttackController(ai, cmd), combat) != null
+                    || method.invoke(new AiAttackController(ai, true), combat) != null
+                    || method.invoke(new AiAttackController(ai), new Combat(ai)) != null))
+                throw new AssertionError("prediction guard");
+        }
+
+        ((PlayerControllerAi) ai.getController()).getAi().declareAttackers(ai, combat);
+        if (!CombatUtil.validateAttackers(combat)) throw new AssertionError("invalid combat " + mode);
+        var target = combat.getDefenderByAttacker(cmd);
+        var otherTarget = ordinary == null ? null : combat.getDefenderByAttacker(ordinary);
+        if (candidate && mode.equals("ready") && !wounded.equals(target))
+            throw new AssertionError("full AI controller missed lethal " + target);
+        if (mode.equals("tapped") && !other.equals(otherTarget))
+            throw new AssertionError("ordinary lethal regressed " + otherTarget);
+        System.out.println("FULL_AI " + seats + " " + mode + " cmd=" + target
+            + " ordinary=" + otherTarget + " legal=true");
+    }
+
+    public static void main(String[] args) throws Exception {
+        GuiBase.setInterface(new HeadlessGuiBase(args[0]));
+        FModel.initialize(null, prefs -> {
+            prefs.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, true);
+            prefs.setPref(FPref.UI_LANGUAGE, "en-US");
+            return null;
+        });
+        boolean candidate = args.length < 2 || Boolean.parseBoolean(args[1]);
+        for (int seats : List.of(3, 4)) {
+            for (String mode : List.of("ready", "tapped", "blocked", "sick", "tax", "protected",
+                    "noattacks", "multiple", "insufficient", "partner", "command", "stolen",
+                    "noloss", "noncommander")) {
+                run(mode, candidate, seats);
+            }
+        }
+        System.out.println("COMMANDER_LETHAL_ATTACK_PROBE 28/28");
+        System.exit(0);
+    }
+}

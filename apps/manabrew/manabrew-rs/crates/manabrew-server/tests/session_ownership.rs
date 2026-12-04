@@ -1,0 +1,454 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+
+use futures_util::{SinkExt, StreamExt};
+use manabrew_server::{
+    analytics, connection::handle_connection, error::ServerError, state::ServerState,
+};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+
+type TestSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn test_client(
+    listener: &TcpListener,
+    state: Arc<ServerState>,
+) -> (TestSocket, JoinHandle<Result<(), ServerError>>) {
+    let address = listener.local_addr().unwrap();
+    let connect = connect_async(format!("ws://{address}"));
+    let (client, accepted) = tokio::join!(connect, async {
+        let (stream, addr) = listener.accept().await.unwrap();
+        tokio::spawn(handle_connection(stream, addr, state))
+    });
+    (client.unwrap().0, accepted)
+}
+
+async fn send(socket: &mut TestSocket, message: serde_json::Value) {
+    socket
+        .send(Message::Text(message.to_string()))
+        .await
+        .unwrap();
+}
+
+async fn receive(socket: &mut TestSocket, kind: &str) -> serde_json::Value {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(frame) = socket.next().await {
+            let frame = frame.unwrap();
+            if let Message::Text(text) = frame {
+                let msg: serde_json::Value = serde_json::from_str(&text).unwrap();
+                if msg["type"] == kind {
+                    return msg;
+                }
+            }
+        }
+        panic!("socket closed before {kind}")
+    })
+    .await
+    .expect("test message deadline")
+}
+
+async fn authenticate_test_client(socket: &mut TestSocket) -> serde_json::Value {
+    send(
+        socket,
+        serde_json::json!({
+            "type": "Authenticate",
+            "username": "session-fence-test",
+            "password": "test-key",
+            "identity": {"device": "synthetic-session-fence-test-device"}
+        }),
+    )
+    .await;
+    let auth = receive(socket, "AuthResult").await;
+    assert_eq!(auth["success"], true);
+    auth
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_owner_authentications_share_one_session() {
+    let state = Arc::new(ServerState::new(
+        "test-key".into(),
+        4,
+        None,
+        analytics::AnalyticsHandle::disabled(),
+        None,
+        None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut first, first_task) = test_client(&listener, state.clone()).await;
+    let (mut second, second_task) = test_client(&listener, state.clone()).await;
+    let (a, b) = tokio::join!(
+        authenticate_test_client(&mut first),
+        authenticate_test_client(&mut second)
+    );
+    assert_eq!(a["player_id"], b["player_id"]);
+    assert_ne!(a["reconnected"], b["reconnected"]);
+    assert_eq!(state.players.len(), 1);
+    let id = a["player_id"].as_str().unwrap();
+    assert_eq!(state.players.get(id).unwrap().generation, 1);
+    let (current, displaced) = if a["reconnected"] == true {
+        (&mut first, &mut second)
+    } else {
+        (&mut second, &mut first)
+    };
+    let _ = displaced.close(None).await;
+    send(current, serde_json::json!({"type": "ListRooms"})).await;
+    receive(current, "RoomList").await;
+    assert!(state.players.get(id).unwrap().connected);
+    let _ = current.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        first_task.await.unwrap().unwrap();
+        second_task.await.unwrap().unwrap();
+    })
+    .await
+    .expect("test connections must settle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn displaced_socket_cannot_leave_reclaimed_room() {
+    let state = Arc::new(ServerState::new(
+        "test-key".into(),
+        4,
+        None,
+        analytics::AnalyticsHandle::disabled(),
+        None,
+        None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut old, old_task) = test_client(&listener, state.clone()).await;
+    let first = authenticate_test_client(&mut old).await;
+    send(
+        &mut old,
+        serde_json::json!({
+            "type": "CreateRoom", "room_name": "Session fence test",
+            "max_players": 2, "format": "Commander",
+            "protocol_version": manabrew_server::protocol::PROTOCOL_VERSION, "engine": "Manabrew"
+        }),
+    )
+    .await;
+    let room = receive(&mut old, "RoomCreated").await;
+    let room_id = room["room_id"].as_str().unwrap().to_owned();
+    let player_id = first["player_id"].as_str().unwrap().to_owned();
+    let (mut current, current_task) = test_client(&listener, state.clone()).await;
+    let second = authenticate_test_client(&mut current).await;
+    assert_eq!(first["player_id"], second["player_id"]);
+    assert_eq!(second["reconnected"], true);
+    let update = receive(&mut current, "RoomUpdate").await;
+    assert_eq!(update["room"]["room_id"], room_id);
+    // The displaced browser has not yet read its sign-out notice.
+    // An ordinary queued leave must not remove the replacement's seat.
+    let _ = old
+        .send(Message::Text(r#"{"type":"LeaveRoom"}"#.into()))
+        .await;
+    let _ = old.close(None).await;
+    // The two old frames are ordered on the same connection. Observe
+    // completion before checking membership rather than sleeping.
+    tokio::time::timeout(Duration::from_secs(5), old_task)
+        .await
+        .expect("old connection must settle")
+        .unwrap()
+        .unwrap();
+    assert!(
+        state.rooms.contains_key(&room_id),
+        "displaced socket removed replacement room"
+    );
+    {
+        let owner = state.players.get(&player_id).unwrap();
+        assert!(owner.connected);
+        assert_eq!(owner.room_id.as_deref(), Some(room_id.as_str()));
+        assert_eq!(owner.generation, 1);
+    }
+
+    send(&mut current, serde_json::json!({"type": "LeaveRoom"})).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while state.rooms.contains_key(&room_id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("current owner must be able to leave");
+    let _ = current.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), current_task)
+        .await
+        .expect("current connection must settle")
+        .unwrap()
+        .unwrap();
+}
+
+async fn signed_identity_fixture() -> (Arc<ServerState>, Ed25519KeyPair, JoinHandle<()>) {
+    let document = Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
+    let signer = Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+    let keys = serde_json::json!({
+        "keys": [{
+            "kid": "test-key",
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": URL_SAFE_NO_PAD.encode(signer.public_key().as_ref())
+        }]
+    });
+    let jwks = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/jwks", jwks.local_addr().unwrap());
+    let app = axum::Router::new().route(
+        "/jwks",
+        axum::routing::get(move || {
+            let keys = keys.clone();
+            async move { axum::Json(keys) }
+        }),
+    );
+    let jwks_task = tokio::spawn(async move {
+        axum::serve(jwks, app).await.unwrap();
+    });
+    let state = Arc::new(ServerState::new(
+        "test-key".into(),
+        4,
+        None,
+        analytics::AnalyticsHandle::disabled(),
+        Some(url),
+        None,
+    ));
+    (state, signer, jwks_task)
+}
+
+fn signed_identity_token(signer: &Ed25519KeyPair, subject: &str, audience: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let header = serde_json::json!({"alg": "EdDSA", "kid": "test-key"});
+    let claims = serde_json::json!({
+        "iss": "manabrew-hub",
+        "aud": audience,
+        "sub": subject,
+        "handle": "session-fence-test",
+        "iat": now,
+        "exp": now + 600
+    });
+    let input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(header.to_string()),
+        URL_SAFE_NO_PAD.encode(claims.to_string())
+    );
+    let signature = signer.sign(input.as_bytes());
+    format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()))
+}
+
+async fn authenticate_identity(
+    socket: &mut TestSocket,
+    token: Option<String>,
+    device: &str,
+) -> serde_json::Value {
+    send(
+        socket,
+        serde_json::json!({
+            "type": "Authenticate",
+            "username": "session-fence-test",
+            "password": "test-key",
+            "identity": {"token": token, "device": device}
+        }),
+    )
+    .await;
+    receive(socket, "AuthResult").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signed_account_reclaims_room_from_another_device() {
+    let (state, signer, jwks_task) = signed_identity_fixture().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut original, original_task) = test_client(&listener, state.clone()).await;
+    let token = signed_identity_token(&signer, "account-owner", "manabrew-relay");
+    let first = authenticate_identity(
+        &mut original,
+        Some(token.clone()),
+        "synthetic-first-device-secret",
+    )
+    .await;
+    assert_eq!(first["success"], true);
+    let player_id = first["player_id"].as_str().unwrap().to_owned();
+    assert!(state.players.get(&player_id).unwrap().name_verified);
+    send(
+        &mut original,
+        serde_json::json!({
+            "type": "CreateRoom", "room_name": "Cross-device identity test",
+            "max_players": 2, "format": "Commander",
+            "protocol_version": manabrew_server::protocol::PROTOCOL_VERSION, "engine": "Forge"
+        }),
+    )
+    .await;
+    let room = receive(&mut original, "RoomCreated").await;
+    let room_id = room["room_id"].as_str().unwrap().to_owned();
+
+    let mut tampered = token.clone();
+    tampered.replace_range(..1, "x");
+    for proof in [
+        None,
+        Some(signed_identity_token(
+            &signer,
+            "account-foreign",
+            "manabrew-relay",
+        )),
+        Some(signed_identity_token(
+            &signer,
+            "guest:foreign",
+            "manabrew-relay",
+        )),
+        Some(signed_identity_token(
+            &signer,
+            "account-owner",
+            "wrong-audience",
+        )),
+        Some(tampered),
+    ] {
+        let (mut foreign, task) = test_client(&listener, state.clone()).await;
+        let denied =
+            authenticate_identity(&mut foreign, proof, "synthetic-foreign-device-secret").await;
+        assert_eq!(denied["success"], false);
+        assert!(denied["player_id"].is_null());
+        let _ = foreign.close(None).await;
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("foreign connection must settle")
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(state.players.len(), 1);
+    assert_eq!(state.players.get(&player_id).unwrap().generation, 0);
+
+    let (mut replacement, replacement_task) = test_client(&listener, state.clone()).await;
+    let second = authenticate_identity(
+        &mut replacement,
+        Some(token),
+        "synthetic-second-device-secret",
+    )
+    .await;
+    assert_eq!(second["success"], true);
+    assert_eq!(second["reconnected"], true);
+    assert_eq!(second["player_id"], player_id);
+    let update = receive(&mut replacement, "RoomUpdate").await;
+    assert_eq!(update["room"]["room_id"], room_id);
+    assert_eq!(state.players.get(&player_id).unwrap().generation, 1);
+    let _ = original.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), original_task)
+        .await
+        .expect("original connection must settle")
+        .unwrap()
+        .unwrap();
+    assert!(state.players.get(&player_id).unwrap().connected);
+    send(&mut replacement, serde_json::json!({"type": "LeaveRoom"})).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while state.rooms.contains_key(&room_id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("replacement owner must be able to leave");
+    let _ = replacement.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), replacement_task)
+        .await
+        .expect("replacement connection must settle")
+        .unwrap()
+        .unwrap();
+    jwks_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unverified_room_requires_device_proof_before_identity_upgrade() {
+    let (state, signer, jwks_task) = signed_identity_fixture().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut original, original_task) = test_client(&listener, state.clone()).await;
+    let first = authenticate_identity(&mut original, None, "synthetic-first-device-secret").await;
+    assert_eq!(first["success"], true);
+    let player_id = first["player_id"].as_str().unwrap().to_owned();
+    assert!(!state.players.get(&player_id).unwrap().name_verified);
+    send(
+        &mut original,
+        serde_json::json!({
+            "type": "CreateRoom", "room_name": "Device identity upgrade test",
+            "max_players": 2, "format": "Commander",
+            "protocol_version": manabrew_server::protocol::PROTOCOL_VERSION, "engine": "Forge"
+        }),
+    )
+    .await;
+    let room = receive(&mut original, "RoomCreated").await;
+    let room_id = room["room_id"].as_str().unwrap().to_owned();
+
+    for subject in ["guest:foreign", "account-foreign"] {
+        let (mut foreign, task) = test_client(&listener, state.clone()).await;
+        let denied = authenticate_identity(
+            &mut foreign,
+            Some(signed_identity_token(&signer, subject, "manabrew-relay")),
+            "synthetic-foreign-device-secret",
+        )
+        .await;
+        assert_eq!(
+            denied["success"], false,
+            "same handle is not proof of room ownership"
+        );
+        assert!(denied["player_id"].is_null());
+        let _ = foreign.close(None).await;
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("foreign connection must settle")
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(state.players.get(&player_id).unwrap().generation, 0);
+    let (mut upgraded, upgraded_task) = test_client(&listener, state.clone()).await;
+    let token = signed_identity_token(&signer, "account-owner", "manabrew-relay");
+    let second = authenticate_identity(
+        &mut upgraded,
+        Some(token.clone()),
+        "synthetic-first-device-secret",
+    )
+    .await;
+    assert_eq!(second["success"], true);
+    assert_eq!(second["player_id"], player_id);
+    assert!(state.players.get(&player_id).unwrap().name_verified);
+    assert_eq!(
+        receive(&mut upgraded, "RoomUpdate").await["room"]["room_id"],
+        room_id
+    );
+    let _ = original.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), original_task)
+        .await
+        .expect("original connection must settle")
+        .unwrap()
+        .unwrap();
+
+    let (mut replacement, replacement_task) = test_client(&listener, state.clone()).await;
+    let third = authenticate_identity(
+        &mut replacement,
+        Some(token),
+        "synthetic-second-device-secret",
+    )
+    .await;
+    assert_eq!(third["success"], true);
+    assert_eq!(third["player_id"], player_id);
+    assert_eq!(
+        receive(&mut replacement, "RoomUpdate").await["room"]["room_id"],
+        room_id
+    );
+    let _ = upgraded.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), upgraded_task)
+        .await
+        .expect("upgraded connection must settle")
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.players.get(&player_id).unwrap().generation, 2);
+    send(&mut replacement, serde_json::json!({"type": "LeaveRoom"})).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while state.rooms.contains_key(&room_id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("replacement owner must be able to leave");
+    let _ = replacement.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), replacement_task)
+        .await
+        .expect("replacement connection must settle")
+        .unwrap()
+        .unwrap();
+    jwks_task.abort();
+}

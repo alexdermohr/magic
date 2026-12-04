@@ -1,0 +1,101 @@
+# Commonserver Manabrew frontdoor
+
+The public site `https://magic.commonthing.net` terminates TLS at the existing
+Commonthing Caddy ingress (heimgewebe/commonthing#2261). It forwards only to
+`/var/lib/manabrew-frontdoor/http.sock`; the ingress mounts the **directory**
+`/var/lib/manabrew-frontdoor` read-only, not the socket inode, so a gateway
+restart does not invalidate the ingress mount.
+The Magic-owned gateway has no public TCP listener and protects the entire app,
+including the offline manifest, personal decks, configuration and multiplayer
+WebSocket. It proxies the separately deployed web release on
+`127.0.0.1:18087` and relay on `127.0.0.1:19443`. The app's runtime relay
+host must be `wss://magic.commonthing.net/__relay` with port 443; regenerate
+the offline manifest after changing runtime configuration.
+
+The small shared-player access gate uses Caddy's built-in bcrypt Basic
+authentication on `/auth/manabrew-access` only. It issues a random bearer
+cookie with a 30-day browser lifetime (Secure, HttpOnly, SameSite=Lax).
+The relay also requires the exact public WebSocket Origin. The existing service worker already excludes `/auth/` from cache routing.
+Users with a complete offline cache can still play offline after the browser
+cookie expires; online access can be renewed through the direct login URL.
+This is an app-scoped group credential, not an individual account or an
+identity provider. Rotation of the cookie invalidates all existing online
+sessions. Offline copies already installed on a device cannot be revoked
+remotely. Do not rely on this gate for untrusted public distribution.
+
+## Provisioning and operation
+
+Use the operator's approved secret provisioning path to install
+`/etc/manabrew/frontdoor.env` as a root-owned mode-0600 file. It must contain
+`MANABREW_ACCESS_HASH` (bcrypt cost 10–12; hash of a separately delivered
+random, strong player password) and `MANABREW_ACCESS_COOKIE` (64 lowercase hexadecimal characters
+generated from 32 random bytes). Docker Compose 2.30+ is required for raw env-file parsing (the Commonserver uses v5.3.0). No real values belong in this repository,
+command arguments, logs, task receipts or PRs. Never replace existing
+credentials on an ordinary release update. The entrypoint rejects missing or
+malformed values, including bcrypt costs outside 10–12.
+The gateway is capped at 0.5 CPU, 256 MiB RAM and 128 processes/threads;
+these hard limits bound its load on the shared host, not availability of the
+app itself during an attack. Check the effective cgroup limits before opening
+the ingress. If abuse warrants it, add ingress-side request throttling through
+the Commonthing owner; do not make a local unreviewed ingress change.
+
+Create the dedicated host socket directory with mode 0750 and an owner matching
+the Compose UID/GID variables. The Commonthing ingress process must be able to
+traverse the directory and connect to the mode-0660 socket; verify its actual
+UID/GID, not just container health. Use exactly one socket writer. Before
+restarting, verify the existing container and socket are owned by this
+deployment. The entrypoint holds an exclusive directory-local writer lock
+for its process lifetime, refuses unexpected socket ownership or permissions,
+and removes a leftover socket only after an explicit connection refusal.
+Never remove the lock file or allow unrelated processes to write in this
+dedicated directory.
+
+From an approved, immutable Magic deployment checkout, run
+`docker compose -f compose.yml up -d --build frontdoor` with the two UID/GID
+variables set. The derived image copies the pinned Caddy executable without its unnecessary privileged-port file capability, so the gateway can drop all Linux capabilities. The host-specific environment file and socket directory remain
+outside the release checkout. The two upstreams must already be running with
+the correct asset version and image identities.
+
+Before enabling the shared public hostname, verify anonymous denial for assets,
+API and WebSocket; successful login and cookie; the full manifest and asset
+hashes; same-origin COOP/COEP headers; no credential forwarding to upstreams;
+two clients reaching a live Forge game; and offline Home Screen relaunch on
+the actual iPad. Run the existing production admission and recovery checks for
+the shared ingress. Do not patch its active release or bypass its hold.
+
+Rollback: restore the previous approved Magic web release and gateway
+configuration, or stop only this gateway. Preserve both the old private
+Commonserver and Heim-PC origins and browser storage until the new origin is
+accepted. A stopped gateway must never route to another app.
+
+## Hosted Forge reconnect retention
+
+For the dedicated private relay, set `MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S=86400` on a relay build containing the hosted-Forge recovery policy. The operator override applies only to hosted Forge rooms without Draft/Sealed configuration, on both creation and relay-restart reconstruction. Ordinary rooms and Rust engines retain the 90-second cap. The maximum is 24 hours plus the existing five-second margin. This opt-in deliberately also retains absent opponents: connected players may wait for the missing seat for that duration instead of receiving an automatic concession after 90 seconds. Use it for the dedicated private table, not a public matchmaking relay. Keep the existing room and native-node concurrency limits; explicit leave and regular game end are unchanged. The Rust backend uses MpscTransport::new_relay (120-second response timeout); the native Forge host polls its independent action queue until a response, cancellation or game over. RoomNotFound during relay restart can be temporary while the host reconstructs the room, so the client backs off to 30 seconds between repeated misses rather than discarding a potentially recoverable game at 120 seconds. It still expires the advertised retention and handles explicit forfeiture. This preserves a live engine through long client absences, not through a native engine process loss. Durable journals and recovery from engine restarts are a separate acceptance requirement. Do not restart or replace the production relay/node while a user game is active. Verify a real four-seat Forge game resumes after more than 95 seconds with the same game ID and accepts an actual action before deployment.
+
+The deployed relay is based on upstream 3.68.1, commit 23804ec6c226b13307f64ee7c91b20e6e57b3560. Run ./build-relay-reconnect.sh from this directory to build a candidate with the same upstream runtime image, a pinned amd64 Rust builder, the SHA-256-checked source archive and the versioned relay-reconnect.patch. This only builds a local image; it does not change any container. --prepare-only verifies the archive and patch without building. Record the resulting image ID and retain the original digest for rollback. The running node image and protocol are unchanged.
+
+The browser regression test-hosted-long-resume.mjs expects a disposable local web fixture at http://127.0.0.1:28088 whose runtime config points only to relay port 29443, the native Forge node and the relay configured for 86400 seconds. Set MANABREW_ISOLATED_HOSTED_TEST=1, BASE=http://127.0.0.1:28088, ONBOARD_PATH=/play and PLAYWRIGHT_MODULE to the installed Playwright module. It starts four synthetic human browser seats, closes all four documents for 105 seconds, then requires the exact same game ID for every seat and accepts four real mulligan decisions until the first priority prompt. With `MANABREW_PARTIAL_HOSTED_TEST=1`, the same test instead closes only the seat with the pending mulligan for 130 seconds, requires three other connected seats and no premature priority prompt, then resumes the same game and accepts all four keeps. The companion test-hosted-bot-long-resume.mjs uses the same isolated fixture and environment, starts a native Forge game with one human browser and three browser-owned bots, closes that browser document for 130 seconds, requires the identical game ID and original three bot identities to be connected again, and checks that the human mulligan decision reaches the next priority prompt. Both tests leave real user games untouched. Neither test establishes a full 24-hour absence or native-worker restart persistence.
+
+## Account identity across devices
+
+The private frontdoor group credential does not identify a player. The existing
+web Hub bridge serves the official Manabrew account API. On a relay build with
+the room-owner identity-upgrade guard, configure
+`MANABREW_HUB_JWKS_URL=https://api.manabrew.app/api/auth/jwks` to verify its
+Ed25519 identity tokens. Confirm the same issuer, audience and key endpoint as
+the web account API, and confirm the relay container can fetch the public keys.
+Use the same verified Manabrew account on both devices; a guest or unsigned
+session remains device-bound. A room-bound device session can be upgraded with
+a matching device proof, never by a matching name alone. Do not copy device
+secrets, refresh tokens or private game payloads into logs.
+
+The focused relay regression suite is
+`cargo test --locked -p manabrew-server --test session_ownership` from
+`apps/manabrew`. It uses local synthetic signed identities and a local JWKS
+endpoint to test same-account room reclaim, negative identity proofs and
+device-bound room upgrades. This verifies the relay identity boundary, not a
+complete native Forge game across devices. Cross-device recovery of browser-owned
+bots and a real two-browser game continuation require separate tests before
+claiming complete recovery. Apply the relay configuration only through the
+coordinated release with an empty lobby, retained rollback and post-switch
+functional checks.

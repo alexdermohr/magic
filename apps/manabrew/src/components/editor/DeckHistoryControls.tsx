@@ -1,0 +1,31 @@
+import { Redo2, Undo2 } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { redoDeckEdit, undoDeckEdit, useDeckHistoryState } from "./deckEditor.history";
+
+export function DeckHistoryControls() {
+  const history = useDeckHistoryState();
+
+  return (
+    <div className="flex shrink-0 text-muted-foreground">
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={!history.undoLabel}
+        title={history.undoLabel ? `Undo ${history.undoLabel}` : `Nothing to undo`}
+        onClick={undoDeckEdit}
+      >
+        <Undo2 className="h-3.5 w-3.5" />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={!history.redoLabel}
+        title={history.redoLabel ? `Redo ${history.redoLabel}` : `Nothing to redo`}
+        onClick={redoDeckEdit}
+      >
+        <Redo2 className="h-3.5 w-3.5" />
+      </Button>
+    </div>
+  );
+}

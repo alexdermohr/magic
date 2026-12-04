@@ -1,0 +1,53 @@
+name: Manabrew worker tests
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/manabrew-worker-tests.yml"
+      - "apps/manabrew/package.json"
+      - "apps/manabrew/packages/forge-wasm/forge-engine.worker.js"
+      - "apps/manabrew/packages/forge-wasm/forge-engine.worker.test.mjs"
+      - "apps/manabrew/packages/forge-wasm/node-worker.cjs"
+      - "apps/manabrew/packages/forge-wasm/node-worker.test.mjs"
+      - "apps/manabrew/packages/forge-wasm/engine.js"
+      - "apps/manabrew/packages/forge-wasm/seat.js"
+      - "apps/manabrew/src/platform/web.ts"
+      - "apps/manabrew/src/stores/useGameStore.ts"
+      - "apps/manabrew/src/workers/seat-reader.worker.ts"
+      - "apps/manabrew/src/lib/seatReaderProtocol.ts"
+      - "apps/manabrew/src/lib/offlineResumeDiagnostics.ts"
+      - "apps/manabrew/src/lib/offlineResumeDiagnostics.test.ts"
+      - "apps/manabrew/vitest.diagnostics.config.mjs"
+      - "apps/manabrew/forge-harness/native/wasm-src/forge/harness/wasm/SabTransport.java"
+      - "apps/manabrew/scripts/test-seat-reader-resume.mjs"
+      - "apps/manabrew/scripts/seat-observer.mjs"
+      - "apps/manabrew/scripts/test-seat-observer.mjs"
+      - "apps/manabrew/scripts/four-player-ui-driver.mjs"
+      - "apps/manabrew/scripts/test-four-player-ui-driver.mjs"
+      - "apps/manabrew/scripts/test-ipad-four-player-full-game-ui.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install isolated test dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/manabrew-worker" --no-save --no-package-lock typescript@5.9.3 vitest@4.1.11 jsdom@26.1.0
+          ln -s "$RUNNER_TEMP/manabrew-worker/node_modules" apps/manabrew/node_modules
+      - name: Test supervisor and seat reader
+        run: |
+          npm --prefix apps/manabrew run test:forge-supervisor
+          npm --prefix apps/manabrew run test:ipad-seat-reader
+      - name: Test four-player UI conclusion diagnostics
+        run: npm --prefix apps/manabrew run test:four-player-ui-driver
+      - name: Test offline lifecycle diagnostics
+        run: npm --prefix apps/manabrew run test:offline-resume-diagnostics

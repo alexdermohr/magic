@@ -20,7 +20,7 @@ Deck
 1 Lightning-Rig Crew
 1 Broadside Bombardiers
 1 Storm Fleet Sprinter
-1 Captain of Umbar
+1 Vaan, Street Thief
 1 Kitesail Larcenist
 1 Merchant Raiders
 1 Port Razer
@@ -52,9 +52,9 @@ Deck
 1 Double Down
 1 Shared Animosity
 1 Curiosity
-1 Hidden Strings
+1 Captain Vargus Wrath
 1 Passionate Archaeologist
-1 Mana Vault
+1 Cyclonic Rift
 1 Frostcliff Siege
 1 Coercive Recruiter
 1 Jeska's Will
