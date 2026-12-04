@@ -452,3 +452,242 @@ async fn unverified_room_requires_device_proof_before_identity_upgrade() {
         .unwrap();
     jwks_task.abort();
 }
+
+async fn named_client(
+    listener: &TcpListener,
+    state: Arc<ServerState>,
+    name: &str,
+) -> (TestSocket, JoinHandle<Result<(), ServerError>>, String) {
+    let (mut socket, task) = test_client(listener, state).await;
+    send(
+        &mut socket,
+        serde_json::json!({
+            "type": "Authenticate",
+            "username": name,
+            "password": "test-key",
+            "identity": {"device": format!("synthetic-device-secret-{name}")}
+        }),
+    )
+    .await;
+    let auth = receive(&mut socket, "AuthResult").await;
+    assert_eq!(auth["success"], true);
+    let id = auth["player_id"].as_str().unwrap().to_string();
+    (socket, task, id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_last_human_departure_reopens_finished_hosted_table() {
+    use manabrew_server::{
+        lobby,
+        protocol::{EngineKind, GameFormat, RoomStatus},
+        replay::GameReplayCache,
+    };
+
+    let state = Arc::new(ServerState::new(
+        "test-key".into(),
+        4,
+        None,
+        analytics::AnalyticsHandle::disabled(),
+        None,
+        None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut host, host_task, host_id) = named_client(&listener, state.clone(), "host").await;
+    let (mut human, human_task, human_id) = named_client(&listener, state.clone(), "human").await;
+    let (mut bot, bot_task, bot_id) = named_client(&listener, state.clone(), "bot").await;
+    let (info, _) = lobby::create_room_sync(
+        &state,
+        &host_id,
+        "Hosted table".into(),
+        4,
+        GameFormat::Commander,
+        manabrew_server::protocol::PROTOCOL_VERSION,
+        true,
+        EngineKind::Forge,
+        None,
+        None,
+        None,
+        None,
+        Some(90),
+        None,
+    )
+    .unwrap();
+    let room_id = info.room_id;
+    lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();
+    lobby::join_room_sync(&state, &bot_id, &room_id, false, true, None, Some(1)).unwrap();
+    {
+        let mut room = state.rooms.get_mut(&room_id).unwrap();
+        room.status = RoomStatus::InGame;
+        room.game_started = true;
+        room.matchmade_bracket = Some(3);
+        room.matchmade_bot_fill = true;
+        room.pool_max_players = Some(4);
+        room.max_players = 2;
+        room.auto_start = false;
+        let mut replay = GameReplayCache::new(
+            "finished-game".into(),
+            vec!["human".into(), "bot".into()],
+            vec![],
+            vec!["human".into()],
+            40,
+        );
+        replay.outcome.reported = true;
+        replay.outcome.game_over = true;
+        room.replay = Some(replay);
+    }
+    lobby::finish_game_sync(&state, &host_id, "finished-game").unwrap();
+    send(&mut human, serde_json::json!({"type": "LeaveRoom"})).await;
+    send(&mut human, serde_json::json!({"type": "ListRooms"})).await;
+    let listing = receive(&mut human, "RoomList").await;
+    let listed = listing["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["room_id"] == room_id)
+        .unwrap();
+    assert_eq!(
+        listed["status"], "Lobby",
+        "explicit last human leave must free the table"
+    );
+    {
+        let room = state.rooms.get(&room_id).unwrap();
+        assert_eq!(room.status, RoomStatus::Lobby);
+        assert!(room.players.is_empty());
+        assert!(room.host_connected());
+        assert!(room.replay.is_none());
+        assert!(room.rematch.is_none());
+        assert!(room.matchmade_bracket.is_none());
+        assert!(!room.matchmade_bot_fill);
+        assert!(room.pool_max_players.is_none());
+        assert_eq!(room.max_players, 4);
+        assert!(!room.game_started);
+        assert!(room.auto_start);
+    }
+    assert!(state.players.get(&human_id).unwrap().room_id.is_none());
+    assert!(state.players.get(&bot_id).unwrap().room_id.is_none());
+    assert_eq!(
+        state.players.get(&host_id).unwrap().room_id.as_deref(),
+        Some(room_id.as_str())
+    );
+    // A player can immediately occupy the same persistent hosted room again.
+    lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();
+    let _ = human.close(None).await;
+    let _ = bot.close(None).await;
+    let _ = host.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        human_task.await.unwrap().unwrap();
+        bot_task.await.unwrap().unwrap();
+        host_task.await.unwrap().unwrap();
+    })
+    .await
+    .expect("test connections must settle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
+    use manabrew_server::{
+        lobby,
+        protocol::{EngineKind, GameFormat, RoomStatus},
+        replay::GameReplayCache,
+    };
+
+    for (finished, second_human) in [(false, false), (true, true)] {
+        let state = Arc::new(ServerState::new(
+            "test-key".into(),
+            4,
+            None,
+            analytics::AnalyticsHandle::disabled(),
+            None,
+            None,
+        ));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut host, host_task, host_id) = named_client(&listener, state.clone(), "host").await;
+        let (mut human, human_task, human_id) =
+            named_client(&listener, state.clone(), "human").await;
+        let (mut other, other_task, other_id) =
+            named_client(&listener, state.clone(), "other").await;
+        let (info, _) = lobby::create_room_sync(
+            &state,
+            &host_id,
+            "Hosted table".into(),
+            4,
+            GameFormat::Commander,
+            manabrew_server::protocol::PROTOCOL_VERSION,
+            true,
+            EngineKind::Forge,
+            None,
+            None,
+            None,
+            None,
+            Some(90),
+            None,
+        )
+        .unwrap();
+        let room_id = info.room_id;
+        lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();
+        lobby::join_room_sync(
+            &state,
+            &other_id,
+            &room_id,
+            false,
+            !second_human,
+            None,
+            Some(1),
+        )
+        .unwrap();
+        {
+            let mut room = state.rooms.get_mut(&room_id).unwrap();
+            room.status = RoomStatus::InGame;
+            room.game_started = true;
+            let mut replay = GameReplayCache::new(
+                "retained-game".into(),
+                vec!["human".into(), "other".into()],
+                vec![],
+                if second_human {
+                    vec!["human".into(), "other".into()]
+                } else {
+                    vec!["human".into()]
+                },
+                40,
+            );
+            replay.outcome.reported = finished;
+            replay.outcome.game_over = finished;
+            room.replay = Some(replay);
+        }
+        if finished {
+            lobby::finish_game_sync(&state, &host_id, "retained-game").unwrap();
+            let _ = other.close(None).await;
+            tokio::time::timeout(Duration::from_secs(5), other_task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        }
+        send(&mut human, serde_json::json!({"type": "LeaveRoom"})).await;
+        send(&mut human, serde_json::json!({"type": "ListRooms"})).await;
+        let listing = receive(&mut human, "RoomList").await;
+        let listed = listing["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|room| room["room_id"] == room_id)
+            .unwrap();
+        assert_eq!(
+            listed["status"],
+            if finished { "Finished" } else { "InGame" }
+        );
+        {
+            let room = state.rooms.get(&room_id).unwrap();
+            assert_eq!(room.replay.as_ref().unwrap().game_id, "retained-game");
+            assert!(room.players.iter().any(|p| p.player_id == other_id));
+        }
+        let _ = human.close(None).await;
+        let _ = host.close(None).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            human_task.await.unwrap().unwrap();
+            host_task.await.unwrap().unwrap();
+        })
+        .await
+        .unwrap();
+    }
+}
