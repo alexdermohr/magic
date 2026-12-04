@@ -32,6 +32,54 @@
 		header Cross-Origin-Resource-Policy "same-origin"
 	}
 
+	@edhrec {
+		method GET HEAD
+		path_regexp edhrec ^/edhrec-api/combos/([a-z-]+)/([0-9-]+)\.json$
+	}
+	handle @edhrec {
+		rewrite * /pages/combos/{re.edhrec.1}/{re.edhrec.2}.json
+		reverse_proxy https://json.edhrec.com {
+			header_up Host json.edhrec.com
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-For
+			header_up -Cookie
+			header_up -Authorization
+			header_down -Set-Cookie
+			header_down -Access-Control-Allow-Origin
+			header_down -Cross-Origin-Resource-Policy
+		}
+		header Cross-Origin-Resource-Policy "same-origin"
+		header Cache-Control "no-store"
+	}
+
+	@spellbook {
+		method POST
+		path /spellbook-api/find-my-combos
+	}
+	handle @spellbook {
+		request_body {
+			max_size 128KB
+		}
+		rewrite * /find-my-combos
+		reverse_proxy https://backend.commanderspellbook.com {
+			header_up Host backend.commanderspellbook.com
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-For
+			header_up -Cookie
+			header_up -Authorization
+			header_down -Set-Cookie
+			header_down -Access-Control-Allow-Origin
+			header_down -Cross-Origin-Resource-Policy
+		}
+		header Cross-Origin-Resource-Policy "same-origin"
+		header Cache-Control "no-store"
+	}
+
+	@unsupported_bracket_api path /spellbook-api /spellbook-api/* /edhrec-api /edhrec-api/*
+	handle @unsupported_bracket_api {
+		respond 404
+	}
+
 	@cubecobra path_regexp cubecobra ^/cubecobra-download/cube/api/cubeJSON/([A-Za-z0-9-]+)$
 	handle @cubecobra {
 		rewrite * /cube/api/cubeJSON/{re.cubecobra.1}
