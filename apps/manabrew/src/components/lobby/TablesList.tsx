@@ -40,6 +40,7 @@ interface TablesListProps {
   onSetMaxPlayers?: (maxPlayers: number) => void;
   deckSelection?: TableRoomDeckSelection;
   onStartGame: () => void;
+  onResumeGame?: () => void;
   onStartDraft?: () => void;
   onStartSealed?: () => void;
   startingLimited?: boolean;
@@ -74,6 +75,7 @@ export function TablesList({
   onSetMaxPlayers,
   deckSelection,
   onStartGame,
+  onResumeGame,
   onStartDraft,
   onStartSealed,
   startingLimited = false,
@@ -163,6 +165,7 @@ export function TablesList({
           onSetMaxPlayers={onSetMaxPlayers}
           deckSelection={deckSelection}
           onStartGame={onStartGame}
+          onResumeGame={onResumeGame}
           onStartDraft={onStartDraft}
           onStartSealed={onStartSealed}
           startingLimited={startingLimited}
