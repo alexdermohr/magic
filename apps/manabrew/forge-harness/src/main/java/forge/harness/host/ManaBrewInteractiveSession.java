@@ -3183,7 +3183,11 @@ public final class ManaBrewInteractiveSession {
         final String origin = declaredOrigin != null
                 ? declaredOrigin
                 : "choose_target_card".equals(promptKind) ? targetPromptZone(candidates) : null;
-        final String intent = intentFromApi(api, destination, counterType, origin);
+        final boolean treasureConversion = ("Animate".equals(api) || "AnimateAll".equals(api))
+                && ability.hasParam("RemoveAllAbilities")
+                && ability.hasParam("RemoveCardTypes")
+                && Set.of("Artifact,Treasure", "Treasure,Artifact").contains(ability.getParamOrDefault("Types", ""));
+        final String intent = treasureConversion ? "debuff" : intentFromApi(api, destination, counterType, origin);
 
         final List<TargetRef> candidateRefs = new java.util.ArrayList<>();
         if ("choose_target_any".equals(promptKind)) {
