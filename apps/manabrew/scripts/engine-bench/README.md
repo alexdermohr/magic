@@ -20,7 +20,14 @@ basenames or deck files, `--out` the JSONL, `--timeout` seconds. By default the
 human seat passes on every priority, so a reading is the AI's cost and not a
 scripted line of play. `--policy greedy` plays a land a turn, casts what
 auto-pay can cover and attacks with everything, which puts the human's
-permanents on the board. `--engine <dir>` loads a checkout's
+permanents on the board. The WASM driver explicitly requests Forge's internal
+AI for all opponents; it rejects unexpected remote-seat prompts. Engine
+errors, unsupported prompts, loop limits and timeouts are non-results, not
+concessions or natural endings. The end record includes the winner only if a
+terminal view was observed. This is a latency workload, not a head-to-head
+win-rate test of two Forge builds.
+
+`--engine <dir>` loads a checkout's
 `packages/forge-wasm` (after `yarn build:forge-wasm`) instead of the npm
 package. `--games N` plays N games in one engine and samples the host heap
 between them. `--seed` pins the shuffle.
