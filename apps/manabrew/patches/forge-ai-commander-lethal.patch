@@ -1,0 +1,94 @@
+diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/src/main/java/forge/ai/AiAttackController.java
+--- a/forge-ai/src/main/java/forge/ai/AiAttackController.java
++++ b/forge-ai/src/main/java/forge/ai/AiAttackController.java
+@@ -23,6 +23,7 @@
+ import org.apache.commons.lang3.StringUtils;
+ import forge.ai.ability.AnimateAi;
+ import forge.game.GameEntity;
++import forge.game.GameType;
+ import forge.game.ability.AbilityUtils;
+ import forge.game.ability.ApiType;
+ import forge.game.ability.effects.ProtectEffect;
+@@ -81,6 +82,7 @@
+     private Player defendingOpponent;
+
+     private int aiAggression = 0; // how aggressive the ai is attack will be depending on circumstances
++    private final boolean singleAttacker;
+     private final boolean nextTurn; // include creature that can only attack/block next turn
+
+     /**
+@@ -97,6 +99,7 @@
+         this.ai = ai;
+         defendingOpponent = choosePreferredDefenderPlayer(ai, true);
+         myList = ai.getCreaturesInPlay();
++        this.singleAttacker = false;
+         this.nextTurn = nextTurn;
+         refreshCombatants(defendingOpponent);
+     } // overloaded constructor to evaluate attackers that should attack next turn
+@@ -106,6 +109,7 @@
+         defendingOpponent = choosePreferredDefenderPlayer(ai, true);
+         this.oppList = getOpponentCreatures(defendingOpponent);
+         myList = ai.getCreaturesInPlay();
++        this.singleAttacker = true;
+         this.nextTurn = false;
+         this.attackers = new ArrayList<>();
+         if (CombatUtil.canAttack(attacker, defendingOpponent) && !isPointlessAttackOnProtectedPlayer(attacker, defendingOpponent)) {
+@@ -634,6 +638,44 @@
+         }
+     }
+
++    private Player findCommanderLethalDefender(final Combat combat) {
++        final var rules = ai.getGame().getRules();
++        final int threshold = rules.getCommanderDamageToLose();
++        if (!rules.hasAppliedVariant(GameType.Commander) || rules.hasSharedTeamTurns()
++                || threshold <= 0 || singleAttacker || nextTurn || combat != ai.getGame().getCombat()
++                || !ai.getController().isAI() || !ai.equals(combat.getAttackingPlayer())
++                || !combat.getAttackers().isEmpty() || ai.cantWin()) {
++            return null;
++        }
++        for (final Card commander : myList) {
++            if (!commander.isCommander() || !commander.getController().equals(ai)
++                    || commander.getNetCombatDamage() <= 0) {
++                continue;
++            }
++            for (final Player opponent : ai.getOpponents()) {
++                final int remaining = threshold - opponent.getCommanderDamage(commander);
++                if (remaining <= 0 || remaining > commander.getNetCombatDamage()
++                        || opponent.cantLose() || !combat.getDefenders().contains(opponent)
++                        || !CombatUtil.canAttack(commander, opponent)
++                        || CombatUtil.getAttackCost(ai.getGame(), commander, opponent) != null
++                        || isDamageProtected(opponent, commander)) {
++                    continue;
++                }
++                // Do not turn a single attainable kill into an all-creature assault.
++                if (CombatUtil.getPossibleAttackers(ai).size() != 1
++                        || combat.getAttackConstraints().countViolations(Map.of(commander, opponent)) != 0
++                        || ComputerUtil.hasAFogEffect(opponent, ai, true)
++                        || CombatUtil.canBeBlocked(commander, getOpponentCreatures(opponent), combat)) {
++                    continue;
++                }
++                if (ComputerUtilCombat.damageIfUnblocked(commander, opponent, combat, true) >= remaining) {
++                    return opponent;
++                }
++            }
++        }
++        return null;
++    }
++
+     private boolean doAssault() {
+         if (ai.cantWin()) {
+             return false;
+@@ -889,7 +931,12 @@
+             }
+
+             // TODO ideally requirements and attackMax are calculated first. so AI knows which attackers can't contribute
+-            final boolean bAssault = doAssault();
++            final Player commanderLethalDefender = findCommanderLethalDefender(combat);
++            if (commanderLethalDefender != null && commanderLethalDefender != defendingOpponent) {
++                defendingOpponent = commanderLethalDefender;
++                refreshCombatants(defendingOpponent);
++            }
++            final boolean bAssault = commanderLethalDefender != null || doAssault();
+
+             // Determine who will be attacked
+             GameEntity defender = chooseDefender(combat, bAssault);
