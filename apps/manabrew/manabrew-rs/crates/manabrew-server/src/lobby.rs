@@ -582,7 +582,7 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
         }
     }
 
-    let (room_empty, no_connected_players, finished_game) = {
+    let (room_empty, no_connected_players, abandoned_game) = {
         let mut room = state
             .rooms
             .get_mut(&room_id)
@@ -611,14 +611,14 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
             );
             return Ok(());
         }
-        let leaving_finished_human = is_finished_hosted_forge(&room)
+        let leaving_hosted_human = is_ordinary_hosted_forge(&room)
             && room
                 .players
                 .iter()
                 .any(|p| p.player_id == player_id && !p.is_bot);
         room.remove_participant(player_id);
-        let finished_game = if leaving_finished_human && room.players.iter().all(|p| p.is_bot) {
-            room.replay.as_ref().map(|r| r.game_id.clone())
+        let abandoned_game = if leaving_hosted_human && room.players.iter().all(|p| p.is_bot) {
+            Some(room.replay.as_ref().map(|r| r.game_id.clone()))
         } else {
             None
         };
@@ -631,7 +631,7 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
         if !empty && !no_connected && room.players.is_empty() {
             room.reset_lobby_settings();
         }
-        (empty, no_connected, finished_game)
+        (empty, no_connected, abandoned_game)
     };
 
     if room_empty || no_connected_players {
@@ -641,14 +641,14 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
     if let Some(mut player) = state.players.get_mut(player_id) {
         player.room_id = None;
     }
-    if let Some(game_id) = finished_game {
-        // Recheck the terminal game and remaining seats under the reset write guard.
-        // A disconnected human still owns a seat and must not lose the rematch.
+    if let Some(game_id) = abandoned_game {
+        // The last human explicitly left, not merely disconnected. Recheck the
+        // game identity and seats under the reset guard before releasing the table.
         if let Some((info, notify)) =
             reset_room_to_lobby_if(state, &room_id, GameEndReason::Abandoned, |room| {
-                is_finished_hosted_forge(room)
+                is_ordinary_hosted_forge(room)
                     && room.players.iter().all(|p| p.is_bot)
-                    && room.replay.as_ref().is_some_and(|r| r.game_id == game_id)
+                    && room.replay.as_ref().map(|r| r.game_id.as_str()) == game_id.as_deref()
             })
         {
             crate::connection::broadcast_to_room(
@@ -1196,9 +1196,8 @@ pub fn end_game_sync(
     Ok((room_id, info, notify))
 }
 
-fn is_finished_hosted_forge(room: &Room) -> bool {
-    room.status == RoomStatus::Finished
-        && room.hosted
+fn is_ordinary_hosted_forge(room: &Room) -> bool {
+    room.hosted
         && room.engine == EngineKind::Forge
         && room.draft_config.is_none()
         && room.sealed_config.is_none()
