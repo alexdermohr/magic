@@ -295,6 +295,7 @@ note({
   policy,
   games,
   engine: engineSource,
+  forgeAi: true,
   decks: deckNames.slice(0, seats),
 });
 
@@ -307,6 +308,12 @@ const logs = [];
 const STALL_MS = Number(option("stall", 5000));
 let lastPrompt = null;
 let logLines = 0;
+let finalView = null;
+
+function fail(why, details = {}) {
+  note({ ev: "end", why, prompts, turn, ...details });
+  exit(why);
+}
 
 function summarise() {
   const decisions = rows.filter((r) => r.ev === "decision");
@@ -348,18 +355,22 @@ function exit(why) {
 }
 
 setTimeout(() => {
-  note({ ev: "end", why: "timeout", prompts, turn, tail: logs.slice(-30).map((l) => l.text) });
-  exit("timeout");
+  fail("timeout", { tail: logs.slice(-30).map((l) => l.text) });
 }, timeoutS * 1000).unref();
 
 const engine = await createForgeEngine({
   onState: (state) => {
+    finalView = state?.gameView ?? finalView;
     const at = state?.gameView?.turn;
     if (typeof at === "number") turn = at;
   },
-  onPrompt: (prompt) => {
+  onPrompt: (prompt, slot) => {
+    if (slot !== undefined) {
+      fail("unexpected_remote_prompt", { slot, type: prompt.input?.type });
+    }
     prompts += 1;
     const type = prompt.input?.type;
+    if (type === "gameOver") return;
     if (answeredAt !== null) {
       note({ ev: "turnaround", type, ms: Date.now() - answeredAt, turn });
       answeredAt = null;
@@ -375,13 +386,15 @@ const engine = await createForgeEngine({
     }
     if (!output) {
       note({ ev: "unhandled", type, prompt: JSON.stringify(prompt).slice(0, 600) });
-      engine.directive({ type: "concede" });
-      return;
+      fail("unhandled_prompt_or_loop", { type });
     }
     answeredAt = Date.now();
     engine.respond(prompt.promptId, { type, output });
   },
-  onError: (error) => note({ ev: "error", error: JSON.stringify(error).slice(0, 300) }),
+  onError: (error, slot) => {
+    const message = error instanceof Error ? error.message : String(error?.message ?? error);
+    fail("engine_error", { error: message.slice(0, 2000), slot });
+  },
   onEvent: (event, payload) => {
     if (event === "forge:decision") {
       note({ ev: "decision", ...payload, turn, offered: lastPrompt?.actions ?? null });
@@ -402,8 +415,11 @@ const engine = await createForgeEngine({
       logLines += 1;
       logs.push({ at: Date.now(), text: payload.text.slice(0, 300) });
       if (logs.length > 2000) logs.splice(0, 1000);
+      if (payload.text.includes("interactive game error")) {
+        fail("engine_error", { error: payload.text.slice(0, 2000) });
+      }
     }
-    if (event === "game:forced_end") finishGame?.("game:forced_end");
+    if (event === "game:forced_end") fail("game:forced_end", { detail: payload });
     if (event === "game:over") finishGame?.("game:over");
   },
 });
@@ -417,12 +433,18 @@ for (game = 1; game <= games; game += 1) {
   answeredAt = null;
   greedy.landPlayedOn = -1;
   greedy.turn = undefined;
+  loop.turn = -1;
+  loop.counts.clear();
+  loop.flipped = false;
+  finalView = null;
+  logLines = 0;
   gameStartedAt = Date.now();
   const ended = new Promise((resolve) => {
     finishGame = resolve;
   });
   await engine.startGame({
     deck: decks[0],
+    forgeAi: true,
     opponentDecks: decks.slice(1),
     commanderName: decks[0].commanders[0].name,
     ...(seed === null ? {} : { seed }),
@@ -437,6 +459,8 @@ for (game = 1; game <= games; game += 1) {
     turn,
     duration_ms: Date.now() - gameStartedAt,
     logLines,
+    winnerId: finalView?.gameOver === true ? finalView.winnerId ?? null : null,
+    terminalViewObserved: finalView?.gameOver === true,
     memory: memory(),
     tail: why === "game:over" ? [] : logs.slice(-30).map((l) => l.text),
   });
