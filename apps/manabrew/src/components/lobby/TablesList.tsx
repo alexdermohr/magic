@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useIsShortScreen, useIsTouch } from "@/hooks/useBreakpoints";
 const HIDDEN_ROOM_NAMES = new Set(["free room", "free pod"]);
+import type { BotBracketFilter } from "./randomBotDecks";
 import type { TableRoomDeckSelection } from "./tableRoom.types";
 interface TablesListProps {
   rooms: RoomInfo[];
@@ -45,6 +46,8 @@ interface TablesListProps {
   startingGame?: boolean;
   onAddBot?: (seatIndex: number) => void;
   onRemoveBot?: (username: string) => void;
+  botBracketFilter?: BotBracketFilter;
+  onBotBracketFilterChange?: (filter: BotBracketFilter) => void;
   onFillBots?: () => void;
   onRandomBot?: (seatIndex: number) => void;
   onRerollBot?: (username: string) => void;
@@ -77,6 +80,8 @@ export function TablesList({
   startingGame = false,
   onAddBot,
   onRemoveBot,
+  botBracketFilter,
+  onBotBracketFilterChange,
   onFillBots,
   onRandomBot,
   onRerollBot,
@@ -164,6 +169,8 @@ export function TablesList({
           startingGame={startingGame}
           onAddBot={onAddBot}
           onRemoveBot={onRemoveBot}
+          botBracketFilter={botBracketFilter}
+          onBotBracketFilterChange={onBotBracketFilterChange}
           onFillBots={onFillBots}
           onRandomBot={onRandomBot}
           onRerollBot={onRerollBot}

@@ -85,6 +85,36 @@ describe("deck bracket cache", () => {
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 
+  it("shares in-flight assessments but rejects fallback estimates for strict filters and retries", async () => {
+    fixture.findMyCombos.mockRejectedValueOnce(new Error("offline"));
+    const { deckBracket, completeDeckBracket } = await load();
+    const candidate = deck("Mana Crypt");
+    const results = await Promise.allSettled([
+      deckBracket(candidate),
+      completeDeckBracket(candidate),
+    ]);
+    expect(results[0]).toEqual({ status: "fulfilled", value: 3 });
+    expect(results[1].status).toBe("rejected");
+    expect(fixture.findMyCombos).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(KEY)).toBeNull();
+
+    expect(await completeDeckBracket(candidate)).toBe(3);
+    expect(fixture.findMyCombos).toHaveBeenCalledTimes(2);
+    expect(await deckBracket(candidate)).toBe(3);
+    expect(fixture.findMyCombos).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects incomplete community data and retries the same deck after recovery", async () => {
+    fixture.unavailable = true;
+    const { completeDeckBracket } = await load();
+    const candidate = deck("Mana Crypt");
+    await expect(completeDeckBracket(candidate)).rejects.toThrow("Incomplete");
+    expect(localStorage.getItem(KEY)).toBeNull();
+    fixture.unavailable = false;
+    expect(await completeDeckBracket(candidate)).toBe(3);
+    expect(fixture.findMyCombos).toHaveBeenCalledTimes(2);
+  });
+
   it("rechecks stale entries but still shows them", async () => {
     const first = await load();
     await first.deckBracket(deck("Mana Crypt"));

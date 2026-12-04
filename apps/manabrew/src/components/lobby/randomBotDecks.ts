@@ -1,6 +1,15 @@
 import type { Deck } from "@/protocol/deck";
 import { stripUsernameTag } from "@/lib/username";
 
+export const BOT_BRACKET_FILTERS = [
+  { value: "all", label: "Any bracket" },
+  { value: "low", label: "1–2 · Casual" },
+  { value: "3", label: "3 · Upgraded" },
+  { value: "high", label: "4–5 · High power" },
+] as const;
+
+export type BotBracketFilter = (typeof BOT_BRACKET_FILTERS)[number]["value"];
+
 export interface BotDeckChoice {
   name: string;
   deck: Deck;
@@ -50,6 +59,48 @@ export function chooseRandomBotDecks<T extends BotDeckChoice>(
     result.push(available.splice(index, 1)[0]);
   }
   return result;
+}
+
+export async function chooseRandomBracketBotDecks<T extends BotDeckChoice>(
+  candidates: readonly T[],
+  count: number,
+  occupiedNames: readonly string[],
+  occupiedDecks: readonly Deck[],
+  filter: BotBracketFilter,
+  resolveBracket: (deck: Deck) => Promise<number>,
+  concurrency: number,
+  random = Math.random,
+): Promise<{ chosen: T[]; unrated: number }> {
+  if (filter === "all" || count <= 0) {
+    return {
+      chosen: chooseRandomBotDecks(candidates, count, occupiedNames, occupiedDecks, random),
+      unrated: 0,
+    };
+  }
+  const pool = chooseRandomBotDecks(
+    candidates,
+    candidates.length,
+    occupiedNames,
+    occupiedDecks,
+    random,
+  );
+  const chosen: T[] = [];
+  let unrated = 0;
+  for (let i = 0; i < pool.length && chosen.length < count; i += concurrency) {
+    const batch = pool.slice(i, i + concurrency);
+    const ratings = await Promise.allSettled(batch.map(({ deck }) => resolveBracket(deck)));
+    ratings.forEach((rating, index) => {
+      if (rating.status !== "fulfilled" || ![1, 2, 3, 4, 5].includes(rating.value)) {
+        unrated++;
+        return;
+      }
+      const bracket = rating.value;
+      const matches =
+        filter === "low" ? bracket <= 2 : filter === "high" ? bracket >= 4 : bracket === 3;
+      if (matches && chosen.length < count) chosen.push(batch[index]);
+    });
+  }
+  return { chosen, unrated };
 }
 
 export function botUsername(deckName: string, occupied: readonly string[]): string {
