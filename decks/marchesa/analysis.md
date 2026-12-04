@@ -1,4 +1,42 @@
-# Marchesa, the Black Rose — Bracket 3 v4.2
+# Marchesa, the Black Rose — Bracket 3 v5
+
+**Stand:** 2026-12-04 · Grixis · 100 Karten einschließlich Commander · 37 Länder
+
+## V5: gezielte Funktionsverbesserungen
+
+| Raus | Rein | Nutzen und Preis |
+|---|---|---|
+| Inti, Seneschal of the Sun | Gev, Scaled Scorch | Andere Kreaturen erhalten beim Eintritt je eine zusätzliche +1/+1-Marke pro Gegner, der im laufenden Zug Leben verloren hat. Opfer-Payoffs können dies ohne Angriff aktivieren. Gev muss bereits im Spiel sein und markiert sich nicht selbst; Intis Impulskartenvorteil und Trample entfallen. |
+| Vampiric Tutor | Cyclonic Rift | Tauscht redundante Suche gegen flexiblen Bounce und bei Overload asymmetrischen Reset. Demonic Tutor, Diabolic Intent, Imperial Recruiter und Spellseeker bleiben. Rift ist kein dauerhaftes Removal; Overload kostet sieben Mana. |
+| Body Launderer | Slip Out the Back | Ein Mana für eine Marke und Phasing als Schutz gegen gezieltes Exil, Bounce und viele Wipes. Die Rekursionsfähigkeit von Marchesa fehlt, solange sie ausgephast ist; markierte Kreaturen möglichst vor dem Phasing opfern, wenn ein Wipe bevorsteht. Verlust einer rekursiven Kreatur und Connive. |
+
+Die Game-Changer-Kombination ist Rhystic Study, Demonic Tutor, Cyclonic Rift (drei). 30 weitere Kreaturen, 12 Artefakte, vier Verzauberungen, neun Spontanzauber, sieben Hexereien, 37 Länder und ein Commander. Keine Landänderung: Opal Palace würde eine zusätzliche Manaausgabe für die erste Marke verlangen; Xander's Lounge bleibt als fetchbares Dreifarbenland.
+
+## Spielplan
+
+- Früh Mana, Opferausgang und Markenquelle aufbauen. Marchesa vor Removal markieren; bei eigenem Tod gegebenenfalls im Friedhof lassen, damit der verzögerte Trigger sie zurückholt.
+- Gev mit einem bereits aktiven Schadens-/Lebensverlust-Payoff verbinden. Gev und gleichzeitig zurückkehrende Kreaturen erhalten durch Gev keine zusätzlichen Marken. Uncivil Unrest liefert eine unabhängige Markenquelle; Fain und Andúril bleiben für ihre anderen Funktionen.
+- Markierte Kreaturen vor Beginn eines Endsegments opfern. Ein Opfer erst während Braids' Endsegment-Trigger führt normalerweise zur Rückkehr im nächsten Endsegment eines anderen Spielers.
+- Gegen Friedhofshass vor der Rekursion interagieren: Rift kann gegnerische Nichtland-Permanents auf die Hand schicken; Withering Torment und Chaos Warp ergänzen die Antworten. Bereits exilierte Kreaturen bleiben verloren.
+- Kokusho, Gray Merchant und die vorhandenen Aristocrats-Payoffs bleiben die primären Finisher; Rift ermöglicht auch einen entscheidenden Angriff.
+
+## Gegenprüfung und Grenzen
+
+Die Alternative, Vampiric Tutor zu behalten, ist besonders sinnvoll, wenn die Engine ohne zusätzliche Suche zu selten zustande kommt. V5 priorisiert dagegen Handlungsfähigkeit bei gegnerischer Boardüberlegenheit. Gev ist kein universeller Ersatz für Markenquellen und wird nicht zusammen mit Persist-Kreaturen ergänzt. Vorhandene Opfer-/Rekursionssynergien bleiben stark; kein vollständiger externer Combo-Audit und keine vergleichenden Spieltests. Bracket 3 ist ein begründetes Ziel, nicht ein empirischer Nachweis.
+
+Testkriterien für Vergleich mit v4.2: erste gesicherte Marchesa, erste wiederkehrende Kreatur, tote Karten auf der Hand, Wiederaufbau nach Wipe/Friedhofshass und Auswirkung des entfallenen Tutors. Keine Siegquotensteigerung behaupten, bis vergleichbare Partien vorliegen.
+
+## Quellen
+
+- [Commander/Brackets](https://magic.wizards.com/en/formats/commander)
+- [Game-Changer-Liste, Stand 3. Dezember 2026](https://commandernexus.com/game-changers)
+- [Gev](https://mtg.wtf/card/blb/214/Gev-Scaled-Scorch)
+- [Slip Out the Back](https://mtg.wtf/card/clu/99/Slip-Out-the-Back)
+- [V4.2-Snapshot](versions/2026-10-12-bracket3-v4-2.txt)
+- [V5-Snapshot](versions/2026-12-04-bracket3-v5.txt)
+
+## Historische Analyse v4.2 (unverändert als Historie)
+
 
 **Stand:** 2026-10-12 · **Grixis** (Blau/Schwarz/Rot) · **100 Karten inklusive Commander** · **37 Länder**
 
@@ -89,3 +127,4 @@ Marchesa braucht zugleich Markenquellen, Opfermöglichkeiten und wiederkehrende 
 - Format, Brackets, Bannliste: https://magic.wizards.com/en/formats/commander
 - Game Changers: https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-october-21-2025
 - Kartenregeln: https://mtg.wtf
+
