@@ -24,7 +24,8 @@ interface StoredBrackets {
   entries: Record<string, StoredBracket>;
 }
 
-const deckBrackets = new Map<string, Promise<number>>();
+type BracketAssessment = { bracket: number; complete: boolean };
+const deckBrackets = new Map<string, Promise<BracketAssessment>>();
 let stored: Record<string, StoredBracket> | null = null;
 
 /** cyrb53: a stable 53-bit key for a deck signature. */
@@ -88,7 +89,7 @@ export function hasFreshDeckBracket(deck: Deck): boolean {
 
 /** `complete` is false when combo data was missing and the bracket is a fallback
  *  estimate. Only complete results are stored across sessions. */
-async function assessDeckBracket(deck: Deck): Promise<{ bracket: number; complete: boolean }> {
+async function assessDeckBracket(deck: Deck): Promise<BracketAssessment> {
   const gameChangers = await fetchGameChangers();
   try {
     const combos = await findMyCombos(
@@ -106,22 +107,36 @@ async function assessDeckBracket(deck: Deck): Promise<{ bracket: number; complet
   }
 }
 
-export function deckBracket(deck: Deck): Promise<number> {
+function deckBracketAssessment(deck: Deck): Promise<BracketAssessment> {
   const signature = deckAnalysisSignature(deck);
-  const entry = storedBrackets()[signatureKey(signature)];
+  const key = signatureKey(signature);
+  const entry = storedBrackets()[key];
   if (entry && Date.now() - entry.checkedAt < DECK_BRACKET_TTL_MS) {
-    return Promise.resolve(entry.bracket);
+    return Promise.resolve({ bracket: entry.bracket, complete: true });
   }
-  let bracket = deckBrackets.get(signature);
-  if (!bracket) {
-    bracket = assessDeckBracket(deck).then(({ bracket, complete }) => {
-      if (complete) storeBracket(signatureKey(signature), bracket);
-      return bracket;
-    });
-    deckBrackets.set(signature, bracket);
-    bracket.catch(() => deckBrackets.delete(signature));
+  let pending = deckBrackets.get(signature);
+  if (!pending) {
+    pending = assessDeckBracket(deck)
+      .then((assessment) => {
+        if (assessment.complete) storeBracket(key, assessment.bracket);
+        return assessment;
+      })
+      .finally(() => deckBrackets.delete(signature));
+    deckBrackets.set(signature, pending);
   }
-  return bracket;
+  return pending;
+}
+
+/** Matchmaking retains the best-effort estimate during provider outages. */
+export async function deckBracket(deck: Deck): Promise<number> {
+  return (await deckBracketAssessment(deck)).bracket;
+}
+
+/** Strict filters must not admit decks whose combo assessment is incomplete. */
+export async function completeDeckBracket(deck: Deck): Promise<number> {
+  const assessment = await deckBracketAssessment(deck);
+  if (!assessment.complete) throw new Error("Incomplete Commander bracket assessment.");
+  return assessment.bracket;
 }
 
 export async function commanderQueueDecks(decks: Deck[]): Promise<QueuedDeck[]> {

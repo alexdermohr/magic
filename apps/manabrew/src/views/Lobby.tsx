@@ -58,7 +58,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { findOrHostLanRelay, isUnreachable } from "@/lib/lanRelay";
 import { useTableAutoStart } from "@/components/lobby/useTableAutoStart";
 import { tableController } from "@/components/lobby/tables.utils";
-import { ANALYSIS_CONCURRENCY, commanderQueueDecks, deckBracket } from "@/lib/queueDecks";
+import { ANALYSIS_CONCURRENCY, commanderQueueDecks, completeDeckBracket } from "@/lib/queueDecks";
 import { trackClientUiAction } from "@/lib/clientAnalyticsFunnel";
 
 const START_GAME_ACK_TIMEOUT_MS = 5000;
@@ -653,7 +653,7 @@ export default function Lobby() {
         initial.names,
         initial.decks,
         filter,
-        deckBracket,
+        completeDeckBracket,
         ANALYSIS_CONCURRENCY,
       );
       const latest = botLobby(roomId);
