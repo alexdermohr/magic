@@ -519,6 +519,11 @@ async fn explicit_last_human_departure_reopens_finished_hosted_table() {
         let mut room = state.rooms.get_mut(&room_id).unwrap();
         room.status = RoomStatus::InGame;
         room.game_started = true;
+        room.matchmade_bracket = Some(3);
+        room.matchmade_bot_fill = true;
+        room.pool_max_players = Some(4);
+        room.max_players = 2;
+        room.auto_start = false;
         let mut replay = GameReplayCache::new(
             "finished-game".into(),
             vec!["human".into(), "bot".into()],
@@ -551,6 +556,12 @@ async fn explicit_last_human_departure_reopens_finished_hosted_table() {
         assert!(room.host_connected());
         assert!(room.replay.is_none());
         assert!(room.rematch.is_none());
+        assert!(room.matchmade_bracket.is_none());
+        assert!(!room.matchmade_bot_fill);
+        assert!(room.pool_max_players.is_none());
+        assert_eq!(room.max_players, 4);
+        assert!(!room.game_started);
+        assert!(room.auto_start);
     }
     assert!(state.players.get(&human_id).unwrap().room_id.is_none());
     assert!(state.players.get(&bot_id).unwrap().room_id.is_none());

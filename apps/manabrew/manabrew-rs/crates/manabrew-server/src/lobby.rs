@@ -1252,7 +1252,13 @@ fn reset_room_to_lobby_if(
             std::mem::take(&mut room.limited_matches)
         };
         if !paired_limited {
-            room.players.clear();
+            if room.hosted {
+                for pid in &cleared {
+                    room.remove_participant(pid);
+                }
+            } else {
+                room.players.clear();
+            }
             room.limited_session_id = None;
             room.draft_clock = None;
         }
