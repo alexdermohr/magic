@@ -477,6 +477,31 @@ async fn named_client(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn explicit_last_human_departure_reopens_finished_hosted_table() {
+    assert_explicit_last_human_departure_reopens_hosted_table(
+        manabrew_server::protocol::RoomStatus::Finished,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_last_human_departure_reopens_active_hosted_table() {
+    assert_explicit_last_human_departure_reopens_hosted_table(
+        manabrew_server::protocol::RoomStatus::InGame,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_last_human_departure_reopens_bot_occupied_lobby() {
+    assert_explicit_last_human_departure_reopens_hosted_table(
+        manabrew_server::protocol::RoomStatus::Lobby,
+    )
+    .await;
+}
+
+async fn assert_explicit_last_human_departure_reopens_hosted_table(
+    status: manabrew_server::protocol::RoomStatus,
+) {
     use manabrew_server::{
         lobby,
         protocol::{EngineKind, GameFormat, RoomStatus},
@@ -517,8 +542,12 @@ async fn explicit_last_human_departure_reopens_finished_hosted_table() {
     lobby::join_room_sync(&state, &bot_id, &room_id, false, true, None, Some(1)).unwrap();
     {
         let mut room = state.rooms.get_mut(&room_id).unwrap();
-        room.status = RoomStatus::InGame;
-        room.game_started = true;
+        room.status = if status == RoomStatus::Finished {
+            RoomStatus::InGame
+        } else {
+            status.clone()
+        };
+        room.game_started = status != RoomStatus::Lobby;
         room.matchmade_bracket = Some(3);
         room.matchmade_bot_fill = true;
         room.pool_max_players = Some(4);
@@ -531,11 +560,15 @@ async fn explicit_last_human_departure_reopens_finished_hosted_table() {
             vec!["human".into()],
             40,
         );
-        replay.outcome.reported = true;
-        replay.outcome.game_over = true;
-        room.replay = Some(replay);
+        replay.outcome.reported = status == RoomStatus::Finished;
+        replay.outcome.game_over = status == RoomStatus::Finished;
+        if status != RoomStatus::Lobby {
+            room.replay = Some(replay);
+        }
     }
-    lobby::finish_game_sync(&state, &host_id, "finished-game").unwrap();
+    if status == RoomStatus::Finished {
+        lobby::finish_game_sync(&state, &host_id, "finished-game").unwrap();
+    }
     send(&mut human, serde_json::json!({"type": "LeaveRoom"})).await;
     send(&mut human, serde_json::json!({"type": "ListRooms"})).await;
     let listing = receive(&mut human, "RoomList").await;
@@ -569,6 +602,8 @@ async fn explicit_last_human_departure_reopens_finished_hosted_table() {
         state.players.get(&host_id).unwrap().room_id.as_deref(),
         Some(room_id.as_str())
     );
+    let aborted = receive(&mut bot, "GameAborted").await;
+    assert_eq!(aborted["room_id"], room_id);
     // A player can immediately occupy the same persistent hosted room again.
     lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();
     let _ = human.close(None).await;
@@ -591,7 +626,7 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
         replay::GameReplayCache,
     };
 
-    for (finished, second_human) in [(false, false), (true, true)] {
+    for (finished, disconnect_other) in [(false, false), (false, true), (true, true)] {
         let state = Arc::new(ServerState::new(
             "test-key".into(),
             4,
@@ -604,7 +639,7 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
         let (mut host, host_task, host_id) = named_client(&listener, state.clone(), "host").await;
         let (mut human, human_task, human_id) =
             named_client(&listener, state.clone(), "human").await;
-        let (mut other, other_task, other_id) =
+        let (mut other, mut other_task, other_id) =
             named_client(&listener, state.clone(), "other").await;
         let (info, _) = lobby::create_room_sync(
             &state,
@@ -630,7 +665,7 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
             &other_id,
             &room_id,
             false,
-            !second_human,
+            false,
             None,
             Some(1),
         )
@@ -643,11 +678,7 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
                 "retained-game".into(),
                 vec!["human".into(), "other".into()],
                 vec![],
-                if second_human {
-                    vec!["human".into(), "other".into()]
-                } else {
-                    vec!["human".into()]
-                },
+                vec!["human".into(), "other".into()],
                 40,
             );
             replay.outcome.reported = finished;
@@ -656,8 +687,10 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
         }
         if finished {
             lobby::finish_game_sync(&state, &host_id, "retained-game").unwrap();
+        }
+        if disconnect_other {
             let _ = other.close(None).await;
-            tokio::time::timeout(Duration::from_secs(5), other_task)
+            tokio::time::timeout(Duration::from_secs(5), &mut other_task)
                 .await
                 .unwrap()
                 .unwrap()
@@ -680,6 +713,14 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
             let room = state.rooms.get(&room_id).unwrap();
             assert_eq!(room.replay.as_ref().unwrap().game_id, "retained-game");
             assert!(room.players.iter().any(|p| p.player_id == other_id));
+        }
+        if !disconnect_other {
+            let _ = other.close(None).await;
+            tokio::time::timeout(Duration::from_secs(5), other_task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
         }
         let _ = human.close(None).await;
         let _ = host.close(None).await;
