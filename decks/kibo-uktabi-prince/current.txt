@@ -60,7 +60,7 @@ Deck
 1 Return of the Wildspeaker
 1 Rishkar's Expertise
 1 Garruk's Uprising
-1 The One Ring
+1 The Great Henge
 1 Survival of the Fittest
 1 Champion of Lambholt
 1 Overwhelming Stampede
@@ -86,7 +86,7 @@ Deck
 1 Boseiju, Who Endures
 1 Sokenzan, Crucible of Defiance
 1 Kessig Wolf Run
-1 Bonders' Enclave
+1 Gaea's Cradle
 1 Treetop Village
 1 Yavimaya, Cradle of Growth
 8 Forest
