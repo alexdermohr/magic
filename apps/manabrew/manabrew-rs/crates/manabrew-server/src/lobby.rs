@@ -39,7 +39,10 @@ fn effective_reconnect_timeout_s(
 
 fn parse_hosted_forge_reconnect_policy(value: &str) -> Option<u32> {
     value.trim().parse::<u32>().ok().map(|timeout| {
-        timeout.clamp(MAX_RECONNECT_TIMEOUT_S, MAX_HOSTED_FORGE_RECONNECT_TIMEOUT_S)
+        timeout.clamp(
+            MAX_RECONNECT_TIMEOUT_S,
+            MAX_HOSTED_FORGE_RECONNECT_TIMEOUT_S,
+        )
     })
 }
 
@@ -579,7 +582,7 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
         }
     }
 
-    let (room_empty, no_connected_players) = {
+    let (room_empty, no_connected_players, finished_game) = {
         let mut room = state
             .rooms
             .get_mut(&room_id)
@@ -608,7 +611,17 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
             );
             return Ok(());
         }
+        let leaving_finished_human = is_finished_hosted_forge(&room)
+            && room
+                .players
+                .iter()
+                .any(|p| p.player_id == player_id && !p.is_bot);
         room.remove_participant(player_id);
+        let finished_game = if leaving_finished_human && room.players.iter().all(|p| p.is_bot) {
+            room.replay.as_ref().map(|r| r.game_id.clone())
+        } else {
+            None
+        };
         let empty = room.is_empty();
         let no_connected = if room.parent_limited_room.is_some() {
             !crate::cleanup::paired_room_has_participants(state, &room, std::time::Instant::now())
@@ -618,7 +631,7 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
         if !empty && !no_connected && room.players.is_empty() {
             room.reset_lobby_settings();
         }
-        (empty, no_connected)
+        (empty, no_connected, finished_game)
     };
 
     if room_empty || no_connected_players {
@@ -627,6 +640,31 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
 
     if let Some(mut player) = state.players.get_mut(player_id) {
         player.room_id = None;
+    }
+    if let Some(game_id) = finished_game {
+        // Recheck the terminal game and remaining seats under the reset write guard.
+        // A disconnected human still owns a seat and must not lose the rematch.
+        if let Some((info, notify)) =
+            reset_room_to_lobby_if(state, &room_id, GameEndReason::Abandoned, |room| {
+                is_finished_hosted_forge(room)
+                    && room.players.iter().all(|p| p.is_bot)
+                    && room.replay.as_ref().is_some_and(|r| r.game_id == game_id)
+            })
+        {
+            crate::connection::broadcast_to_room(
+                state,
+                &room_id,
+                &crate::protocol::ServerMessage::RoomUpdate { room: info },
+            );
+            let aborted = crate::protocol::ServerMessage::GameAborted {
+                room_id: room_id.clone(),
+            };
+            if let Ok(json) = serde_json::to_string(&aborted) {
+                for pid in notify {
+                    crate::connection::emit_to(state, &pid, &aborted, &json);
+                }
+            }
+        }
     }
     if parent_empty {
         if let Some(parent_id) = parent_id {
@@ -1158,13 +1196,36 @@ pub fn end_game_sync(
     Ok((room_id, info, notify))
 }
 
+fn is_finished_hosted_forge(room: &Room) -> bool {
+    room.status == RoomStatus::Finished
+        && room.hosted
+        && room.engine == EngineKind::Forge
+        && room.draft_config.is_none()
+        && room.sealed_config.is_none()
+        && room.parent_limited_room.is_none()
+        && room.limited_session_id.is_none()
+        && room.host_connected()
+}
+
 pub fn reset_room_to_lobby(
     state: &Arc<ServerState>,
     room_id: &str,
     reason: GameEndReason,
 ) -> Option<(RoomInfo, Vec<String>)> {
+    reset_room_to_lobby_if(state, room_id, reason, |_| true)
+}
+
+fn reset_room_to_lobby_if(
+    state: &Arc<ServerState>,
+    room_id: &str,
+    reason: GameEndReason,
+    predicate: impl FnOnce(&Room) -> bool,
+) -> Option<(RoomInfo, Vec<String>)> {
     let (info, cleared, paired_limited, children) = {
         let mut room = state.rooms.get_mut(room_id)?;
+        if !predicate(&room) {
+            return None;
+        }
         if let Some(replay) = room.replay.take() {
             if room.status != RoomStatus::Finished {
                 analytics::emit_game_ended(&state.analytics, &room, &replay, reason);
