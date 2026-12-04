@@ -57,7 +57,8 @@ import { Settings, Users } from "lucide-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { findOrHostLanRelay, isUnreachable } from "@/lib/lanRelay";
 import { useTableAutoStart } from "@/components/lobby/useTableAutoStart";
-import { tableController } from "@/components/lobby/tables.utils";
+import { canResumeHostedGame, tableController } from "@/components/lobby/tables.utils";
+import { isActiveGameSessionAbandonmentPending } from "@/lib/activeGameSession";
 import { ANALYSIS_CONCURRENCY, commanderQueueDecks, completeDeckBracket } from "@/lib/queueDecks";
 import { trackClientUiAction } from "@/lib/clientAnalyticsFunnel";
 
@@ -191,6 +192,8 @@ export default function Lobby() {
   );
   const [startingLimited, setStartingLimited] = useState(false);
   const [startingGame, setStartingGame] = useState(false);
+  const leavingRoomId = useServerStore((state) => state.leavingRoomId);
+  const resumingHostedGame = useRef(false);
   const tableAnnouncement = useRef(0);
   const mySelection = useRef<{ deck: Deck; commanderName?: string } | null>(null);
   const [confirmLeaveHostedGame, setConfirmLeaveHostedGame] = useState(false);
@@ -327,6 +330,8 @@ export default function Lobby() {
     if (launch.error) {
       useServerStore.setState({ gameStarted: false });
       toast.error(launch.error);
+      // A failed client launch must not abandon a recoverable hosted Forge seat.
+      if (currentRoom.hosted && currentRoom.engine === "Forge") return;
       if (currentRoom.host === username) {
         void useServerStore.getState().endGame();
       } else {
@@ -434,6 +439,42 @@ export default function Lobby() {
     } catch (e) {
       toast.error(`Failed to start game: ${String(e)}`);
     } finally {
+      setStartingGame(false);
+    }
+  }
+  async function handleResumeHostedGame() {
+    const state = useServerStore.getState();
+    const room = state.currentRoom;
+    const server = getPlatform().server;
+    if (
+      !server ||
+      !room ||
+      resumingHostedGame.current ||
+      startingGame ||
+      state.gameStarted ||
+      useGameStore.getState().isGameActive ||
+      isActiveGameSessionAbandonmentPending() ||
+      !canResumeHostedGame(
+        room,
+        state.playerId,
+        state.players,
+        state.username,
+        state.connected,
+        state.leavingRoomId,
+      )
+    )
+      return;
+    resumingHostedGame.current = true;
+    setStartingGame(true);
+    const ack = awaitGameStartedAck(room.room_id);
+    ack.catch(() => {});
+    try {
+      await server.requestResync();
+      await ack;
+    } catch {
+      toast.error("Could not resume the game. Your table has not been ended. Try again.");
+    } finally {
+      resumingHostedGame.current = false;
       setStartingGame(false);
     }
   }
@@ -840,6 +881,18 @@ export default function Lobby() {
                 busy: deckSelection.busy,
               }}
               onStartGame={handleStartGame}
+              onResumeGame={
+                canResumeHostedGame(
+                  currentRoom,
+                  playerId,
+                  players,
+                  username,
+                  connected,
+                  leavingRoomId,
+                )
+                  ? handleResumeHostedGame
+                  : undefined
+              }
               onStartDraft={() => {
                 trackClientUiAction("lobby_start_limited");
                 return handleStartDraft();

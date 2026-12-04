@@ -1,4 +1,4 @@
-import type { RoomInfo } from "@/types/server";
+import type { PlayerInfo, RoomInfo } from "@/types/server";
 
 export function needsFormatChoice(room: RoomInfo) {
   return (
@@ -27,5 +27,37 @@ export function tableIsReady(room: RoomInfo): boolean {
     room.players.length === room.max_players &&
     room.players.length >= 2 &&
     room.players.every((player) => player.connected && player.ready && !!player.selected_deck_name)
+  );
+}
+
+export function canResumeHostedGame(
+  room: RoomInfo | null,
+  playerId: string | null,
+  players: readonly PlayerInfo[],
+  username: string | null,
+  connected: boolean,
+  leavingRoomId: string | null,
+): boolean {
+  return (
+    connected &&
+    !!playerId &&
+    !!username &&
+    !!room &&
+    !leavingRoomId &&
+    room.hosted &&
+    room.engine === "Forge" &&
+    room.status === "InGame" &&
+    !room.draft_config &&
+    !room.sealed_config &&
+    players.some(
+      (player) =>
+        player.player_id === playerId &&
+        player.username === username &&
+        player.connected &&
+        player.room_id === room.room_id,
+    ) &&
+    room.players.some(
+      (player) => player.username === username && player.connected && !player.is_bot,
+    )
   );
 }
