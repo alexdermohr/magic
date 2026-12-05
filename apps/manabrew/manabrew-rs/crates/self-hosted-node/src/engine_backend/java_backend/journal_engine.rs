@@ -123,15 +123,26 @@ impl JournalEngine {
         }).to_string())
     }
 
+    #[cfg(test)]
     pub(super) fn recovery_restore(&self, snapshot: &Value) -> Result<String, String> {
+        self.recovery_restore_payload(&snapshot.to_string())
+    }
+
+    pub(super) fn recovery_restore_payload(&self, snapshot: &str) -> Result<String, String> {
         let mut bridge = self.bridge.borrow_mut();
         // Only this private recovery RPC can use the enclosing, bounded replay
         // deadline. Ordinary RPCs remain capped at CALL_TIMEOUT.
         let limit = bridge.deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
             .unwrap_or(CALL_TIMEOUT);
-        let response = bridge.call_with_limit(&json!({
-            "command": "restoreReplaySnapshot", "payload": snapshot.to_string()
-        }).to_string(), limit)?;
+        #[derive(serde::Serialize)]
+        struct RestoreRequest<'a> {
+            command: &'static str,
+            payload: &'a str,
+        }
+        let request = serde_json::to_string(&RestoreRequest {
+            command: "restoreReplaySnapshot", payload: snapshot,
+        }).map_err(|_| "cannot encode recovery restore request")?;
+        let response = bridge.call_with_limit(&request, limit)?;
         serde_json::from_str::<StartGameResponse>(&response)
             .map(|response| response.session_id)
             .map_err(|_| "invalid restore session identity".into())

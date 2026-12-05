@@ -2,7 +2,7 @@
 //! Commit-barrier ownership is exclusive to this consumer, not interactive rewind.
 use super::*;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
@@ -48,6 +48,7 @@ struct History {
 }
 
 impl History {
+    #[cfg(test)]
     fn journal(&self, count: usize) -> Value {
         json!({"version": 2, "startRequest": self.start, "entries": &self.entries[..count]})
     }
@@ -73,9 +74,9 @@ impl History {
         Ok(())
     }
 
-    fn set_boundary(&mut self, boundary: Value) -> Result<(), String> {
+    fn validate_boundary(boundary: &Value, sequence: u64, old: Option<&Value>) -> Result<(), String> {
         if boundary["version"].as_u64() != Some(1)
-            || boundary["nextSequence"].as_u64() != Some(self.sequence() + 1)
+            || boundary["nextSequence"].as_u64() != Some(sequence + 1)
             || !boundary["prompt"].is_object()
             || !boundary["verification"].is_object()
             || boundary["identity"].as_str().is_none_or(str::is_empty)
@@ -83,24 +84,52 @@ impl History {
         {
             return Err("invalid recovery boundary".into());
         }
-        if let Some(old) = &self.boundary {
+        if let Some(old) = old {
             if old["identity"] != boundary["identity"] {
                 return Err("recovery engine identity changed".into());
             }
         }
+        Ok(())
+    }
+
+    fn set_boundary(&mut self, boundary: Value) -> Result<(), String> {
+        Self::validate_boundary(&boundary, self.sequence(), self.boundary.as_ref())?;
         self.boundary = Some(boundary);
         Ok(())
     }
 
-    fn snapshot_and_tail(&self) -> Result<(Value, &[Value]), String> {
-        let mut snapshot = self.boundary.clone().ok_or("no verified recovery boundary")?;
-        let count = snapshot["nextSequence"].as_u64()
+    fn snapshot_payload_and_tail(&self) -> Result<(String, &[Value]), String> {
+        let boundary = self.boundary.as_ref().ok_or("no verified recovery boundary")?;
+        let count = boundary["nextSequence"].as_u64()
             .and_then(|next| next.checked_sub(1))
             .and_then(|count| usize::try_from(count).ok())
             .filter(|&count| count <= self.entries.len())
             .ok_or("invalid recovery boundary cursor")?;
-        snapshot["journal"] = self.journal(count);
-        Ok((snapshot, &self.entries[count..]))
+        // Serialize borrowed entries directly; do not clone the full Value tree.
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Journal<'a> {
+            version: u8,
+            start_request: &'a str,
+            entries: &'a [Value],
+        }
+        #[derive(serde::Serialize)]
+        struct Snapshot<'a> {
+            #[serde(flatten)]
+            boundary: &'a Value,
+            journal: Journal<'a>,
+        }
+        let payload = serde_json::to_string(&Snapshot {
+            boundary,
+            journal: Journal { version: 2, start_request: &self.start, entries: &self.entries[..count] },
+        }).map_err(|_| "cannot encode recovery snapshot")?;
+        Ok((payload, &self.entries[count..]))
+    }
+
+    #[cfg(test)]
+    fn snapshot_and_tail(&self) -> Result<(Value, &[Value]), String> {
+        let (payload, tail) = self.snapshot_payload_and_tail()?;
+        Ok((decode(&payload)?, tail))
     }
 }
 
@@ -197,39 +226,54 @@ impl Store {
         Ok(())
     }
 
-    fn readback(&mut self) -> Result<History, String> {
-        // The live host owns the committed length. Never accept extra,
-        // truncated or modified bytes as a successfully acknowledged entry.
+    fn readback(&mut self) -> Result<(), String> {
+        // Compare one bounded record at a time against the live committed
+        // history. Do not retain a second full parsed journal or raw file.
         if self.file.metadata().map_err(|_| "cannot stat recovery log")?.len() != self.committed_len {
             return Err("recovery log length changed".into());
         }
         self.file.seek(SeekFrom::Start(0)).map_err(|_| "cannot seek recovery log")?;
-        let mut bytes = Vec::new();
-        Read::by_ref(&mut self.file).take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes)
-            .map_err(|_| "cannot read recovery log")?;
-        if bytes.len() as u64 != self.committed_len || !bytes.ends_with(b"\n") {
-            return Err("incomplete recovery log".into());
-        }
-        let mut records = bytes[..bytes.len()-1].split(|&b| b == b'\n');
-        let first: Value = serde_json::from_slice(records.next().ok_or("missing manifest")?)
-            .map_err(|_| "invalid recovery manifest")?;
-        if first["kind"] != "start" {
-            return Err("recovery log has no start manifest".into());
-        }
-        let start = first["startRequest"].as_str().ok_or("missing start request")?.to_owned();
-        let mut history = History { start, entries: Vec::new(), boundary: None };
-        for raw in records {
-            let record: Value = serde_json::from_slice(raw).map_err(|_| "invalid recovery record")?;
+        let mut reader = BufReader::new(Read::by_ref(&mut self.file).take(MAX_LOG_BYTES + 1));
+        let mut raw = Vec::new();
+        let mut consumed = 0u64;
+        let mut sequence = 0usize;
+        let mut boundary: Option<Value> = None;
+        loop {
+            raw.clear();
+            let bytes = reader.read_until(b'\n', &mut raw).map_err(|_| "cannot read recovery log")?;
+            if bytes == 0 { break; }
+            let first = consumed == 0;
+            consumed += bytes as u64;
+            if consumed > self.committed_len || !raw.ends_with(b"\n") {
+                return Err("incomplete recovery log".into());
+            }
+            let mut record: Value = serde_json::from_slice(&raw).map_err(|_| "invalid recovery record")?;
+            if first {
+                if record["kind"] != "start" || record["startRequest"].as_str() != Some(self.history.start.as_str()) {
+                    return Err("recovery manifest mismatch".into());
+                }
+                continue;
+            }
             match record["kind"].as_str() {
-                Some("decision") => history.append_entry(record["entry"].clone())?,
-                Some("boundary") => history.set_boundary(record["boundary"].clone())?,
+                Some("decision") => {
+                    if self.history.entries.get(sequence) != record.get("entry") {
+                        return Err("recovery decision differs from committed history".into());
+                    }
+                    sequence += 1;
+                }
+                Some("boundary") => {
+                    let next = record["boundary"].take();
+                    History::validate_boundary(&next, sequence as u64, boundary.as_ref())?;
+                    boundary = Some(next);
+                }
                 _ => return Err("unknown recovery record".into()),
             }
         }
-        if history != self.history {
+        if consumed == 0 || consumed != self.committed_len || sequence != self.history.entries.len()
+            || boundary != self.history.boundary {
             return Err("recovery log differs from committed history".into());
         }
-        Ok(history)
+        Ok(())
     }
 
     fn invalidate(&mut self) -> Result<(), String> {
@@ -414,16 +458,19 @@ impl HostedRecovery {
             return Err("worker failed again without committed progress".into());
         }
         self.last_recovery = Some(sequence);
-        let history = self.store.readback()?;
-        let (snapshot, tail) = history.snapshot_and_tail()?;
+        self.store.readback()?;
+        let (snapshot, tail) = self.store.history.snapshot_payload_and_tail()?;
+        let tail = tail.to_vec();
         let replacement = spawn()?;
         replacement.recovery_limits(Some(Instant::now() + restore_budget(sequence)), cancel);
-        if replacement.recovery_restore(&snapshot)? != session {
+        let restored = replacement.recovery_restore_payload(&snapshot);
+        drop(snapshot);
+        if restored? != session {
             return Err("restored worker changed game identity".into());
         }
         // Only committed tail entries are replayed. A timed-out submit is
         // never blindly retried, and each actual consumption must match.
-        for entry in tail {
+        for entry in &tail {
             let sequence = entry["sequence"].as_u64().ok_or("invalid committed sequence")?;
             let action = &entry["action"];
             replacement.submit_action(session, &action.to_string())?;
@@ -507,8 +554,8 @@ mod tests {
         // Crash after commit before ACK or boundary capture. The prompt id
         // deliberately does not advance (for example an unrelated concede).
         store.commit_entry(entry(2)).unwrap();
-        let history = store.readback().unwrap();
-        let (snapshot, tail) = history.snapshot_and_tail().unwrap();
+        store.readback().unwrap();
+        let (snapshot, tail) = store.history.snapshot_and_tail().unwrap();
         assert_eq!(snapshot["nextSequence"], 2);
         assert_eq!(snapshot["journal"]["entries"], json!([entry(1)]));
         assert_eq!(tail, &[entry(2)]);
@@ -526,6 +573,22 @@ mod tests {
         store.commit_boundary(boundary(1)).unwrap();
         store.commit_entry(entry(1)).unwrap();
         store.file.set_len(store.committed_len - 1).unwrap();
+        assert!(store.readback().is_err());
+    }
+
+    #[test]
+    fn same_length_journal_tampering_is_rejected() {
+        let root = TestDir::new();
+        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        store.commit_boundary(boundary(1)).unwrap();
+        store.commit_entry(entry(1)).unwrap();
+        store.commit_boundary(boundary(2)).unwrap();
+        store.readback().unwrap();
+        let raw = fs::read_to_string(&store.path).unwrap();
+        let altered = raw.replace("\"type\":\"test\"", "\"type\":\"pass\"");
+        assert_ne!(raw, altered);
+        assert_eq!(raw.len(), altered.len());
+        fs::write(&store.path, altered).unwrap();
         assert!(store.readback().is_err());
     }
 

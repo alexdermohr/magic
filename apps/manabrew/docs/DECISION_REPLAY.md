@@ -500,3 +500,20 @@ full retained-directory startup without erasure or game stall (task
 30eee315260341e4904db9d8, lifecycle
 6ac439ab810a71172d875c76d3cab516f467db84b8fb5b46a87a8356e8e632fb).
 These tests do not establish production memory limits or complete host restart recovery.
+
+The hosted relay fixture is also exposed as yarn test:forge-hosted-worker-loss.
+The host verifies committed storage one record at a time against the live
+history and serializes borrowed journal entries directly into the restore
+payload. This avoids a full raw-file buffer, a second parsed history and a
+cloned snapshot tree. Identical replay semantics and file-length, sequence,
+identity and witness validation remain in force. A same-length tampered
+journal is explicitly rejected by the new regression test.
+The native build, 32 Rust unit tests and five native integration tests passed
+(task 2f28557798a94556b348af2f, lifecycle
+2e1a44e968ba44a26bd64a7d6bb4d6823ee61e1947a9b3276d8c535be22f49c6).
+The preceding 2,000-decision run under a 2 GiB cgroup and one CPU passed
+(task 1ee626b5f5204540a0e071a7, lifecycle
+b5af6a5f9d824c31e4b647e379714b36d2b910db7b9957080abedddd0ca0db02):
+187.1s recovery, 26,608,916 journal bytes, no OOM or OOM kill; the cgroup
+reached its hard memory limit. That measurement includes reclaimable cache
+and fixture overhead and is not evidence of adequate production headroom.
