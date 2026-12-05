@@ -55,6 +55,7 @@
     "test:forge-commander-block": "node scripts/engine-bench/forge-commander-block-threat.mjs",
     "test:forge-rewind": "node scripts/forge-tests/rewind.mjs",
     "test:forge-hosted-journal-commit": "node scripts/forge-tests/hosted-journal-commit.mjs",
+    "test:forge-hosted-worker-loss": "node scripts/forge-tests/hosted-relay-worker-loss.mjs",
     "test:forge-ai-replay": "node scripts/forge-tests/internal-ai-replay.mjs",
     "test:forge-webimage-replay": "node scripts/forge-tests/internal-ai-webimage-replay.mjs",
     "test:forge-historical-replay": "node scripts/test-ipad-historical-forge-replay.mjs",

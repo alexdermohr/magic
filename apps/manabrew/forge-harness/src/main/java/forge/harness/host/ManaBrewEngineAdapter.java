@@ -360,6 +360,14 @@ public final class ManaBrewEngineAdapter {
         return getSession(sessionId).exportReplaySnapshot(null);
     }
 
+    public String abandonDecisionJournal(final String sessionId) {
+        return getSession(sessionId).abandonDecisionJournal();
+    }
+
+    public String exportReplayBoundary(final String sessionId) {
+        return GameCheckpoint.withIdentity(replayBoundary(sessionId), replayIdentity());
+    }
+
     public String exportReplaySnapshot(final String sessionId, final String history) {
         return GameCheckpoint.withIdentity(getSession(sessionId).exportReplaySnapshot(history), replayIdentity());
     }

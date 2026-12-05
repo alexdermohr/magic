@@ -16,9 +16,11 @@ public final class EngineCommands {
             case "getPrompt" -> adapter.getPrompt(session, request.get("playerIndex").getAsInt());
             case "getSnapshot" -> adapter.getSnapshot(session, request.has("viewer") ? request.get("viewer").getAsInt() : -1);
             // Keep the native worker's private recovery RPCs aligned with Main.
+            case "exportReplayBoundary" -> adapter.exportReplayBoundary(requireString(request, "sessionId"));
             case "exportReplaySnapshot" -> adapter.exportReplaySnapshot(
                     requireString(request, "sessionId"), requireString(request, "payload"));
             case "restoreReplaySnapshot" -> adapter.restoreReplaySnapshot(requireString(request, "payload"));
+            case "abandonDecisionJournal" -> adapter.abandonDecisionJournal(requireString(request, "sessionId"));
             case "readDecisionJournal" -> adapter.readDecisionJournal(requireString(request, "sessionId"));
             case "acknowledgeDecisionJournal" -> adapter.acknowledgeDecisionJournal(
                     requireString(request, "sessionId"),

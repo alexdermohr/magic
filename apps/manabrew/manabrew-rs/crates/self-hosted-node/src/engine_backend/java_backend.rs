@@ -642,6 +642,10 @@ pub fn init_engine() -> Result<(), String> {
 #[cfg(forge_backend)]
 mod journal_engine;
 #[cfg(forge_backend)]
+mod hosted_recovery;
+#[cfg(forge_backend)]
+use hosted_recovery::HostedRecovery;
+#[cfg(forge_backend)]
 use journal_engine::JournalEngine as ForgeEngine;
 
 #[cfg(forge_backend)]
@@ -1434,6 +1438,8 @@ pub fn run_hosted_engine_game(
         remote_response_rxs,
         game_over_tx,
         cancel,
+        obtain_engine,
+        HostedRecovery::root(),
     )
 }
 
@@ -1563,8 +1569,10 @@ fn run_hosted_engine_game_inner(
     remote_response_rxs: Vec<(usize, std_mpsc::Receiver<ClientToServerMessage>)>,
     game_over_tx: std_mpsc::Sender<HostedGameOver>,
     cancel: Arc<AtomicBool>,
+    spawn: impl Fn() -> Result<ForgeEngine, String>,
+    recovery_root: Option<PathBuf>,
 ) -> Result<(), String> {
-    let engine = obtain_engine()?;
+    let engine = spawn()?;
 
     let mut players = Vec::with_capacity(player_names.len());
     for (index, name) in player_names.iter().enumerate() {
@@ -1598,7 +1606,16 @@ fn run_hosted_engine_game_inner(
     );
     request.checkpoint_metrics = true;
     let mut request: Value = serde_json::to_value(request).map_err(|err| err.to_string())?;
-    if ai_player_indices.is_empty() {
+    if recovery_root.is_some() {
+        request["decisionJournal"] = json!(true);
+        request["journalRewind"] = json!(false);
+        request["snapshotRecording"] = json!(false);
+        request["decisionJournalCommitBarrier"] = json!(true);
+        if !ai_player_indices.is_empty() {
+            request["forgeAiPolicy"] = json!("deterministic-v1");
+        }
+        engine.recovery_limits(None, &cancel);
+    } else if ai_player_indices.is_empty() {
         request["decisionJournal"] = json!(true);
         request["journalRewind"] = json!(true);
         request["snapshotRecording"] = json!(false);
@@ -1626,6 +1643,13 @@ fn run_hosted_engine_game_inner(
         armed: std::cell::Cell::new(true),
     };
 
+    // A real committed boundary must exist before any state/prompt is exposed.
+    let mut recovery = match recovery_root.as_deref() {
+        Some(root) => HostedRecovery::start_or_continue(root, &engine, &session_id, &request)?,
+        None => None,
+    };
+    let mut roll_acknowledged = std::collections::HashSet::new();
+
     let mut remote_response_rxs: HashMap<usize, std_mpsc::Receiver<ClientToServerMessage>> =
         remote_response_rxs.into_iter().collect();
     let mut last_prompt: Option<AgentPrompt> = None;
@@ -1644,9 +1668,16 @@ fn run_hosted_engine_game_inner(
                 session_id,
                 "hosted java-forge session cancelled; player left the game"
             );
+            if let Some(recovery) = recovery.as_mut() {
+                recovery.invalidate()?;
+            }
             return Ok(());
         }
-        for (player_index, rx) in &mut remote_response_rxs {
+        let iteration = (|| -> Result<bool, String> {
+        'responses: for (player_index, rx) in &mut remote_response_rxs {
+            if recovery.as_ref().is_some_and(HostedRecovery::finished) {
+                break 'responses;
+            }
             loop {
                 match rx.try_recv() {
                     Ok(ClientToServerMessage::Response {
@@ -1659,6 +1690,10 @@ fn run_hosted_engine_game_inner(
                         {
                             continue;
                         }
+                        if recovery.is_some() &&
+                            (prompt_id == 0 || !roll_acknowledged.insert(*player_index)) {
+                            continue;
+                        }
                         if pending_roll_acks > 0 {
                             pending_roll_acks -= 1;
                             if pending_roll_acks == 0 {
@@ -1666,11 +1701,18 @@ fn run_hosted_engine_game_inner(
                                     DiceRolledOutput::DiceRolledAcknowledged,
                                 ))
                                 .map_err(|err| format!("failed to serialize roll ack: {err}"))?;
-                                engine.submit_action(&session_id, &ack)?;
+                                let fence = submit_hosted_action(&engine, &session_id, &ack, &mut recovery)?;
+                                if fence {
+                                    advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
+                                    break 'responses;
+                                }
                             }
                         }
                     }
                     Ok(ClientToServerMessage::Response { prompt_id, action }) => {
+                        if recovery.is_some() && prompt_id == 0 {
+                            continue;
+                        }
                         // prompt_id 0 is transport-synthesized: the
                         // absent-player default, exempt from validation.
                         if prompt_id != 0 {
@@ -1745,18 +1787,32 @@ fn run_hosted_engine_game_inner(
                             )
                         })?;
                         debug!(player_index, %action_json, "submitting remote response to java");
-                        engine.submit_action(&session_id, &action_json)?;
+                        let fence = submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
                         decision_submitted = Some(Instant::now());
                         last_activity = Instant::now();
+                        if fence {
+                            advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
+                            break 'responses;
+                        }
                     }
                     Ok(ClientToServerMessage::Directive { directive }) => {
                         // A directive can arrive while another player's prompt
                         // is open (this loop drains every seat), so it names
                         // its seat.
+                        if recovery.is_some() && !matches!(directive, DirectiveInput::Concede) {
+                            reject_response(&remote_prompt_tx, *player_index, None,
+                                ProtocolErrorCode::InvalidShape,
+                                "recording and rewind directives are unavailable during durable hosted recovery".into());
+                            continue;
+                        }
                         let directive_json = directive_json(*player_index, directive);
                         debug!(player_index, %directive_json, "submitting directive to java");
-                        engine.submit_action(&session_id, &directive_json)?;
+                        let fence = submit_hosted_action(&engine, &session_id, &directive_json, &mut recovery)?;
                         last_activity = Instant::now();
+                        if fence {
+                            advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
+                            break 'responses;
+                        }
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
@@ -1773,7 +1829,7 @@ fn run_hosted_engine_game_inner(
                 let state =
                     AgentMessage::State(state_via_handle(&engine, &session_id, Some(agent_index))?);
                 if remote_prompt_tx.send((agent_index, state)).is_err() {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
             send_observer_state(&engine, &session_id, &remote_prompt_tx);
@@ -1784,11 +1840,13 @@ fn run_hosted_engine_game_inner(
                 .send((seat, AgentMessage::Directive(directive)))
                 .is_err()
             {
-                return Ok(());
+                return Ok(false);
             }
         }
 
-        if let Some(target_prompt) = engine.rewind_if_requested(&session_id, &cancel)? {
+        if let Some(target_prompt) = if recovery.is_some() { None } else {
+            engine.rewind_if_requested(&session_id, &cancel)?
+        } {
             let next_prompt = last_prompt
                 .as_ref()
                 .map_or(Some(1), |prompt| prompt.prompt_id.checked_add(1))
@@ -1799,10 +1857,12 @@ fn run_hosted_engine_game_inner(
             decision_received = None;
             decision_submitted = None;
             state_revision = u64::MAX;
-            continue;
+            return Ok(true);
         }
 
-        if let Some(prompt_json) = engine.get_prompt(&session_id, 0)? {
+        if let Some(prompt_json) = if recovery.as_ref().is_some_and(HostedRecovery::finished) {
+            None
+        } else { engine.get_prompt(&session_id, 0)? } {
             let mut prompt: AgentPrompt = serde_json::from_str(&prompt_json)
                 .map_err(|err| format!("failed to parse java prompt: {err}"))?;
             prompt.prompt_id = prompt
@@ -1859,12 +1919,16 @@ fn run_hosted_engine_game_inner(
                     }
                     send_observer_state(&engine, &session_id, &remote_prompt_tx);
                     pending_roll_acks = remote_response_rxs.len();
+                    roll_acknowledged.clear();
                     if pending_roll_acks == 0 {
                         let ack = serde_json::to_string(&PromptOutput::DiceRolled(
                             DiceRolledOutput::DiceRolledAcknowledged,
                         ))
                         .map_err(|err| format!("failed to serialize roll ack: {err}"))?;
-                        engine.submit_action(&session_id, &ack)?;
+                        let fence = submit_hosted_action(&engine, &session_id, &ack, &mut recovery)?;
+                        if fence {
+                            advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
+                        }
                     }
                     crate::metrics::record_forge_decision_stage(
                         "snapshots",
@@ -1874,7 +1938,10 @@ fn run_hosted_engine_game_inner(
                     if let Some(output) = auto_action(&prompt) {
                         let action_json = serde_json::to_string(&output)
                             .map_err(|err| format!("failed to serialize auto action: {err}"))?;
-                        engine.submit_action(&session_id, &action_json)?;
+                        let fence = submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
+                        if fence {
+                            advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
+                        }
                     }
                 } else {
                     let snapshots_started = Instant::now();
@@ -1885,13 +1952,13 @@ fn run_hosted_engine_game_inner(
                             Some(agent_index),
                         )?);
                         if remote_prompt_tx.send((agent_index, state)).is_err() {
-                            return Ok(());
+                            return Ok(false);
                         }
                     }
                     send_observer_state(&engine, &session_id, &remote_prompt_tx);
                     let prompt_msg = AgentMessage::Prompt(prompt);
                     if remote_prompt_tx.send((player, prompt_msg)).is_err() {
-                        return Ok(());
+                        return Ok(false);
                     }
                     crate::metrics::record_forge_decision_stage(
                         "snapshots",
@@ -1911,15 +1978,20 @@ fn run_hosted_engine_game_inner(
                         final_messages.push((agent_index, AgentMessage::State(state_update)));
                     }
                     Err(error) => {
+                        if recovery.is_some() && engine.transport_failed() {
+                            return Err(error);
+                        }
                         warn!(%error, agent_index, "game over: final snapshot unavailable; sending game-over prompt only");
                     }
                 }
             }
-            if let Ok(state_update) = state_via_handle(&engine, &session_id, None) {
-                final_messages.push((
+            match state_via_handle(&engine, &session_id, None) {
+                Ok(state_update) => final_messages.push((
                     crate::host::OBSERVER_SEAT,
                     AgentMessage::State(state_update),
-                ));
+                )),
+                Err(error) if recovery.is_some() && engine.transport_failed() => return Err(error),
+                Err(_) => {}
             }
             let game_over = AgentMessage::Prompt(game_over_prompt());
             for &agent_index in remote_response_rxs.keys() {
@@ -1929,9 +2001,20 @@ fn run_hosted_engine_game_inner(
                 game_id: game_id.clone(),
                 messages: final_messages,
             });
-            engine.end_game(&session_id)?;
+            if let Some(recovery) = recovery.as_mut() {
+                if let Err(error) = recovery.invalidate() {
+                    warn!(game_id, %error, "completed hosted Forge journal cleanup failed");
+                }
+                // The terminal outcome is already published; cleanup failure
+                // must not turn it into a second, fatal game outcome.
+                if let Err(error) = engine.end_game(&session_id) {
+                    warn!(game_id, %error, "completed hosted Forge cleanup failed");
+                }
+            } else {
+                engine.end_game(&session_id)?;
+            }
             guard.armed.set(false);
-            return Ok(());
+            return Ok(false);
         }
 
         std::thread::sleep(if last_activity.elapsed() < POLL_HOT_FOR {
@@ -1939,7 +2022,73 @@ fn run_hosted_engine_game_inner(
         } else {
             POLL_IDLE
         });
+        Ok(true)
+        })();
+
+        match iteration {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(error) => {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Some(recovery) = recovery.as_mut() {
+                        recovery.invalidate()?;
+                    }
+                    return Ok(());
+                }
+                let Some(recovery) = recovery.as_mut().filter(|_| engine.transport_failed()) else {
+                    return Err(error);
+                };
+                warn!(game_id, %error, "hosted Forge transport failed; reconstructing committed state");
+                if let Err(restore_error) = recovery.restore_with(&engine, &session_id, &cancel, &spawn) {
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        recovery.invalidate()?;
+                        return Ok(());
+                    }
+                    return Err(format!("hosted worker recovery failed: {restore_error}"));
+                }
+                advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
+                state_revision = u64::MAX;
+                decision_received = None;
+                decision_submitted = None;
+                last_activity = Instant::now();
+            }
+        }
     }
+}
+
+#[cfg(forge_backend)]
+fn submit_hosted_action(
+    engine: &ForgeEngine, session: &str, action: &str,
+    recovery: &mut Option<HostedRecovery>,
+) -> Result<bool, String> {
+    let Some(active) = recovery.as_mut() else {
+        engine.submit_action(session, action)?;
+        return Ok(false);
+    };
+    match active.submit(engine, session, action) {
+        Ok(()) => Ok(true),
+        Err(hosted_recovery::RecoveryError::Storage(reason)) => {
+            recovery.take().ok_or("missing recovery session")?.abandon(engine, session, &reason)?;
+            // The abandoned action was consumed by the live worker exactly
+            // once; fence its prior prompt even though recovery is now off.
+            Ok(true)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(forge_backend)]
+fn advance_recovery_prompt(
+    offset: &mut u32, last_prompt: &mut Option<AgentPrompt>,
+    pending_roll_acks: &mut usize, roll_acknowledged: &mut std::collections::HashSet<usize>,
+) -> Result<(), String> {
+    // Even when Forge keeps the raw prompt id (e.g. a concede from another
+    // seat), a committed input or replacement must invalidate old responses.
+    *offset = offset.checked_add(1).ok_or("recovery prompt id overflow")?;
+    *last_prompt = None;
+    *pending_roll_acks = 0;
+    roll_acknowledged.clear();
+    Ok(())
 }
 
 #[cfg(feature = "java-forge")]
@@ -2805,8 +2954,10 @@ fn rpc_diagnostic_command(request_json: &str) -> &'static str {
         Some("getRewindRequest") => "getRewindRequest",
         Some("replayReady") => "replayReady",
         Some("resumeAfterFailedRewind") => "resumeAfterFailedRewind",
+        Some("abandonDecisionJournal") => "abandonDecisionJournal",
         Some("readDecisionJournal") => "readDecisionJournal",
         Some("acknowledgeDecisionJournal") => "acknowledgeDecisionJournal",
+        Some("exportReplayBoundary") => "exportReplayBoundary",
         Some("exportReplaySnapshot") => "exportReplaySnapshot",
         Some("restoreReplaySnapshot") => "restoreReplaySnapshot",
         Some("endGame") => "endGame",
@@ -2956,13 +3107,15 @@ impl SubprocessBridge {
     }
 
     fn call(&mut self, request_json: &str) -> Result<String, String> {
+        self.call_with_limit(request_json, CALL_TIMEOUT)
+    }
+
+    fn call_with_limit(&mut self, request_json: &str, limit: Duration) -> Result<String, String> {
         if self.failed {
             return Err("subprocess transport is closed".into());
         }
-        let deadline = self
-            .deadline
-            .unwrap_or_else(|| Instant::now() + CALL_TIMEOUT)
-            .min(Instant::now() + CALL_TIMEOUT);
+        let local_deadline = Instant::now() + limit;
+        let deadline = self.deadline.unwrap_or(local_deadline).min(local_deadline);
         let started = Instant::now();
         let result = self.exchange(request_json, deadline);
         // Uncorrelated late replies make a failed transport unsafe to reuse.

@@ -11,6 +11,7 @@ final class DecisionJournal {
     private static final int MAX_ENTRIES = 4096;
     private final boolean commitBarrier;
     private boolean closed;
+    private boolean abandoned;
     private String startRequest;
     private JsonArray entries = new JsonArray();
     private long nextSequence = 1;
@@ -34,7 +35,7 @@ final class DecisionJournal {
     }
 
     synchronized void record(final int playerIndex, final String prompt, final JsonObject action, final JsonObject verification) {
-        if (unavailableReason != null) {
+        if (abandoned || unavailableReason != null) {
             return;
         }
         final JsonObject entry = new JsonObject();
@@ -54,6 +55,7 @@ final class DecisionJournal {
     }
 
     synchronized long nextSequence() {
+        if (abandoned) throw new IllegalStateException("journal abandoned");
         if (unavailableReason != null) {
             throw new IllegalStateException("journal unavailable: " + unavailableReason);
         }
@@ -73,11 +75,11 @@ final class DecisionJournal {
     }
 
     synchronized void awaitAcknowledgement() {
-        if (!commitBarrier) {
+        if (!commitBarrier || abandoned) {
             return;
         }
         final long sequence = nextSequence - 1;
-        while (!closed && unavailableReason == null && acknowledgedSequence < sequence) {
+        while (!closed && !abandoned && unavailableReason == null && acknowledgedSequence < sequence) {
             try {
                 wait();
             } catch (InterruptedException error) {
@@ -88,6 +90,24 @@ final class DecisionJournal {
         if (closed || unavailableReason != null) {
             throw new IllegalStateException("journal unavailable: " + (closed ? "session closed" : unavailableReason));
         }
+    }
+
+    // The host explicitly relinquishes recovery rather than acknowledging
+    // an uncommitted entry. The current action remains owned by this live
+    // game thread; it may continue exactly once. No later journal is valid.
+    synchronized void abandonCommitBarrier() {
+        if (!commitBarrier || closed || unavailableReason != null) {
+            throw new IllegalStateException("cannot abandon inactive commit barrier");
+        }
+        abandoned = true;
+        startRequest = null;
+        entries = new JsonArray();
+        bytes = 0;
+        notifyAll();
+    }
+
+    synchronized boolean isAbandoned() {
+        return abandoned;
     }
 
     synchronized void close() {
@@ -130,6 +150,7 @@ final class DecisionJournal {
     }
 
     private void selectDeliveryMode(final boolean retain) {
+        if (abandoned) throw new IllegalStateException("journal abandoned");
         if (retained != null && retained != retain) {
             throw new IllegalStateException("cannot mix journal drain and acknowledged delivery");
         }

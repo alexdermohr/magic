@@ -313,7 +313,7 @@ play. The sequence parser rejects fractional and out-of-range values. These
 are engine-local calls, not player or relay RPCs. The adapter regression checks
 routing and malformed input rejection without claiming a live restore.
 
-The hosted node still enables interactive rewind rather than a durable
+By default the hosted node enables interactive rewind rather than a durable
 commit barrier. Do not enable both modes: the journal has one delivery owner.
 A complete hosted crash recovery implementation must pin the exact engine and
 assets, persist the private journal/start request and verified prompt boundary
@@ -384,3 +384,136 @@ This supports investigating the fatal RPC timeout reported in issue #187;
 it does not establish why that particular historical call stalled.
 These tests qualify engine-level reconstruction, not automatic room recovery,
 new-image rollout or persistence of the failed production game.
+
+### Opt-in hosted worker-loss recovery
+
+On Unix, set SELF_HOSTED_NODE_FORGE_RECOVERY_DIR to an existing absolute,
+non-symlink private directory (mode 0700) to pilot live-host worker recovery.
+Without this variable, the existing hosted behavior is unchanged. The host
+exclusively owns the commit barrier instead of interactive rewind. Forge AI
+uses deterministic-v1. Repeat/record/rewind directives are unavailable in this
+mode; concede remains journaled.
+
+The host appends a private start manifest, decision entries and verified
+prompt boundaries to a bounded 0600 journal. Each entry is fsynced before
+acknowledgement; recovery checks the committed file against the live host's
+cursor and history. After transport failure it restores a fresh worker with
+the existing snapshot RPC, checks any committed tail, and swaps the worker
+inside the same game loop. Old prompt IDs are fenced; an uncommitted input is
+never automatically retried. There is at most one recovery attempt per
+committed sequence. Explicit leave and game completion remove the journal;
+failed recovery preserves it. Logs are limited to 64 MiB and 50,000 entries.
+Use one private directory per single-game node; creation refuses a fifth
+journal file without erasing any previous failed-game evidence. This bounds
+journal storage to 256 MiB per dedicated node, excluding unrelated files.
+
+If the directory is unavailable at game start, or a capacity or write/fsync
+failure occurs during play, the host explicitly relinquishes recovery via the
+private abandonDecisionJournal RPC. Forge releases the commit barrier without
+acknowledging a non-durable action, and synchronizes the still-live game thread
+at the next boundary. The host fences the old prompt once, discards the obsolete
+recovery prefix, logs recovery unavailability, and continues ordinary live play.
+It must not restore an abandoned history. Protocol/verification mismatches
+remain fatal rather than silently accepting inconsistent state. A subsequent
+worker loss in a game without recovery cannot be reconstructed. This fallback
+currently provides a server warning, not a client recovery-status indicator.
+
+This pilot assumes that the host and relay survive. It does not discover or
+resume journals after host restart or recover previously lost games. Keep the
+environment variable unset in production until realistic long-game and disk
+budget checks and the release acceptance are complete. Retained failed-game
+journals contain private game data and require private storage and explicit
+retention. Use an isolated directory and account for retained logs.
+
+The private exportReplayBoundary RPC uses the existing game-thread boundary
+capture and exact artifact identity without transferring the history. The
+host validates its sequence and appends the compact witness. Full snapshot
+export and restore remain compatible; history crosses the bridge only during
+reconstruction. Ordinary RPCs retain the 60-second timeout; the restore RPC
+uses its own cancellable total deadline (60s plus 100ms per committed decision,
+clamped to 2–10 minutes). The deadline is a bound, not a recovery-time promise.
+
+The Rust tests cover corrupt and incomplete logs, failed writes, capacity,
+private permissions and committed tails including nonadvancing prompts. The
+ignored native integration tests require MANABREW_TEST_NATIVE_NODE and
+MANABREW_TEST_NATIVE_ASSETS. They inject an actual native worker into the
+hosted loop and check worker death, four seat views plus observer view,
+stale response rejection, continued play and explicit-leave cleanup.
+Run them with cargo test -p self-hosted-node --features graal-forge --lib
+hosted_recovery::tests -- --ignored --nocapture --test-threads=1 (with the
+matching FORGE_NATIVE_LIB_DIR available at build time).
+
+Initial qualification: 28 unit tests and two native integration tests passed
+(task cfcaa0262a4b495aa87768da, lifecycle
+ a8673f499123b9c23ce5086eb54358aa6cad90eeac0487643d176ae92ad1724a),
+using a newly compiled host test with the compatible native worker artifacts
+listed above. This is not a deployed relay end-to-end test.
+
+Compact-boundary qualification (2026-12-05): a freshly rebuilt native library
+(SHA-256 001c3fae52f89d111fc17da0c139a637239dd201973a74d65dd8a1ef084681a6)
+passed the adapter and two native host crash regressions. The compact witness
+was 330 bytes and exactly equal to the full snapshot with its journal removed
+(task 5bb911c180b5447ea2cc5e9b, lifecycle
+60e0d485ad41cd8b29b743f57e642df7d7eedd270e78adb7eebb2e5c8363ab0a).
+
+The loopback-only hosted-relay-worker-loss.mjs fixture uses an empty disposable
+relay, an owned native host process, four synthetic seats (three Forge AI),
+and an observer. It disconnects and reconnects the human seat across worker
+loss, checks the same game and views, rejects an old prompt, accepts a new
+response and verifies explicit-leave journal cleanup. It refuses to run on a
+relay with existing rooms. Set MANABREW_ISOLATED_HOSTED_TEST=1 and the native
+binary/assets variables above; the relay must bind 127.0.0.1:29443 with the
+fixture key. MANABREW_TEST_RECOVERY_DECISIONS sets the decision count (default
+10); MANABREW_TEST_WORKER_FAULT=stop tests an actual RPC timeout (default kill).
+
+The 10-decision process-death fixture passed (task ebb0163de2da4140b51247d3,
+lifecycle efc62dd9a5fa39874d7f3a592482e67d6fc2ba4097a16cf77017329076ae2d61).
+The 300-decision SIGSTOP fixture passed (task 331d97fed9c6482fb35535b6,
+lifecycle 13a01a52fd31b465ad980509ab153510a588ad70b47f9d000fbc3e2d5e50517c):
+61ms median, 81ms p95, 873325 journal bytes, 70.5s recovery including the
+60s transport timeout. These are synthetic low-complexity game measurements,
+not production latency or a host/relay-restart proof.
+
+The 2,000-decision SIGKILL fixture passed (task bcd8309e505d44f88790404a,
+lifecycle df68bb1ca9f29a38813f6262f3ac9424d0c6e14917081c88247e1b9314afcbb1):
+200ms median, 342ms p95, 26183311 journal bytes, 181.8s recovery.
+The recovery budget must exceed an ordinary RPC timeout; these measurements
+do not qualify arbitrary long games or the 64 MiB limit for production.
+
+Terminal-state regression qualification: wait for final game publication
+when the live-threaded boundary export reports the terminal transition;
+fence new inputs but permit replay of the committed terminal tail until the
+outcome is handed off. Transport loss during final view collection remains
+recoverable; journal cleanup follows outcome handoff. A fresh Graal build,
+30 unit tests and three native tests passed, including an actual worker kill
+after the last concession with exact equality of all five final views
+(task c625bb6457bf4e228b178ba6, lifecycle
+ ddcde3febf0ce41e9c1dfb535e51c2e4e7aa8d22df88c19f76bc7299c6575896).
+
+Storage-failure qualification: a new native library
+SHA-256 b25c0cae5d42d0ce4c96d96bd40ffb02abff749db3059cf147410023f87f5cee
+passed the JVM adapter/barrier test, actual native capacity and read-only-file
+failure cases, and all prior recovery cases (task 7859d9f219e747f798d64644,
+lifecycle 620f155c5eae3b0ca1c0e4ec2a9c05c7d9c84332db9c3fe70f82350e07419afd).
+The final Rust build passed 31 unit tests and five native tests, including
+full retained-directory startup without erasure or game stall (task
+30eee315260341e4904db9d8, lifecycle
+6ac439ab810a71172d875c76d3cab516f467db84b8fb5b46a87a8356e8e632fb).
+These tests do not establish production memory limits or complete host restart recovery.
+
+The hosted relay fixture is also exposed as yarn test:forge-hosted-worker-loss.
+The host verifies committed storage one record at a time against the live
+history and serializes borrowed journal entries directly into the restore
+payload. This avoids a full raw-file buffer, a second parsed history and a
+cloned snapshot tree. Identical replay semantics and file-length, sequence,
+identity and witness validation remain in force. A same-length tampered
+journal is explicitly rejected by the new regression test.
+The native build, 32 Rust unit tests and five native integration tests passed
+(task 2f28557798a94556b348af2f, lifecycle
+2e1a44e968ba44a26bd64a7d6bb4d6823ee61e1947a9b3276d8c535be22f49c6).
+The preceding 2,000-decision run under a 2 GiB cgroup and one CPU passed
+(task 1ee626b5f5204540a0e071a7, lifecycle
+b5af6a5f9d824c31e4b647e379714b36d2b910db7b9957080abedddd0ca0db02):
+187.1s recovery, 26,608,916 journal bytes, no OOM or OOM kill; the cgroup
+reached its hard memory limit. That measurement includes reclaimable cache
+and fixture overhead and is not evidence of adequate production headroom.

@@ -24,7 +24,7 @@ public final class ManaBrewEngineAdapterTest {
     private static void recoveryRpcDispatch() {
         final ManaBrewEngineAdapter adapter = new ManaBrewEngineAdapter();
         for (final String command : new String[] {
-                "readDecisionJournal", "drainDecisionJournal", "exportReplaySnapshot", "acknowledgeDecisionJournal"}) {
+                "readDecisionJournal", "drainDecisionJournal", "exportReplayBoundary", "exportReplaySnapshot", "acknowledgeDecisionJournal", "abandonDecisionJournal"}) {
             rejectsCommand(adapter, "{\"command\":\"" + command + "\",\"sessionId\":\"missing-recovery-session\","
                     + "\"payload\":\"{}\",\"sequence\":\"0\"}",
                     IllegalArgumentException.class, "unknown sessionId");
@@ -37,6 +37,44 @@ public final class ManaBrewEngineAdapterTest {
                 IllegalArgumentException.class, "missing required field: payload");
         rejectsCommand(adapter, "{\"command\":\"restoreReplaySnapshot\",\"payload\":\"{\\\"version\\\":0}\"}",
                 IllegalArgumentException.class, "replay snapshot version");
+    }
+
+    private static void commitBarrierAbandonment() {
+        final var journal = new DecisionJournal("{}", true);
+        final var entry = new com.google.gson.JsonObject();
+        journal.record(0, "{}", entry, entry);
+        final var done = new java.util.concurrent.CountDownLatch(1);
+        final var error = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        final Thread waiter = new Thread(() -> {
+            try { journal.awaitAcknowledgement(); }
+            catch (Throwable failure) { error.set(failure); }
+            finally { done.countDown(); }
+        });
+        waiter.setDaemon(true);
+        waiter.start();
+        try {
+            if (done.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                throw new AssertionError("uncommitted action was released");
+            }
+            journal.abandonCommitBarrier();
+            if (!done.await(3, java.util.concurrent.TimeUnit.SECONDS) || error.get() != null) {
+                throw new AssertionError("abandon did not release live action", error.get());
+            }
+            for (final Runnable rejected : new Runnable[] {
+                    () -> journal.read(), () -> journal.acknowledge(1), () -> journal.nextSequence(),
+                    () -> new DecisionJournal("{}", false).abandonCommitBarrier()}) {
+                try { rejected.run(); }
+                catch (IllegalStateException expected) { continue; }
+                throw new AssertionError("invalid post-abandon operation accepted");
+            }
+            journal.record(0, "{}", entry, entry);
+            journal.awaitAcknowledgement();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        } finally {
+            journal.close();
+        }
     }
 
     private static void nativeArtifactPin() throws java.io.IOException {
@@ -68,6 +106,7 @@ public final class ManaBrewEngineAdapterTest {
     public static void main(final String[] args) throws java.io.IOException {
         nativeArtifactPin();
         recoveryRpcDispatch();
+        commitBarrierAbandonment();
         final ManaBrewEngineAdapter.CardIdentity identity =
                 new ManaBrewEngineAdapter.CardIdentity("Forest", "EOE", "266", true);
         final CardDb.CardRequest request = CardDb.CardRequest.fromString(

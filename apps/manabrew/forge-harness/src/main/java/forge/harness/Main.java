@@ -336,8 +336,10 @@ public final class Main {
                     switch (command) {
                         case "getRewindRequest":
                         case "resumeAfterFailedRewind":
+                        case "exportReplayBoundary":
                         case "exportReplaySnapshot":
                         case "restoreReplaySnapshot":
+                        case "abandonDecisionJournal":
                         case "readDecisionJournal":
                         case "acknowledgeDecisionJournal":
                         case "drainDecisionJournal":
