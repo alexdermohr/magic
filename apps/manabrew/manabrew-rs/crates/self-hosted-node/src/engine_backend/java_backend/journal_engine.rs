@@ -107,6 +107,11 @@ impl JournalEngine {
         }).to_string()).map(|_| ())
     }
 
+    pub(super) fn recovery_boundary(&self, session: &str) -> Result<String, String> {
+        self.call("exportReplayBoundary", session)
+    }
+
+    #[cfg(test)]
     pub(super) fn recovery_export(&self, session: &str, history: &Value) -> Result<String, String> {
         self.bridge.borrow_mut().call(&json!({
             "command": "exportReplaySnapshot", "sessionId": session,
@@ -115,9 +120,14 @@ impl JournalEngine {
     }
 
     pub(super) fn recovery_restore(&self, snapshot: &Value) -> Result<String, String> {
-        let response = self.bridge.borrow_mut().call(&json!({
+        let mut bridge = self.bridge.borrow_mut();
+        // Only this private recovery RPC can use the enclosing, bounded replay
+        // deadline. Ordinary RPCs remain capped at CALL_TIMEOUT.
+        let limit = bridge.deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or(CALL_TIMEOUT);
+        let response = bridge.call_with_limit(&json!({
             "command": "restoreReplaySnapshot", "payload": snapshot.to_string()
-        }).to_string())?;
+        }).to_string(), limit)?;
         serde_json::from_str::<StartGameResponse>(&response)
             .map(|response| response.session_id)
             .map_err(|_| "invalid restore session identity".into())

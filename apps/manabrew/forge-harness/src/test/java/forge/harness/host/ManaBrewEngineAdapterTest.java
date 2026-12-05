@@ -24,7 +24,7 @@ public final class ManaBrewEngineAdapterTest {
     private static void recoveryRpcDispatch() {
         final ManaBrewEngineAdapter adapter = new ManaBrewEngineAdapter();
         for (final String command : new String[] {
-                "readDecisionJournal", "drainDecisionJournal", "exportReplaySnapshot", "acknowledgeDecisionJournal"}) {
+                "readDecisionJournal", "drainDecisionJournal", "exportReplayBoundary", "exportReplaySnapshot", "acknowledgeDecisionJournal"}) {
             rejectsCommand(adapter, "{\"command\":\"" + command + "\",\"sessionId\":\"missing-recovery-session\","
                     + "\"payload\":\"{}\",\"sequence\":\"0\"}",
                     IllegalArgumentException.class, "unknown sessionId");

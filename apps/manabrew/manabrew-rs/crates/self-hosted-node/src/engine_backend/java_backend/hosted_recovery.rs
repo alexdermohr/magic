@@ -9,7 +9,11 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
 const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
-const RESTORE_TIMEOUT: Duration = Duration::from_secs(120);
+fn restore_budget(sequence: u64) -> Duration {
+    // Budget the full deterministic replay, not one ordinary engine RPC.
+    // 60s cold-start margin + 100ms per consumed decision; bound to 2–10min.
+    Duration::from_millis((60_000u64.saturating_add(sequence.saturating_mul(100))).clamp(120_000, 600_000))
+}
 
 fn decode(raw: &str) -> Result<Value, String> {
     serde_json::from_str(raw).map_err(|_| "invalid recovery JSON".to_string())
@@ -238,12 +242,10 @@ impl HostedRecovery {
             self.finished = true;
             return Ok(());
         }
-        // The existing RPC queues capture on the game thread, after the action
-        // (including directives that do not advance promptId). The full history
-        // is sent to Forge for validation, but only the small boundary is
-        // appended to disk. A compact boundary RPC is a later performance step.
-        let history = self.store.history.journal(self.store.history.entries.len());
-        let raw = match engine.recovery_export(session, &history) {
+        // Capture on the game thread, after the action (including directives
+        // that do not advance promptId). Only the compact witness crosses the
+        // bridge; Store validates the sequence against its committed history.
+        let raw = match engine.recovery_boundary(session) {
             Ok(raw) => raw,
             Err(error) => {
                 if !engine.transport_failed() && engine.is_game_over(session)? {
@@ -253,12 +255,7 @@ impl HostedRecovery {
                 return Err(error);
             }
         };
-        let mut boundary = decode(&raw)?;
-        if boundary["journal"] != history {
-            return Err("exported recovery history mismatch".into());
-        }
-        boundary.as_object_mut().ok_or("invalid recovery export")?.remove("journal");
-        self.store.commit_boundary(boundary)
+        self.store.commit_boundary(decode(&raw)?)
     }
 
     fn next_entry(
@@ -320,7 +317,7 @@ impl HostedRecovery {
         let history = self.store.readback()?;
         let (snapshot, tail) = history.snapshot_and_tail()?;
         let replacement = spawn()?;
-        replacement.recovery_limits(Some(Instant::now() + RESTORE_TIMEOUT), cancel);
+        replacement.recovery_limits(Some(Instant::now() + restore_budget(sequence)), cancel);
         if replacement.recovery_restore(&snapshot)? != session {
             return Err("restored worker changed game identity".into());
         }
@@ -385,6 +382,13 @@ mod tests {
         json!({"version":1,"identity":"test","nextSequence":next,
             "prompt":{"decidingPlayerId":"player-0","promptId":1},
             "verification":{"state":"test","rng":0}})
+    }
+
+    #[test]
+    fn recovery_budget_scales_and_is_bounded() {
+        assert_eq!(restore_budget(0), Duration::from_secs(120));
+        assert_eq!(restore_budget(4000), Duration::from_secs(460));
+        assert_eq!(restore_budget(u64::MAX), Duration::from_secs(600));
     }
 
     #[test]
@@ -526,6 +530,13 @@ mod tests {
             let p = raw_prompt(&engine, &session);
             recovery.submit(&engine, &session, &answer(&p).to_string()).unwrap();
         }
+        let history = recovery.store.history.journal(15);
+        let mut full = decode(&engine.recovery_export(&session, &history).unwrap()).unwrap();
+        let compact = decode(&engine.recovery_boundary(&session).unwrap()).unwrap();
+        assert_eq!(full.as_object_mut().unwrap().remove("journal"), Some(history));
+        assert_eq!(compact, full, "compact boundary must preserve the complete replay witness");
+        assert_eq!(compact, recovery.store.history.boundary.clone().unwrap());
+        println!("COMPACT_REPLAY_BOUNDARY_BYTES {}", compact.to_string().len());
         let p = raw_prompt(&engine, &session);
         let views = all_views(&engine, &session);
         let action = answer(&p);

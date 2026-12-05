@@ -313,7 +313,7 @@ play. The sequence parser rejects fractional and out-of-range values. These
 are engine-local calls, not player or relay RPCs. The adapter regression checks
 routing and malformed input rejection without claiming a live restore.
 
-The hosted node still enables interactive rewind rather than a durable
+By default the hosted node enables interactive rewind rather than a durable
 commit barrier. Do not enable both modes: the journal has one delivery owner.
 A complete hosted crash recovery implementation must pin the exact engine and
 assets, persist the private journal/start request and verified prompt boundary
@@ -405,13 +405,19 @@ committed sequence. Explicit leave and game completion remove the journal;
 failed recovery preserves it. Logs are limited to 64 MiB and 50,000 entries.
 
 This pilot assumes that the host and relay survive. It does not discover or
-resume journals after host restart, recover previously lost games, or
-establish remote reconnect behavior. Keep the environment variable unset in
-production until relay-level acceptance, long-game replay/latency and disk
-budget checks have passed. The current snapshot export sends the entire
-history at every boundary, so its cumulative serialization cost grows
-quadratically with the number of decisions. Retained failed-game journals
-contain private game data and require private storage and explicit retention.
+resume journals after host restart or recover previously lost games. Keep the
+environment variable unset in production until realistic long-game and disk
+budget checks and the release acceptance are complete. Retained failed-game
+journals contain private game data and require private storage and explicit
+retention. Use an isolated directory and account for retained logs.
+
+The private exportReplayBoundary RPC uses the existing game-thread boundary
+capture and exact artifact identity without transferring the history. The
+host validates its sequence and appends the compact witness. Full snapshot
+export and restore remain compatible; history crosses the bridge only during
+reconstruction. Ordinary RPCs retain the 60-second timeout; the restore RPC
+uses its own cancellable total deadline (60s plus 100ms per committed decision,
+clamped to 2–10 minutes). The deadline is a bound, not a recovery-time promise.
 
 The Rust tests cover corrupt and incomplete logs, failed writes, capacity,
 private permissions and committed tails including nonadvancing prompts. The
@@ -428,3 +434,28 @@ Initial qualification: 28 unit tests and two native integration tests passed
  a8673f499123b9c23ce5086eb54358aa6cad90eeac0487643d176ae92ad1724a),
 using a newly compiled host test with the compatible native worker artifacts
 listed above. This is not a deployed relay end-to-end test.
+
+Compact-boundary qualification (2026-12-05): a freshly rebuilt native library
+(SHA-256 001c3fae52f89d111fc17da0c139a637239dd201973a74d65dd8a1ef084681a6)
+passed the adapter and two native host crash regressions. The compact witness
+was 330 bytes and exactly equal to the full snapshot with its journal removed
+(task 5bb911c180b5447ea2cc5e9b, lifecycle
+60e0d485ad41cd8b29b743f57e642df7d7eedd270e78adb7eebb2e5c8363ab0a).
+
+The loopback-only hosted-relay-worker-loss.mjs fixture uses an empty disposable
+relay, an owned native host process, four synthetic seats (three Forge AI),
+and an observer. It disconnects and reconnects the human seat across worker
+loss, checks the same game and views, rejects an old prompt, accepts a new
+response and verifies explicit-leave journal cleanup. It refuses to run on a
+relay with existing rooms. Set MANABREW_ISOLATED_HOSTED_TEST=1 and the native
+binary/assets variables above; the relay must bind 127.0.0.1:29443 with the
+fixture key. MANABREW_TEST_RECOVERY_DECISIONS sets the decision count (default
+10); MANABREW_TEST_WORKER_FAULT=stop tests an actual RPC timeout (default kill).
+
+The 10-decision process-death fixture passed (task ebb0163de2da4140b51247d3,
+lifecycle efc62dd9a5fa39874d7f3a592482e67d6fc2ba4097a16cf77017329076ae2d61).
+The 300-decision SIGSTOP fixture passed (task 331d97fed9c6482fb35535b6,
+lifecycle 13a01a52fd31b465ad980509ab153510a588ad70b47f9d000fbc3e2d5e50517c):
+61ms median, 81ms p95, 873325 journal bytes, 70.5s recovery including the
+60s transport timeout. These are synthetic low-complexity game measurements,
+not production latency or a host/relay-restart proof.

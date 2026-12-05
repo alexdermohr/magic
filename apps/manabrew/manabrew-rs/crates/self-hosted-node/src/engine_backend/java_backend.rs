@@ -2937,6 +2937,7 @@ fn rpc_diagnostic_command(request_json: &str) -> &'static str {
         Some("resumeAfterFailedRewind") => "resumeAfterFailedRewind",
         Some("readDecisionJournal") => "readDecisionJournal",
         Some("acknowledgeDecisionJournal") => "acknowledgeDecisionJournal",
+        Some("exportReplayBoundary") => "exportReplayBoundary",
         Some("exportReplaySnapshot") => "exportReplaySnapshot",
         Some("restoreReplaySnapshot") => "restoreReplaySnapshot",
         Some("endGame") => "endGame",
@@ -3086,13 +3087,15 @@ impl SubprocessBridge {
     }
 
     fn call(&mut self, request_json: &str) -> Result<String, String> {
+        self.call_with_limit(request_json, CALL_TIMEOUT)
+    }
+
+    fn call_with_limit(&mut self, request_json: &str, limit: Duration) -> Result<String, String> {
         if self.failed {
             return Err("subprocess transport is closed".into());
         }
-        let deadline = self
-            .deadline
-            .unwrap_or_else(|| Instant::now() + CALL_TIMEOUT)
-            .min(Instant::now() + CALL_TIMEOUT);
+        let local_deadline = Instant::now() + limit;
+        let deadline = self.deadline.unwrap_or(local_deadline).min(local_deadline);
         let started = Instant::now();
         let result = self.exchange(request_json, deadline);
         // Uncorrelated late replies make a failed transport unsafe to reuse.
