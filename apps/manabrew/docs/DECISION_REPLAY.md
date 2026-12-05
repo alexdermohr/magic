@@ -459,3 +459,19 @@ lifecycle 13a01a52fd31b465ad980509ab153510a588ad70b47f9d000fbc3e2d5e50517c):
 61ms median, 81ms p95, 873325 journal bytes, 70.5s recovery including the
 60s transport timeout. These are synthetic low-complexity game measurements,
 not production latency or a host/relay-restart proof.
+
+The 2,000-decision SIGKILL fixture passed (task bcd8309e505d44f88790404a,
+lifecycle df68bb1ca9f29a38813f6262f3ac9424d0c6e14917081c88247e1b9314afcbb1):
+200ms median, 342ms p95, 26183311 journal bytes, 181.8s recovery.
+The recovery budget must exceed an ordinary RPC timeout; these measurements
+do not qualify arbitrary long games or the 64 MiB limit for production.
+
+Terminal-state regression qualification: wait for final game publication
+when the live-threaded boundary export reports the terminal transition;
+fence new inputs but permit replay of the committed terminal tail until the
+outcome is handed off. Transport loss during final view collection remains
+recoverable; journal cleanup follows outcome handoff. A fresh Graal build,
+30 unit tests and three native tests passed, including an actual worker kill
+after the last concession with exact equality of all five final views
+(task c625bb6457bf4e228b178ba6, lifecycle
+ ddcde3febf0ce41e9c1dfb535e51c2e4e7aa8d22df88c19f76bc7299c6575896).

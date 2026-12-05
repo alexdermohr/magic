@@ -1674,6 +1674,9 @@ fn run_hosted_engine_game_inner(
         }
         let iteration = (|| -> Result<bool, String> {
         'responses: for (player_index, rx) in &mut remote_response_rxs {
+            if recovery.as_ref().is_some_and(HostedRecovery::finished) {
+                break 'responses;
+            }
             loop {
                 match rx.try_recv() {
                     Ok(ClientToServerMessage::Response {
@@ -1974,28 +1977,33 @@ fn run_hosted_engine_game_inner(
                         final_messages.push((agent_index, AgentMessage::State(state_update)));
                     }
                     Err(error) => {
+                        if recovery.is_some() && engine.transport_failed() {
+                            return Err(error);
+                        }
                         warn!(%error, agent_index, "game over: final snapshot unavailable; sending game-over prompt only");
                     }
                 }
             }
-            if let Ok(state_update) = state_via_handle(&engine, &session_id, None) {
-                final_messages.push((
+            match state_via_handle(&engine, &session_id, None) {
+                Ok(state_update) => final_messages.push((
                     crate::host::OBSERVER_SEAT,
                     AgentMessage::State(state_update),
-                ));
+                )),
+                Err(error) if recovery.is_some() && engine.transport_failed() => return Err(error),
+                Err(_) => {}
             }
             let game_over = AgentMessage::Prompt(game_over_prompt());
             for &agent_index in remote_response_rxs.keys() {
                 final_messages.push((agent_index, game_over.clone()));
             }
-            if let Some(recovery) = recovery.as_mut() {
-                recovery.invalidate()?;
-            }
             let _ = game_over_tx.send(HostedGameOver {
                 game_id: game_id.clone(),
                 messages: final_messages,
             });
-            if recovery.is_some() {
+            if let Some(recovery) = recovery.as_mut() {
+                if let Err(error) = recovery.invalidate() {
+                    warn!(game_id, %error, "completed hosted Forge journal cleanup failed");
+                }
                 // The terminal outcome is already published; cleanup failure
                 // must not turn it into a second, fatal game outcome.
                 if let Err(error) = engine.end_game(&session_id) {

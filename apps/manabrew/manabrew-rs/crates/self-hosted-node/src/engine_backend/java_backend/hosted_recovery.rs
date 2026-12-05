@@ -248,13 +248,30 @@ impl HostedRecovery {
         let raw = match engine.recovery_boundary(session) {
             Ok(raw) => raw,
             Err(error) => {
-                if !engine.transport_failed() && engine.is_game_over(session)? {
-                    self.finished = true;
-                    return Ok(());
+                if engine.transport_failed() {
+                    return Err(error);
                 }
-                return Err(error);
+                // Forge may have ended the rules game but not yet published
+                // its final views. The boundary RPC refuses this transition.
+                // Only wait on the known live-threaded-session rejection;
+                // unrelated errors still fail promptly.
+                let terminal_transition = error.contains("replay snapshots require a live threaded journal session");
+                let deadline = Instant::now() + DECISION_TIMEOUT;
+                loop {
+                    if engine.is_game_over(session)? {
+                        self.finished = true;
+                        return Ok(());
+                    }
+                    if !terminal_transition || Instant::now() >= deadline {
+                        return Err(error);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             }
         };
+        if self.finished {
+            return Err("terminal replay did not reach game over".into());
+        }
         self.store.commit_boundary(decode(&raw)?)
     }
 
@@ -306,7 +323,7 @@ impl HostedRecovery {
         &mut self, engine: &ForgeEngine, session: &str, cancel: &Arc<AtomicBool>,
         spawn: impl FnOnce() -> Result<ForgeEngine, String>,
     ) -> Result<(), String> {
-        if self.finished || !engine.transport_failed() || cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        if !engine.transport_failed() || cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("worker recovery is not eligible".into());
         }
         let sequence = self.store.history.sequence();
@@ -335,7 +352,13 @@ impl HostedRecovery {
         if !tail.is_empty() {
             self.capture_boundary(&replacement, session)?;
         }
-        if !self.finished {
+        if self.finished {
+            // Terminal input fencing must not prohibit restoring an outcome
+            // that has not yet been handed off by the host.
+            if !replacement.is_game_over(session)? {
+                return Err("terminal replay did not reach game over".into());
+            }
+        } else {
             let prompt = replacement.get_prompt(session, 0)?.ok_or("restored worker has no prompt")?;
             serde_json::from_str::<AgentPrompt>(&prompt).map_err(|_| "invalid restored prompt")?;
             serde_json::from_str::<GameViewDto>(&replacement.get_snapshot(session, None)?)
@@ -597,6 +620,67 @@ mod tests {
         recovery.invalidate().unwrap();
         assert!(!recovery.store.path.exists());
         println!("NATIVE_HOST_DURABLE_PREFIX_CONTINUED sequence={next}");
+    }
+
+    #[test]
+    fn terminal_boundary_waits_for_final_publication() {
+        let root = TestDir::new();
+        let script = r#"
+import json, sys
+polls = 0
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["command"] == "getGameOver":
+        polls += 1
+        result = {"ok": True, "result": "true" if polls >= 3 else "false"}
+    elif request["command"] == "exportReplayBoundary":
+        result = {"ok": False, "error": "replay snapshots require a live threaded journal session"}
+    else:
+        raise RuntimeError(request["command"])
+    print(json.dumps(result), flush=True)
+"#;
+        let child = Command::new("python3").args(["-u", "-c", script])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let engine = ForgeEngine::from_test_worker(child).unwrap();
+        let mut recovery = HostedRecovery {
+            store: Store::create(&root.0, "{}".into()).unwrap(),
+            last_recovery: None,
+            finished: false,
+        };
+        recovery.capture_boundary(&engine, "terminal").unwrap();
+        assert!(recovery.finished());
+    }
+
+    #[test]
+    #[ignore = "requires Linux native Forge worker and matching assets"]
+    fn native_terminal_reconstruction_preserves_completed_game() {
+        let root = TestDir::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (engine, _) = native_worker();
+        let request = fixture_request();
+        let session = engine.start_game(&request.to_string()).unwrap();
+        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request).unwrap();
+        for _ in 0..15 {
+            let p = raw_prompt(&engine, &session);
+            recovery.submit(&engine, &session, &answer(&p).to_string()).unwrap();
+        }
+        for seat in 1..4 {
+            recovery.submit(&engine, &session, &directive_json(seat, DirectiveInput::Concede)).unwrap();
+        }
+        assert!(recovery.finished());
+        assert!(engine.is_game_over(&session).unwrap());
+        let views = all_views(&engine, &session);
+        let sequence = recovery.store.history.sequence();
+        engine.kill_test_worker();
+        recovery.restore_with(&engine, &session, &cancel, || Ok(native_worker().0)).unwrap();
+        assert!(recovery.finished());
+        assert!(engine.is_game_over(&session).unwrap());
+        assert_eq!(all_views(&engine, &session), views);
+        assert_eq!(recovery.store.history.sequence(), sequence);
+        assert!(recovery.submit(&engine, &session, "{}").is_err());
+        recovery.invalidate().unwrap();
+        assert!(!recovery.store.path.exists());
+        println!("NATIVE_TERMINAL_RECOVERY_PASS sequence={sequence}");
     }
 
     #[test]
