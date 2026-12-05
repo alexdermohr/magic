@@ -96,6 +96,67 @@ impl JournalEngine {
         serde_json::from_str(&self.call("gcStats", "")?).map_err(|error| error.to_string())
     }
 
+    pub(super) fn recovery_read(&self, session: &str) -> Result<String, String> {
+        self.call("readDecisionJournal", session)
+    }
+
+    pub(super) fn recovery_ack(&self, session: &str, sequence: u64) -> Result<(), String> {
+        self.bridge.borrow_mut().call(&json!({
+            "command": "acknowledgeDecisionJournal", "sessionId": session,
+            "sequence": sequence.to_string()
+        }).to_string()).map(|_| ())
+    }
+
+    pub(super) fn recovery_export(&self, session: &str, history: &Value) -> Result<String, String> {
+        self.bridge.borrow_mut().call(&json!({
+            "command": "exportReplaySnapshot", "sessionId": session,
+            "payload": history.to_string()
+        }).to_string())
+    }
+
+    pub(super) fn recovery_restore(&self, snapshot: &Value) -> Result<String, String> {
+        let response = self.bridge.borrow_mut().call(&json!({
+            "command": "restoreReplaySnapshot", "payload": snapshot.to_string()
+        }).to_string())?;
+        serde_json::from_str::<StartGameResponse>(&response)
+            .map(|response| response.session_id)
+            .map_err(|_| "invalid restore session identity".into())
+    }
+
+    pub(super) fn recovery_limits(&self, deadline: Option<Instant>, cancel: &Arc<AtomicBool>) {
+        let mut bridge = self.bridge.borrow_mut();
+        bridge.deadline = deadline;
+        bridge.cancel = Some(Arc::clone(cancel));
+    }
+
+    pub(super) fn transport_failed(&self) -> bool {
+        let mut bridge = self.bridge.borrow_mut();
+        bridge.failed || !bridge.is_alive()
+    }
+
+    pub(super) fn promote_recovery(&self, replacement: &Self) -> Result<(), String> {
+        if !self.transport_failed() || replacement.transport_failed() {
+            return Err("invalid worker recovery promotion".into());
+        }
+        // All existing handle clones, including the session guard, now refer
+        // to the verified replacement. Dropping it reaps the failed source.
+        self.bridge.swap(&replacement.bridge);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_test_worker(child: Child) -> Result<Self, String> {
+        Ok(Self { bridge: Rc::new(RefCell::new(SubprocessBridge::from_child(child)?)) })
+    }
+
+    #[cfg(test)]
+    pub(super) fn kill_test_worker(&self) {
+        let mut bridge = self.bridge.borrow_mut();
+        bridge.child.kill().unwrap();
+        bridge.child.wait().unwrap();
+        bridge.failed = true;
+    }
+
     pub(super) fn rewind_if_requested(
         &self,
         session: &str,

@@ -1,0 +1,693 @@
+//! Opt-in worker-loss recovery. The host and relay remain alive.
+//! Commit-barrier ownership is exclusive to this consumer, not interactive rewind.
+use super::*;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ENTRIES: usize = 50_000;
+const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn decode(raw: &str) -> Result<Value, String> {
+    serde_json::from_str(raw).map_err(|_| "invalid recovery JSON".to_string())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct History {
+    start: String,
+    entries: Vec<Value>,
+    boundary: Option<Value>,
+}
+
+impl History {
+    fn journal(&self, count: usize) -> Value {
+        json!({"version": 2, "startRequest": self.start, "entries": &self.entries[..count]})
+    }
+
+    fn sequence(&self) -> u64 {
+        self.entries.len() as u64
+    }
+
+    fn append_entry(&mut self, entry: Value) -> Result<(), String> {
+        if self.entries.len() >= MAX_ENTRIES
+            || entry["sequence"].as_u64() != Some(self.sequence() + 1)
+            || !entry["prompt"].is_object()
+            || !entry["action"].is_object()
+            || !entry["verification"].is_object()
+        {
+            return Err("invalid or oversized recovery journal entry".into());
+        }
+        let seat = entry["playerIndex"].as_u64().ok_or("missing journal seat")?;
+        if entry["prompt"]["decidingPlayerId"].as_str() != Some(format!("player-{seat}").as_str()) {
+            return Err("journal deciding seat mismatch".into());
+        }
+        self.entries.push(entry);
+        Ok(())
+    }
+
+    fn set_boundary(&mut self, boundary: Value) -> Result<(), String> {
+        if boundary["version"].as_u64() != Some(1)
+            || boundary["nextSequence"].as_u64() != Some(self.sequence() + 1)
+            || !boundary["prompt"].is_object()
+            || !boundary["verification"].is_object()
+            || boundary["identity"].as_str().is_none_or(str::is_empty)
+            || boundary.get("journal").is_some()
+        {
+            return Err("invalid recovery boundary".into());
+        }
+        if let Some(old) = &self.boundary {
+            if old["identity"] != boundary["identity"] {
+                return Err("recovery engine identity changed".into());
+            }
+        }
+        self.boundary = Some(boundary);
+        Ok(())
+    }
+
+    fn snapshot_and_tail(&self) -> Result<(Value, &[Value]), String> {
+        let mut snapshot = self.boundary.clone().ok_or("no verified recovery boundary")?;
+        let count = snapshot["nextSequence"].as_u64()
+            .and_then(|next| next.checked_sub(1))
+            .and_then(|count| usize::try_from(count).ok())
+            .filter(|&count| count <= self.entries.len())
+            .ok_or("invalid recovery boundary cursor")?;
+        snapshot["journal"] = self.journal(count);
+        Ok((snapshot, &self.entries[count..]))
+    }
+}
+
+struct Store {
+    path: PathBuf,
+    file: File,
+    committed_len: u64,
+    history: History,
+}
+
+impl Store {
+    #[cfg(unix)]
+    fn create(root: &Path, start: String) -> Result<Self, String> {
+        let meta = fs::symlink_metadata(root).map_err(|_| "recovery directory is unavailable")?;
+        if !root.is_absolute() || !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+            return Err("recovery directory must be absolute, private and not a symlink".into());
+        }
+        let path = root.join(format!("{}.journal", uuid::Uuid::new_v4()));
+        let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
+            .open(&path).map_err(|error| format!("cannot create private recovery log: {error}"))?;
+        let mut store = Self {
+            path, file, committed_len: 0,
+            history: History { start, entries: Vec::new(), boundary: None },
+        };
+        store.append(&json!({"kind": "start", "startRequest": store.history.start}))?;
+        store.sync_directory()?;
+        Ok(store)
+    }
+
+    #[cfg(not(unix))]
+    fn create(_root: &Path, _start: String) -> Result<Self, String> {
+        Err("private durable hosted recovery is currently supported on Unix only".into())
+    }
+
+    fn sync_directory(&self) -> Result<(), String> {
+        File::open(self.path.parent().ok_or("recovery log has no directory")?)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|error| format!("cannot sync recovery directory: {error}"))
+    }
+
+    fn append(&mut self, value: &Value) -> Result<(), String> {
+        let mut bytes = serde_json::to_vec(value).map_err(|_| "cannot encode recovery record")?;
+        bytes.push(b'\n');
+        let next = self.committed_len.checked_add(bytes.len() as u64)
+            .filter(|&size| size <= MAX_LOG_BYTES)
+            .ok_or("recovery log capacity exhausted")?;
+        let result = self.file.seek(SeekFrom::Start(self.committed_len))
+            .and_then(|_| self.file.write_all(&bytes))
+            .and_then(|_| self.file.sync_all());
+        if let Err(error) = result {
+            // Never acknowledge an incomplete record. Preserve the earlier prefix.
+            let _ = self.file.set_len(self.committed_len).and_then(|_| self.file.sync_all());
+            return Err(format!("durable recovery commit failed: {error}"));
+        }
+        self.committed_len = next;
+        Ok(())
+    }
+
+    fn commit_entry(&mut self, entry: Value) -> Result<(), String> {
+        // Validate before writing. If the write fails, roll back only the
+        // in-memory cursor; the old committed prefix remains authoritative.
+        self.history.append_entry(entry.clone())?;
+        if let Err(error) = self.append(&json!({"kind":"decision", "entry":entry})) {
+            self.history.entries.pop();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn commit_boundary(&mut self, boundary: Value) -> Result<(), String> {
+        let old = self.history.boundary.clone();
+        self.history.set_boundary(boundary.clone())?;
+        if let Err(error) = self.append(&json!({"kind":"boundary", "boundary":boundary})) {
+            self.history.boundary = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn readback(&mut self) -> Result<History, String> {
+        // The live host owns the committed length. Never accept extra,
+        // truncated or modified bytes as a successfully acknowledged entry.
+        if self.file.metadata().map_err(|_| "cannot stat recovery log")?.len() != self.committed_len {
+            return Err("recovery log length changed".into());
+        }
+        self.file.seek(SeekFrom::Start(0)).map_err(|_| "cannot seek recovery log")?;
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut self.file).take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes)
+            .map_err(|_| "cannot read recovery log")?;
+        if bytes.len() as u64 != self.committed_len || !bytes.ends_with(b"\n") {
+            return Err("incomplete recovery log".into());
+        }
+        let mut records = bytes[..bytes.len()-1].split(|&b| b == b'\n');
+        let first: Value = serde_json::from_slice(records.next().ok_or("missing manifest")?)
+            .map_err(|_| "invalid recovery manifest")?;
+        if first["kind"] != "start" {
+            return Err("recovery log has no start manifest".into());
+        }
+        let start = first["startRequest"].as_str().ok_or("missing start request")?.to_owned();
+        let mut history = History { start, entries: Vec::new(), boundary: None };
+        for raw in records {
+            let record: Value = serde_json::from_slice(raw).map_err(|_| "invalid recovery record")?;
+            match record["kind"].as_str() {
+                Some("decision") => history.append_entry(record["entry"].clone())?,
+                Some("boundary") => history.set_boundary(record["boundary"].clone())?,
+                _ => return Err("unknown recovery record".into()),
+            }
+        }
+        if history != self.history {
+            return Err("recovery log differs from committed history".into());
+        }
+        Ok(history)
+    }
+
+    fn invalidate(&mut self) -> Result<(), String> {
+        // This live-host pilot never discovers or resumes files on node restart.
+        // Remove the private log on a deliberate leave or completed game.
+        fs::remove_file(&self.path).map_err(|error| format!("cannot remove recovery log: {error}"))?;
+        self.sync_directory()
+    }
+}
+
+pub(super) struct HostedRecovery {
+    store: Store,
+    last_recovery: Option<u64>,
+    finished: bool,
+}
+
+impl HostedRecovery {
+    pub(super) fn root() -> Option<PathBuf> {
+        env_path("SELF_HOSTED_NODE_FORGE_RECOVERY_DIR")
+    }
+
+    pub(super) fn start(
+        root: &Path, engine: &ForgeEngine, session: &str, request: &Value,
+    ) -> Result<Self, String> {
+        let manifest = decode(&engine.recovery_read(session)?)?;
+        let start = manifest["startRequest"].as_str().ok_or("missing recovery start request")?;
+        if manifest["version"] != 2 || manifest["commitBarrier"] != true
+            || manifest["nextSequence"] != 1
+            || manifest.get("unavailableReason").is_some()
+            || manifest["entries"].as_array().is_none_or(|entries| !entries.is_empty())
+            || decode(start)? != *request || request["gameId"].as_str() != Some(session)
+        {
+            return Err("invalid hosted recovery start manifest".into());
+        }
+        let store = Store::create(root, start.to_owned())?;
+        let mut recovery = Self { store, last_recovery: None, finished: false };
+        engine.recovery_ack(session, 0)?;
+        recovery.capture_boundary(engine, session)?;
+        Ok(recovery)
+    }
+
+    pub(super) fn finished(&self) -> bool {
+        self.finished
+    }
+
+    fn capture_boundary(&mut self, engine: &ForgeEngine, session: &str) -> Result<(), String> {
+        if engine.is_game_over(session)? {
+            self.finished = true;
+            return Ok(());
+        }
+        // The existing RPC queues capture on the game thread, after the action
+        // (including directives that do not advance promptId). The full history
+        // is sent to Forge for validation, but only the small boundary is
+        // appended to disk. A compact boundary RPC is a later performance step.
+        let history = self.store.history.journal(self.store.history.entries.len());
+        let raw = match engine.recovery_export(session, &history) {
+            Ok(raw) => raw,
+            Err(error) => {
+                if !engine.transport_failed() && engine.is_game_over(session)? {
+                    self.finished = true;
+                    return Ok(());
+                }
+                return Err(error);
+            }
+        };
+        let mut boundary = decode(&raw)?;
+        if boundary["journal"] != history {
+            return Err("exported recovery history mismatch".into());
+        }
+        boundary.as_object_mut().ok_or("invalid recovery export")?.remove("journal");
+        self.store.commit_boundary(boundary)
+    }
+
+    fn next_entry(
+        engine: &ForgeEngine, session: &str, sequence: u64, action: &Value,
+    ) -> Result<Value, String> {
+        let deadline = Instant::now() + DECISION_TIMEOUT;
+        loop {
+            let raw = engine.recovery_read(session)?;
+            if !raw.is_empty() {
+                let batch = decode(&raw)?;
+                let entries = batch["entries"].as_array().ok_or("invalid journal batch")?;
+                if batch["version"] != 2 || batch["commitBarrier"] != true
+                    || batch.get("unavailableReason").is_some()
+                    || batch.get("startRequest").is_some()
+                    || entries.len() != 1
+                    || batch["nextSequence"].as_u64() != Some(sequence + 1)
+                    || entries[0]["sequence"].as_u64() != Some(sequence)
+                    || entries[0]["action"] != *action
+                {
+                    return Err("journal consumption mismatch".into());
+                }
+                return Ok(entries[0].clone());
+            }
+            if engine.is_game_over(session)? || Instant::now() >= deadline {
+                return Err("submitted action was not journaled".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub(super) fn submit(
+        &mut self, engine: &ForgeEngine, session: &str, action_json: &str,
+    ) -> Result<(), String> {
+        if self.finished {
+            return Err("recovery session has already ended".into());
+        }
+        let action = decode(action_json)?;
+        let sequence = self.store.history.sequence() + 1;
+        engine.submit_action(session, action_json)?;
+        let entry = Self::next_entry(engine, session, sequence, &action)?;
+        self.store.commit_entry(entry)?;
+        // Do not move this ACK before the durable commit.
+        engine.recovery_ack(session, sequence)?;
+        self.capture_boundary(engine, session)
+    }
+
+    pub(super) fn restore_with(
+        &mut self, engine: &ForgeEngine, session: &str, cancel: &Arc<AtomicBool>,
+        spawn: impl FnOnce() -> Result<ForgeEngine, String>,
+    ) -> Result<(), String> {
+        if self.finished || !engine.transport_failed() || cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("worker recovery is not eligible".into());
+        }
+        let sequence = self.store.history.sequence();
+        if self.last_recovery == Some(sequence) {
+            return Err("worker failed again without committed progress".into());
+        }
+        self.last_recovery = Some(sequence);
+        let history = self.store.readback()?;
+        let (snapshot, tail) = history.snapshot_and_tail()?;
+        let replacement = spawn()?;
+        replacement.recovery_limits(Some(Instant::now() + RESTORE_TIMEOUT), cancel);
+        if replacement.recovery_restore(&snapshot)? != session {
+            return Err("restored worker changed game identity".into());
+        }
+        // Only committed tail entries are replayed. A timed-out submit is
+        // never blindly retried, and each actual consumption must match.
+        for entry in tail {
+            let sequence = entry["sequence"].as_u64().ok_or("invalid committed sequence")?;
+            let action = &entry["action"];
+            replacement.submit_action(session, &action.to_string())?;
+            if Self::next_entry(&replacement, session, sequence, action)? != *entry {
+                return Err("committed recovery tail diverged".into());
+            }
+            replacement.recovery_ack(session, sequence)?;
+        }
+        if !tail.is_empty() {
+            self.capture_boundary(&replacement, session)?;
+        }
+        if !self.finished {
+            let prompt = replacement.get_prompt(session, 0)?.ok_or("restored worker has no prompt")?;
+            serde_json::from_str::<AgentPrompt>(&prompt).map_err(|_| "invalid restored prompt")?;
+            serde_json::from_str::<GameViewDto>(&replacement.get_snapshot(session, None)?)
+                .map_err(|_| "invalid restored observer state")?;
+        }
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("worker recovery cancelled".into());
+        }
+        replacement.recovery_limits(None, cancel);
+        engine.promote_recovery(&replacement)?;
+        info!(session, sequence, "hosted Forge worker recovered from durable journal");
+        Ok(())
+    }
+
+    pub(super) fn invalidate(&mut self) -> Result<(), String> {
+        self.finished = true;
+        self.store.invalidate()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::DirBuilderExt;
+
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new() -> Self {
+            let path = env::temp_dir().join(format!("hosted-recovery-test-{}", uuid::Uuid::new_v4()));
+            fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    fn entry(sequence: u64) -> Value {
+        json!({"sequence":sequence, "playerIndex":0,
+            "prompt":{"decidingPlayerId":"player-0","promptId":1},
+            "action":{"type":"test"}, "verification":{"state":"test","rng":0}})
+    }
+    fn boundary(next: u64) -> Value {
+        json!({"version":1,"identity":"test","nextSequence":next,
+            "prompt":{"decidingPlayerId":"player-0","promptId":1},
+            "verification":{"state":"test","rng":0}})
+    }
+
+    #[test]
+    fn durable_prefix_and_same_prompt_tail_are_reconstructed() {
+        let root = TestDir::new();
+        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        store.commit_boundary(boundary(1)).unwrap();
+        store.commit_entry(entry(1)).unwrap();
+        store.commit_boundary(boundary(2)).unwrap();
+        // Crash after commit before ACK or boundary capture. The prompt id
+        // deliberately does not advance (for example an unrelated concede).
+        store.commit_entry(entry(2)).unwrap();
+        let history = store.readback().unwrap();
+        let (snapshot, tail) = history.snapshot_and_tail().unwrap();
+        assert_eq!(snapshot["nextSequence"], 2);
+        assert_eq!(snapshot["journal"]["entries"], json!([entry(1)]));
+        assert_eq!(tail, &[entry(2)]);
+        assert_eq!(fs::metadata(&store.path).unwrap().permissions().mode() & 0o777, 0o600);
+        store.invalidate().unwrap();
+        assert!(!store.path.exists());
+    }
+
+    #[test]
+    fn gap_and_corrupt_file_fail_closed() {
+        let root = TestDir::new();
+        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        assert!(store.commit_entry(entry(2)).is_err());
+        assert_eq!(store.history.sequence(), 0);
+        store.commit_boundary(boundary(1)).unwrap();
+        store.commit_entry(entry(1)).unwrap();
+        store.file.set_len(store.committed_len - 1).unwrap();
+        assert!(store.readback().is_err());
+    }
+
+    #[test]
+    fn capacity_failure_does_not_advance_cursor() {
+        let root = TestDir::new();
+        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        store.committed_len = MAX_LOG_BYTES;
+        assert!(store.commit_entry(entry(1)).is_err());
+        assert_eq!(store.history.sequence(), 0);
+    }
+
+    #[test]
+    fn nonprivate_directory_rejected() {
+        let root = TestDir::new();
+        fs::set_permissions(&root.0, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Store::create(&root.0, "{}".into()).is_err());
+    }
+
+    #[test]
+    fn failed_write_preserves_previous_cursor_and_bytes() {
+        let root = TestDir::new();
+        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        store.commit_boundary(boundary(1)).unwrap();
+        let before = fs::read(&store.path).unwrap();
+        store.file = File::open(&store.path).unwrap();
+        assert!(store.commit_entry(entry(1)).is_err());
+        assert_eq!(store.history.sequence(), 0);
+        assert_eq!(fs::read(&store.path).unwrap(), before);
+        assert!(store.readback().is_ok());
+    }
+
+    fn native_worker() -> (ForgeEngine, u32) {
+        let binary = env::var_os("MANABREW_TEST_NATIVE_NODE").expect("native node binary");
+        let assets = env::var_os("MANABREW_TEST_NATIVE_ASSETS").expect("native Forge assets");
+        let child = Command::new(binary).arg("--forge-engine-worker").arg(assets)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().expect("native worker");
+        let pid = child.id();
+        (ForgeEngine::from_test_worker(child).unwrap(), pid)
+    }
+
+    fn answer(prompt: &Value) -> Value {
+        let input = &prompt["input"];
+        let kind = input["type"].as_str().unwrap();
+        let output = match kind {
+            "diceRolled" => json!({"type":"diceRolledAcknowledged"}),
+            "chooseStartingPlayer" => json!({"type":"chooseStartingPlayerDecision","playerId":prompt["decidingPlayerId"]}),
+            "mulligan" => json!({"type":"mulliganDecision","keep":true}),
+            "revealCards" => json!({"type":"revealCardsAcknowledged"}),
+            "payManaCost" => json!({"type":"pay","auto":!input["canConfirmFromPool"].as_bool().unwrap_or(false)}),
+            "chooseAction" => input["actions"].as_array().unwrap().iter()
+                .find(|a| a["type"]=="cast")
+                .map(|a| json!({"type":"act","actionId":a["id"]}))
+                .unwrap_or_else(|| json!({"type":"pass"})),
+            "chooseAttackers" => json!({"type":"declareAttackers","assignments":[]}),
+            "chooseBlockers" => json!({"type":"declareBlockers","assignments":[]}),
+            "chooseBoardTargets" => json!({"type":"boardTargetsDecision","chosen":[input["candidates"][0]]}),
+            "chooseBoolean" => json!({"type":"decision","value":true}),
+            "chooseNumber" => json!({"type":"numberDecision","chosenNumber":input["min"].as_u64().unwrap_or(0)}),
+            "chooseCards" => {
+                let min = input["min"].as_u64().unwrap_or(0) as usize;
+                let max = input["max"].as_u64().unwrap_or(1) as usize;
+                let cards: Vec<_> = input["cards"].as_array().unwrap().iter()
+                    .take(min.max(1.min(max))).map(|card| card["id"].clone()).collect();
+                json!({"type":"chooseCardsDecision","chosenCardIds":cards})
+            }
+            _ => panic!("unsupported synthetic fixture prompt: {kind}"),
+        };
+        json!({"type":kind,"output":output})
+    }
+
+    fn fixture_request() -> Value {
+        let players: Vec<_> = (0..4).map(|seat| {
+            let mut deck: Vec<_> = (0..99).map(|card| {
+                json!({"name": if seat != 0 && card >= 40 {"Llanowar Elves"} else {"Forest"}})
+            }).collect();
+            deck.push(json!({"name":"Ghalta, Primal Hunger","commander":true}));
+            json!({"name":format!("Seat {seat}"),"ai":seat!=0,
+                "bot":false,"commanderNames":["Ghalta, Primal Hunger"],"deck":deck})
+        }).collect();
+        json!({"gameId":"native-durable-recovery-fixture","variant":"Commander","startingLife":40,
+            "seed":424242,"snapshotRecording":false,"decisionJournal":true,
+            "journalRewind":false,"decisionJournalCommitBarrier":true,
+            "forgeAiPolicy":"deterministic-v1","players":players})
+    }
+
+    fn raw_prompt(engine: &ForgeEngine, session: &str) -> Value {
+        decode(&engine.get_prompt(session, 0).unwrap().unwrap()).unwrap()
+    }
+
+    fn all_views(engine: &ForgeEngine, session: &str) -> Vec<Value> {
+        std::iter::once(None).chain((0..4).map(Some))
+            .map(|viewer| decode(&engine.get_snapshot(session, viewer).unwrap()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "requires Linux native Forge worker and matching assets"]
+    fn native_worker_loss_before_and_after_durable_commit() {
+        let root = TestDir::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (engine, _) = native_worker();
+        let request = fixture_request();
+        let session = engine.start_game(&request.to_string()).unwrap();
+        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request).unwrap();
+        for _ in 0..15 {
+            let p = raw_prompt(&engine, &session);
+            recovery.submit(&engine, &session, &answer(&p).to_string()).unwrap();
+        }
+        let p = raw_prompt(&engine, &session);
+        let views = all_views(&engine, &session);
+        let action = answer(&p);
+        let sequence = recovery.store.history.sequence() + 1;
+        engine.submit_action(&session, &action.to_string()).unwrap();
+        let uncommitted = HostedRecovery::next_entry(&engine, &session, sequence, &action).unwrap();
+        engine.kill_test_worker();
+        recovery.restore_with(&engine, &session, &cancel, || Ok(native_worker().0)).unwrap();
+        assert_eq!(raw_prompt(&engine, &session), p);
+        assert_eq!(all_views(&engine, &session), views);
+        assert_eq!(recovery.store.history.sequence(), sequence-1);
+        // Deliberately submit again at the restored prompt, like a new user
+        // response. The host must not have automatically applied this input.
+        engine.submit_action(&session, &action.to_string()).unwrap();
+        let committed = HostedRecovery::next_entry(&engine, &session, sequence, &action).unwrap();
+        assert_eq!(committed, uncommitted);
+        recovery.store.commit_entry(committed).unwrap();
+        // Keep the worker's actual post-commit state as an independent
+        // comparison target, but do not save that boundary to the host log.
+        engine.recovery_ack(&session, sequence).unwrap();
+        let history = recovery.store.history.journal(sequence as usize);
+        let expected = decode(&engine.recovery_export(&session, &history).unwrap()).unwrap();
+        let expected_views = all_views(&engine, &session);
+        engine.kill_test_worker();
+        recovery.restore_with(&engine, &session, &cancel, || Ok(native_worker().0)).unwrap();
+        assert_eq!(raw_prompt(&engine, &session), expected["prompt"]);
+        assert_eq!(all_views(&engine, &session), expected_views);
+        assert_eq!(decode(&engine.recovery_export(&session, &history).unwrap()).unwrap(), expected);
+        // A genuine new decision must advance the durable cursor.
+        recovery.submit(&engine, &session, &answer(&expected["prompt"]).to_string()).unwrap();
+        assert_eq!(recovery.store.history.sequence(), sequence + 1);
+        // Independent reference for the narrow fsync-before-ACK crash window.
+        let (snapshot, tail) = recovery.store.history.snapshot_and_tail().unwrap();
+        assert!(tail.is_empty());
+        let (reference, _) = native_worker();
+        assert_eq!(reference.recovery_restore(&snapshot).unwrap(), session);
+        let action = answer(&raw_prompt(&engine, &session));
+        let next = sequence + 2;
+        reference.submit_action(&session, &action.to_string()).unwrap();
+        let reference_entry = HostedRecovery::next_entry(&reference, &session, next, &action).unwrap();
+        reference.recovery_ack(&session, next).unwrap();
+        let mut reference_history = recovery.store.history.clone();
+        reference_history.append_entry(reference_entry.clone()).unwrap();
+        let reference_boundary = decode(&reference.recovery_export(
+            &session, &reference_history.journal(next as usize)).unwrap()).unwrap();
+        let expected_views = all_views(&reference, &session);
+        let expected_prompt = reference_boundary["prompt"].clone();
+        drop(reference);
+        engine.submit_action(&session, &action.to_string()).unwrap();
+        let entry = HostedRecovery::next_entry(&engine, &session, next, &action).unwrap();
+        assert_eq!(entry, reference_entry);
+        recovery.store.commit_entry(entry).unwrap();
+        engine.kill_test_worker(); // ACK has deliberately not been sent.
+        recovery.restore_with(&engine, &session, &cancel, || Ok(native_worker().0)).unwrap();
+        assert_eq!(all_views(&engine, &session), expected_views);
+        assert_eq!(raw_prompt(&engine, &session), expected_prompt);
+        assert_eq!(recovery.store.history.sequence(), next);
+        recovery.invalidate().unwrap();
+        assert!(!recovery.store.path.exists());
+        println!("NATIVE_HOST_DURABLE_PREFIX_CONTINUED sequence={next}");
+    }
+
+    #[test]
+    #[ignore = "requires Linux native Forge worker and matching assets"]
+    fn hosted_loop_recovers_same_game_and_fences_old_prompt() {
+        use manabrew_protocol::deck_dto::DeckCard;
+        let root = TestDir::new();
+        let recovery_root = root.0.clone();
+        let (pid_tx, pid_rx) = std_mpsc::channel();
+        let (prompt_tx, prompt_rx) = std_mpsc::channel();
+        let (over_tx, _over_rx) = std_mpsc::channel();
+        let mut txs = Vec::new();
+        let mut rxs = Vec::new();
+        for seat in 0..4 {
+            let (tx, rx) = std_mpsc::channel();
+            txs.push(tx);
+            rxs.push((seat, rx));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let thread = std::thread::spawn(move || {
+            let card = |name: &str| DeckCard {
+                identity: DeckCardIdentity { name:name.into(), ..Default::default() },
+                ..Default::default()
+            };
+            let decks = (0..4).map(|seat| Deck {
+                name: format!("Seat {seat}"),
+                cards: (0..99).map(|n| card(if seat!=0 && n>=40 {"Llanowar Elves"} else {"Forest"})).collect(),
+                commanders: Some(vec![card("Ghalta, Primal Hunger")]),
+                ..Default::default()
+            }).collect();
+            run_hosted_engine_game_inner(
+                "hosted-loop-recovery-test".into(), (0..4).map(|seat| format!("Seat {seat}")).collect(),
+                decks, vec![None;4], true, "Commander".into(), None,
+                vec![1,2,3], vec![], 40, prompt_tx, rxs, over_tx, worker_cancel,
+                || { let (engine,pid)=native_worker(); pid_tx.send(pid).unwrap(); Ok(engine) },
+                Some(recovery_root),
+            )
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let source = pid_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            let deadline = Instant::now()+Duration::from_secs(180);
+            let mut states = HashMap::new();
+            let mut answered = 0;
+            let old = loop {
+                assert!(Instant::now()<deadline, "no live fixture decision");
+                let (seat,msg)=prompt_rx.recv_timeout(Duration::from_secs(45)).unwrap();
+                match msg {
+                    AgentMessage::State(state) => { states.insert(seat,serde_json::to_value(state.game_view).unwrap()); }
+                    AgentMessage::Prompt(prompt) => {
+                        let p = serde_json::to_value(&prompt).unwrap();
+                        if seat==0 && p["input"]["type"]=="chooseAction" && answered>=10 {
+                            break prompt;
+                        }
+                        let action: PromptOutput = serde_json::from_value(answer(&p)).unwrap();
+                        txs[seat].send(ClientToServerMessage::Response {prompt_id:prompt.prompt_id,action}).unwrap();
+                        answered+=1;
+                    }
+                    AgentMessage::Error(error) => panic!("unexpected initial error: {:?}",error.code),
+                    _=>{}
+                }
+            };
+            assert_eq!(states.len(),5);
+            let expected=states.clone();
+            assert!(Command::new("kill").args(["-KILL",&source.to_string()]).status().unwrap().success());
+            let replacement=pid_rx.recv_timeout(Duration::from_secs(150)).unwrap();
+            assert_ne!(source,replacement);
+            let restored=loop {
+                let (seat,msg)=prompt_rx.recv_timeout(Duration::from_secs(150)).unwrap();
+                match msg {
+                    AgentMessage::State(state) => { states.insert(seat,serde_json::to_value(state.game_view).unwrap()); }
+                    AgentMessage::Prompt(prompt) if seat==0 && prompt.prompt_id>old.prompt_id => break prompt,
+                    AgentMessage::Error(error) => panic!("unexpected recovery error: {:?}",error.code),
+                    _=>{}
+                }
+            };
+            let mut normalized=serde_json::to_value(&restored).unwrap();
+            normalized["promptId"]=json!(old.prompt_id);
+            assert_eq!(normalized,serde_json::to_value(&old).unwrap());
+            assert_eq!(states,expected,"all seat/observer views must survive worker replacement");
+            let action: PromptOutput=serde_json::from_value(answer(&normalized)).unwrap();
+            txs[0].send(ClientToServerMessage::Response {prompt_id:old.prompt_id,action:action.clone()}).unwrap();
+            txs[0].send(ClientToServerMessage::Response {prompt_id:restored.prompt_id,action}).unwrap();
+            let mut stale_rejected=false;
+            let advanced=loop {
+                let (seat,msg)=prompt_rx.recv_timeout(Duration::from_secs(60)).unwrap();
+                match msg {
+                    AgentMessage::Error(error) if seat==0 => {
+                        assert!(matches!(error.code,ProtocolErrorCode::StalePrompt));
+                        stale_rejected=true;
+                    }
+                    AgentMessage::Prompt(prompt) if prompt.prompt_id>restored.prompt_id=>break prompt.prompt_id,
+                    _=>{}
+                }
+            };
+            assert!(stale_rejected);
+            println!("HOSTED_LOOP_NATIVE_RECOVERY_PASS old={} restored={} next={advanced}",old.prompt_id,restored.prompt_id);
+        }));
+        cancel.store(true,std::sync::atomic::Ordering::Relaxed);
+        let outcome=thread.join().unwrap();
+        if let Err(panic)=result { std::panic::resume_unwind(panic); }
+        outcome.unwrap();
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(),0,"explicit leave must invalidate journal");
+    }
+}

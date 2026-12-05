@@ -384,3 +384,47 @@ This supports investigating the fatal RPC timeout reported in issue #187;
 it does not establish why that particular historical call stalled.
 These tests qualify engine-level reconstruction, not automatic room recovery,
 new-image rollout or persistence of the failed production game.
+
+### Opt-in hosted worker-loss recovery
+
+On Unix, set SELF_HOSTED_NODE_FORGE_RECOVERY_DIR to an existing absolute,
+non-symlink private directory (mode 0700) to pilot live-host worker recovery.
+Without this variable, the existing hosted behavior is unchanged. The host
+exclusively owns the commit barrier instead of interactive rewind. Forge AI
+uses deterministic-v1. Repeat/record/rewind directives are unavailable in this
+mode; concede remains journaled.
+
+The host appends a private start manifest, decision entries and verified
+prompt boundaries to a bounded 0600 journal. Each entry is fsynced before
+acknowledgement; recovery checks the committed file against the live host's
+cursor and history. After transport failure it restores a fresh worker with
+the existing snapshot RPC, checks any committed tail, and swaps the worker
+inside the same game loop. Old prompt IDs are fenced; an uncommitted input is
+never automatically retried. There is at most one recovery attempt per
+committed sequence. Explicit leave and game completion remove the journal;
+failed recovery preserves it. Logs are limited to 64 MiB and 50,000 entries.
+
+This pilot assumes that the host and relay survive. It does not discover or
+resume journals after host restart, recover previously lost games, or
+establish remote reconnect behavior. Keep the environment variable unset in
+production until relay-level acceptance, long-game replay/latency and disk
+budget checks have passed. The current snapshot export sends the entire
+history at every boundary, so its cumulative serialization cost grows
+quadratically with the number of decisions. Retained failed-game journals
+contain private game data and require private storage and explicit retention.
+
+The Rust tests cover corrupt and incomplete logs, failed writes, capacity,
+private permissions and committed tails including nonadvancing prompts. The
+ignored native integration tests require MANABREW_TEST_NATIVE_NODE and
+MANABREW_TEST_NATIVE_ASSETS. They inject an actual native worker into the
+hosted loop and check worker death, four seat views plus observer view,
+stale response rejection, continued play and explicit-leave cleanup.
+Run them with cargo test -p self-hosted-node --features graal-forge --lib
+hosted_recovery::tests -- --ignored --nocapture --test-threads=1 (with the
+matching FORGE_NATIVE_LIB_DIR available at build time).
+
+Initial qualification: 28 unit tests and two native integration tests passed
+(task cfcaa0262a4b495aa87768da, lifecycle
+ a8673f499123b9c23ce5086eb54358aa6cad90eeac0487643d176ae92ad1724a),
+using a newly compiled host test with the compatible native worker artifacts
+listed above. This is not a deployed relay end-to-end test.
