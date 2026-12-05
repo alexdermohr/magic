@@ -5,7 +5,6 @@ import type { ClientPlayerDto } from "@/stores/gameStore.types";
 import type { Prompt, StepKind } from "@/protocol";
 import { validCardIdsInCards, type BoardTargetBuckets } from "@/lib/boardTargets";
 import type { PreviewFlipOptions, PreviewPointerInput } from "@/lib/cardPreview";
-import { stripUsernameTag } from "@/lib/username";
 import { gameBotAvatarUrls } from "@/lib/botAvatars";
 import { hiddenZoneCard } from "@/lib/gameCard";
 import { nextHandOrderMode } from "@/lib/handOrder";
@@ -350,7 +349,6 @@ export function GameBoard({
   const [inspectedHandCard, setInspectedHandCard] = useState<CardDto | null>(null);
   const closePlayerSheet = useCallback(() => setSheetPlayerId(null), [setSheetPlayerId]);
   const isSpectator = useGameStore((state) => state.isSpectator);
-  const selfZoneOwner = isSpectator ? `${stripUsernameTag(me.name)}’s` : "Your";
   const gameOver = useGameStore((state) => state.gameView?.gameOver);
 
   // On our turn, one opponent field stays expanded (sticky) instead of an even
@@ -799,6 +797,11 @@ export function GameBoard({
       playerDisplayName(player, currentRoom?.players, gameDecks[player.id]?.name, isMultiplayer),
     [currentRoom?.players, gameDecks, isMultiplayer],
   );
+  const selfZoneOwner = isSpectator ? `${displayName(me)}’s` : "Your";
+  const displayNameById = (id: string) => {
+    const player = [me, ...opponents].find((candidate) => candidate.id === id);
+    return player ? displayName(player) : "Player";
+  };
 
   const roomTableStyle = useServerStore((s) => s.currentRoom?.table_style);
   const boardBackgroundId = usePreferencesStore((s) => s.boardBackgroundId);
@@ -1873,30 +1876,13 @@ export function GameBoard({
       <ReconnectBanner />
       <GlobalStateRail
         dayTime={dayTime}
-        monarchName={
-          monarchId
-            ? stripUsernameTag(
-                monarchId === me.id
-                  ? me.name
-                  : (opponents.find((player) => player.id === monarchId)?.name ?? "Player"),
-              )
-            : undefined
-        }
-        initiativeName={
-          initiativeHolderId
-            ? stripUsernameTag(
-                initiativeHolderId === me.id
-                  ? me.name
-                  : (opponents.find((player) => player.id === initiativeHolderId)?.name ??
-                      "Player"),
-              )
-            : undefined
-        }
+        monarchName={monarchId ? displayNameById(monarchId) : undefined}
+        initiativeName={initiativeHolderId ? displayNameById(initiativeHolderId) : undefined}
         dungeonState={me.dungeonState}
         activePlaneNames={activePlaneNames}
         activeSchemeNames={[me, ...opponents].flatMap((player) => player.activeSchemeNames ?? [])}
         teamNumber={me.teamNumber}
-        selfName={stripUsernameTag(me.name)}
+        selfName={displayName(me)}
         dividerY={unifiedLayout?.dividerY}
       />
       <GameBoardAccessibility

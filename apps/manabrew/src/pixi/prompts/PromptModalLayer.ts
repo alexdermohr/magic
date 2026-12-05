@@ -3900,7 +3900,7 @@ export abstract class PromptModalLayer extends PromptLayerBase {
     const targetPlayers = this.resolveTargetPlayers(targets);
     if (targetPlayers.length !== 1) return null;
     const player = targetPlayers[0]!;
-    const baseName = stripUsernameTag(player.name);
+    const baseName = this.spec?.playerDisplayNames?.[player.id] ?? stripUsernameTag(player.name);
     const isLocal = player.id === this.spec?.localPlayerId && !this.spec?.action.spectator;
     const showYouTag = isLocal && baseName.toLowerCase() !== "you";
     const playerColor = this.rollPlayerColor(player.id);
@@ -3995,7 +3995,7 @@ export abstract class PromptModalLayer extends PromptLayerBase {
     let maxRowRight = 0;
 
     for (const player of targetPlayers) {
-      const baseName = stripUsernameTag(player.name);
+      const baseName = this.spec?.playerDisplayNames?.[player.id] ?? stripUsernameTag(player.name);
       const isLocal = player.id === this.spec?.localPlayerId && !this.spec?.action.spectator;
       const displayName =
         isLocal && baseName.toLowerCase() !== "you" ? `${baseName} (You)` : baseName;
@@ -4262,7 +4262,7 @@ export abstract class PromptModalLayer extends PromptLayerBase {
       : gameOver.me.status === "conceded"
         ? `You conceded on turn ${gameOver.turn}`
         : winner
-          ? `${winner.name} won on turn ${gameOver.turn}`
+          ? `${this.spec?.playerDisplayNames?.[winner.id] ?? stripUsernameTag(winner.name)} won on turn ${gameOver.turn}`
           : `Game ended in a draw on turn ${gameOver.turn}`;
     const backdrop = new Graphics()
       .rect(0, 0, this.viewportWidth, this.viewportHeight)
@@ -4330,8 +4330,10 @@ export abstract class PromptModalLayer extends PromptLayerBase {
           alpha: requested ? 1 : 0.65,
         });
       const textX = requested ? 20 + badgeRadius * 2 : 10;
+      const displayName =
+        this.spec?.playerDisplayNames?.[player.id] ?? stripUsernameTag(player.name);
       const name = promptText(
-        player.id === gameOver.me.id ? `${player.name} · You` : player.name,
+        player.id === gameOver.me.id ? `${displayName} · You` : displayName,
         11,
         this.theme.appTheme.foreground,
         {

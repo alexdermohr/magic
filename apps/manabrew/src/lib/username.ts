@@ -4,6 +4,14 @@ export function stripUsernameTag(username: string): string {
   return username.replace(NAME_TAG_RE, "");
 }
 
+export function roomPlayerDisplayName(player: {
+  username: string;
+  is_bot?: boolean;
+  selected_deck_name?: string | null;
+}): string {
+  return (player.is_bot && player.selected_deck_name?.trim()) || stripUsernameTag(player.username);
+}
+
 export function hasUsernameTag(username: string): boolean {
   return NAME_TAG_RE.test(username);
 }

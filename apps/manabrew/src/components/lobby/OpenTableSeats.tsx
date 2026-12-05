@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { TableSeatChip } from "@/components/lobby/TableSeatChip";
 import { botAvatarUrls } from "@/lib/botAvatars";
-import { stripUsernameTag } from "@/lib/username";
+import { roomPlayerDisplayName } from "@/lib/username";
 import type { RoomPlayerInfo } from "@/types/server";
 import { cn } from "@/lib/utils";
 const SEAT_CENTER_PERCENT = 50;
@@ -146,13 +146,7 @@ export function OpenTableSeats({
                 : undefined
             }
             botBusy={botBusy}
-            nameLabel={
-              showSeatLabels && player
-                ? player.is_bot && player.selected_deck_name
-                  ? player.selected_deck_name
-                  : stripUsernameTag(player.username)
-                : undefined
-            }
+            nameLabel={showSeatLabels && player ? roomPlayerDisplayName(player) : undefined}
             statusLabel={statusLabel}
             size={size}
             style={seatStyle(seatIndex, maxPlayers)}

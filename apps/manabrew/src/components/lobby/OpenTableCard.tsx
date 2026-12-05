@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { EngineMark } from "@/components/lobby/EngineMark";
 import { OpenTableSeats } from "@/components/lobby/OpenTableSeats";
 import { getFormat } from "@/lib/formats";
-import { stripUsernameTag } from "@/lib/username";
+import { roomPlayerDisplayName, stripUsernameTag } from "@/lib/username";
 import { cn } from "@/lib/utils";
 import { PROTOCOL_VERSION } from "@/protocol";
 import type { RoomInfo } from "@/types/server";
@@ -94,7 +94,9 @@ export function OpenTableCard({ room, currentRoomId, joining, onJoin }: OpenTabl
           <p className="font-semibold text-foreground">Playing · {modeLabel}</p>
           {room.players.map((player) => (
             <p key={player.username} className="break-words">
-              {stripUsernameTag(player.username)} · {player.selected_deck_name ?? "Deck not shared"}
+              {roomPlayerDisplayName(player)}
+              {(!player.is_bot || !player.selected_deck_name?.trim()) &&
+                ` · ${player.selected_deck_name ?? "Deck not shared"}`}
             </p>
           ))}
           {!!room.spectator_count && <p>{room.spectator_count} watching</p>}
