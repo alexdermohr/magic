@@ -339,6 +339,7 @@ public final class Main {
                         case "exportReplayBoundary":
                         case "exportReplaySnapshot":
                         case "restoreReplaySnapshot":
+                        case "abandonDecisionJournal":
                         case "readDecisionJournal":
                         case "acknowledgeDecisionJournal":
                         case "drainDecisionJournal":

@@ -466,9 +466,23 @@ public final class ManaBrewInteractiveSession {
     }
 
     public String exportReplaySnapshot(final String history) {
-        if (decisionJournal == null || bridge != null || closed || game.isGameOver()) {
+        if (decisionJournal == null || decisionJournal.isAbandoned() || bridge != null || closed || game.isGameOver()) {
             throw new IllegalStateException("replay snapshots require a live threaded journal session");
         }
+        return awaitSnapshotRequest(history);
+    }
+
+    public String abandonDecisionJournal() {
+        if (decisionJournal == null || bridge != null || decisionHistory != null || closed) {
+            throw new IllegalStateException("abandon requires a live threaded commit barrier");
+        }
+        decisionJournal.abandonCommitBarrier();
+        // Synchronize with the game thread after it consumes the already
+        // submitted action. The queued fence returns no replay state.
+        return game.isGameOver() ? "" : awaitSnapshotRequest(null);
+    }
+
+    private String awaitSnapshotRequest(final String history) {
         final var result = new java.util.concurrent.CompletableFuture<String>();
         actions.offer(new QueuedAction(null, history == null ? null : JsonParser.parseString(history).getAsJsonObject(), result));
         try {
@@ -2264,8 +2278,12 @@ public final class ManaBrewInteractiveSession {
             }
             if (queued.snapshot() != null) {
                 try {
-                    queued.snapshot().complete(GameCheckpoint.capture(this, journalStart,
-                            decisionJournal.nextSequence(), queued.canonical()));
+                    if (decisionJournal.isAbandoned()) {
+                        queued.snapshot().complete("");
+                    } else {
+                        queued.snapshot().complete(GameCheckpoint.capture(this, journalStart,
+                                decisionJournal.nextSequence(), queued.canonical()));
+                    }
                 } catch (RuntimeException error) {
                     queued.snapshot().completeExceptionally(error);
                 }
@@ -2302,7 +2320,7 @@ public final class ManaBrewInteractiveSession {
                 announceState();
                 continue;
             }
-            if (decisionJournal != null && queued.canonical() != null
+            if (decisionJournal != null && !decisionJournal.isAbandoned() && queued.canonical() != null
                     && (decisionHistory == null || decisionHistory.unavailableReason() == null)) {
                 if (isRestoreDirective(action)) {
                     decisionJournal.invalidate("snapshot restore is unsupported by decision replay");

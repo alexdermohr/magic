@@ -1644,9 +1644,10 @@ fn run_hosted_engine_game_inner(
     };
 
     // A real committed boundary must exist before any state/prompt is exposed.
-    let mut recovery = recovery_root.as_deref()
-        .map(|root| HostedRecovery::start(root, &engine, &session_id, &request))
-        .transpose()?;
+    let mut recovery = match recovery_root.as_deref() {
+        Some(root) => HostedRecovery::start_or_continue(root, &engine, &session_id, &request)?,
+        None => None,
+    };
     let mut roll_acknowledged = std::collections::HashSet::new();
 
     let mut remote_response_rxs: HashMap<usize, std_mpsc::Receiver<ClientToServerMessage>> =
@@ -1700,8 +1701,8 @@ fn run_hosted_engine_game_inner(
                                     DiceRolledOutput::DiceRolledAcknowledged,
                                 ))
                                 .map_err(|err| format!("failed to serialize roll ack: {err}"))?;
-                                submit_hosted_action(&engine, &session_id, &ack, &mut recovery)?;
-                                if recovery.is_some() {
+                                let fence = submit_hosted_action(&engine, &session_id, &ack, &mut recovery)?;
+                                if fence {
                                     advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
                                     break 'responses;
                                 }
@@ -1786,10 +1787,10 @@ fn run_hosted_engine_game_inner(
                             )
                         })?;
                         debug!(player_index, %action_json, "submitting remote response to java");
-                        submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
+                        let fence = submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
                         decision_submitted = Some(Instant::now());
                         last_activity = Instant::now();
-                        if recovery.is_some() {
+                        if fence {
                             advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
                             break 'responses;
                         }
@@ -1806,9 +1807,9 @@ fn run_hosted_engine_game_inner(
                         }
                         let directive_json = directive_json(*player_index, directive);
                         debug!(player_index, %directive_json, "submitting directive to java");
-                        submit_hosted_action(&engine, &session_id, &directive_json, &mut recovery)?;
+                        let fence = submit_hosted_action(&engine, &session_id, &directive_json, &mut recovery)?;
                         last_activity = Instant::now();
-                        if recovery.is_some() {
+                        if fence {
                             advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
                             break 'responses;
                         }
@@ -1924,8 +1925,8 @@ fn run_hosted_engine_game_inner(
                             DiceRolledOutput::DiceRolledAcknowledged,
                         ))
                         .map_err(|err| format!("failed to serialize roll ack: {err}"))?;
-                        submit_hosted_action(&engine, &session_id, &ack, &mut recovery)?;
-                        if recovery.is_some() {
+                        let fence = submit_hosted_action(&engine, &session_id, &ack, &mut recovery)?;
+                        if fence {
                             advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
                         }
                     }
@@ -1937,8 +1938,8 @@ fn run_hosted_engine_game_inner(
                     if let Some(output) = auto_action(&prompt) {
                         let action_json = serde_json::to_string(&output)
                             .map_err(|err| format!("failed to serialize auto action: {err}"))?;
-                        submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
-                        if recovery.is_some() {
+                        let fence = submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
+                        if fence {
                             advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
                         }
                     }
@@ -2059,10 +2060,20 @@ fn run_hosted_engine_game_inner(
 fn submit_hosted_action(
     engine: &ForgeEngine, session: &str, action: &str,
     recovery: &mut Option<HostedRecovery>,
-) -> Result<(), String> {
-    match recovery {
-        Some(recovery) => recovery.submit(engine, session, action),
-        None => engine.submit_action(session, action).map(|_| ()),
+) -> Result<bool, String> {
+    let Some(active) = recovery.as_mut() else {
+        engine.submit_action(session, action)?;
+        return Ok(false);
+    };
+    match active.submit(engine, session, action) {
+        Ok(()) => Ok(true),
+        Err(hosted_recovery::RecoveryError::Storage(reason)) => {
+            recovery.take().ok_or("missing recovery session")?.abandon(engine, session, &reason)?;
+            // The abandoned action was consumed by the live worker exactly
+            // once; fence its prior prompt even though recovery is now off.
+            Ok(true)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -2943,6 +2954,7 @@ fn rpc_diagnostic_command(request_json: &str) -> &'static str {
         Some("getRewindRequest") => "getRewindRequest",
         Some("replayReady") => "replayReady",
         Some("resumeAfterFailedRewind") => "resumeAfterFailedRewind",
+        Some("abandonDecisionJournal") => "abandonDecisionJournal",
         Some("readDecisionJournal") => "readDecisionJournal",
         Some("acknowledgeDecisionJournal") => "acknowledgeDecisionJournal",
         Some("exportReplayBoundary") => "exportReplayBoundary",

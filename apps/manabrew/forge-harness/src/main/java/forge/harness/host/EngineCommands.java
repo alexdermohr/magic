@@ -20,6 +20,7 @@ public final class EngineCommands {
             case "exportReplaySnapshot" -> adapter.exportReplaySnapshot(
                     requireString(request, "sessionId"), requireString(request, "payload"));
             case "restoreReplaySnapshot" -> adapter.restoreReplaySnapshot(requireString(request, "payload"));
+            case "abandonDecisionJournal" -> adapter.abandonDecisionJournal(requireString(request, "sessionId"));
             case "readDecisionJournal" -> adapter.readDecisionJournal(requireString(request, "sessionId"));
             case "acknowledgeDecisionJournal" -> adapter.acknowledgeDecisionJournal(
                     requireString(request, "sessionId"),

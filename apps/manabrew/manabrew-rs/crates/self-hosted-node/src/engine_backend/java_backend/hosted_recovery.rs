@@ -8,11 +8,32 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
+// One dedicated private directory per single-game node; do not silently
+// erase retained failed-game evidence or let it grow without bound.
+const MAX_JOURNALS_PER_NODE: usize = 4;
 const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
 fn restore_budget(sequence: u64) -> Duration {
     // Budget the full deterministic replay, not one ordinary engine RPC.
     // 60s cold-start margin + 100ms per consumed decision; bound to 2–10min.
     Duration::from_millis((60_000u64.saturating_add(sequence.saturating_mul(100))).clamp(120_000, 600_000))
+}
+
+#[derive(Debug)]
+pub(super) enum RecoveryError {
+    Storage(String),
+    Invalid(String),
+}
+
+impl From<String> for RecoveryError {
+    fn from(error: String) -> Self { Self::Invalid(error) }
+}
+impl From<&str> for RecoveryError {
+    fn from(error: &str) -> Self { Self::Invalid(error.into()) }
+}
+impl From<RecoveryError> for String {
+    fn from(error: RecoveryError) -> Self {
+        match error { RecoveryError::Storage(message) | RecoveryError::Invalid(message) => message }
+    }
 }
 
 fn decode(raw: &str) -> Result<Value, String> {
@@ -97,6 +118,16 @@ impl Store {
         if !root.is_absolute() || !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
             return Err("recovery directory must be absolute, private and not a symlink".into());
         }
+        let mut count = 0;
+        for entry in fs::read_dir(root).map_err(|error| format!("cannot inspect recovery directory: {error}"))? {
+            let path = entry.map_err(|error| format!("cannot inspect recovery entry: {error}"))?.path();
+            if path.extension().is_some_and(|ext| ext == "journal") {
+                count += 1;
+                if count >= MAX_JOURNALS_PER_NODE {
+                    return Err("retained recovery journal capacity exhausted".into());
+                }
+            }
+        }
         let path = root.join(format!("{}.journal", uuid::Uuid::new_v4()));
         let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
             .open(&path).map_err(|error| format!("cannot create private recovery log: {error}"))?;
@@ -104,8 +135,12 @@ impl Store {
             path, file, committed_len: 0,
             history: History { start, entries: Vec::new(), boundary: None },
         };
-        store.append(&json!({"kind": "start", "startRequest": store.history.start}))?;
-        store.sync_directory()?;
+        let result = store.append(&json!({"kind": "start", "startRequest": store.history.start}))
+            .map_err(String::from).and_then(|_| store.sync_directory());
+        if let Err(error) = result {
+            let _ = store.invalidate();
+            return Err(error);
+        }
         Ok(store)
     }
 
@@ -120,25 +155,28 @@ impl Store {
             .map_err(|error| format!("cannot sync recovery directory: {error}"))
     }
 
-    fn append(&mut self, value: &Value) -> Result<(), String> {
+    fn append(&mut self, value: &Value) -> Result<(), RecoveryError> {
         let mut bytes = serde_json::to_vec(value).map_err(|_| "cannot encode recovery record")?;
         bytes.push(b'\n');
         let next = self.committed_len.checked_add(bytes.len() as u64)
             .filter(|&size| size <= MAX_LOG_BYTES)
-            .ok_or("recovery log capacity exhausted")?;
+            .ok_or_else(|| RecoveryError::Storage("recovery log capacity exhausted".into()))?;
         let result = self.file.seek(SeekFrom::Start(self.committed_len))
             .and_then(|_| self.file.write_all(&bytes))
             .and_then(|_| self.file.sync_all());
         if let Err(error) = result {
             // Never acknowledge an incomplete record. Preserve the earlier prefix.
             let _ = self.file.set_len(self.committed_len).and_then(|_| self.file.sync_all());
-            return Err(format!("durable recovery commit failed: {error}"));
+            return Err(RecoveryError::Storage(format!("durable recovery commit failed: {error}")));
         }
         self.committed_len = next;
         Ok(())
     }
 
-    fn commit_entry(&mut self, entry: Value) -> Result<(), String> {
+    fn commit_entry(&mut self, entry: Value) -> Result<(), RecoveryError> {
+        if self.history.entries.len() >= MAX_ENTRIES {
+            return Err(RecoveryError::Storage("recovery decision capacity exhausted".into()));
+        }
         // Validate before writing. If the write fails, roll back only the
         // in-memory cursor; the old committed prefix remains authoritative.
         self.history.append_entry(entry.clone())?;
@@ -149,7 +187,7 @@ impl Store {
         Ok(())
     }
 
-    fn commit_boundary(&mut self, boundary: Value) -> Result<(), String> {
+    fn commit_boundary(&mut self, boundary: Value) -> Result<(), RecoveryError> {
         let old = self.history.boundary.clone();
         self.history.set_boundary(boundary.clone())?;
         if let Err(error) = self.append(&json!({"kind":"boundary", "boundary":boundary})) {
@@ -213,9 +251,22 @@ impl HostedRecovery {
         env_path("SELF_HOSTED_NODE_FORGE_RECOVERY_DIR")
     }
 
-    pub(super) fn start(
+    pub(super) fn start_or_continue(
         root: &Path, engine: &ForgeEngine, session: &str, request: &Value,
-    ) -> Result<Self, String> {
+    ) -> Result<Option<Self>, String> {
+        match Self::start(root, engine, session, request) {
+            Ok(active) => Ok(Some(active)),
+            Err(RecoveryError::Storage(reason)) => {
+                Self::release_live_barrier(engine, session, &reason)?;
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn start(
+        root: &Path, engine: &ForgeEngine, session: &str, request: &Value,
+    ) -> Result<Self, RecoveryError> {
         let manifest = decode(&engine.recovery_read(session)?)?;
         let start = manifest["startRequest"].as_str().ok_or("missing recovery start request")?;
         if manifest["version"] != 2 || manifest["commitBarrier"] != true
@@ -226,10 +277,17 @@ impl HostedRecovery {
         {
             return Err("invalid hosted recovery start manifest".into());
         }
-        let store = Store::create(root, start.to_owned())?;
+        let store = Store::create(root, start.to_owned()).map_err(RecoveryError::Storage)?;
         let mut recovery = Self { store, last_recovery: None, finished: false };
         engine.recovery_ack(session, 0)?;
-        recovery.capture_boundary(engine, session)?;
+        if let Err(error) = recovery.capture_boundary(engine, session) {
+            if matches!(error, RecoveryError::Storage(_)) {
+                if let Err(cleanup) = recovery.store.invalidate() {
+                    warn!(session, %cleanup, "initial hosted recovery journal cleanup failed");
+                }
+            }
+            return Err(error);
+        }
         Ok(recovery)
     }
 
@@ -237,7 +295,7 @@ impl HostedRecovery {
         self.finished
     }
 
-    fn capture_boundary(&mut self, engine: &ForgeEngine, session: &str) -> Result<(), String> {
+    fn capture_boundary(&mut self, engine: &ForgeEngine, session: &str) -> Result<(), RecoveryError> {
         if engine.is_game_over(session)? {
             self.finished = true;
             return Ok(());
@@ -249,7 +307,7 @@ impl HostedRecovery {
             Ok(raw) => raw,
             Err(error) => {
                 if engine.transport_failed() {
-                    return Err(error);
+                    return Err(error.into());
                 }
                 // Forge may have ended the rules game but not yet published
                 // its final views. The boundary RPC refuses this transition.
@@ -263,7 +321,7 @@ impl HostedRecovery {
                         return Ok(());
                     }
                     if !terminal_transition || Instant::now() >= deadline {
-                        return Err(error);
+                        return Err(error.into());
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -305,7 +363,7 @@ impl HostedRecovery {
 
     pub(super) fn submit(
         &mut self, engine: &ForgeEngine, session: &str, action_json: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), RecoveryError> {
         if self.finished {
             return Err("recovery session has already ended".into());
         }
@@ -317,6 +375,31 @@ impl HostedRecovery {
         // Do not move this ACK before the durable commit.
         engine.recovery_ack(session, sequence)?;
         self.capture_boundary(engine, session)
+    }
+
+    // The host removes this recovery object before entering this operation.
+    // In particular, a transport error during abandonment must never replay
+    // the now uncertain (possibly consumed) input from an older checkpoint.
+    pub(super) fn abandon(
+        mut self, engine: &ForgeEngine, session: &str, reason: &str,
+    ) -> Result<(), String> {
+        Self::release_live_barrier(engine, session, reason)?;
+        // This is no longer a valid recovery prefix. Do not retain it as
+        // a candidate for resumption. Cleanup error cannot abort live play.
+        if let Err(error) = self.store.invalidate() {
+            warn!(session, %error, "abandoned hosted recovery journal cleanup failed");
+        }
+        Ok(())
+    }
+
+    fn release_live_barrier(engine: &ForgeEngine, session: &str, reason: &str) -> Result<(), String> {
+        warn!(session, reason, "hosted Forge recovery unavailable; continuing live game without recovery");
+        if let Err(error) = engine.recovery_abandon(session) {
+            if engine.transport_failed() || !engine.is_game_over(session)? {
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn restore_with(
@@ -453,6 +536,19 @@ mod tests {
         store.committed_len = MAX_LOG_BYTES;
         assert!(store.commit_entry(entry(1)).is_err());
         assert_eq!(store.history.sequence(), 0);
+    }
+
+    #[test]
+    fn retained_journals_are_bounded_and_not_erased() {
+        let root = TestDir::new();
+        for n in 0..MAX_JOURNALS_PER_NODE {
+            fs::write(root.0.join(format!("{n}.journal")), "retained").unwrap();
+        }
+        assert!(Store::create(&root.0, "{}".into()).is_err());
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), MAX_JOURNALS_PER_NODE);
+        for n in 0..MAX_JOURNALS_PER_NODE {
+            assert_eq!(fs::read_to_string(root.0.join(format!("{n}.journal"))).unwrap(), "retained");
+        }
     }
 
     #[test]
@@ -620,6 +716,92 @@ mod tests {
         recovery.invalidate().unwrap();
         assert!(!recovery.store.path.exists());
         println!("NATIVE_HOST_DURABLE_PREFIX_CONTINUED sequence={next}");
+    }
+
+    #[test]
+    #[ignore = "requires Linux native Forge worker and matching assets"]
+    fn native_storage_failure_keeps_live_game_and_drops_recovery() {
+        for disk_failure in [false, true] {
+            let root = TestDir::new();
+            let (engine, _) = native_worker();
+            let request = fixture_request();
+            let session = engine.start_game(&request.to_string()).unwrap();
+            let mut active = HostedRecovery::start(&root.0, &engine, &session, &request).unwrap();
+            for _ in 0..15 {
+                let p = raw_prompt(&engine, &session);
+                active.submit(&engine, &session, &answer(&p).to_string()).unwrap();
+            }
+            // Independent engine with durable delivery as the comparison
+            // target for the action that will fail storage in the source.
+            let (snapshot, tail) = active.store.history.snapshot_and_tail().unwrap();
+            assert!(tail.is_empty());
+            let (reference, _) = native_worker();
+            assert_eq!(reference.recovery_restore(&snapshot).unwrap(), session);
+            let action = answer(&raw_prompt(&engine, &session));
+            let seq = active.store.history.sequence() + 1;
+            reference.submit_action(&session, &action.to_string()).unwrap();
+            let entry = HostedRecovery::next_entry(&reference, &session, seq, &action).unwrap();
+            let mut expected_history = active.store.history.clone();
+            expected_history.append_entry(entry).unwrap();
+            reference.recovery_ack(&session, seq).unwrap();
+            let expected = decode(&reference.recovery_export(
+                &session, &expected_history.journal(seq as usize)).unwrap()).unwrap();
+            let expected_views = all_views(&reference, &session);
+
+            if disk_failure {
+                active.store.file = File::open(&active.store.path).unwrap();
+            } else {
+                active.store.committed_len = MAX_LOG_BYTES;
+            }
+            let mut recovery = Some(active);
+            assert!(submit_hosted_action(&engine, &session, &action.to_string(), &mut recovery).unwrap());
+            assert!(recovery.is_none(), "must not attempt replay of an abandoned prefix");
+            assert_eq!(raw_prompt(&engine, &session), expected["prompt"]);
+            assert_eq!(all_views(&engine, &session), expected_views);
+            assert!(engine.recovery_read(&session).is_err());
+            assert!(engine.recovery_boundary(&session).is_err());
+            assert_eq!(fs::read_dir(&root.0).unwrap().count(), 0);
+
+            let old_prompt = raw_prompt(&engine, &session);
+            assert!(!submit_hosted_action(&engine, &session, &answer(&old_prompt).to_string(), &mut recovery).unwrap());
+            let deadline = Instant::now()+Duration::from_secs(30);
+            loop {
+                if engine.is_game_over(&session).unwrap() { break; }
+                if let Some(raw) = engine.get_prompt(&session, 0).unwrap() {
+                    let prompt = decode(&raw).unwrap();
+                    if prompt["promptId"] != old_prompt["promptId"] { break; }
+                }
+                assert!(Instant::now()<deadline, "game stalled after relinquishing recovery");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            println!("NATIVE_STORAGE_FAILURE_CONTINUES disk_failure={disk_failure}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Linux native Forge worker and matching assets"]
+    fn native_unavailable_storage_at_start_allows_live_play() {
+        let root = TestDir::new();
+        for n in 0..MAX_JOURNALS_PER_NODE {
+            fs::write(root.0.join(format!("{n}.journal")), "retained").unwrap();
+        }
+        let (engine, _) = native_worker();
+        let request = fixture_request();
+        let session = engine.start_game(&request.to_string()).unwrap();
+        assert!(HostedRecovery::start_or_continue(&root.0, &engine, &session, &request).unwrap().is_none());
+        let before = raw_prompt(&engine, &session);
+        engine.submit_action(&session, &answer(&before).to_string()).unwrap();
+        let deadline = Instant::now()+Duration::from_secs(30);
+        loop {
+            if let Some(raw) = engine.get_prompt(&session, 0).unwrap() {
+                let prompt = decode(&raw).unwrap();
+                if prompt["promptId"] != before["promptId"] { break; }
+            }
+            assert!(Instant::now()<deadline, "game stalled after initial storage failure");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), MAX_JOURNALS_PER_NODE);
+        println!("NATIVE_START_WITHOUT_STORAGE_CONTINUES");
     }
 
     #[test]

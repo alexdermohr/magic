@@ -403,6 +403,20 @@ inside the same game loop. Old prompt IDs are fenced; an uncommitted input is
 never automatically retried. There is at most one recovery attempt per
 committed sequence. Explicit leave and game completion remove the journal;
 failed recovery preserves it. Logs are limited to 64 MiB and 50,000 entries.
+Use one private directory per single-game node; creation refuses a fifth
+journal file without erasing any previous failed-game evidence. This bounds
+journal storage to 256 MiB per dedicated node, excluding unrelated files.
+
+If the directory is unavailable at game start, or a capacity or write/fsync
+failure occurs during play, the host explicitly relinquishes recovery via the
+private abandonDecisionJournal RPC. Forge releases the commit barrier without
+acknowledging a non-durable action, and synchronizes the still-live game thread
+at the next boundary. The host fences the old prompt once, discards the obsolete
+recovery prefix, logs recovery unavailability, and continues ordinary live play.
+It must not restore an abandoned history. Protocol/verification mismatches
+remain fatal rather than silently accepting inconsistent state. A subsequent
+worker loss in a game without recovery cannot be reconstructed. This fallback
+currently provides a server warning, not a client recovery-status indicator.
 
 This pilot assumes that the host and relay survive. It does not discover or
 resume journals after host restart or recover previously lost games. Keep the
@@ -475,3 +489,14 @@ recoverable; journal cleanup follows outcome handoff. A fresh Graal build,
 after the last concession with exact equality of all five final views
 (task c625bb6457bf4e228b178ba6, lifecycle
  ddcde3febf0ce41e9c1dfb535e51c2e4e7aa8d22df88c19f76bc7299c6575896).
+
+Storage-failure qualification: a new native library
+SHA-256 b25c0cae5d42d0ce4c96d96bd40ffb02abff749db3059cf147410023f87f5cee
+passed the JVM adapter/barrier test, actual native capacity and read-only-file
+failure cases, and all prior recovery cases (task 7859d9f219e747f798d64644,
+lifecycle 620f155c5eae3b0ca1c0e4ec2a9c05c7d9c84332db9c3fe70f82350e07419afd).
+The final Rust build passed 31 unit tests and five native tests, including
+full retained-directory startup without erasure or game stall (task
+30eee315260341e4904db9d8, lifecycle
+6ac439ab810a71172d875c76d3cab516f467db84b8fb5b46a87a8356e8e632fb).
+These tests do not establish production memory limits or complete host restart recovery.

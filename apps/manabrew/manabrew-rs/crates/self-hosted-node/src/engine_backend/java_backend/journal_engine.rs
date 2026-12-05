@@ -107,6 +107,10 @@ impl JournalEngine {
         }).to_string()).map(|_| ())
     }
 
+    pub(super) fn recovery_abandon(&self, session: &str) -> Result<(), String> {
+        self.call("abandonDecisionJournal", session).map(|_| ())
+    }
+
     pub(super) fn recovery_boundary(&self, session: &str) -> Result<String, String> {
         self.call("exportReplayBoundary", session)
     }
