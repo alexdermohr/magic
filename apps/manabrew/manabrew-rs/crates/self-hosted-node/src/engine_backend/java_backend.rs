@@ -50,6 +50,9 @@ use tracing::{debug, info};
 
 use super::HostedGameOver;
 use crate::config::workspace_root;
+use crate::host::EngineClock;
+#[cfg(forge_backend)]
+use crate::host::HostedRecoveryStatus;
 
 pub fn unsupported_message() -> &'static str {
     "hosted java-forge backend is unavailable; rebuild self-hosted-node with --features java-forge"
@@ -1422,6 +1425,7 @@ pub fn run_hosted_engine_game(
     remote_response_rxs: Vec<(usize, std_mpsc::Receiver<ClientToServerMessage>)>,
     game_over_tx: std_mpsc::Sender<HostedGameOver>,
     cancel: Arc<AtomicBool>,
+    engine_clock: EngineClock,
 ) -> Result<(), String> {
     run_hosted_engine_game_inner(
         game_id,
@@ -1438,6 +1442,7 @@ pub fn run_hosted_engine_game(
         remote_response_rxs,
         game_over_tx,
         cancel,
+        engine_clock,
         obtain_engine,
         HostedRecovery::root(),
     )
@@ -1460,6 +1465,7 @@ pub fn run_hosted_engine_game(
     _remote_response_rxs: Vec<(usize, std_mpsc::Receiver<ClientToServerMessage>)>,
     _game_over_tx: std_mpsc::Sender<HostedGameOver>,
     _cancel: Arc<AtomicBool>,
+    _engine_clock: EngineClock,
 ) -> Result<(), String> {
     Err(unsupported_message().to_string())
 }
@@ -1569,6 +1575,7 @@ fn run_hosted_engine_game_inner(
     remote_response_rxs: Vec<(usize, std_mpsc::Receiver<ClientToServerMessage>)>,
     game_over_tx: std_mpsc::Sender<HostedGameOver>,
     cancel: Arc<AtomicBool>,
+    engine_clock: EngineClock,
     spawn: impl Fn() -> Result<ForgeEngine, String>,
     recovery_root: Option<PathBuf>,
 ) -> Result<(), String> {
@@ -1648,6 +1655,13 @@ fn run_hosted_engine_game_inner(
         Some(root) => HostedRecovery::start_or_continue(root, &engine, &session_id, &request)?,
         None => None,
     };
+    if recovery_root.is_some() {
+        engine_clock.set_recovery_status(if recovery.is_some() {
+            HostedRecoveryStatus::Ready
+        } else {
+            HostedRecoveryStatus::Unavailable
+        });
+    }
     let mut roll_acknowledged = std::collections::HashSet::new();
 
     let mut remote_response_rxs: HashMap<usize, std_mpsc::Receiver<ClientToServerMessage>> =
@@ -2025,6 +2039,9 @@ fn run_hosted_engine_game_inner(
         Ok(true)
         })();
 
+        if recovery_root.is_some() && recovery.is_none() {
+            engine_clock.set_recovery_status(HostedRecoveryStatus::Unavailable);
+        }
         match iteration {
             Ok(true) => {}
             Ok(false) => return Ok(()),
@@ -2038,6 +2055,7 @@ fn run_hosted_engine_game_inner(
                 let Some(recovery) = recovery.as_mut().filter(|_| engine.transport_failed()) else {
                     return Err(error);
                 };
+                engine_clock.set_recovery_status(HostedRecoveryStatus::Restoring);
                 warn!(game_id, %error, "hosted Forge transport failed; reconstructing committed state");
                 if let Err(restore_error) = recovery.restore_with(&engine, &session_id, &cancel, &spawn) {
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -2051,6 +2069,7 @@ fn run_hosted_engine_game_inner(
                 decision_received = None;
                 decision_submitted = None;
                 last_activity = Instant::now();
+                engine_clock.set_recovery_status(HostedRecoveryStatus::Ready);
             }
         }
     }

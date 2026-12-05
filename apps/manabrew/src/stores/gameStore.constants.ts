@@ -5,6 +5,7 @@ import type {
   ClientCardDto,
   ClientGameView,
   ClientPlayerDto,
+  HostedRecoveryStatus,
 } from "./gameStore.types";
 import type { EngineDirective, Prompt, ProtocolError } from "@/protocol";
 import type { GameViewDto, ZoneDto, ZoneKind } from "@/protocol/game";
@@ -221,6 +222,19 @@ export function applyProtocolError(
 ) {
   console.warn(`[protocol-error:${source}]`, error.code, error.promptId, error.message);
   set({ protocolError: error, isWaitingForResponse: false, relinquishedPriority: false });
+}
+
+// The existing relay heartbeat is authenticated by the room host. This
+// parser additionally binds the optional status to the current game.
+export function hostedRecoveryHeartbeat(
+  payload: unknown,
+  gameId: string | null,
+): HostedRecoveryStatus | null {
+  if (!gameId || typeof payload !== "object" || payload === null) return null;
+  const heartbeat = payload as Record<string, unknown>;
+  if (heartbeat.type !== "heartbeat" || heartbeat.gameId !== gameId) return null;
+  const status = heartbeat.recoveryStatus;
+  return status === "ready" || status === "restoring" || status === "unavailable" ? status : null;
 }
 
 export function applyEngineDirective(

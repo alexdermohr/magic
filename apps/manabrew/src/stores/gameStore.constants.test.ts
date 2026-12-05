@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 // by the offline game E2E tests.
 vi.mock("@/lib/soundRuntime", () => ({ playSound: vi.fn() }));
 
-import { applyPrompt, applyState } from "./gameStore.constants";
+import { applyPrompt, applyState, hostedRecoveryHeartbeat } from "./gameStore.constants";
 import type { GameState } from "./gameStore.types";
 import type { Prompt } from "@/protocol";
 import type { GameViewDto } from "@/protocol/game";
@@ -45,6 +45,27 @@ function makeStoreStub(myPlayerSlot: unknown) {
     get: () => state as unknown as GameState,
   };
 }
+
+describe("hosted recovery heartbeat", () => {
+  it("accepts only known recovery status for the current game", () => {
+    for (const recoveryStatus of ["ready", "restoring", "unavailable"] as const) {
+      expect(
+        hostedRecoveryHeartbeat({ type: "heartbeat", gameId: "g1", recoveryStatus }, "g1"),
+      ).toBe(recoveryStatus);
+    }
+    const heartbeat = { type: "heartbeat", gameId: "old", recoveryStatus: "restoring" };
+    expect(hostedRecoveryHeartbeat(heartbeat, "g1")).toBeNull();
+    expect(hostedRecoveryHeartbeat(heartbeat, null)).toBeNull();
+    expect(hostedRecoveryHeartbeat({ type: "heartbeat", gameId: "g1" }, "g1")).toBeNull();
+    expect(
+      hostedRecoveryHeartbeat({ type: "heartbeat", gameId: "g1", recoveryStatus: "unknown" }, "g1"),
+    ).toBeNull();
+    expect(
+      hostedRecoveryHeartbeat({ type: "gameOver", gameId: "g1", recoveryStatus: "ready" }, "g1"),
+    ).toBeNull();
+    expect(hostedRecoveryHeartbeat(null, "g1")).toBeNull();
+  });
+});
 
 describe("UI message handling (engine -> store)", () => {
   it("emits a prompt for every variant", () => {
