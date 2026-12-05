@@ -26,6 +26,7 @@ import { clearActiveGameSession, peekActiveGameSession } from "@/lib/activeGameS
 import { FORETELL_LOG_PREFIX, normalizeGameLogPayload, type GameLogEntry } from "@/types/gameLog";
 import {
   applyEngineDirective,
+  hostedRecoveryHeartbeat,
   applyPrompt,
   applyProtocolError,
   applyState,
@@ -559,9 +560,16 @@ export function useGameEventListeners() {
             }
             const serverState = useServerStore.getState();
             if (payload.from_player !== serverState.currentRoom?.host) return;
-            if (!isSelfHostedNodeGameOverPayload(payload.state.payload, serverState.gameId)) return;
             const state = getState();
             if (!state.isMultiplayer || !state.isGameActive) return;
+            const recovery = hostedRecoveryHeartbeat(payload.state.payload, serverState.gameId);
+            if (recovery !== null) {
+              if (state.hostedRecoveryStatus !== recovery) {
+                setState({ hostedRecoveryStatus: recovery });
+              }
+              return;
+            }
+            if (!isSelfHostedNodeGameOverPayload(payload.state.payload, serverState.gameId)) return;
             if (state.gameView?.gameOver || isGameOverPrompt(state.currentPrompt)) return;
             setState({
               currentPrompt: GAME_OVER_PROMPT,

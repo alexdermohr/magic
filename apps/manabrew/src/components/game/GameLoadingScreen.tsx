@@ -27,6 +27,7 @@ export function GameLoadingScreen({ debugInfo, onComplete }: GameLoadingScreenPr
   const cardPrefetchProgress = useGameStore((s) => s.cardPrefetchProgress);
   const isRenderingCards = useGameStore((s) => s.isRenderingCards);
   const hasGameView = useGameStore((s) => s.gameView !== null);
+  const restoringHostedGame = useGameStore((s) => s.hostedRecoveryStatus === "restoring");
   const seated = useGameStore((s) => (s.gameView?.players?.length ?? 0) > 0);
   const endGame = useGameStore((s) => s.endGame);
   const isTouch = useIsTouch();
@@ -84,12 +85,14 @@ export function GameLoadingScreen({ debugInfo, onComplete }: GameLoadingScreenPr
         )}
       >
         <p className={cn("text-2xl font-semibold", compactLandscape && "text-xl")}>
-          Game starting…
+          {restoringHostedGame ? "Restoring game engine…" : "Game starting…"}
         </p>
         <p className={cn("text-ui-body text-muted-foreground", compactLandscape && "leading-snug")}>
-          {slow
-            ? `This is taking longer than expected. You can keep waiting, or leave and return to the lobby.`
-            : `Setting the table \u2014 this usually takes a few seconds.`}
+          {restoringHostedGame
+            ? "Replaying saved decisions. This may take several minutes."
+            : slow
+              ? `This is taking longer than expected. You can keep waiting, or leave and return to the lobby.`
+              : `Setting the table \u2014 this usually takes a few seconds.`}
         </p>
       </div>
 

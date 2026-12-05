@@ -242,6 +242,7 @@ async function initializeGame({
       relinquishedPriority: false,
       recording: { type: "off" },
       repeatVote: null,
+      hostedRecoveryStatus: null,
       gameConfig: { formatId: selectedFormatId, startingLife },
       isPrefetchingCards: true,
       cardPrefetchProgress: null,
@@ -348,6 +349,7 @@ async function initializeGame({
     relinquishedPriority: false,
     recording: { type: "off" },
     repeatVote: null,
+    hostedRecoveryStatus: null,
     myPlayerSlot: "player-0",
     selfConceded: false,
     gameConfig: { formatId: selectedFormatId, startingLife },
@@ -476,6 +478,7 @@ export const useGameStore = create<GameState>()(
       relinquishedPriority: false,
       recording: { type: "off" },
       repeatVote: null,
+      hostedRecoveryStatus: null,
       gameConfig: null,
       gauntletId: null,
       singlePlayerSetup: null,
@@ -898,6 +901,7 @@ export const useGameStore = create<GameState>()(
             relinquishedPriority: false,
             recording: { type: "off" },
             repeatVote: null,
+            hostedRecoveryStatus: null,
             selfConceded: false,
             debugInfo: "Starting multiplayer game...",
             isPrefetchingCards: true,
@@ -974,7 +978,7 @@ export const useGameStore = create<GameState>()(
         }
       },
       respond: async (output) => {
-        if (get().isSpectator) return;
+        if (get().isSpectator || get().hostedRecoveryStatus === "restoring") return;
         if (get().isMultiplayer && useServerStore.getState().reconnect.phase !== "idle") {
           console.warn(`[store] respond(${output.type}) ignored — reconnecting`);
           return;
@@ -1118,6 +1122,7 @@ export const useGameStore = create<GameState>()(
             relinquishedPriority: false,
             recording: { type: "off" },
             repeatVote: null,
+            hostedRecoveryStatus: null,
             selfConceded: false,
             engineCrash: null,
             isMultiplayer: false,

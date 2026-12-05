@@ -261,7 +261,9 @@ export default function Game({ exitTo }: GameProps = {}) {
     s.debugInfo.startsWith("Respond error:") ? s.debugInfo : undefined,
   );
   const interruption = useMultiplayerInterruption();
-  useAutoResolvePrompt(interruption.waiting);
+  const hostedRecoveryStatus = useGameStore((s) => s.hostedRecoveryStatus);
+  const restoringHostedGame = hostedRecoveryStatus === "restoring";
+  useAutoResolvePrompt(interruption.waiting || restoringHostedGame);
   const rawGameView = useGameStore((s) => s.gameView);
   const myPlayerSlot = useGameStore((s) => s.myPlayerSlot);
   const isSpectator = useGameStore((s) => s.isSpectator);
@@ -272,7 +274,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   const isRestartingGame = useGameStore((s) => s.isRestartingGame);
   const activeEngine = useGameStore((s) => s.activeEngine);
   const isPrefetchingCards = useGameStore((s) => s.isPrefetchingCards);
-  const isWaitingForResponse = useGameStore((s) => s.isWaitingForResponse);
+  const isWaitingForResponse = useGameStore((s) => s.isWaitingForResponse) || restoringHostedGame;
   const relinquishedPriority = useGameStore((s) => s.relinquishedPriority);
   const debugInfo = useGameStore((s) => s.debugInfo);
   const fatalError = useGameStore((s) => s.fatalError);
@@ -2855,6 +2857,25 @@ export default function Game({ exitTo }: GameProps = {}) {
         createPortal(
           !manualApi && (
             <>
+              {!gameView.gameOver && hostedRecoveryStatus === "restoring" && (
+                <div
+                  role="status"
+                  className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-lg border bg-background px-4 py-2 text-center text-ui-meta text-foreground shadow-sm"
+                >
+                  <div className="font-semibold">Restoring game engine…</div>
+                  <div className="text-muted-foreground">
+                    Replaying saved decisions. Please wait.
+                  </div>
+                </div>
+              )}
+              {!gameView.gameOver && hostedRecoveryStatus === "unavailable" && (
+                <div
+                  role="status"
+                  className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-lg border bg-background px-4 py-2 text-center text-ui-meta text-foreground shadow-sm"
+                >
+                  Automatic crash recovery unavailable. You can continue playing.
+                </div>
+              )}
               {repeatVote?.status.type === "running" && (
                 <RepeatProgress
                   vote={repeatVote}

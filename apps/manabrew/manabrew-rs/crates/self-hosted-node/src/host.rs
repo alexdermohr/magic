@@ -88,6 +88,14 @@ impl EngineSession {
         }
     }
 
+    fn recovery_heartbeat(&self, node: &str, capacity: usize) -> Option<Value> {
+        let status = self.engine_clock().recovery_status()?;
+        Some(json!({
+            "type": "heartbeat", "node": node, "capacity": capacity,
+            "gameId": self.game_id(), "recoveryStatus": status,
+        }))
+    }
+
     fn response_tx(&self, player_index: usize) -> Option<&std_mpsc::Sender<ClientToServerMessage>> {
         match self {
             EngineSession::Manabrew {
@@ -1350,13 +1358,24 @@ async fn run_client_loop(
                 return LoopExit::Cancelled;
             }
             _ = drain_tick.tick() => {
-                let idle = engine_session
+                let (idle, recovery) = engine_session
                     .lock()
-                    .map(|guard| guard.is_none())
-                    .unwrap_or(false);
+                    .map(|guard| (guard.is_none(), guard.as_ref().and_then(|session| {
+                        session.recovery_heartbeat(&client.username, config.max_games)
+                    })))
+                    .unwrap_or((false, None));
                 if draining() && idle {
                     info!(username = %client.username, "draining and no active game; closing room");
                     return LoopExit::Cancelled;
+                }
+                // The ordinary host heartbeat already has authenticated room
+                // delivery. Refresh the small status while a recovery-capable
+                // game exists, including after a client reconnect.
+                if let Some(payload) = recovery {
+                    if let Err(error) = client.broadcast_room_message(SELF_HOSTED_NODE_PROTOCOL, payload).await {
+                        warn!(%error, username = %client.username, "recovery heartbeat send failed");
+                        return LoopExit::Disconnected;
+                    }
                 }
             }
             _ = heartbeat.tick() => {
@@ -2080,7 +2099,7 @@ fn maybe_start_hosted_engine(
                 remote_prompt_rx,
                 Some(player_names.clone()),
                 config.state_delta,
-                engine_clock,
+                engine_clock.clone(),
                 local_bot_seats(config, forge_ai, &player_names, bot_usernames),
             );
             let (game_over_tx, game_over_rx) = std_mpsc::channel::<HostedGameOver>();
@@ -2121,6 +2140,7 @@ fn maybe_start_hosted_engine(
                         remote_response_rxs,
                         game_over_tx,
                         cancel,
+                        engine_clock,
                     )
                 }));
                 finish_hosted_engine(
@@ -2540,9 +2560,32 @@ fn stamp_emit_ms(mut envelope: Value, elapsed: Duration) -> Value {
 /// reads it, so an outgoing envelope can say how long the engine took without
 /// anyone comparing clocks across hosts.
 #[derive(Clone, Default)]
-pub struct EngineClock(std::sync::Arc<std::sync::atomic::AtomicU64>);
+pub struct EngineClock(
+    Arc<std::sync::atomic::AtomicU64>,
+    Arc<std::sync::atomic::AtomicU8>,
+);
+
+#[derive(Clone, Copy)]
+pub(crate) enum HostedRecoveryStatus {
+    Ready = 1,
+    Restoring = 2,
+    Unavailable = 3,
+}
 
 impl EngineClock {
+    pub(crate) fn set_recovery_status(&self, status: HostedRecoveryStatus) {
+        self.1.store(status as u8, Ordering::Relaxed);
+    }
+
+    pub(crate) fn recovery_status(&self) -> Option<&'static str> {
+        match self.1.load(Ordering::Relaxed) {
+            1 => Some("ready"),
+            2 => Some("restoring"),
+            3 => Some("unavailable"),
+            _ => None,
+        }
+    }
+
     fn now() -> u64 {
         use std::sync::OnceLock;
         static START: OnceLock<Instant> = OnceLock::new();
@@ -3202,6 +3245,28 @@ mod local_bot_tests {
             input: PromptInput::ChooseAction(ChooseActionInput {
                 actions: Vec::new(),
             }),
+        }
+    }
+
+    #[test]
+    fn recovery_heartbeat_is_bound_to_the_active_game() {
+        let clock = EngineClock::default();
+        let session = EngineSession::Forge {
+            game_id: "g1".into(),
+            remote_response_txs: HashMap::new(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            engine_clock: clock.clone(),
+            local_bot_answers: LocalBotAnswers::default(),
+        };
+        assert!(session.recovery_heartbeat("node", 1).is_none());
+        for (status, expected) in [
+            (HostedRecoveryStatus::Ready, "ready"),
+            (HostedRecoveryStatus::Restoring, "restoring"),
+            (HostedRecoveryStatus::Unavailable, "unavailable"),
+        ] {
+            clock.set_recovery_status(status);
+            assert_eq!(session.recovery_heartbeat("node", 1).unwrap(),
+                json!({"type":"heartbeat","node":"node","capacity":1,"gameId":"g1","recoveryStatus":expected}));
         }
     }
 
