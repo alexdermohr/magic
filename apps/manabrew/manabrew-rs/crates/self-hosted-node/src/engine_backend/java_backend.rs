@@ -2787,6 +2787,36 @@ struct SubprocessReply {
     error: Option<String>,
 }
 
+// Protocol operation names are safe, but arbitrary values supplied in the
+// command field are not. Keep the failure path free of request contents.
+#[cfg(forge_backend)]
+fn rpc_diagnostic_command(request_json: &str) -> &'static str {
+    let request = serde_json::from_str::<Value>(request_json).ok();
+    match request.as_ref().and_then(|value| value["command"].as_str()) {
+        Some("startGame") => "startGame",
+        Some("submitAction") => "submitAction",
+        Some("getPrompt") => "getPrompt",
+        Some("getSnapshot") => "getSnapshot",
+        Some("getStateRevision") => "getStateRevision",
+        Some("getGameOver") => "getGameOver",
+        Some("getEngineError") => "getEngineError",
+        Some("drainDirectives") => "drainDirectives",
+        Some("drainCheckpointMetrics") => "drainCheckpointMetrics",
+        Some("getRewindRequest") => "getRewindRequest",
+        Some("replayReady") => "replayReady",
+        Some("resumeAfterFailedRewind") => "resumeAfterFailedRewind",
+        Some("readDecisionJournal") => "readDecisionJournal",
+        Some("acknowledgeDecisionJournal") => "acknowledgeDecisionJournal",
+        Some("exportReplaySnapshot") => "exportReplaySnapshot",
+        Some("restoreReplaySnapshot") => "restoreReplaySnapshot",
+        Some("endGame") => "endGame",
+        Some("abortGame") => "abortGame",
+        Some("reset") => "reset",
+        Some("gcStats") => "gcStats",
+        _ => "unknown",
+    }
+}
+
 #[cfg(forge_backend)]
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(forge_backend)]
@@ -2933,10 +2963,21 @@ impl SubprocessBridge {
             .deadline
             .unwrap_or_else(|| Instant::now() + CALL_TIMEOUT)
             .min(Instant::now() + CALL_TIMEOUT);
+        let started = Instant::now();
         let result = self.exchange(request_json, deadline);
         // Uncorrelated late replies make a failed transport unsafe to reuse.
         if self.failed {
             let _ = self.child.kill();
+            // The payload may contain private decks, choices, or replay data.
+            // Report only a recognized protocol operation, never the request.
+            let command = rpc_diagnostic_command(request_json);
+            return result.map_err(|error| {
+                format!(
+                    "{error}; RPC {command}, worker pid {}, elapsed {} ms",
+                    self.child.id(),
+                    started.elapsed().as_millis()
+                )
+            });
         }
         result
     }
@@ -2959,7 +3000,8 @@ impl SubprocessBridge {
     }
 
     fn exchange(&mut self, request_json: &str, deadline: Instant) -> Result<String, String> {
-        self.remaining(deadline)?;
+        self.remaining(deadline)
+            .map_err(|error| format!("{error} before request write"))?;
         if self
             .stdin_tx
             .as_ref()
@@ -2971,7 +3013,9 @@ impl SubprocessBridge {
             return Err("subprocess closed stdin".into());
         }
         loop {
-            let remaining = self.remaining(deadline)?;
+            let remaining = self
+                .remaining(deadline)
+                .map_err(|error| format!("{error} while waiting for request write"))?;
             match self.stdin_rx.recv_timeout(remaining) {
                 Ok(Ok(())) => break,
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -2982,7 +3026,9 @@ impl SubprocessBridge {
             }
         }
         loop {
-            let remaining = self.remaining(deadline)?;
+            let remaining = self
+                .remaining(deadline)
+                .map_err(|error| format!("{error} while waiting for reply"))?;
             match self.stdout_rx.as_ref().unwrap().recv_timeout(remaining) {
                 Ok(line) => match serde_json::from_str::<SubprocessReply>(line.trim()) {
                     Ok(reply) if reply.ok => return Ok(reply.result),
@@ -3424,5 +3470,41 @@ mod gc_log_tests {
         assert!(json.contains(
             r#""deck":[{"name":"Forest","setCode":"EOE","collectorNumber":"266","foil":true,"commander":false}]"#
         ));
+    }
+}
+
+#[cfg(all(test, forge_backend, unix))]
+mod rpc_diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn timeout_identifies_operation_and_stage_without_payload() {
+        let child = Command::new("python3")
+            .args(["-u", "-c", "import sys,time; sys.stdin.readline(); time.sleep(60)"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("test worker");
+        let mut bridge = SubprocessBridge::from_child(child).unwrap();
+        bridge.deadline = Some(Instant::now() + Duration::from_millis(250));
+        let error = bridge
+            .call(r#"{"command":"getSnapshot","payload":"private-deck-data"}"#)
+            .unwrap_err();
+        assert!(error.contains("subprocess RPC timed out"), "{error}");
+        assert!(error.contains("waiting for reply"), "{error}");
+        assert!(error.contains("RPC getSnapshot"), "{error}");
+        assert!(!error.contains("private-deck-data"));
+        assert_eq!(
+            bridge.call(r#"{"command":"getPrompt"}"#).unwrap_err(),
+            "subprocess transport is closed"
+        );
+    }
+
+    #[test]
+    fn unknown_command_is_not_disclosed() {
+        assert_eq!(rpc_diagnostic_command(r#"{"command":"private-value"}"#), "unknown");
+        assert_eq!(rpc_diagnostic_command("not JSON"), "unknown");
+        assert_eq!(rpc_diagnostic_command(r#"{"command":"submitAction"}"#), "submitAction");
     }
 }

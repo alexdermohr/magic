@@ -7,14 +7,24 @@ import {harness} from "./journal-harness.mjs";
 import {join} from "node:path";
 import {scriptedAnswer} from "./journal-fixture.mjs";
 const sessionId="hosted-four-seat-crash-proof";
-const request={gameId:sessionId,variant:"Commander",startingLife:40,seed:424242,snapshotRecording:false,decisionJournal:true,journalRewind:false,decisionJournalCommitBarrier:true,players:Array.from({length:4},(_,i)=>({name:"Seat "+i,ai:false,bot:i!==0,commanderNames:["Ghalta, Primal Hunger"],deck:[...Array.from({length:99},()=>({name:"Forest"})),{name:"Ghalta, Primal Hunger",commander:true}]}))};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const {values}=parseArgs({options:{
   java:{type:"string",default:"java"},
   jar:{type:"string",default:"forge-harness/target/forge-harness-jar-with-dependencies.jar"},
   "forge-home":{type:"string",default:"forge/forge-gui"},
-  native:{type:"string"}
+  native:{type:"string"},
+  "forge-ai":{type:"boolean",default:false}
 }});
+const forgeAi=values["forge-ai"];
+const request={
+ gameId:sessionId,variant:"Commander",startingLife:40,seed:424242,
+ snapshotRecording:false,decisionJournal:true,journalRewind:false,decisionJournalCommitBarrier:true,
+ ...(forgeAi?{forgeAiPolicy:"deterministic-v1"}:{}),
+ players:Array.from({length:4},(_,i)=>({
+   name:"Seat "+i,ai:forgeAi&&i!==0,bot:i!==0,commanderNames:["Ghalta, Primal Hunger"],
+   deck:[...Array.from({length:99},(_,card)=>({name:forgeAi&&i!==0&&card>=40?"Llanowar Elves":"Forest"})),{name:"Ghalta, Primal Hunger",commander:true}]
+ }))
+};
 const directory=mkdtempSync(join(tmpdir(),"manabrew-hosted-journal-"));
 function engine(){
   const e=harness({java:values.java,jar:values.jar,forgeHome:values["forge-home"],
@@ -61,7 +71,15 @@ try{
  const seats=new Set();
  async function step(e,p,h){seats.add(p.decidingPlayerId);await e.call("submitAction",{payload:JSON.stringify(scriptedAnswer({prompt:p}))});const b=await read(e);assert.equal(b.entries.length,1);const ent=b.entries[0];assert.equal(ent.sequence,h.entries.length+1);assert.deepEqual(ent.prompt,p);assert.deepEqual(JSON.parse(await e.call("readDecisionJournal")),b);h.entries.push(ent);commit(wal,h);await e.call("acknowledgeDecisionJournal",{sequence:String(ent.sequence)});return prompt(e,p.promptId)}
  for(let i=0;i<35;i++)p=await step(src,p,history);
- assert.equal(seats.size,4,"four deciding seats must participate");
+ if(forgeAi){
+   assert.deepEqual([...seats],["player-0"],"only the human seat may need external decisions");
+   const state=(await views(src))[0];
+   for(let i=1;i<4;i++){
+     assert(state.zones.some(zone=>zone.zone==="battlefield"&&zone.ownerId==="player-"+i&&zone.cards.length>0),"built-in AI seat must actually play: "+i);
+   }
+ }else{
+   assert.equal(seats.size,4,"four deciding seats must participate");
+ }
  const snap=JSON.parse(await src.call("exportReplaySnapshot",{payload:JSON.stringify(history)}));assert.equal(snap.nextSequence,36);assert.deepEqual(snap.prompt,p);commit(path,snap);
  const expected=[];
  for(let i=0;i<6;i++){expected.push({p,v:await views(src)});p=await step(src,p,history)}
@@ -107,7 +125,7 @@ try{
  commit(path,snap42);
  restoredP=await step(restored,restoredP,checkHistory);
  assert.equal(checkHistory.entries.length,43);
- console.log("DURABLE_TAIL_REPLAY_CONTINUED",JSON.stringify({decisions:42,further:1,seats:seats.size,gameId:sessionId}));
+ console.log("DURABLE_TAIL_REPLAY_CONTINUED",JSON.stringify({decisions:42,further:1,externalDecidingSeats:seats.size,builtInForgeBots:forgeAi?3:0,gameId:sessionId}));
  await restored.kill();restored=null;invalid=engine();stored.verification.state="invalid";
  await assert.rejects(invalid.call("restoreReplaySnapshot",{payload:JSON.stringify(stored)}),/terminal state.RNG divergence/);
  console.log("CORRUPT_SNAPSHOT_REJECTED");

@@ -355,3 +355,32 @@ Task `a61365fa12a74f1aa92a490b`, lifecycle receipt
 `b5b823ff26f76881586bf6528f3ea257bd0560bc6b9fd58b8d88bf96aebbfa0c`.
 This verifies the supported native loader, not arbitrary loaders, live file
 replacement, a full fresh Docker build, or production rollout.
+
+### Built-in Forge AI and timeout diagnostics (2026-12-05)
+
+The hosted journal commit test also accepts `--forge-ai`:
+
+```sh
+yarn test:forge-hosted-journal-commit --native target/debug/self-hosted-node --forge-ai
+```
+
+This mode uses one external deciding seat and three deterministic-v1 Forge AI
+seats in a four-seat Commander fixture. It requires actual bot play and checks
+all private/public views, pre/post-commit process death, and continued play.
+The existing four-external-seat test remains unchanged in scope.
+
+Both modes passed against the previously built Linux Graal native worker
+(node SHA-256 `d2445a0ce26f25b7fcd8addf99c53f7be11d83fcf092cb7dbd95a95bbbb80ef6`,
+shared library SHA-256 `3ecb9234e21d8f526e57314bfd5b55b55541709fc43871d9199f683befe0acde`).
+The built-in-AI proof is task `60553b0d4ec44f97bdc0a91b`, lifecycle
+`c25f4c0901519b8b28fcb4ac0b3b05a4b785c74db1462e9329cda06197b52040`.
+The external-seat proof and 23 passing node unit tests are task
+`87172353f4404e4291d7b33a`, lifecycle
+`6025be9e1cd10da5608a1c1fb1cd919e2f06423b71f14b3cc4c440dd2b9aba54`.
+
+Transport failure diagnostics now identify the whitelisted RPC operation,
+wait phase, worker PID and elapsed time without including private payloads.
+This supports investigating the fatal RPC timeout reported in issue #187;
+it does not establish why that particular historical call stalled.
+These tests qualify engine-level reconstruction, not automatic room recovery,
+new-image rollout or persistence of the failed production game.
