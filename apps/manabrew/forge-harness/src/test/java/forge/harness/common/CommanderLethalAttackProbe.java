@@ -69,7 +69,16 @@ public final class CommanderLethalAttackProbe {
         game.getPhaseHandler().onStackResolved();
         Card cmd = load("Isamaru, Hound of Konda", ai, game);
         ai.addCommander(cmd);
-        wounded.addCommanderDamage(cmd, mode.equals("insufficient") || mode.equals("multiple-insufficient") || mode.equals("partner") ? 10 : 20);
+        boolean doubleStrike = mode.contains("double-strike");
+        boolean firstStrike = mode.contains("first-strike");
+        int prior = mode.equals("insufficient") || mode.equals("multiple-insufficient") || mode.equals("partner") ? 10
+                : doubleStrike || firstStrike ? (mode.endsWith("-short") ? 16 : 18) : 20;
+        wounded.addCommanderDamage(cmd, prior);
+        if (doubleStrike || firstStrike) {
+            cmd.addIntrinsicKeyword(doubleStrike ? "Double Strike" : "First Strike");
+            if (doubleStrike != cmd.hasDoubleStrike() || firstStrike != cmd.hasFirstStrike())
+                throw new AssertionError("keyword fixture " + mode);
+        }
         Card ordinary = mode.startsWith("multiple") ? load("Grizzly Bears", ai, game) : null;
         Card pw = load("Jace, the Mind Sculptor", other, game);
         pw.setCounters(CounterType.getType("LOYALTY"), 3);
@@ -80,7 +89,7 @@ public final class CommanderLethalAttackProbe {
                 other.setLife(2, null);
                 other.getZone(ZoneType.Battlefield).remove(pw);
             }
-            case "blocked", "multiple-blocked" -> load("Grizzly Bears", wounded, game);
+            case "blocked", "multiple-blocked", "double-strike-blocked", "multiple-double-strike-blocked" -> load("Grizzly Bears", wounded, game);
             case "sick" -> cmd.setSickness(true);
             case "tax", "multiple-tax" -> load("Propaganda", wounded, game);
             case "protected", "multiple-protected" -> wounded.addChangedKeywords(List.of("Protection:Card"),
@@ -99,7 +108,7 @@ public final class CommanderLethalAttackProbe {
                 wounded.getZone(ZoneType.Battlefield).remove(hidden);
                 wounded.getZone(ZoneType.Hand).add(hidden);
             }
-            case "multiple-prevented" -> load("Glacial Chasm", wounded, game);
+            case "multiple-prevented", "double-strike-prevented", "multiple-double-strike-prevented" -> load("Glacial Chasm", wounded, game);
             case "partner" -> {
                 Card second = load("Rograkh, Son of Rohgahh", ai, game);
                 ai.addCommander(second);
@@ -144,11 +153,21 @@ public final class CommanderLethalAttackProbe {
                 ComputerUtilCombat.damageIfUnblocked(cmd, wounded, null, true) != 0)
             throw new AssertionError("prevented damage fixture");
 
+        if (doubleStrike && ComputerUtilCombat.getAttack(cmd) != 4)
+            throw new AssertionError("double strike damage fixture");
+        if (firstStrike && ComputerUtilCombat.getAttack(cmd) != 2)
+            throw new AssertionError("first strike damage fixture");
+        if (mode.contains("double-strike-blocked") && !CombatUtil.canBeBlocked(cmd,
+                AiAttackController.getOpponentCreatures(wounded), combat))
+            throw new AssertionError("double strike block fixture");
+        if (mode.contains("double-strike-prevented") && ComputerUtilCombat.damageIfUnblocked(cmd, wounded, null, true) != 0)
+            throw new AssertionError("double strike prevention fixture");
+
         if (candidate) {
             var method = AiAttackController.class.getDeclaredMethod("findCommanderLethalDefender", Combat.class);
             method.setAccessible(true);
             var result = method.invoke(new AiAttackController(ai), combat);
-            if (!Objects.equals(result, mode.equals("ready") ? wounded : null))
+            if (!Objects.equals(result, (mode.equals("ready") || mode.equals("double-strike")) ? wounded : null))
                 throw new AssertionError("guard " + mode + " got " + result);
             if (mode.equals("ready") &&
                     (method.invoke(new AiAttackController(ai, cmd), combat) != null
@@ -161,10 +180,16 @@ public final class CommanderLethalAttackProbe {
         if (!CombatUtil.validateAttackers(combat)) throw new AssertionError("invalid combat " + mode);
         var target = combat.getDefenderByAttacker(cmd);
         var otherTarget = ordinary == null ? null : combat.getDefenderByAttacker(ordinary);
-        if (candidate && (mode.equals("ready") || mode.equals("multiple") || mode.equals("multiple-hidden-fog")) && !wounded.equals(target))
+        if (candidate && (mode.equals("ready") || mode.equals("multiple") || mode.equals("multiple-hidden-fog")
+                || mode.equals("double-strike") || mode.equals("multiple-double-strike")) && !wounded.equals(target))
             throw new AssertionError("full AI controller missed lethal " + target);
         if (candidate && (mode.equals("multiple") || mode.equals("multiple-hidden-fog")) && !pw.equals(otherTarget))
             throw new AssertionError("unrelated attacker changed " + otherTarget);
+        if (candidate && mode.equals("multiple-double-strike") && !other.equals(otherTarget))
+            throw new AssertionError("unrelated double-strike attacker changed " + otherTarget);
+        if (candidate && (mode.endsWith("-short") || mode.contains("first-strike") || mode.contains("double-strike-blocked")
+                || mode.contains("double-strike-prevented")) && wounded.equals(target))
+            throw new AssertionError("incorrect double-strike lethal " + mode);
         if (mode.equals("tapped") && !other.equals(otherTarget))
             throw new AssertionError("ordinary lethal regressed " + otherTarget);
         System.out.println("FULL_AI " + seats + " " + mode + " cmd=" + target
@@ -184,11 +209,14 @@ public final class CommanderLethalAttackProbe {
                     "noattacks", "multiple", "insufficient", "partner", "command", "stolen",
                     "noloss", "noncommander", "multiple-blocked", "multiple-tax", "multiple-protected",
                     "multiple-noattacks", "multiple-noloss", "multiple-insufficient", "multiple-noncommander",
-                    "multiple-fog", "multiple-hidden-fog", "multiple-prevented", "multiple-life-lethal")) {
+                    "multiple-fog", "multiple-hidden-fog", "multiple-prevented", "multiple-life-lethal",
+                    "double-strike", "multiple-double-strike", "double-strike-short", "multiple-double-strike-short",
+                    "first-strike", "multiple-first-strike", "double-strike-blocked", "multiple-double-strike-blocked",
+                    "double-strike-prevented", "multiple-double-strike-prevented")) {
                 run(mode, candidate, seats);
             }
         }
-        System.out.println("COMMANDER_LETHAL_ATTACK_PROBE 50/50");
+        System.out.println("COMMANDER_LETHAL_ATTACK_PROBE 70/70");
         System.exit(0);
     }
 }
