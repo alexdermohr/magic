@@ -5,9 +5,14 @@ import type {
   ClientCardDto,
   ClientGameView,
   ClientPlayerDto,
-  HostedRecoveryStatus,
 } from "./gameStore.types";
-import type { EngineDirective, Prompt, ProtocolError } from "@/protocol";
+import type {
+  EngineDirective,
+  HostedNodeHeartbeat,
+  HostedRecoveryStatus,
+  Prompt,
+  ProtocolError,
+} from "@/protocol";
 import type { GameViewDto, ZoneDto, ZoneKind } from "@/protocol/game";
 import { isPromptLoggingEnabled } from "@/lib/debugPrompts";
 import { GAME_CARD_DEFAULTS, hiddenZoneCard } from "@/lib/gameCard";
@@ -231,7 +236,7 @@ export function hostedRecoveryHeartbeat(
   gameId: string | null,
 ): HostedRecoveryStatus | null {
   if (!gameId || typeof payload !== "object" || payload === null) return null;
-  const heartbeat = payload as Record<string, unknown>;
+  const heartbeat = payload as Partial<HostedNodeHeartbeat>;
   if (heartbeat.type !== "heartbeat" || heartbeat.gameId !== gameId) return null;
   const status = heartbeat.recoveryStatus;
   return status === "ready" || status === "restoring" || status === "unavailable" ? status : null;

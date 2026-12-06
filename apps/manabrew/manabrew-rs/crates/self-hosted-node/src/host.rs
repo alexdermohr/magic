@@ -22,7 +22,9 @@ use manabrew_agent_interface::protocol::{
 };
 use manabrew_protocol::deck_dto::Deck;
 use manabrew_protocol::game::{GameViewDto, PlayerStatus};
-use manabrew_protocol::transport::{DirectiveInput, EngineDirective, StateUpdate};
+use manabrew_protocol::transport::{
+    DirectiveInput, EngineDirective, HostedNodeHeartbeat, HostedRecoveryStatus, StateUpdate,
+};
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -72,6 +74,20 @@ enum EngineSession {
     },
 }
 
+fn heartbeat_payload(
+    node: &str,
+    capacity: usize,
+    game_id: Option<&str>,
+    recovery_status: Option<HostedRecoveryStatus>,
+) -> Option<Value> {
+    serde_json::to_value(HostedNodeHeartbeat::Heartbeat {
+        node: node.to_owned(),
+        capacity: u32::try_from(capacity).ok()?,
+        game_id: game_id.map(str::to_owned),
+        recovery_status,
+    }).ok()
+}
+
 impl EngineSession {
     fn game_id(&self) -> &str {
         match self {
@@ -90,10 +106,7 @@ impl EngineSession {
 
     fn recovery_heartbeat(&self, node: &str, capacity: usize) -> Option<Value> {
         let status = self.engine_clock().recovery_status()?;
-        Some(json!({
-            "type": "heartbeat", "node": node, "capacity": capacity,
-            "gameId": self.game_id(), "recoveryStatus": status,
-        }))
+        heartbeat_payload(node, capacity, Some(self.game_id()), Some(status))
     }
 
     fn response_tx(&self, player_index: usize) -> Option<&std_mpsc::Sender<ClientToServerMessage>> {
@@ -1379,11 +1392,11 @@ async fn run_client_loop(
                 }
             }
             _ = heartbeat.tick() => {
-                if let Err(error) = client.broadcast_room_message(SELF_HOSTED_NODE_PROTOCOL, json!({
-                    "type": "heartbeat",
-                    "node": client.username,
-                    "capacity": config.max_games,
-                })).await {
+                let Some(payload) = heartbeat_payload(&client.username, config.max_games, None, None) else {
+                    warn!("invalid hosted node heartbeat capacity");
+                    return LoopExit::Cancelled;
+                };
+                if let Err(error) = client.broadcast_room_message(SELF_HOSTED_NODE_PROTOCOL, payload).await {
                     warn!(%error, username = %client.username, "relay send failed");
                     return LoopExit::Disconnected;
                 }
@@ -2562,28 +2575,18 @@ fn stamp_emit_ms(mut envelope: Value, elapsed: Duration) -> Value {
 #[derive(Clone, Default)]
 pub struct EngineClock(
     Arc<std::sync::atomic::AtomicU64>,
-    Arc<std::sync::atomic::AtomicU8>,
+    Arc<Mutex<Option<HostedRecoveryStatus>>>,
 );
-
-#[derive(Clone, Copy)]
-pub(crate) enum HostedRecoveryStatus {
-    Ready = 1,
-    Restoring = 2,
-    Unavailable = 3,
-}
 
 impl EngineClock {
     pub(crate) fn set_recovery_status(&self, status: HostedRecoveryStatus) {
-        self.1.store(status as u8, Ordering::Relaxed);
+        if let Ok(mut current) = self.1.lock() {
+            *current = Some(status);
+        }
     }
 
-    pub(crate) fn recovery_status(&self) -> Option<&'static str> {
-        match self.1.load(Ordering::Relaxed) {
-            1 => Some("ready"),
-            2 => Some("restoring"),
-            3 => Some("unavailable"),
-            _ => None,
-        }
+    pub(crate) fn recovery_status(&self) -> Option<HostedRecoveryStatus> {
+        self.1.lock().ok().and_then(|current| *current)
     }
 
     fn now() -> u64 {
@@ -3259,6 +3262,10 @@ mod local_bot_tests {
             local_bot_answers: LocalBotAnswers::default(),
         };
         assert!(session.recovery_heartbeat("node", 1).is_none());
+        assert_eq!(
+            heartbeat_payload("node", 1, None, None).unwrap(),
+            json!({"type":"heartbeat","node":"node","capacity":1})
+        );
         for (status, expected) in [
             (HostedRecoveryStatus::Ready, "ready"),
             (HostedRecoveryStatus::Restoring, "restoring"),

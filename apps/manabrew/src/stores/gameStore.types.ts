@@ -1,4 +1,5 @@
 import type {
+  HostedRecoveryStatus,
   Prompt,
   PromptOutput,
   ProtocolError,
@@ -18,8 +19,6 @@ import type { SinglePlayerSetup } from "@/game/singlePlayerSetup";
  *  this client view-model. `zoneId` is re-stamped from the owning zone. Hidden
  *  entries survive only where an anonymous card must render (face-down exile),
  *  as faceless stubs; elsewhere the zone count carries the hidden bulk. */
-export type HostedRecoveryStatus = "ready" | "restoring" | "unavailable";
-
 export type ClientCardDto = CardDto & { zoneId: string };
 
 export type ClientPlayerDto = PlayerDto & {

@@ -1001,7 +1001,7 @@ for line in sys.stdin:
             assert!(Command::new("kill").args(["-KILL",&source.to_string()]).status().unwrap().success());
             let (replacement, replacement_status)=pid_rx.recv_timeout(Duration::from_secs(150)).unwrap();
             assert_ne!(source,replacement);
-            assert_eq!(replacement_status, Some("restoring"));
+            assert_eq!(replacement_status, Some(HostedRecoveryStatus::Restoring));
             let restored=loop {
                 let (seat,msg)=prompt_rx.recv_timeout(Duration::from_secs(150)).unwrap();
                 match msg {
@@ -1011,7 +1011,7 @@ for line in sys.stdin:
                     _=>{}
                 }
             };
-            assert_eq!(engine_clock.recovery_status(), Some("ready"));
+            assert_eq!(engine_clock.recovery_status(), Some(HostedRecoveryStatus::Ready));
             let mut normalized=serde_json::to_value(&restored).unwrap();
             normalized["promptId"]=json!(old.prompt_id);
             assert_eq!(normalized,serde_json::to_value(&old).unwrap());

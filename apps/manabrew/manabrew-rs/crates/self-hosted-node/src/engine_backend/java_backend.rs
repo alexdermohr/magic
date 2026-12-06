@@ -52,7 +52,7 @@ use super::HostedGameOver;
 use crate::config::workspace_root;
 use crate::host::EngineClock;
 #[cfg(forge_backend)]
-use crate::host::HostedRecoveryStatus;
+use manabrew_protocol::transport::HostedRecoveryStatus;
 
 pub fn unsupported_message() -> &'static str {
     "hosted java-forge backend is unavailable; rebuild self-hosted-node with --features java-forge"

@@ -13,7 +13,8 @@ use manabrew_protocol::deck_dto::{CardPrintingSelection, Deck};
 use manabrew_protocol::display::DisplayEvent;
 use manabrew_protocol::prompts::{PromptInput, PromptOutput};
 use manabrew_protocol::transport::{
-    AgentPrompt, ClientToServerMessage, DirectiveInput, EngineDirective, ProtocolError, StateUpdate,
+    AgentPrompt, ClientToServerMessage, DirectiveInput, EngineDirective, HostedNodeHeartbeat,
+    ProtocolError, StateUpdate,
 };
 use manabrew_relay_protocol::directory::Listings;
 use manabrew_relay_protocol::{
@@ -59,6 +60,7 @@ fn main() {
     StateUpdate::export_all_to(&out).expect("export StateUpdate");
     DirectiveInput::export_all_to(&out).expect("export DirectiveInput");
     EngineDirective::export_all_to(&out).expect("export EngineDirective");
+    HostedNodeHeartbeat::export_all_to(&out).expect("export HostedNodeHeartbeat");
     ClientToServerMessage::export_all_to(&out).expect("export ClientToServerMessage");
     ProtocolError::export_all_to(&out).expect("export ProtocolError");
     Deck::export_all_to(&out).expect("export Deck");
