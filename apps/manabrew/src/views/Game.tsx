@@ -794,6 +794,15 @@ export default function Game({ exitTo }: GameProps = {}) {
   });
   const blockRequirementError = useMemo<string | null>(() => {
     if (!blockRequirement) return null;
+    if (blockRequirement.kind === "totalMax") {
+      return (
+        "At most " +
+        blockRequirement.count +
+        " creatures can block this combat (" +
+        blockRequirement.assigned +
+        " assigned)."
+      );
+    }
     const name =
       gameView?.battlefield.find((c) => c.id === blockRequirement.attackerId)?.identity.name ??
       `This attacker`;
@@ -1025,7 +1034,7 @@ export default function Game({ exitTo }: GameProps = {}) {
     gameView?.players?.find((p) => p.isHuman)?.id ??
     gameView?.players?.[0]?.id ??
     "";
-  const { unifiedPass, unifiedPassEndTurn } = usePromptEffects({
+  const { autoPass, unifiedPass, unifiedPassEndTurn } = usePromptEffects({
     currentPrompt: activePrompt,
     gameView,
     isWaitingForResponse,
@@ -2511,6 +2520,9 @@ export default function Game({ exitTo }: GameProps = {}) {
         chooseAttackersInput?.attackers.map((attacker) => attacker.attackerId) ?? [],
       pendingAttackers,
       onPassPriority: passPriority,
+      onAutoPassPriority: () => {
+        if (!shouldConfirmPassWithMana && !isSpectator && !relinquishedPriority) autoPass();
+      },
       onPassEndTurn: passEndTurn,
       selectedAttackDefenderId: attackDefenderId,
       multipleAttackDefenders,

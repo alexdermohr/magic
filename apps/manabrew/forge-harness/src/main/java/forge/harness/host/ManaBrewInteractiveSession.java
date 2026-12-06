@@ -40,6 +40,7 @@ import forge.game.spellability.AbilityStatic;
 import forge.game.spellability.AlternativeCost;
 import forge.game.spellability.OptionalCost;
 import forge.game.spellability.SpellAbility;
+import forge.game.staticability.StaticAbilityBlockRestrict;
 import forge.game.staticability.StaticAbilityCantAttackBlock;
 import forge.game.staticability.StaticAbilityMustAttack;
 import forge.game.zone.ZoneType;
@@ -3141,8 +3142,10 @@ public final class ManaBrewInteractiveSession {
         for (final Card blocker : availableBlockers) {
             availableBlockerIds.add(SnapshotExtractor.javaCardId(blocker));
         }
+        final int maxTotalBlockers = StaticAbilityBlockRestrict.blockRestrictNum(defendingPlayer);
         publishAgentPrompt("player-" + playerId, null,
-                new ChooseBlockersInput(attackerOptions, availableBlockerIds, error));
+                new ChooseBlockersInput(attackerOptions, availableBlockerIds,
+                        maxTotalBlockers < Integer.MAX_VALUE ? Math.max(0, maxTotalBlockers) : null, error));
     }
 
     private void publishDamageAssignmentOrderPrompt(

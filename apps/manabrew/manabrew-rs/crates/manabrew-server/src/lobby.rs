@@ -193,6 +193,75 @@ pub struct ResumedRoom {
     pub awaiting_rejoin: Vec<String>,
 }
 
+/// Confirm the original live hosted Forge game without mutating its roster,
+/// host authority or replay cache. The normal authenticated session reclaim
+/// must have succeeded first; a disk journal alone is not room authority.
+pub fn resume_retained_room_sync(
+    state: &Arc<ServerState>,
+    player_id: &str,
+    spec: ResumeRoomRequest,
+) -> Result<ResumedRoom, ServerError> {
+    let username = {
+        let player = state.players.get(player_id).ok_or(ServerError::InvalidResumeToken)?;
+        if !player.connected || !player.is_service
+            || player.room_id.as_deref() != Some(spec.room_id.as_str())
+        {
+            return Err(ServerError::InvalidResumeToken);
+        }
+        player.username.clone()
+    };
+    let room = state.rooms.get(&spec.room_id).ok_or(ServerError::InvalidResumeToken)?;
+    if room.host_player_id != player_id || room.host_username != username
+        || room.resume_token != spec.resume_token
+        || !room.hosted || !spec.hosted
+        || room.engine != EngineKind::Forge || spec.engine != EngineKind::Forge
+        || room.status != RoomStatus::InGame || !room.game_started
+        || room.is_limited_session() || room.parent_limited_room.is_some()
+        || spec.draft_config.is_some() || spec.sealed_config.is_some()
+        || room.max_players != spec.max_players || room.format != spec.format
+    {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    let replay = room.replay.as_ref().ok_or(ServerError::InvalidResumeToken)?;
+    if replay.outcome.reported || replay.outcome.game_over
+        || replay.game_id != spec.game_id
+        || replay.player_order != spec.player_order
+        || replay.starting_life != spec.starting_life
+        || room.players.len() != replay.player_order.len()
+    {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    let indices = spec.seat_indices.as_ref().ok_or(ServerError::InvalidResumeToken)?;
+    if indices.len() != replay.player_order.len()
+        || !replay.player_order.iter().zip(indices).all(|(name, index)| {
+            room.players.iter().any(|slot| slot.username == *name && slot.seat_index == *index)
+        })
+    {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    let mut bots: Vec<_> = room.players.iter().filter(|slot| slot.is_bot)
+        .map(|slot| slot.username.as_str()).collect();
+    let mut claimed_bots: Vec<_> = spec.bot_players.iter().map(String::as_str).collect();
+    bots.sort_unstable();
+    claimed_bots.sort_unstable();
+    if bots != claimed_bots {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    // The frozen replay deck list, not the current lobby selection, is the
+    // authoritative starting configuration. Compare the existing wire DTOs.
+    let actual_decks = serde_json::to_value(&replay.player_decks)
+        .map_err(|_| ServerError::InvalidResumeToken)?;
+    let claimed_decks = serde_json::to_value(&spec.player_decks)
+        .map_err(|_| ServerError::InvalidResumeToken)?;
+    if actual_decks != claimed_decks {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    Ok(ResumedRoom {
+        room_info: room.to_room_info(),
+        awaiting_rejoin: awaiting_rejoin(&room),
+    })
+}
+
 pub fn resume_room_sync(
     state: &Arc<ServerState>,
     player_id: &str,

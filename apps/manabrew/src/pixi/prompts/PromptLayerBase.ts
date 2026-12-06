@@ -353,6 +353,8 @@ export function isAutopassWindow(spec: PromptOverlaySpec | null): boolean {
     input?.type === "chooseAction" &&
     spec.action.promptActionOverride == null &&
     !spec.action.isWaitingForResponse &&
+    !spec.action.isWaitingForOthers &&
+    !spec.action.spectator &&
     !fullControl &&
     !holdForFloatingMana &&
     input.actions.every(

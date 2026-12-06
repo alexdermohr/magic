@@ -52,16 +52,16 @@ exists only on the Forge path — because a script that merely asks for an engin
 and measures whatever runs is how the first round of latency numbers came from
 the wrong one.
 
-| script                               | what it holds down                                                       |
-| ------------------------------------ | ------------------------------------------------------------------------ |
-| `forge-wasm-offline`                 | a game is playable, and no card came back unsupported                    |
-| `forge-wasm-commander`               | commander rules apply: 40 life, commanders in the command zone           |
-| `forge-wasm-limited`                 | Limited still works with the engine on (it is served by the Rust worker) |
-| `forge-wasm-rematch`                 | a second game starts after walking out of the first                      |
-| `forge-wasm-table`                   | `SEATS=2..4` humans over a real relay, hosted in the browser             |
-| `forge-wasm-autopass`                | dead windows pass themselves, and a held pass is honoured                |
-| `forge-wasm-telemetry`               | a finished game reports its timings, carrying nothing about the deck     |
-| `forge-wasm-latency` / `-activation` | measurement, not assertions: turnaround by action type                   |
+| script                               | what it holds down                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `forge-wasm-offline`                 | a game is playable, and no card came back unsupported                                                        |
+| `forge-wasm-commander`               | commander rules apply: 40 life, commanders in the command zone                                               |
+| `forge-wasm-limited`                 | Limited still works with the engine on (it is served by the Rust worker)                                     |
+| `forge-wasm-rematch`                 | a second game starts after walking out of the first                                                          |
+| `forge-wasm-table`                   | `SEATS=2..4` humans over a real relay, hosted in the browser                                                 |
+| `forge-wasm-autopass`                | headed Forge: auto-pass sends no phase yield; live actions stay open; explicit phase yield remains available |
+| `forge-wasm-telemetry`               | a finished game reports its timings, carrying nothing about the deck                                         |
+| `forge-wasm-latency` / `-activation` | measurement, not assertions: turnaround by action type                                                       |
 
 The offline page runs Forge; the `ENGINE=forge|rust` knob predates that and
 only changes what the scripts assert.

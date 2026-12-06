@@ -383,8 +383,8 @@
       "refs": ["AttackTargetDto", "AttackerOptionDto"]
     },
     "ChooseBlockersInput": {
-      "ts": "interface ChooseBlockersInput {\n  attackers: Array<BlockableAttackerDto>;\n  availableBlockerIds: Array<string>;\n  error?: string;\n}",
-      "rust": "#[serde(rename_all = \"camelCase\")]\npub struct ChooseBlockersInput {\n    pub attackers: Vec<BlockableAttackerDto>,\n    pub available_blocker_ids: Vec<String>,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub error: Option<String>,\n}",
+      "ts": "interface ChooseBlockersInput {\n  attackers: Array<BlockableAttackerDto>;\n  availableBlockerIds: Array<string>;\n  maxTotalBlockers?: number;\n  error?: string;\n}",
+      "rust": "#[serde(rename_all = \"camelCase\")]\npub struct ChooseBlockersInput {\n    pub attackers: Vec<BlockableAttackerDto>,\n    pub available_blocker_ids: Vec<String>,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub max_total_blockers: Option<u32>,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub error: Option<String>,\n}",
       "refs": ["BlockableAttackerDto"]
     },
     "ChooseBoardTargetsInput": {
