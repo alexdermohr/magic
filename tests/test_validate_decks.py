@@ -102,6 +102,12 @@ class DeckValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(DeckValidationError, "maximum 1"):
             validate_list(self.deck)
 
+    def test_front_and_full_multiface_name_share_singleton_limit(self) -> None:
+        self.write_deck("1 Sample Commander\n1 Bala Ged Recovery\n"
+                        "1 Bala Ged Recovery // Bala Ged Sanctuary\n97 Plains\n")
+        with self.assertRaisesRegex(DeckValidationError, "maximum 1"):
+            validate_list(self.deck)
+
     def test_distinct_functional_reprints_are_not_aliased(self) -> None:
         self.write_deck("1 Sample Commander\n1 Evolving Wilds\n"
                         "1 Terramorphic Expanse\n97 Plains\n")

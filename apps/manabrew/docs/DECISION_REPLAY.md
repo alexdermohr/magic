@@ -553,3 +553,25 @@ protocol crate tests, Graal node build, 33 node unit tests, five native
 integration tests, TypeScript checking, and 18 targeted frontend tests passed.
 The tracked binding mirror and Java prompt generation were verified in task
 ef0a89c2f8dd45688af0db83 (no unrelated binding drift).
+
+### Retained-room authority for future cold host recovery
+
+`ResumeRetainedRoom` reuses the existing `ResumeRoomRequest` payload, but
+is a separate relay message. Unlike `ResumeRoom` it never creates an unknown
+room or changes the host, seats, replay cache, or rematch state. A cold host
+must first reclaim its authenticated service session. The relay checks its
+attached room and original host player identity, room resume token, active
+non-limited hosted Forge game, exact game ID, starting life, format and
+capacity, frozen player order/decks, explicit seat indices and bot roster.
+Missing, finished, reported-outcome and mismatched games are rejected.
+Older relays reject the unknown message rather than silently accepting a
+request with an ignored strictness flag. Never fall back to `ResumeRoom`
+when a cold-start retained-room check is rejected.
+
+This is only the relay-side authority prerequisite. Host startup does not
+yet invoke it. A future host implementation must bind a new journal to its
+exact original retained-room authority, hold exclusive journal ownership,
+invalidate authority before abandoning protection, restore the worker without
+exposing private state until verified, and fence stale prompts/queued inputs.
+Existing unbound pilot journals are not cold-start candidates. The strict
+claim does not authorize reconstruction of a room after relay memory loss.
