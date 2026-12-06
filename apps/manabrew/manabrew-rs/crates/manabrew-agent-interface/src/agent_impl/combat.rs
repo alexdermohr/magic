@@ -83,7 +83,7 @@ pub(super) fn choose_blockers<T: Responder>(
     _player: PlayerId,
     attackers: &[CardId],
     available_blockers: &[CardId],
-    _max_blockers: Option<usize>,
+    max_blockers: Option<usize>,
 ) -> Vec<(CardId, CardId)> {
     use manabrew_protocol::prompts::choose_blockers::BlockableAttackerDto;
     let available_blocker_ids = PromptAgent::<T>::card_ids(available_blockers);
@@ -104,6 +104,7 @@ pub(super) fn choose_blockers<T: Responder>(
             manabrew_protocol::prompts::choose_blockers::ChooseBlockersInput {
                 attackers,
                 available_blocker_ids,
+                max_total_blockers: max_blockers.and_then(|max| u32::try_from(max).ok()),
                 error: None,
             },
         ),
