@@ -648,6 +648,51 @@ mod journal_engine;
 mod hosted_recovery;
 #[cfg(forge_backend)]
 use hosted_recovery::HostedRecovery;
+
+#[derive(Clone, Serialize, serde::Deserialize)]
+pub(crate) struct RetainedBinding {
+    pub version: u8,
+    pub relay_url: String,
+    pub host_username: String,
+    pub host_player_id: String,
+    pub forge_ai: bool,
+    pub owned_bots: Vec<String>,
+    pub request: manabrew_relay_protocol::ResumeRoomRequest,
+}
+
+// The Store retains its locked open file from discovery through restoration.
+pub(crate) struct RetainedJournal {
+    pub binding: RetainedBinding,
+    #[cfg(forge_backend)]
+    store: hosted_recovery::Store,
+}
+
+pub(crate) struct RetainedStartup {
+    pub username: String,
+    pub device: String,
+    pub journal: Option<RetainedJournal>,
+    _root_lock: std::fs::File,
+}
+
+pub(crate) fn retained_startup(
+    config: &crate::config::Config,
+) -> Result<Option<RetainedStartup>, String> {
+    if env::var("SELF_HOSTED_NODE_FORGE_COLD_RECOVERY").ok().as_deref() != Some("1") {
+        return Ok(None);
+    }
+    if config.host_plays || config.max_games > 1 || config.room_id.is_some()
+        || !config.engine_enabled || config.backend != super::EngineBackendKind::Forge
+    {
+        return Err("cold recovery requires one dedicated non-playing Forge host".into());
+    }
+    #[cfg(all(forge_backend, unix))]
+    {
+        return hosted_recovery::prepare_retained_startup(config).map(Some);
+    }
+    #[cfg(not(all(forge_backend, unix)))]
+    Err("cold recovery requires a Unix Forge backend".into())
+}
+
 #[cfg(forge_backend)]
 use journal_engine::JournalEngine as ForgeEngine;
 
@@ -1410,7 +1455,7 @@ impl JavaRuntimeConfig {
 
 #[cfg(forge_backend)]
 #[allow(clippy::too_many_arguments)]
-pub fn run_hosted_engine_game(
+pub(crate) fn run_hosted_engine_game(
     game_id: String,
     player_names: Vec<String>,
     decks: Vec<Deck>,
@@ -1426,6 +1471,8 @@ pub fn run_hosted_engine_game(
     game_over_tx: std_mpsc::Sender<HostedGameOver>,
     cancel: Arc<AtomicBool>,
     engine_clock: EngineClock,
+    retained_binding: Option<RetainedBinding>,
+    retained_journal: Option<RetainedJournal>,
 ) -> Result<(), String> {
     run_hosted_engine_game_inner(
         game_id,
@@ -1445,12 +1492,14 @@ pub fn run_hosted_engine_game(
         engine_clock,
         obtain_engine,
         HostedRecovery::root(),
+        retained_binding,
+        retained_journal,
     )
 }
 
 #[cfg(not(forge_backend))]
 #[allow(clippy::too_many_arguments)]
-pub fn run_hosted_engine_game(
+pub(crate) fn run_hosted_engine_game(
     _game_id: String,
     _player_names: Vec<String>,
     _decks: Vec<Deck>,
@@ -1466,6 +1515,8 @@ pub fn run_hosted_engine_game(
     _game_over_tx: std_mpsc::Sender<HostedGameOver>,
     _cancel: Arc<AtomicBool>,
     _engine_clock: EngineClock,
+    _retained_binding: Option<RetainedBinding>,
+    _retained_journal: Option<RetainedJournal>,
 ) -> Result<(), String> {
     Err(unsupported_message().to_string())
 }
@@ -1578,6 +1629,8 @@ fn run_hosted_engine_game_inner(
     engine_clock: EngineClock,
     spawn: impl Fn() -> Result<ForgeEngine, String>,
     recovery_root: Option<PathBuf>,
+    retained_binding: Option<RetainedBinding>,
+    retained_journal: Option<RetainedJournal>,
 ) -> Result<(), String> {
     let engine = spawn()?;
 
@@ -1627,8 +1680,19 @@ fn run_hosted_engine_game_inner(
         request["journalRewind"] = json!(true);
         request["snapshotRecording"] = json!(false);
     }
-    let session_id = engine.start_game(&request.to_string())?;
-    info!(game_id, session_id, "hosted java-forge session started");
+    let (session_id, resumed, initial_offset) = if let Some(journal) = retained_journal {
+        if recovery_root.is_none() {
+            return Err("retained recovery directory is not configured".into());
+        }
+        engine_clock.set_recovery_status(HostedRecoveryStatus::Restoring);
+        let (active, offset) = HostedRecovery::resume(journal, &engine, &game_id, &request, &cancel)?;
+        info!(game_id, "hosted Forge session reconstructed from retained journal");
+        (game_id.clone(), Some(active), offset)
+    } else {
+        let session = engine.start_game(&request.to_string())?;
+        info!(game_id, session_id = %session, "hosted java-forge session started");
+        (session, None, 0)
+    };
 
     struct SessionGuard {
         engine: ForgeEngine,
@@ -1651,9 +1715,10 @@ fn run_hosted_engine_game_inner(
     };
 
     // A real committed boundary must exist before any state/prompt is exposed.
-    let mut recovery = match recovery_root.as_deref() {
-        Some(root) => HostedRecovery::start_or_continue(root, &engine, &session_id, &request)?,
-        None => None,
+    let mut recovery = match (resumed, recovery_root.as_deref()) {
+        (Some(active), _) => Some(active),
+        (None, Some(root)) => HostedRecovery::start_or_continue(root, &engine, &session_id, &request, retained_binding)?,
+        (None, None) => None,
     };
     if recovery_root.is_some() {
         engine_clock.set_recovery_status(if recovery.is_some() {
@@ -1674,7 +1739,7 @@ fn run_hosted_engine_game_inner(
     // hot for a moment after either, which is when the next is due.
     let mut last_activity = Instant::now();
     let mut state_revision = 0;
-    let mut prompt_offset = 0_u32;
+    let mut prompt_offset = initial_offset;
 
     loop {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1884,6 +1949,9 @@ fn run_hosted_engine_game_inner(
                 .checked_add(prompt_offset)
                 .ok_or("prompt id overflow")?;
             if last_prompt.as_ref().map(|p| p.prompt_id) != Some(prompt.prompt_id) {
+                if let Some(active) = recovery.as_mut() {
+                    active.reserve_prompt(prompt.prompt_id)?;
+                }
                 last_activity = Instant::now();
                 let decision_elapsed = decision_received.take().map(|started| started.elapsed());
                 let submitted_elapsed = decision_submitted.take().map(|started| started.elapsed());
