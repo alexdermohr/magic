@@ -12,7 +12,11 @@ export type BlockableAttackerDto = {
 export type ChooseBlockersInput = {
   attackers: Array<BlockableAttackerDto>;
   availableBlockerIds: Array<string>;
+  maxTotalBlockers?: number;
   error?: string;
 };
 
-export type ChooseBlockersOutput = { type: "declareBlockers"; assignments: Array<BlockAssignment> };
+export type ChooseBlockersOutput = {
+  type: "declareBlockers";
+  assignments: Array<BlockAssignment>;
+};

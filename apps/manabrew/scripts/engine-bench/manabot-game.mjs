@@ -185,6 +185,7 @@ const lifeByTurn = [];
 const boardByTurn = [];
 let finalView = null;
 let lastResponseAt = null;
+let lastBlockAttempt = null;
 const terminalPrompts = [];
 const engineLog = [];
 const engineWarnings = [];
@@ -364,6 +365,17 @@ const engine = await createForgeEngine({
           target?.intent ?? prompt.input.intent ?? (prompt.input.hostile ? "hostile" : "none");
         increment(seats[seat].boardTargetChoices, `${intent}:${side}`);
       }
+    }
+    if (prompt.input?.type === "chooseBlockers" && decision?.type === "declareBlockers") {
+      const { error, ...choices } = prompt.input;
+      const attempt = JSON.stringify({ seat, turn, choices, decision });
+      if (error && attempt === lastBlockAttempt) {
+        finish({ reason: "rejected_block_loop", seat, turn, error });
+        return;
+      }
+      lastBlockAttempt = attempt;
+    } else {
+      lastBlockAttempt = null;
     }
     lastResponseAt = performance.now();
     engine.respond(prompt.promptId, action, slot || undefined);

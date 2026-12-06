@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { usePhaseStopStore, getEndTurnStop, getPassStop } from "@/stores/usePhaseStopStore";
 import type { Prompt, PromptOutput, PassUntil } from "@/protocol";
-import { passOutput } from "@/components/prompts/internal/playerActions";
+import { autoPassOutput, passOutput } from "@/components/prompts/internal/playerActions";
 import type { GameViewDto } from "@/protocol/game";
 
 interface UsePromptEffectsOptions {
@@ -26,6 +26,12 @@ export function usePromptEffects({
     },
     [currentPrompt, respond],
   );
+  const autoPass = useCallback(() => {
+    if (!gameView || isWaitingForResponse) return;
+    const out = autoPassOutput(currentPrompt);
+    if (out) respond(out);
+  }, [currentPrompt, gameView, isWaitingForResponse, respond]);
+
   const unifiedPass = useCallback(() => {
     if (!currentPrompt || !gameView || isWaitingForResponse) return;
 
@@ -59,6 +65,7 @@ export function usePromptEffects({
   }, [currentPrompt, gameView, isWaitingForResponse, pass, myPlayerId]);
 
   return {
+    autoPass,
     unifiedPass,
     unifiedPassEndTurn,
   };

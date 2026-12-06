@@ -1241,6 +1241,7 @@ impl SimpleAi {
         &self,
         attackers: &[manabrew_protocol::prompts::choose_blockers::BlockableAttackerDto],
         available_blocker_ids: &[String],
+        max_total_blockers: Option<u32>,
         player_id: &str,
     ) -> Vec<BlockAssignment> {
         let life = self.view.as_ref().map_or(20, |view| {
@@ -1278,6 +1279,17 @@ impl SimpleAi {
                 .map(|(_, combatant, _)| combatant.power)
                 .sum::<i32>()
         };
+        let limit = max_total_blockers.map_or(usize::MAX, |max| max as usize);
+        let can_fit =
+            |attacker: &manabrew_protocol::prompts::choose_blockers::BlockableAttackerDto,
+             used: &HashSet<String>,
+             count: usize| {
+                count >= attacker.min_blockers as usize
+                    && attacker
+                        .max_blockers
+                        .is_none_or(|max| count <= max as usize)
+                    && count <= limit.saturating_sub(used.len())
+            };
         let candidates =
             |attacker: &manabrew_protocol::prompts::choose_blockers::BlockableAttackerDto,
              used: &HashSet<String>| {
@@ -1306,7 +1318,7 @@ impl SimpleAi {
                            blocked: &mut HashSet<String>,
                            used: &mut HashSet<String>| {
             for (attacker, combatant, _) in &attackers {
-                if attacker.min_blockers > 1 || blocked.contains(&attacker.attacker_id) {
+                if !can_fit(attacker, used, 1) || blocked.contains(&attacker.attacker_id) {
                     continue;
                 }
                 let options = candidates(attacker, used);
@@ -1329,9 +1341,7 @@ impl SimpleAi {
                            blocked: &mut HashSet<String>,
                            used: &mut HashSet<String>| {
             for (attacker, combatant, _) in &attackers {
-                if blocked.contains(&attacker.attacker_id)
-                    || attacker.max_blockers.is_some_and(|max| max < 2)
-                {
+                if blocked.contains(&attacker.attacker_id) || !can_fit(attacker, used, 2) {
                     continue;
                 }
                 let options = candidates(attacker, used);
@@ -1361,7 +1371,7 @@ impl SimpleAi {
                             blocked: &mut HashSet<String>,
                             used: &mut HashSet<String>| {
             for (attacker, combatant, _) in &attackers {
-                if attacker.min_blockers > 1 || blocked.contains(&attacker.attacker_id) {
+                if !can_fit(attacker, used, 1) || blocked.contains(&attacker.attacker_id) {
                     continue;
                 }
                 let pick = candidates(attacker, used).into_iter().find(|blocker| {
@@ -1385,6 +1395,9 @@ impl SimpleAi {
                     continue;
                 }
                 let need = attacker.min_blockers.max(1) as usize;
+                if !can_fit(attacker, used, need) {
+                    continue;
+                }
                 let picks = candidates(attacker, used)
                     .into_iter()
                     .take(need)
@@ -1398,6 +1411,32 @@ impl SimpleAi {
             }
         };
 
+        let required_blocks = |assignments: &mut Vec<BlockAssignment>,
+                               blocked: &mut HashSet<String>,
+                               used: &mut HashSet<String>| {
+            for (attacker, _, _) in &attackers {
+                if !attacker.must_be_blocked || blocked.contains(&attacker.attacker_id) {
+                    continue;
+                }
+                let need = attacker.min_blockers.max(1) as usize;
+                if !can_fit(attacker, used, need) {
+                    continue;
+                }
+                let picks = candidates(attacker, used)
+                    .into_iter()
+                    .take(need)
+                    .collect::<Vec<_>>();
+                if picks.len() == need {
+                    for blocker in picks {
+                        assign(&attacker.attacker_id, blocker, assignments, blocked, used);
+                    }
+                }
+            }
+        };
+        // Do not spend a scarce global blocking slot on an optional block first.
+        if max_total_blockers.is_some() {
+            required_blocks(&mut assignments, &mut blocked, &mut used);
+        }
         good_blocks(&mut assignments, &mut blocked, &mut used);
         gang_blocks(&mut assignments, &mut blocked, &mut used);
         let danger = Self::life_in_danger(life, unblocked_damage(&blocked), false);
@@ -1409,32 +1448,15 @@ impl SimpleAi {
             assignments.clear();
             blocked.clear();
             used.clear();
+            if max_total_blockers.is_some() {
+                required_blocks(&mut assignments, &mut blocked, &mut used);
+            }
             chump_blocks(true, &mut assignments, &mut blocked, &mut used);
             trade_blocks(true, &mut assignments, &mut blocked, &mut used);
             good_blocks(&mut assignments, &mut blocked, &mut used);
             gang_blocks(&mut assignments, &mut blocked, &mut used);
         }
-        for (attacker, _, _) in &attackers {
-            if !attacker.must_be_blocked || blocked.contains(&attacker.attacker_id) {
-                continue;
-            }
-            let need = attacker.min_blockers.max(1) as usize;
-            let picks = candidates(attacker, &used)
-                .into_iter()
-                .take(need)
-                .collect::<Vec<_>>();
-            if picks.len() == need {
-                for blocker in picks {
-                    assign(
-                        &attacker.attacker_id,
-                        blocker,
-                        &mut assignments,
-                        &mut blocked,
-                        &mut used,
-                    );
-                }
-            }
-        }
+        required_blocks(&mut assignments, &mut blocked, &mut used);
         assignments
     }
 
@@ -1839,10 +1861,15 @@ impl BotAgent for SimpleAi {
             PromptInput::ChooseBlockers(manabrew_protocol::prompts::choose_blockers::ChooseBlockersInput {
                 attackers,
                 available_blocker_ids,
+                max_total_blockers,
                 ..
             }) => {
-                let assignments =
-                    self.declare_blockers(&attackers, &available_blocker_ids, &deciding_player_id);
+                let assignments = self.declare_blockers(
+                    &attackers,
+                    &available_blocker_ids,
+                    max_total_blockers,
+                    &deciding_player_id,
+                );
                 Some(PromptOutput::ChooseBlockers(ChooseBlockersOutput::DeclareBlockers { assignments }))
             }
             PromptInput::ChooseBoardTargets(manabrew_protocol::prompts::choose_board_targets::ChooseBoardTargetsInput {
@@ -2235,6 +2262,123 @@ mod commander_pressure_tests {
             "ringLevel": 0, "speed": 0
         }))
         .expect("minimal public player view")
+    }
+
+    #[test]
+    fn global_blocker_limit_respects_complete_assignments() {
+        use manabrew_protocol::prompts::choose_blockers::{
+            BlockableAttackerDto, ChooseBlockersInput,
+        };
+        use manabrew_protocol::prompts::ChooseBlockersOutput;
+
+        let mut ai = SimpleAi::new();
+        let card = |id: &str, power: i32, toughness: i32, attacker: bool| {
+            let mut card = CardDto::default();
+            card.id = id.into();
+            card.types = vec!["Creature".into()];
+            card.power = Some(power.to_string());
+            card.toughness = Some(toughness.to_string());
+            card.controller_id = if attacker { "player-1" } else { "player-0" }.into();
+            if attacker {
+                card.attacking_player_id = Some("player-0".into());
+            }
+            CardView::Visible(card)
+        };
+        let available: Vec<String> = ["b1", "b2", "b3"].iter().map(|id| (*id).into()).collect();
+        ai.observe(GameViewDto {
+            players: vec![
+                player("player-0", 40, "unused", 0),
+                player("player-1", 40, "unused", 0),
+            ],
+            zones: vec![
+                ZoneDto {
+                    zone: ZoneKind::Battlefield,
+                    owner_id: "player-0".into(),
+                    cards: vec![
+                        card("b1", 2, 5, false),
+                        card("b2", 2, 5, false),
+                        card("b3", 2, 5, false),
+                    ],
+                    count: 3,
+                },
+                ZoneDto {
+                    zone: ZoneKind::Battlefield,
+                    owner_id: "player-1".into(),
+                    cards: vec![card("a1", 4, 4, true), card("a2", 3, 3, true)],
+                    count: 2,
+                },
+            ],
+            ..GameViewDto::default()
+        });
+        let attacker = |id: &str, min, max, required| BlockableAttackerDto {
+            attacker_id: id.into(),
+            valid_blocker_ids: available.clone(),
+            min_blockers: min,
+            max_blockers: max,
+            must_be_blocked: required,
+        };
+        let mut decide = |attackers: Vec<BlockableAttackerDto>, cap: Option<u32>| {
+            let input = PromptInput::ChooseBlockers(ChooseBlockersInput {
+                attackers: attackers.clone(),
+                available_blocker_ids: available.clone(),
+                max_total_blockers: cap,
+                error: None,
+            });
+            let output = ai
+                .decide(AgentPrompt {
+                    prompt_id: 1,
+                    deciding_player_id: "player-0".into(),
+                    source_card: None,
+                    source_ability_text: None,
+                    input: input.clone(),
+                })
+                .expect("block decision");
+            assert_eq!(input.validate_response(&output), Ok(()));
+            let PromptOutput::ChooseBlockers(ChooseBlockersOutput::DeclareBlockers { assignments }) =
+                output
+            else {
+                panic!("expected block assignments");
+            };
+            let unique: std::collections::HashSet<_> =
+                assignments.iter().map(|a| &a.blocker_id).collect();
+            assert_eq!(unique.len(), assignments.len());
+            assert!(cap.is_none_or(|max| unique.len() <= max as usize));
+            for a in &attackers {
+                let count = assignments
+                    .iter()
+                    .filter(|b| b.attacker_id == a.attacker_id)
+                    .count();
+                assert!(count == 0 || count >= a.min_blockers as usize);
+                assert!(a.max_blockers.is_none_or(|max| count <= max as usize));
+            }
+            assignments
+        };
+        let ordinary = || {
+            vec![
+                attacker("a1", 1, None, false),
+                attacker("a2", 1, None, false),
+            ]
+        };
+        assert!(decide(ordinary(), Some(0)).is_empty());
+        assert_eq!(decide(ordinary(), Some(1)).len(), 1);
+        assert_eq!(decide(ordinary(), Some(2)).len(), 2);
+        assert_eq!(decide(ordinary(), None).len(), 2);
+        assert!(decide(vec![attacker("a1", 2, None, false)], Some(1)).is_empty());
+        assert_eq!(
+            decide(vec![attacker("a1", 2, None, false)], Some(2)).len(),
+            2
+        );
+        assert!(decide(vec![attacker("a1", 3, None, false)], Some(2)).is_empty());
+        assert!(decide(vec![attacker("a1", 1, Some(0), false)], None).is_empty());
+        let required = decide(
+            vec![
+                attacker("a1", 1, None, false),
+                attacker("a2", 1, None, true),
+            ],
+            Some(1),
+        );
+        assert_eq!(required.len(), 1);
+        assert_eq!(required[0].attacker_id, "a2");
     }
 
     #[test]

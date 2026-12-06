@@ -1,177 +1,309 @@
-// Autopass, both halves of it, on whichever engine is selected.
-//
-//   A. Dead windows. The client passes for you when the only thing you could
-//      do is tap a land (useAutopass -> AutopassFill). Pure client logic, but
-//      it depends on the engine describing its actions the same way.
-//   B. The held pass. "Pass until end of turn" sends one answer carrying an
-//      `until` target, and the engine is expected to stop asking until it
-//      arrives (PriorityFastForward, the same hold hosted Forge uses). If it
-//      ignores the target, the player is asked again at every step and
-//      autopass is dead even though every individual pass works.
-//
-//   BASE=http://localhost:5199 node tests/e2e-ui/forge-wasm-autopass.mjs
-//
-// Env: BASE, DECK, AI_DECK, ENGINE=forge|rust, HEADED=1.
+// Exercise actual Pixi priority controls against Forge WebImage in a real browser.
+// BASE=http://127.0.0.1:5199 HEADED=1 node tests/e2e-ui/forge-wasm-autopass.mjs
 import { chromium } from "playwright";
-import { launchOpts, onboard, uniqueName } from "../e2e-ironsmith/lib.mjs";
-import { startSoloGame, waitForFirstPrompt } from "./forgeSolo.mjs";
-
-const BASE = process.env.BASE || "http://localhost:5199";
-const DECK = process.env.DECK || "Izzet Lessons";
-const AI_DECK = process.env.AI_DECK || "Esper Pixie";
-const ENGINE = process.env.ENGINE === "rust" ? "rust" : "forge";
-
-const browser = await chromium.launch(launchOpts());
-const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
-let pageError = null;
-page.on("pageerror", (e) => (pageError = String(e).slice(0, 200)));
-
-async function fail(msg) {
-  console.log(`FAIL: ${msg}${pageError ? ` (pageerror: ${pageError})` : ""}`);
-  await browser.close();
-  process.exit(1);
-}
-
-await page.addInitScript((on) => {
-  try {
-    const raw = localStorage.getItem("manabrew-preferences");
-    const doc = raw ? JSON.parse(raw) : { state: {}, version: 0 };
-    doc.state = { ...(doc.state || {}), forgeWasmEnabled: on };
-    localStorage.setItem("manabrew-preferences", JSON.stringify(doc));
-  } catch {
-    // First load on a fresh origin; the store writes its own defaults.
-  }
-}, ENGINE === "forge");
-
-await onboard(page, uniqueName("Auto"));
-await page.goto(`${BASE}/play/offline/constructed`, { waitUntil: "networkidle" });
-if (!(await page.evaluate(() => Boolean(window.__gameStore))))
-  await fail("window.__gameStore is dev-only, so this test needs a dev server");
-await startSoloGame(page, { format: "Standard", decks: [DECK, AI_DECK], fail });
-await waitForFirstPrompt(page).catch(() => fail("the game never produced a prompt"));
-
-// Record every window the engine opens, and what the client did with it.
-await page.evaluate(() => {
-  const w = window;
-  w.__windows = [];
-  let last = null;
-  w.__autoUnsub = w.__gameStore.subscribe((s) => {
-    const p = s.currentPrompt;
-    if (!p || p.promptId === last) return;
-    last = p.promptId;
-    const view = s.gameView;
-    w.__windows.push({
-      id: p.promptId,
-      type: p.input?.type,
-      step: view?.step ?? null,
-      turn: view?.turn ?? null,
-      dead:
-        p.input?.type === "chooseAction" &&
-        (p.input.actions || []).every((a) => a.type === "activateAbility" && a.isManaAbility),
-    });
-  });
-});
-
-const keep = page.getByRole("button", { name: /^Keep$/i }).first();
-if (await keep.count()) {
-  await keep.click();
-  await page.waitForTimeout(1500);
-}
-
-// The engines open with different acknowledgements (a die roll, a reveal), and
-// an unanswered one stalls the game before autopass has anything to do.
-const acknowledge = async () => {
-  for (let round = 0; round < 8; round += 1) {
-    const done = await page.evaluate(async () => {
-      const store = window.__gameStore;
-      const prompt = store.getState().currentPrompt;
-      const type = prompt?.input?.type;
-      if (!type || type === "chooseAction") return true;
-      const answers = {
-        diceRolled: { type: "diceRolledAcknowledged" },
-        chooseStartingPlayer: {
-          type: "chooseStartingPlayerDecision",
-          playerId: prompt.decidingPlayerId,
-        },
-        revealCards: { type: "revealCardsAcknowledged" },
-        mulligan: { type: "mulliganDecision", keep: true },
-      };
-      const answer = answers[type];
-      if (!answer) return true;
-      await store.getState().respond(answer);
-      return false;
-    });
-    if (done) return;
-    await page.waitForTimeout(1500);
-  }
-};
-await acknowledge();
-
-// A. Dead windows: leave the page alone and see whether the game moves on its
-// own. Every window we are shown that we did not answer would stall it.
-await page.waitForTimeout(12000);
-await acknowledge();
-const afterIdle = await page.evaluate(() => ({
-  windows: window.__windows.length,
-  dead: window.__windows.filter((x) => x.dead).length,
-  step: window.__gameStore.getState().gameView?.step ?? null,
-  turn: window.__gameStore.getState().gameView?.turn ?? null,
-  waiting: window.__gameStore.getState().isWaitingForResponse,
-}));
-console.log(`· idle: ${JSON.stringify(afterIdle)}`);
-
-// B. The held pass. Answer the live window with a target the engine has to
-// respect, then count how many times it asks again before reaching it.
-const held = await page.evaluate(async () => {
-  const store = window.__gameStore;
-  const state = store.getState();
-  const prompt = state.currentPrompt;
-  if (!prompt || prompt.input?.type !== "chooseAction")
-    return { skipped: prompt?.input?.type ?? null };
-  const me = state.myPlayerSlot ?? "player-0";
-  const mark = window.__windows.length;
-  await store.getState().respond({
-    type: "pass",
-    until: { playerId: me, phase: "endOfTurn" },
-    exhaustStack: false,
-  });
-  return { mark, me, from: state.gameView?.step ?? null, turn: state.gameView?.turn ?? null };
-});
-if (held.skipped !== undefined) {
-  await fail(`no priority window to hold from; the live prompt was ${held.skipped}`);
-}
-console.log(`· held a pass until endOfTurn from ${held.from} (turn ${held.turn})`);
-
-await page.waitForTimeout(20000);
-const asked = await page.evaluate(
-  (mark) =>
-    window.__windows
-      .slice(mark)
-      .filter((w) => w.type === "chooseAction")
-      .map((w) => `${w.turn}/${w.step}`),
-  held.mark,
+import { launchOpts } from "../e2e-ironsmith/lib.mjs";
+import assert from "node:assert/strict";
+const base = process.env.BASE ?? "http://127.0.0.1:5199";
+const origin = new URL(base).origin;
+assert(
+  ["localhost", "127.0.0.1", "[::1]"].includes(new URL(base).hostname),
+  "Use an isolated local dev server",
 );
-const state = await page.evaluate(() => ({
-  step: window.__gameStore.getState().gameView?.step ?? null,
-  turn: window.__gameStore.getState().gameView?.turn ?? null,
-}));
-await page.evaluate(() => window.__autoUnsub && window.__autoUnsub());
-
-// Anything the engine asks before the target is the hold being ignored. Windows
-// at or after it are the hold expiring, which is correct.
-const beforeTarget = asked.filter((w) => {
-  const [turn, step] = w.split("/");
-  return Number(turn) === held.turn && step !== "endOfTurn" && step !== "cleanup";
+const expected = "candidate";
+const format = process.env.FORMAT ?? "Commander";
+const deck = process.env.DECK ?? (format === "Standard" ? "Izzet Lessons" : "Animar");
+const aiDeck =
+  process.env.AI_DECK ?? (format === "Standard" ? "Esper Pixie" : "Kaalia of the Vast");
+const browser = await chromium.launch({ ...launchOpts(), headless: false });
+const context = await browser.newContext({
+  viewport: { width: 1180, height: 820 },
+  serviceWorkers: "block",
 });
-if (beforeTarget.length) {
-  await fail(
-    `the ${ENGINE} engine ignored the held pass: asked again at ${beforeTarget.join(", ")} before endOfTurn`,
+const page = await context.newPage();
+let errors = [];
+page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
+await context.route("**/*", (route) => {
+  const u = new URL(route.request().url());
+  if (
+    u.origin === origin &&
+    !/^\/(?:hub-api|spellbook-api|edhrec-api|scryfall-symbols|cubecobra-download|api|auth)(?:\/|$)/.test(
+      u.pathname,
+    )
+  )
+    return route.continue();
+  return route.abort();
+});
+if (context.routeWebSocket)
+  await context.routeWebSocket("**/*", (ws) => {
+    if (new URL(ws.url()).host === new URL(origin).host) ws.connectToServer();
+    else ws.close();
+  });
+await page.addInitScript(() => {
+  localStorage.setItem(
+    "manabrew.promptPreferences",
+    JSON.stringify({
+      state: { show: {}, fullControl: false, confirmPassWithMana: false },
+      version: 0,
+    }),
   );
+});
+const sleep = (ms) => page.waitForTimeout(ms);
+async function read() {
+  return page.evaluate(() => {
+    const s = window.__gameStore?.getState(),
+      p = s?.currentPrompt,
+      v = s?.gameView;
+    return {
+      inGame: !!v,
+      waiting: s?.isWaitingForResponse,
+      promptId: p?.promptId,
+      type: p?.input?.type,
+      step: v?.step,
+      turn: v?.turn,
+      me: s?.myPlayerSlot,
+      active: v?.activePlayerId,
+      stack: v?.stack?.length ?? 0,
+      dead:
+        p?.input?.type === "chooseAction" &&
+        p.input.actions.every((a) => a.type === "activateAbility" && a.isManaAbility),
+      actions: p?.input?.type === "chooseAction" ? p.input.actions.length : 0,
+      passes: window.__probePasses ?? [],
+      engine: (window.__engineDecisions ?? []).length,
+    };
+  });
 }
-if (state.turn === held.turn && state.step === held.from) {
-  await fail(`the game did not move after the held pass: still ${state.turn}/${state.step}`);
+async function waitState(pred, ms) {
+  const stop = Date.now() + ms;
+  let s;
+  while (Date.now() < stop) {
+    s = await read();
+    if (pred(s)) return s;
+    await sleep(100);
+  }
+  throw Error("State deadline " + JSON.stringify(s));
 }
-console.log(
-  `PASS: autopass works on the ${ENGINE} engine — ${afterIdle.dead} dead window(s) passed for the player, held pass honoured (asked ${asked.length}x after it, now at turn ${state.turn} ${state.step})`,
-);
-await browser.close();
+try {
+  await page.goto(base + "/play/offline/constructed", {
+    waitUntil: "domcontentloaded",
+    timeout: 60000,
+  });
+  const terms = page.getByRole("button", { name: /Dismiss terms notice/i });
+  if (await terms.count()) await terms.first().click();
+  await page.getByRole("button", { name: format, exact: true }).click({ timeout: 30000 });
+  const deckButton = (name) =>
+    page
+      .getByRole("button", {
+        name: new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),
+      })
+      .first();
+  const first = deckButton(deck);
+  await first.click({ timeout: 45000 });
+  const bot = page.getByRole("button", { name: /^Choose deck for Bot 1$/ });
+  if (await bot.count()) await bot.first().click();
+  await deckButton(aiDeck).click({ timeout: 30000 });
+  const fight = page.getByRole("button", { name: /^Fight!?$/ }).first();
+  await fight.click({ timeout: 30000 });
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Fight!?$/ })
+    .click({ timeout: 30000 });
+  await page.waitForFunction(() => !!window.__gameStore?.getState()?.currentPrompt, null, {
+    timeout: 120000,
+  });
+  await page.evaluate(() => {
+    const store = window.__gameStore;
+    const original = store.getState().respond;
+    window.__probePasses = [];
+    window.__probeManual = false;
+    store.setState({
+      respond: async (output) => {
+        if (output.type === "pass") {
+          const s = store.getState(),
+            p = s.currentPrompt,
+            v = s.gameView;
+          window.__probePasses.push({
+            id: p?.promptId,
+            step: v?.step,
+            turn: v?.turn,
+            stack: v?.stack?.length ?? 0,
+            dead:
+              p?.input?.type === "chooseAction" &&
+              p.input.actions.every((a) => a.type === "activateAbility" && a.isManaAbility),
+            until: output.until ?? null,
+            exhaustStack: output.exhaustStack ?? false,
+            manual: window.__probeManual,
+            at: performance.now(),
+          });
+        }
+        return original(output);
+      },
+    });
+  });
+  // Existing dev-store setup seam is used only for the initial acknowledgments.
+  // The actual automatic priority response is not driven by this test.
+  const setupDeadline = Date.now() + 90000;
+  let seenAction = false,
+    setupIds = new Set();
+  while (Date.now() < setupDeadline) {
+    const s = await read();
+    if (s.type === "chooseAction" && !s.waiting) {
+      seenAction = true;
+      break;
+    }
+    if (s.type && !s.waiting && !setupIds.has(s.promptId)) {
+      setupIds.add(s.promptId);
+      const kind = await page.evaluate(() => {
+        const s = window.__gameStore.getState(),
+          p = s.currentPrompt;
+        const outputs = {
+          mulligan: { type: "mulliganDecision", keep: true },
+          chooseStartingPlayer: {
+            type: "chooseStartingPlayerDecision",
+            playerId: s.myPlayerSlot ?? p.decidingPlayerId,
+          },
+          diceRolled: { type: "diceRolledAcknowledged" },
+          revealCards: { type: "revealCardsAcknowledged" },
+        };
+        if (outputs[p.input.type]) {
+          void s.respond(outputs[p.input.type]);
+          return p.input.type;
+        }
+        return null;
+      });
+      if (!kind) throw Error("Unknown setup prompt: " + s.type);
+    }
+    await sleep(100);
+  }
+  assert(seenAction, "no chooseAction after initial setup");
+  console.log("INITIAL", JSON.stringify(await read()));
+  // Do not touch the board until the first actionable priority window.
+  // A dead empty-stack window should actually be answered by the Pixi countdown.
+  const deadline = Date.now() + 60000;
+  let live, witness;
+  while (Date.now() < deadline) {
+    const s = await read();
+    witness = s.passes.find((x) => x.dead && !x.manual && x.stack === 0);
+    if (
+      witness &&
+      s.type === "chooseAction" &&
+      !s.waiting &&
+      !s.dead &&
+      s.promptId !== witness.id
+    ) {
+      live = s;
+      break;
+    }
+    if (s.type === "chooseAction" && !s.waiting && !s.dead && !witness) {
+      // No auto-pass witness yet: explicitly play a land through the existing
+      // legal-action test seam, or pass by the real keyboard binding.
+      const didLand = await page.evaluate(() => {
+        const s = window.__gameStore.getState(),
+          a = s.currentPrompt?.input?.actions?.find(
+            (a) => a.type === "cast" && /^Play /.test(a.label ?? ""),
+          );
+        if (!a) return false;
+        void s.respond({ type: "act", actionId: a.id });
+        return true;
+      });
+      if (!didLand) {
+        await page.evaluate(() => (window.__probeManual = true));
+        await page.keyboard.press("Space");
+        await sleep(200);
+        await page.evaluate(() => (window.__probeManual = false));
+      }
+    }
+    if ((s.type === "chooseAttackers" || s.type === "chooseBlockers") && !s.waiting) {
+      await page.keyboard.press("Space");
+      await sleep(200);
+    }
+    await sleep(100);
+  }
+  assert(witness, "no genuine automatic empty-stack pass observed");
+  assert.equal(witness.until, null, "automatic pass unexpectedly armed an engine-held phase yield");
+  assert.equal(witness.exhaustStack, false);
+  assert(live, "later actionable prompt was not reached");
+  await sleep(2200);
+  const held = await read();
+  assert.equal(held.promptId, live.promptId, "actionable window did not remain open");
+  assert(!held.waiting, "actionable window was automatically answered");
+  assert(held.engine > 0, "not a real Forge engine run");
+  assert.equal(errors.length, 0, errors.join(";"));
+  // Explicit priority pass uses the actual keyboard binding; it must retain the
+  // existing phase-target behavior whenever the current stack is empty.
+  let manual = null;
+  if (held.stack === 0) {
+    await page.evaluate(() => {
+      window.__probeManual = true;
+      document.activeElement?.blur?.();
+    });
+    await page.keyboard.press("Space");
+    const next = await waitState(
+      (s) => s.passes.some((x) => x.manual && x.id === held.promptId),
+      5000,
+    );
+    manual = next.passes.find((x) => x.manual && x.id === held.promptId);
+    assert(manual.until, "explicit pass lost phase target");
+    const post = await waitState(
+      (s) => s.promptId != null && s.promptId !== held.promptId && !s.waiting,
+      30000,
+    );
+    // A new stack object can interrupt an explicit hold. Empty-stack priority
+    // before the selected phase on the same turn must not.
+    const order = [
+      "untap",
+      "upkeep",
+      "draw",
+      "main1",
+      "combatBegin",
+      "combatDeclareAttackers",
+      "combatDeclareBlockers",
+      "combatFirstStrikeDamage",
+      "combatDamage",
+      "combatEnd",
+      "main2",
+      "endOfTurn",
+      "cleanup",
+    ];
+    if (
+      post.turn === held.turn &&
+      post.active === manual.until.playerId &&
+      post.type === "chooseAction" &&
+      post.stack === 0
+    ) {
+      const phase = order.indexOf(post.step),
+        target = order.indexOf(manual.until.phase);
+      if (phase >= 0 && target >= 0 && order.indexOf(held.step) < target)
+        assert(phase >= target, "explicit phase yield did not reach its target");
+    }
+  }
+  console.log(
+    "AUTOPASS_RESULT",
+    JSON.stringify({
+      expected,
+      witness,
+      actionable: { id: live.promptId, step: live.step, turn: live.turn, actions: live.actions },
+      manual,
+      forgeDecisions: held.engine,
+      errors,
+    }),
+  );
+} catch (e) {
+  console.log(
+    "AUTOPASS_FAILURE",
+    JSON.stringify({
+      expected,
+      error: String(e),
+      state: await read().catch(() => null),
+      body: (
+        await page
+          .locator("body")
+          .innerText()
+          .catch(() => "")
+      ).slice(0, 1600),
+      errors,
+    }),
+  );
+  throw e;
+} finally {
+  await browser.close();
+}

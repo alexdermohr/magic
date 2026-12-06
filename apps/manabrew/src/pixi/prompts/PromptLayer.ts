@@ -3147,7 +3147,7 @@ export class PromptLayer extends PromptModalLayer {
         this.autopassRemainingMs -= deltaMs;
         if (this.autopassRemainingMs <= 0) {
           this.autopassRemainingMs = null;
-          this.spec!.action.onPassPriority();
+          this.spec!.action.onAutoPassPriority();
         } else if (this.autopassFill && this.autopassTotalMs > 0) {
           this.autopassFill.scale.x = 1 - this.autopassRemainingMs / this.autopassTotalMs;
         }
