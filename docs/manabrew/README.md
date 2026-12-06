@@ -29,7 +29,13 @@ Der Quellcheckout muss für `decks/` sauber sein; die Revision wird vor und nach
 dem Build abgeglichen. Der Zielordner darf nicht existieren, sein Elternordner
 muss existieren. Ohne zusätzliche Option werden die verwendeten Kartendrucke
 gegen Scryfall aktualisiert. `--cached-card-data` ist für isolierte Tests,
-kein Nachweis aktueller Legalität.
+kein Nachweis aktueller Legalität. Für den automatisierten Deckabgleich
+`--if-changed` ergänzen: Bei identischen Quellhashes aller aktiven Decks
+liefert der Befehl `status: unchanged`, `candidate: null`, ohne Scryfall-
+Abruf, Kandidatenkopie oder Manifeständerung. Bei Änderungen liefert er nach
+vollständiger Generierung `status: built` und den Kandidatenpfad.
+Metadatenaktualisierungen bei unveränderten Listen bleiben mit dem regulären
+Aufruf ohne `--if-changed` möglich.
 
 **Abnahme und Auslieferung bleiben getrennt:** Den Kandidaten mit den
 vorhandenen Deckstart-/Offline-Tests prüfen, insbesondere die Kartenverfügbarkeit

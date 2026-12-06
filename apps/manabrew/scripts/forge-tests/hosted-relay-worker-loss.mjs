@@ -1,6 +1,10 @@
 // Run only with an empty disposable relay bound to 127.0.0.1:29443.
 // Set MANABREW_TEST_NATIVE_RELAY to own a local relay and test a full relay
 // restart; with MANABREW_TEST_WORKER_FAULT=kill or stop, test worker loss instead.
+// host-restart kills the complete host process and uses opt-in cold recovery.
+// relay-then-host checks successive losses; both-loss must refuse fresh authority.
+// Set MANABREW_TEST_HOST_OWNED_BOTS=1 in host-restart mode to use real native
+// bot clients created by the host rather than the external fixture sockets.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -33,9 +37,13 @@ const decisions = Number(process.env.MANABREW_TEST_RECOVERY_DECISIONS??10);
 assert(Number.isSafeInteger(decisions)&&decisions>=10&&decisions<=5000);
 const relayBinary = process.env.MANABREW_TEST_NATIVE_RELAY;
 const fault = process.env.MANABREW_TEST_WORKER_FAULT??(relayBinary?"relay-restart":"kill");
-assert(["kill","stop","relay-restart"].includes(fault));
-const relayRestart=fault==="relay-restart";
-assert(!relayRestart||relayBinary,"relay restart requires an owned relay binary");
+assert(["kill","stop","relay-restart","host-restart","relay-then-host","both-loss"].includes(fault));
+const relayRestart=fault==="relay-restart"||fault==="relay-then-host";
+const hostRestart=["host-restart","relay-then-host","both-loss"].includes(fault);
+const bothLoss=fault==="both-loss";
+const ownedBots=process.env.MANABREW_TEST_HOST_OWNED_BOTS==="1";
+assert(!ownedBots||fault==="host-restart","owned-bot fixture requires host-restart");
+assert(!(relayRestart||hostRestart)||relayBinary,"process restart requires an owned relay binary");
 const commander = decisions>80?"Yargle and Multani":"Ghalta, Primal Hunger";
 const clients = [];
 let misdelivery;
@@ -82,8 +90,9 @@ async function startRelay() {
     } catch { return false; }
   },15000);
 }
+function journalFiles() { return readdirSync(journal).filter(name=>name.endsWith(".journal")); }
 function journalIdentity() {
-  const files=readdirSync(journal);
+  const files=journalFiles();
   assert.equal(files.length,1);
   return {file:files[0],digest:createHash("sha256").update(readFileSync(join(journal,files[0]))).digest("hex")};
 }
@@ -142,12 +151,10 @@ function makeDeck(seat) {
   const card=name=>({identity:{name,setCode:"",cardNumber:""}});
   return {name:"Recovery synthetic "+seat,cards:Array.from({length:99},(_,i)=>card(decisions<=80&&seat!==0&&i>=40?"Llanowar Elves":"Forest")),commanders:[card(commander)]};
 }
-try {
-  if (relayBinary) await startRelay();
-  const initial = await connect(tag+"-0",tag+"-device-0",0);
-  send(initial,{type:"ListRooms"});
-  const empty=await receive(initial,m=>m.type==="RoomList","empty isolated relay");
-  assert.equal(empty.rooms.length,0,"refuse relay with existing rooms");
+let recoveryLog=false;
+let hostLogTail="";
+function startHost() {
+  hostExit=undefined;
   host=spawn(node,[],{cwd:scratch,env:{
     // Use only the isolated fixture's config; do not inherit service credentials.
     PATH:process.env.PATH, LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH??"",
@@ -159,18 +166,33 @@ try {
     SELF_HOSTED_NODE_AUTO_START:"false", SELF_HOSTED_NODE_HOST_PLAYS:"false",
     SELF_HOSTED_NODE_BOT_ENABLED:"false", SELF_HOSTED_NODE_FORGE_AI:"true",
     SELF_HOSTED_NODE_STATE_DELTA:"false", SELF_HOSTED_NODE_RECONNECT_TIMEOUT_S:"120",
-    SELF_HOSTED_NODE_FORGE_ASSETS_DIR:assets,SELF_HOSTED_NODE_FORGE_RECOVERY_DIR:journal
+    SELF_HOSTED_NODE_FORGE_ASSETS_DIR:assets,SELF_HOSTED_NODE_FORGE_RECOVERY_DIR:journal,
+    ...(hostRestart?{SELF_HOSTED_NODE_FORGE_COLD_RECOVERY:"1"}:{})
   },stdio:["ignore","pipe","pipe"]});
-  let recoveryLog=false;
+  recoveryLog=false;
   for (const stream of [host.stdout,host.stderr]) {
     let tail="";
     stream.on("data",b=>{
       const chunk=tail+b.toString();
-      if(chunk.includes("hosted Forge worker recovered from durable journal")) recoveryLog=true;
+      if(chunk.includes("hosted Forge worker recovered from durable journal") ||
+         chunk.includes("hosted Forge session reconstructed from retained journal")) recoveryLog=true;
+      if(hostRestart) {
+        hostLogTail=(hostLogTail+b.toString()).slice(-4000);
+      }
       tail=chunk.slice(-100);
     });
   }
   host.on("exit",(code,signal)=>{hostExit=code??signal;});
+  return host;
+}
+
+try {
+  if (relayBinary) await startRelay();
+  const initial = await connect(tag+"-0",tag+"-device-0",0);
+  send(initial,{type:"ListRooms"});
+  const empty=await receive(initial,m=>m.type==="RoomList","empty isolated relay");
+  assert.equal(empty.rooms.length,0,"refuse relay with existing rooms");
+  startHost();
   const room=await timeout("hosted room",async()=>{
     send(initial,{type:"ListRooms"});
     const m=await receive(initial,m=>m.type==="RoomList","room list");
@@ -178,21 +200,36 @@ try {
   });
   let human=initial;
   const seats=[human];
-  for(let i=0;i<4;i++){
-    const c=i===0?human:await connect(tag+"-"+i,tag+"-device-"+i,i);
-    if(i>0)seats.push(c);
-    send(c,{type:"JoinRoom",room_id:room.room_id,as_bot:i!==0});
-    await roomUpdate(c,r=>r.players.some(p=>p.username===c.name));
-    send(c,{type:"SetDeckSelection",deck_name:"Recovery synthetic "+i,deck:makeDeck(i),commander_name:commander});
-    send(c,{type:"SetReady",ready:true});
+  if (ownedBots) {
+    send(human,{type:"JoinRoom",room_id:room.room_id,as_bot:false});
+    await roomUpdate(human,r=>r.players.some(p=>p.username===human.name));
+    send(human,{type:"SetDeckSelection",deck_name:"Recovery synthetic 0",deck:makeDeck(0),commander_name:commander});
+    send(human,{type:"SetReady",ready:true});
+    const decks=[1,2,3].map(i=>({deckName:"Recovery synthetic "+i,deck:makeDeck(i),commanderName:commander}));
+    send(human,{type:"BroadcastState",state:{kind:"roomRelay",protocol:"self-hosted-node",version:1,messageId:"owned-bots-fixture",roomId:room.room_id,payload:{type:"spawnBot",deck:decks[0],decks,forgeAi:true}}});
+  } else {
+    for(let i=0;i<4;i++){
+      const c=i===0?human:await connect(tag+"-"+i,tag+"-device-"+i,i);
+      if(i>0)seats.push(c);
+      send(c,{type:"JoinRoom",room_id:room.room_id,as_bot:i!==0});
+      await roomUpdate(c,r=>r.players.some(p=>p.username===c.name));
+      send(c,{type:"SetDeckSelection",deck_name:"Recovery synthetic "+i,deck:makeDeck(i),commander_name:commander});
+      send(c,{type:"SetReady",ready:true});
+    }
   }
-  const initialRoster=(await roomUpdate(human,r=>r.players.length===4&&r.players.every(p=>p.selected_deck_name&&p.ready))).room.players;
+  const initialRoster=(await roomUpdate(human,r=>r.players.length===4&&r.players.every(p=>p.connected&&p.selected_deck_name&&p.ready))).room.players;
   const seatIdentity=roster=>roster.map(x=>({username:x.username,seat_index:x.seat_index,is_bot:x.is_bot})).sort((a,b)=>a.seat_index-b.seat_index);
   const oldSeatIdentity=seatIdentity(initialRoster);
+  const names=oldSeatIdentity.map(p=>p.username);
+  const originalBots=initialRoster.filter(p=>p.is_bot).map(p=>p.username).sort();
+  if (ownedBots) {
+    assert.equal(originalBots.length,3);
+    console.log("OWNED_BOTS_STARTED",originalBots);
+  }
   send(human,{type:"StartGame"});
   const started=await receive(human,m=>m.type==="GameStarted","start game");
   gameId=started.game_id;
-  assert.deepEqual(started.player_order,seats.map(c=>c.name));
+  assert.deepEqual(started.player_order,names);
   let p=await getPrompt(human);
   const latencies=[];
   for(let i=0;i<decisions||p.input.type!=="chooseAction";i++){
@@ -263,7 +300,96 @@ try {
     assert.equal(workerPid(),oldPid);
     assert.deepEqual(journalIdentity(),previousJournal,"relay restart must not change the durable decision prefix");
     assert.equal(recoveryLog,false,"relay restart should not replace the Forge worker");
-  } else {
+  }
+  if (hostRestart) {
+    const file=join(journal,"retained.journal");
+    const records=readFileSync(file,"utf8").trimEnd().split("\n").map(line=>JSON.parse(line));
+    const binding=records[0].retainedBinding;
+    assert.equal(binding.request.game_id,gameId);
+    assert.equal(binding.request.room_id,room.room_id);
+    assert.deepEqual(binding.request.player_order,names);
+    if (ownedBots) assert.deepEqual(binding.owned_bots.slice().sort(),originalBots);
+    const oldFence=records.filter(r=>r.kind==="promptFence").at(-1).through;
+    assert(oldFence>=oldPrompt.promptId);
+    const previousHost=host.pid;
+    const faultAt=performance.now();
+    const exited=once(host,"exit");
+    host.kill("SIGKILL");
+    await exited;
+    // The bridge's stdin closes with the host. Do not leave a fixture worker
+    // running if its shutdown is delayed; only kill the exact old worker.
+    try {
+      const row=execFileSync("ps",["-p",String(oldPid),"-o","args="],{encoding:"utf8"});
+      if(row.includes(node+" --forge-engine-worker ")) process.kill(oldPid,"SIGKILL");
+    } catch(e) { if(e.status!==1&&e.code!=="ESRCH") throw e; }
+    const disconnectObserver=ownedBots?human:seats[1];
+    await timeout("retained host disconnected",()=>disconnectObserver.messages.some(m=>m.type==="PlayerDisconnected"&&m.username===room.host),15000);
+    if (ownedBots) await timeout("owned bots disconnected",()=>originalBots.every(name=>human.messages.some(m=>m.type==="PlayerDisconnected"&&m.username===name)),15000);
+    if (bothLoss) {
+      const before=journalIdentity();
+      await stopRelay();
+      await timeout("old sockets closed",()=>clients.every(c=>c.ws.readyState===WebSocket.CLOSED),10000);
+      await startRelay();
+      const health=async()=>await (await fetch("http://127.0.0.1:29444/health",{signal:AbortSignal.timeout(1000)})).json();
+      assert.equal((await health()).rooms,0);
+      startHost();
+      await timeout("cold startup refused missing retained authority",()=>hostExit!==undefined,30000);
+      assert(hostLogTail.includes("relay no longer retains the original host identity"),"wrong rejection: "+hostLogTail);
+      assert.equal((await health()).rooms,0,"fresh relay must not receive resurrected room");
+      assert.equal(recoveryLog,false,"must not restore engine without room authority");
+      assert.deepEqual(journalIdentity(),before,"failed authority check must preserve journal evidence");
+      console.log("SIMULTANEOUS_RELAY_HOST_LOSS_FAIL_CLOSED_PASS",{gameId,rooms:0,journalPreserved:true});
+    } else {
+      // The persisted host device must reclaim its service session; a
+      // different device with the fixture server key cannot take its place.
+      const foreign = new WebSocket(url);
+      try {
+        let auth;
+        foreign.addEventListener("message",e=>{
+          const m=JSON.parse(e.data);
+          if(m.type==="AuthResult")auth=m;
+        });
+        await timeout("foreign socket open",()=>foreign.readyState===WebSocket.OPEN,10000);
+        foreign.send(JSON.stringify({type:"Authenticate",username:room.host,password:"forge",service:true,identity:{device:"foreign-fixture-device-"+process.pid}}));
+        await timeout("foreign host auth result",()=>auth,10000);
+        assert.equal(auth.success,false,"foreign device must not reclaim retained host");
+        console.log("FOREIGN_HOST_DEVICE_REJECTED");
+      } finally {foreign.close();}
+      // This response was never committed and must not be blindly executed.
+      answer(human,oldPrompt);
+      for(const c of seats)c.view=null;
+      observer.publicView=null;
+      startHost();
+      assert.notEqual(host.pid,previousHost);
+      p=await getPrompt(human,oldFence,Math.min(600000,Math.max(120000,60000+decisions*100))+10000);
+      recoveryMs=Math.round(performance.now()-faultAt);
+      await timeout("all freshly restored views",()=>seats.every(c=>c.view?.gameId===gameId)&&observer.publicView?.gameId===gameId);
+      assert.deepEqual({...p,promptId:oldPrompt.promptId},oldPrompt);
+      assert.deepEqual(seats.map(c=>c.view),oldViews);
+      assert.deepEqual(observer.publicView,oldPublic);
+      assert.notEqual(workerPid(),oldPid);
+      send(human,{type:"ListRooms"});
+      const listing=await receive(human,m=>m.type==="RoomList","retained room list");
+      assert.equal(listing.rooms.length,1);
+      const retained=listing.rooms[0];
+      assert.equal(retained.room_id,room.room_id);
+      assert.equal(retained.host,room.host);
+      assert.deepEqual(seatIdentity(retained.players),oldSeatIdentity);
+      if (ownedBots) {
+        await timeout("original owned bots connected",async()=>{
+          send(human,{type:"ListRooms"});
+          const current=(await receive(human,m=>m.type==="RoomList","current roster")).rooms.find(r=>r.room_id===room.room_id);
+          if (!current) return false;
+          assert.deepEqual(seatIdentity(current.players),oldSeatIdentity);
+          return current.players.length===4&&current.players.every(p=>p.connected);
+        },15000);
+        console.log("ALL_ORIGINAL_OWNED_BOTS_RECONNECTED",originalBots);
+      }
+      answer(human,oldPrompt);
+      const rejected=await receive(human,m=>m.type==="StateUpdate"&&m.state.kind==="error","stale response rejection");
+      assert.equal(rejected.state.error.code,"stalePrompt");
+    }
+  } else if (!relayRestart) {
     // Retain bot/observer sockets; reconnect the human while the host rebuilds.
     const closed=once(human.ws,"close");
     human.ws.close();
@@ -291,17 +417,22 @@ try {
     const rejected=await receive(human,m=>m.type==="StateUpdate"&&m.state.kind==="error","stale response rejection");
     assert.equal(rejected.state.error.code,"stalePrompt");
   }
-  answer(human,p);
-  const next=await getPrompt(human,p.promptId);
-  assert(next.promptId>p.promptId);
-  if (!relayRestart) await timeout("actual host recovery log",()=>recoveryLog,5000);
-  const files=readdirSync(journal);
-  assert.equal(files.length,1);
-  console.log(relayRestart?"RELAY_RESTART_RECOVERY_PASS":"RELAY_NATIVE_WORKER_RECOVERY_PASS",{gameId,oldPrompt:oldPrompt.promptId,restoredPrompt:p.promptId,nextPrompt:next.promptId,journalBytes:statSync(join(journal,files[0])).size,fault,recoveryMs});
-  send(human,{type:"LeaveRoom"});
-  await timeout("explicit leave journal cleanup",()=>readdirSync(journal).length===0,30000);
-  assert.equal(misdelivery,undefined,"private state or prompt reached the wrong seat");
-  console.log("RELAY_EXPLICIT_LEAVE_CLEANUP_PASS");
+  if (!bothLoss) {
+    answer(human,p);
+    const next=await getPrompt(human,p.promptId);
+    assert(next.promptId>p.promptId);
+    if (!relayRestart || hostRestart) await timeout("actual host recovery log",()=>recoveryLog,5000);
+    const files=journalFiles();
+    assert.equal(files.length,1);
+    console.log(fault==="relay-then-host"?"SEQUENTIAL_RELAY_THEN_HOST_RECOVERY_PASS":hostRestart?"NATIVE_HOST_RESTART_RECOVERY_PASS":relayRestart?"RELAY_RESTART_RECOVERY_PASS":"RELAY_NATIVE_WORKER_RECOVERY_PASS",{gameId,oldPrompt:oldPrompt.promptId,restoredPrompt:p.promptId,nextPrompt:next.promptId,journalBytes:statSync(join(journal,files[0])).size,fault,recoveryMs});
+    send(human,{type:"LeaveRoom"});
+    await timeout("explicit leave journal cleanup",()=>journalFiles().length===0,30000);
+    assert.equal(misdelivery,undefined,"private state or prompt reached the wrong seat");
+    console.log("RELAY_EXPLICIT_LEAVE_CLEANUP_PASS");
+  }
+}catch(error){
+  if(hostRestart) console.error("fixture host log tail",hostLogTail.replace(/\x1b\[[0-9;]*m/g,""));
+  throw error;
 }finally{
   for(const c of clients){try{c.ws.close();}catch{}}
   if(host&&hostExit===undefined){

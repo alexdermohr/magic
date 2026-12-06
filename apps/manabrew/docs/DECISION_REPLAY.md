@@ -554,7 +554,7 @@ integration tests, TypeScript checking, and 18 targeted frontend tests passed.
 The tracked binding mirror and Java prompt generation were verified in task
 ef0a89c2f8dd45688af0db83 (no unrelated binding drift).
 
-### Retained-room authority for future cold host recovery
+### Retained-room authority for cold host recovery
 
 `ResumeRetainedRoom` reuses the existing `ResumeRoomRequest` payload, but
 is a separate relay message. Unlike `ResumeRoom` it never creates an unknown
@@ -568,10 +568,59 @@ Older relays reject the unknown message rather than silently accepting a
 request with an ignored strictness flag. Never fall back to `ResumeRoom`
 when a cold-start retained-room check is rejected.
 
-This is only the relay-side authority prerequisite. Host startup does not
-yet invoke it. A future host implementation must bind a new journal to its
-exact original retained-room authority, hold exclusive journal ownership,
-invalidate authority before abandoning protection, restore the worker without
-exposing private state until verified, and fence stale prompts/queued inputs.
-Existing unbound pilot journals are not cold-start candidates. The strict
-claim does not authorize reconstruction of a room after relay memory loss.
+### Opt-in dedicated cold host recovery
+
+Set `SELF_HOSTED_NODE_FORGE_COLD_RECOVERY=1` together with the existing
+`SELF_HOSTED_NODE_FORGE_RECOVERY_DIR` on a dedicated, non-playing Unix Forge
+host configured for a single room. This is not a migration mechanism for
+existing worker-only journals. A private persistent host identity and an
+exclusive recovery-directory lock survive process replacement. The bound
+journal has a fixed retained name, immutable start request and exact
+room/game/roster binding; no discovery of legacy logs occurs.
+
+On startup the host must reclaim an existing authenticated service session
+(`AuthResult.reconnected`), then successfully invoke the strict
+`ResumeRetainedRoom` check before starting the reconstructed engine.
+A still-live host can first restore its room after a relay restart; the relay's
+ephemeral player ID can legitimately change. The relay's current authenticated
+host/room/token/roster comparison remains authoritative, not the historical
+player UUID in the journal. A fresh authentication without an existing session
+never grants cold-start authority. Loss of both host and relay authority
+therefore fails closed, retains evidence, and does not recreate a room.
+
+The journal reserves prompt-ID ranges durably before exposure, so restarted
+hosts reject stale queued responses. Recovery restores the original seed and
+engine identity and verifies replay before publishing fresh views. Incomplete
+final records may be trimmed only for a valid bound journal under exclusive
+ownership; complete corrupt records fail closed. Explicit leave/terminal
+cleanup removes retained authority, and orderly abandonment retires or
+invalidates it before unprotected play. A retained file must not be copied
+between hosts or engine versions. Keep its directory and identity private.
+
+The existing isolated native regression command
+`yarn test:forge-hosted-worker-loss` accepts
+`MANABREW_TEST_WORKER_FAULT=host-restart`, `relay-then-host`, or `both-loss`
+in addition to worker kill/stop and relay restart. The cold modes require an
+owned disposable native relay, explicit loopback isolation and the same
+native engine artifacts. They check exact game/room/seat identities, all
+private and observer views, prompt fencing, continued play, rejection of a
+foreign service device and explicit cleanup. The both-loss case proves safe
+refusal, not game recovery. Full physical host-loss or simultaneous
+authority recovery is not established by these tests.
+
+The production Dockerfile pins Rust 1.88, on which the standard library
+`File::try_lock` is unstable. Recovery uses the existing locked workspace
+`fs4` 0.13.1 dependency instead; the nonblocking exclusive native directory
+and journal locks remain held by their original file handles. Failure to
+acquire either lock is fatal to the attempted recovery, not an unlocked
+fallback. The exact helper and directory-lock contention/release behavior
+passed on the Rust 1.88 builder image (task 641b3326774647a4b0dd8416).
+
+For a real host-owned bot test, additionally set
+`MANABREW_TEST_HOST_OWNED_BOTS=1` with `host-restart`. The same fixture
+uses the actual SpawnBot wire message, verifies all three persisted bot
+names and seat identities, observes their disconnect and authenticated
+reconnect, compares the human and observer views, fences old prompts,
+continues play and checks explicit-leave cleanup. The external-seat
+fixture still verifies all four private views; the owned-bot mode does not
+inspect the bots' private state.

@@ -1,10 +1,10 @@
-//! Opt-in worker-loss recovery. The host and relay remain alive.
+//! Durable worker-loss recovery and opt-in retained hosted Forge recovery.
 //! Commit-barrier ownership is exclusive to this consumer, not interactive rewind.
 use super::*;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
@@ -12,6 +12,157 @@ const MAX_ENTRIES: usize = 50_000;
 // erase retained failed-game evidence or let it grow without bound.
 const MAX_JOURNALS_PER_NODE: usize = 4;
 const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
+const RETAINED_NAME: &str = "retained.journal";
+const PROMPT_RESERVATION: u32 = 65_536;
+
+// The release Dockerfile pins Rust 1.88. File::try_lock is unstable there;
+// use the already locked workspace fs4 crate's native nonblocking flock.
+#[cfg(unix)]
+fn try_exclusive_lock(file: &File, failure: &str) -> Result<(), String> {
+    match fs4::fs_std::FileExt::try_lock_exclusive(file) {
+        Ok(true) => Ok(()),
+        Ok(false) | Err(_) => Err(failure.into()),
+    }
+}
+
+#[cfg(unix)]
+fn private_root(root: &Path) -> Result<fs::Metadata, String> {
+    let meta = fs::symlink_metadata(root).map_err(|_| "recovery directory is unavailable")?;
+    if !root.is_absolute() || !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+        return Err("recovery directory must be absolute, private and not a symlink".into());
+    }
+    Ok(meta)
+}
+
+#[cfg(unix)]
+fn private_open(path: &Path, write: bool) -> Result<File, String> {
+    let root = private_root(path.parent().ok_or("recovery file has no directory")?)?;
+    let before = fs::symlink_metadata(path).map_err(|_| "recovery file unavailable")?;
+    let valid = |m: &fs::Metadata| {
+        m.is_file() && m.uid() == root.uid() && m.nlink() == 1
+            && m.permissions().mode() & 0o077 == 0
+            && m.dev() == before.dev() && m.ino() == before.ino()
+    };
+    if !valid(&before) {
+        return Err("recovery file must be a private regular file".into());
+    }
+    let file = OpenOptions::new().read(true).write(write).open(path)
+        .map_err(|_| "cannot open private recovery file")?;
+    if !valid(&file.metadata().map_err(|_| "cannot stat recovery file")?)
+        || !valid(&fs::symlink_metadata(path).map_err(|_| "recovery path changed")?)
+    {
+        return Err("recovery file identity changed".into());
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+pub(super) fn prepare_retained_startup(config: &crate::config::Config) -> Result<RetainedStartup, String> {
+    let root = HostedRecovery::root().ok_or("cold recovery requires SELF_HOSTED_NODE_FORGE_RECOVERY_DIR")?;
+    private_root(&root)?;
+    let root_lock = File::open(&root).map_err(|_| "cannot open recovery directory")?;
+    try_exclusive_lock(&root_lock, "recovery directory already owned or locking unavailable")?;
+    let path = root.join(RETAINED_NAME);
+    let journal = match fs::symlink_metadata(&path) {
+        Ok(_) => {
+            let store = Store::reopen(&path, true)?;
+            let binding = store.history.binding.as_ref().ok_or("unbound journal cannot be resumed")?;
+            let binding: RetainedBinding = serde_json::from_value(binding.clone())
+                .map_err(|_| "invalid retained binding")?;
+            if binding.relay_url != config.relay_url {
+                return Err("retained journal belongs to another relay".into());
+            }
+            Some(RetainedJournal { binding, store })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err("cannot inspect retained journal".into()),
+    };
+    #[derive(Serialize, serde::Deserialize)]
+    struct Identity {
+        version: u8,
+        username: String,
+        device: String,
+        relay_url: String,
+    }
+    let identity_path = root.join("host.identity");
+    let identity = match fs::symlink_metadata(&identity_path) {
+        Ok(_) => {
+            let mut raw = String::new();
+            private_open(&identity_path, false)?.take(1025).read_to_string(&mut raw)
+                .map_err(|_| "cannot read recovery host identity")?;
+            if raw.len() > 1024 {
+                return Err("invalid recovery host identity size".into());
+            }
+            serde_json::from_str::<Identity>(&raw).map_err(|_| "invalid recovery host identity")?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && journal.is_none() => {
+            let identity = Identity {
+                version: 1, username: config.username.clone(),
+                device: uuid::Uuid::new_v4().simple().to_string(),
+                relay_url: config.relay_url.clone(),
+            };
+            let raw = serde_json::to_vec(&identity).map_err(|_| "cannot encode host identity")?;
+            // No authenticated session can use an incompletely written identity.
+            let temp = root.join(".host.identity.new");
+            match fs::remove_file(&temp) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("cannot clear interrupted identity creation".into()),
+            }
+            let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600)
+                .open(&temp).map_err(|_| "cannot create recovery host identity")?;
+            file.write_all(&raw).and_then(|_| file.sync_all())
+                .and_then(|_| fs::rename(&temp, &identity_path))
+                .and_then(|_| root_lock.sync_all()).map_err(|_| "cannot commit recovery host identity")?;
+            identity
+        }
+        Err(_) => return Err("retained host identity is missing or inaccessible".into()),
+    };
+    if identity.version != 1 || identity.username.is_empty()
+        || identity.relay_url != config.relay_url
+        || identity.device.len() != 32 || uuid::Uuid::parse_str(&identity.device).is_err()
+        || journal.as_ref().is_some_and(|journal| journal.binding.host_username != identity.username)
+    {
+        return Err("invalid or mismatched recovery host identity".into());
+    }
+    Ok(RetainedStartup { username: identity.username, device: identity.device, journal, _root_lock: root_lock })
+}
+
+fn validate_binding(binding: &Value, start: &Value) -> Result<(), String> {
+    let binding: RetainedBinding = serde_json::from_value(binding.clone())
+        .map_err(|_| "invalid retained room binding")?;
+    let spec = &binding.request;
+    let players = start["players"].as_array().ok_or("missing retained start players")?;
+    if binding.version != 1 || binding.host_username.is_empty() || binding.host_player_id.is_empty()
+        || binding.relay_url.is_empty() || spec.room_id.is_empty() || spec.resume_token.is_empty()
+        || spec.game_id.is_empty() || !spec.hosted
+        || spec.engine != manabrew_relay_protocol::EngineKind::Forge
+        || spec.official_key.is_some() || spec.password.is_some()
+        || spec.draft_config.is_some() || spec.sealed_config.is_some()
+        || players.len() < 2 || players.len() != spec.player_order.len()
+        || spec.player_decks.len() != players.len()
+        || spec.seat_indices.as_ref().is_none_or(|indices| indices.len() != players.len())
+        || start["gameId"].as_str() != Some(spec.game_id.as_str())
+        || start["startingLife"].as_i64() != Some(spec.starting_life as i64)
+    {
+        return Err("retained room/start identity mismatch".into());
+    }
+    for (player, name) in players.iter().zip(&spec.player_order) {
+        let bot = spec.bot_players.contains(name);
+        if player["name"].as_str() != Some(name.as_str())
+            || player["ai"].as_bool() != Some(bot && binding.forge_ai)
+            || player["bot"].as_bool() != Some(bot && !binding.forge_ai)
+            || spec.player_decks.iter().filter(|deck| deck.username == *name).count() != 1
+        {
+            return Err("retained player or bot identity mismatch".into());
+        }
+    }
+    if binding.owned_bots.iter().any(|name| !spec.bot_players.contains(name)) {
+        return Err("retained local bot roster mismatch".into());
+    }
+    Ok(())
+}
+
 fn restore_budget(sequence: u64) -> Duration {
     // Budget the full deterministic replay, not one ordinary engine RPC.
     // 60s cold-start margin + 100ms per consumed decision; bound to 2–10min.
@@ -45,6 +196,8 @@ struct History {
     start: String,
     entries: Vec<Value>,
     boundary: Option<Value>,
+    binding: Option<Value>,
+    prompt_fence: u32,
 }
 
 impl History {
@@ -140,19 +293,21 @@ impl History {
     }
 }
 
-struct Store {
+pub(super) struct Store {
     path: PathBuf,
     file: File,
     committed_len: u64,
     history: History,
+    invalidated: bool,
+    torn_len: Option<u64>,
 }
 
 impl Store {
     #[cfg(unix)]
-    fn create(root: &Path, start: String) -> Result<Self, String> {
-        let meta = fs::symlink_metadata(root).map_err(|_| "recovery directory is unavailable")?;
-        if !root.is_absolute() || !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
-            return Err("recovery directory must be absolute, private and not a symlink".into());
+    fn create(root: &Path, start: String, binding: Option<Value>) -> Result<Self, String> {
+        private_root(root)?;
+        if let Some(binding) = binding.as_ref() {
+            validate_binding(binding, &decode(&start)?)?;
         }
         let mut count = 0;
         for entry in fs::read_dir(root).map_err(|error| format!("cannot inspect recovery directory: {error}"))? {
@@ -164,15 +319,23 @@ impl Store {
                 }
             }
         }
-        let path = root.join(format!("{}.journal", uuid::Uuid::new_v4()));
+        let path = if binding.is_some() {
+            root.join(RETAINED_NAME)
+        } else {
+            root.join(format!("{}.journal", uuid::Uuid::new_v4()))
+        };
         let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
             .open(&path).map_err(|error| format!("cannot create private recovery log: {error}"))?;
+        try_exclusive_lock(&file, "cannot lock recovery journal")?;
         let mut store = Self {
-            path, file, committed_len: 0,
-            history: History { start, entries: Vec::new(), boundary: None },
+            path, file, committed_len: 0, invalidated: false, torn_len: None,
+            history: History { start, entries: Vec::new(), boundary: None, binding, prompt_fence: 0 },
         };
-        let result = store.append(&json!({"kind": "start", "startRequest": store.history.start}))
-            .map_err(String::from).and_then(|_| store.sync_directory());
+        let mut record = json!({"kind": "start", "startRequest": store.history.start});
+        if let Some(binding) = &store.history.binding {
+            record["retainedBinding"] = binding.clone();
+        }
+        let result = store.append(&record).map_err(String::from).and_then(|_| store.sync_directory());
         if let Err(error) = result {
             let _ = store.invalidate();
             return Err(error);
@@ -181,7 +344,7 @@ impl Store {
     }
 
     #[cfg(not(unix))]
-    fn create(_root: &Path, _start: String) -> Result<Self, String> {
+    fn create(_root: &Path, _start: String, _binding: Option<Value>) -> Result<Self, String> {
         Err("private durable hosted recovery is currently supported on Unix only".into())
     }
 
@@ -235,8 +398,11 @@ impl Store {
 
     fn readback(&mut self) -> Result<(), String> {
         // Stream against the live history; do not allocate another complete journal.
-        let (start, boundary, sequence) = Self::scan(&mut self.file, self.committed_len, Some(&self.history), |_| Ok(()))?;
-        if start != self.history.start || boundary != self.history.boundary || sequence != self.history.entries.len() {
+        let (observed, sequence, _) = Self::scan(&mut self.file, self.committed_len, Some(&self.history), false, |_| Ok(()))?;
+        if observed.start != self.history.start || observed.boundary != self.history.boundary
+            || observed.binding != self.history.binding || observed.prompt_fence != self.history.prompt_fence
+            || sequence != self.history.entries.len()
+        {
             return Err("recovery log differs from committed history".into());
         }
         Ok(())
@@ -248,8 +414,9 @@ impl Store {
         file: &mut File,
         len: u64,
         expected: Option<&History>,
+        allow_torn_tail: bool,
         mut on_entry: impl FnMut(Value) -> Result<(), String>,
-    ) -> Result<(String, Option<Value>, usize), String> {
+    ) -> Result<(History, usize, u64), String> {
         if len == 0 || len > MAX_LOG_BYTES || file.metadata().map_err(|_| "cannot stat recovery log")?.len() != len {
             return Err("invalid recovery log length".into());
         }
@@ -260,14 +427,28 @@ impl Store {
         let mut sequence = 0usize;
         let mut start = None;
         let mut boundary: Option<Value> = None;
+        let mut binding = None;
+        let mut prompt_fence = 0u32;
+        let mut torn_tail = false;
         loop {
             raw.clear();
             let bytes = reader.read_until(b'\n', &mut raw).map_err(|_| "cannot read recovery log")?;
             if bytes == 0 { break; }
-            consumed += bytes as u64;
-            if consumed > len || !raw.ends_with(b"\n") {
+            let end = consumed + bytes as u64;
+            if end > len {
+                return Err("recovery log length changed".into());
+            }
+            if !raw.ends_with(b"\n") {
+                // A killed writer can leave only an unterminated final record.
+                // Acknowledgements and prompt exposure follow a complete fsync,
+                // so no acknowledged input depends on these partial bytes.
+                if allow_torn_tail && end == len && start.is_some() && binding.is_some() {
+                    torn_tail = true;
+                    break;
+                }
                 return Err("incomplete recovery log".into());
             }
+            consumed = end;
             let mut record: Value = serde_json::from_slice(&raw).map_err(|_| "invalid recovery record")?;
             if start.is_none() {
                 let manifest = record["startRequest"].as_str().ok_or("missing recovery manifest")?;
@@ -275,6 +456,10 @@ impl Store {
                     || expected.is_some_and(|history| manifest != history.start)
                 {
                     return Err("recovery manifest mismatch".into());
+                }
+                if let Some(value) = record.get("retainedBinding") {
+                    validate_binding(value, &decode(manifest)?)?;
+                    binding = Some(value.clone());
                 }
                 start = Some(manifest.to_owned());
                 continue;
@@ -296,43 +481,92 @@ impl Store {
                     History::validate_boundary(&next, sequence as u64, boundary.as_ref())?;
                     boundary = Some(next);
                 }
+                Some("promptFence") => {
+                    let through = record["through"].as_u64().and_then(|n| u32::try_from(n).ok())
+                        .ok_or("invalid recovery prompt fence")?;
+                    if binding.is_none() || boundary.is_none() || through <= prompt_fence {
+                        return Err("invalid recovery prompt fence".into());
+                    }
+                    prompt_fence = through;
+                }
                 _ => return Err("unknown recovery record".into()),
             }
         }
-        if consumed != len {
+        if consumed != len && !torn_tail {
             return Err("recovery log length changed".into());
         }
-        Ok((start.ok_or("missing recovery manifest")?, boundary, sequence))
+        Ok((History {
+            start: start.ok_or("missing recovery manifest")?,
+            entries: Vec::new(), boundary, binding, prompt_fence,
+        }, sequence, consumed))
+    }
+
+    #[cfg(unix)]
+    fn reopen(path: &Path, retained: bool) -> Result<Self, String> {
+        let mut file = private_open(path, true)?;
+        try_exclusive_lock(&file, "recovery journal already owned or locking unavailable")?;
+        let len = file.metadata().map_err(|_| "cannot stat recovery journal")?.len();
+        let mut entries = Vec::new();
+        let (mut history, _, committed_len) = Self::scan(&mut file, len, None, retained, |entry| {
+            entries.push(entry);
+            Ok(())
+        })?;
+        if retained && history.binding.is_none() {
+            return Err("unbound journal cannot be resumed".into());
+        }
+        if history.boundary.is_none() && (!retained || !entries.is_empty() || history.prompt_fence != 0) {
+            return Err("no verified recovery boundary".into());
+        }
+        history.entries = entries;
+        Ok(Self {
+            path: path.to_owned(), file, committed_len, history, invalidated: false,
+            torn_len: (committed_len != len).then_some(len),
+        })
     }
 
     #[cfg(all(test, unix))]
     fn reopen_for_test(path: &Path) -> Result<Self, String> {
-        // Explicit file only. Never discover or automatically resume a legacy
-        // journal: this is not a persisted room authority or writer lease.
-        let meta = fs::symlink_metadata(path).map_err(|_| "recovery log unavailable")?;
-        if !path.is_absolute() || !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
-            return Err("recovery log must be a private regular file".into());
+        Self::reopen(path, false)
+    }
+
+    fn trim_torn_tail(&mut self) -> Result<(), String> {
+        if let Some(len) = self.torn_len {
+            if self.file.metadata().map_err(|_| "cannot stat recovery log")?.len() != len {
+                return Err("recovery log changed since inspection".into());
+            }
+            self.file.set_len(self.committed_len).and_then(|_| self.file.sync_all())
+                .map_err(|_| "cannot remove incomplete recovery record")?;
+            self.torn_len = None;
         }
-        let mut file = OpenOptions::new().read(true).write(true).open(path)
-            .map_err(|_| "cannot open recovery log")?;
-        let mut entries = Vec::new();
-        let (start, boundary, _) = Self::scan(&mut file, meta.len(), None, |entry| {
-            entries.push(entry);
-            Ok(())
-        })?;
-        if boundary.is_none() {
-            return Err("no verified recovery boundary".into());
+        Ok(())
+    }
+
+    fn reserve_prompt(&mut self, prompt_id: u32) -> Result<(), String> {
+        if self.history.binding.is_none() || prompt_id <= self.history.prompt_fence {
+            return Ok(());
         }
-        Ok(Self {
-            path: path.to_owned(), file, committed_len: meta.len(),
-            history: History { start, entries, boundary },
-        })
+        let through = prompt_id.saturating_add(PROMPT_RESERVATION - 1);
+        self.append(&json!({"kind":"promptFence", "through":through})).map_err(String::from)?;
+        self.history.prompt_fence = through;
+        Ok(())
+    }
+
+    fn retire(&mut self) -> Result<(), String> {
+        if self.invalidated || self.history.binding.is_none() {
+            return Ok(());
+        }
+        let path = self.path.with_file_name(format!("{}.journal", uuid::Uuid::new_v4()));
+        fs::rename(&self.path, path).map_err(|_| "cannot retire retained journal")?;
+        self.invalidated = true;
+        self.sync_directory()
     }
 
     fn invalidate(&mut self) -> Result<(), String> {
-        // This live-host pilot never discovers or resumes files on node restart.
-        // Remove the private log on a deliberate leave or completed game.
+        if self.invalidated {
+            return Ok(());
+        }
         fs::remove_file(&self.path).map_err(|error| format!("cannot remove recovery log: {error}"))?;
+        self.invalidated = true;
         self.sync_directory()
     }
 }
@@ -350,10 +584,12 @@ impl HostedRecovery {
 
     pub(super) fn start_or_continue(
         root: &Path, engine: &ForgeEngine, session: &str, request: &Value,
+        binding: Option<RetainedBinding>,
     ) -> Result<Option<Self>, String> {
-        match Self::start(root, engine, session, request) {
+        let bound = binding.is_some();
+        match Self::start(root, engine, session, request, binding) {
             Ok(active) => Ok(Some(active)),
-            Err(RecoveryError::Storage(reason)) => {
+            Err(RecoveryError::Storage(reason)) if !bound => {
                 Self::release_live_barrier(engine, session, &reason)?;
                 Ok(None)
             }
@@ -363,18 +599,12 @@ impl HostedRecovery {
 
     fn start(
         root: &Path, engine: &ForgeEngine, session: &str, request: &Value,
+        binding: Option<RetainedBinding>,
     ) -> Result<Self, RecoveryError> {
-        let manifest = decode(&engine.recovery_read(session)?)?;
-        let start = manifest["startRequest"].as_str().ok_or("missing recovery start request")?;
-        if manifest["version"] != 2 || manifest["commitBarrier"] != true
-            || manifest["nextSequence"] != 1
-            || manifest.get("unavailableReason").is_some()
-            || manifest["entries"].as_array().is_none_or(|entries| !entries.is_empty())
-            || decode(start)? != *request || request["gameId"].as_str() != Some(session)
-        {
-            return Err("invalid hosted recovery start manifest".into());
-        }
-        let store = Store::create(root, start.to_owned()).map_err(RecoveryError::Storage)?;
+        let start = Self::verified_start(engine, session, request)?;
+        let binding = binding.map(serde_json::to_value).transpose()
+            .map_err(|_| "cannot encode retained binding")?;
+        let store = Store::create(root, start, binding).map_err(RecoveryError::Storage)?;
         let mut recovery = Self { store, last_recovery: None, finished: false };
         engine.recovery_ack(session, 0)?;
         if let Err(error) = recovery.capture_boundary(engine, session) {
@@ -386,6 +616,57 @@ impl HostedRecovery {
             return Err(error);
         }
         Ok(recovery)
+    }
+
+    fn verified_start(engine: &ForgeEngine, session: &str, request: &Value) -> Result<String, String> {
+        let manifest = decode(&engine.recovery_read(session)?)?;
+        let start = manifest["startRequest"].as_str().ok_or("missing recovery start request")?;
+        if manifest["version"] != 2 || manifest["commitBarrier"] != true
+            || manifest["nextSequence"] != 1
+            || manifest.get("unavailableReason").is_some()
+            || manifest["entries"].as_array().is_none_or(|entries| !entries.is_empty())
+            || decode(start)? != *request || request["gameId"].as_str() != Some(session)
+        {
+            return Err("invalid hosted recovery start manifest".into());
+        }
+        Ok(start.to_owned())
+    }
+
+    pub(super) fn resume(
+        journal: RetainedJournal, engine: &ForgeEngine, session: &str, request: &Value,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<(Self, u32), String> {
+        let original = decode(&journal.store.history.start)?;
+        let mut candidate = request.clone();
+        candidate["seed"] = original["seed"].clone();
+        if candidate != original || original["gameId"].as_str() != Some(session) {
+            return Err("retained Forge start request mismatch".into());
+        }
+        let offset = journal.store.history.prompt_fence;
+        let mut active = Self { store: journal.store, last_recovery: None, finished: false };
+        active.store.trim_torn_tail()?;
+        active.store.readback()?;
+        if active.store.history.boundary.is_none() {
+            // The start manifest was durable, but no initial boundary (and
+            // therefore no state or prompt) was ever published. Reuse its seed.
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("retained recovery cancelled".into());
+            }
+            let restored = engine.start_game(&active.store.history.start)?;
+            if restored != session {
+                return Err("retained initial game identity changed".into());
+            }
+            Self::verified_start(engine, session, &original)?;
+            engine.recovery_ack(session, 0)?;
+            active.capture_boundary(engine, session)?;
+        } else {
+            active.restore_into(engine, session, cancel)?;
+        }
+        Ok((active, offset))
+    }
+
+    pub(super) fn reserve_prompt(&mut self, id: u32) -> Result<(), String> {
+        self.store.reserve_prompt(id)
     }
 
     pub(super) fn finished(&self) -> bool {
@@ -480,9 +761,14 @@ impl HostedRecovery {
     pub(super) fn abandon(
         mut self, engine: &ForgeEngine, session: &str, reason: &str,
     ) -> Result<(), String> {
+        // For a cold-start candidate revocation must be durable before the
+        // worker can advance without a journal. Never revive that old prefix.
+        if self.store.history.binding.is_some() {
+            self.store.invalidate()?;
+            return Self::release_live_barrier(engine, session, reason);
+        }
         Self::release_live_barrier(engine, session, reason)?;
-        // This is no longer a valid recovery prefix. Do not retain it as
-        // a candidate for resumption. Cleanup error cannot abort live play.
+        // Legacy worker-only journals are not cold-start candidates.
         if let Err(error) = self.store.invalidate() {
             warn!(session, %error, "abandoned hosted recovery journal cleanup failed");
         }
@@ -573,6 +859,16 @@ impl HostedRecovery {
     }
 }
 
+impl Drop for HostedRecovery {
+    fn drop(&mut self) {
+        // Orderly failures leave evidence but cannot be mistaken for an
+        // abruptly lost host. SIGKILL cannot run this destructor.
+        if let Err(error) = self.store.retire() {
+            warn!(%error, "retained journal retirement failed");
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -601,6 +897,105 @@ mod tests {
             "verification":{"state":"test","rng":0}})
     }
 
+    fn fixture_binding() -> Value {
+        let names: Vec<_> = (0..4).map(|seat| format!("Seat {seat}")).collect();
+        let decks: Vec<_> = names.iter().map(|name| json!({
+            "username":name, "deck_name":name, "deck":Deck::default(),
+        })).collect();
+        json!({
+            "version":1, "relay_url":"ws://127.0.0.1:29443",
+            "host_username":"fixture-host", "host_player_id":"fixture-host-id",
+            "forge_ai":true, "owned_bots":["Seat 1"],
+            "request":{
+                "room_id":"fixture-room", "resume_token":"fixture-token",
+                "room_name":"fixture", "max_players":4, "format":"Commander",
+                "hosted":true, "engine":"Forge", "player_order":names,
+                "seat_indices":[0,1,2,3], "player_decks":decks, "starting_life":40,
+                "bot_players":["Seat 1","Seat 2","Seat 3"],
+                "game_id":"native-durable-recovery-fixture"
+            }
+        })
+    }
+
+    #[test]
+    fn recovery_directory_lock_is_nonblocking_and_released_on_close() {
+        let root = TestDir::new();
+        let first = File::open(&root.0).unwrap();
+        let second = File::open(&root.0).unwrap();
+        try_exclusive_lock(&first, "directory busy").unwrap();
+        assert_eq!(try_exclusive_lock(&second, "directory busy"), Err("directory busy".into()));
+        drop(first);
+        try_exclusive_lock(&second, "directory busy").unwrap();
+    }
+
+    #[test]
+    fn retained_journal_exclusive_and_prompt_reservation_survives_reopen() {
+        let root = TestDir::new();
+        let binding = fixture_binding();
+        let start = fixture_request().to_string();
+        let mut bad = binding.clone();
+        bad["request"]["game_id"] = json!("foreign-game");
+        assert!(Store::create(&root.0, start.clone(), Some(bad)).is_err());
+        let mut store = Store::create(&root.0, start, Some(binding.clone())).unwrap();
+        assert_eq!(store.path, root.0.join(RETAINED_NAME));
+        store.commit_boundary(boundary(1)).unwrap();
+        store.reserve_prompt(1).unwrap();
+        let fence = store.history.prompt_fence;
+        assert_eq!(fence, PROMPT_RESERVATION);
+        let len = store.committed_len;
+        store.reserve_prompt(fence).unwrap();
+        assert_eq!(store.committed_len, len);
+        assert!(Store::reopen(&store.path, true).is_err(), "live writer owns the journal");
+        let path = store.path.clone();
+        drop(store);
+        let mut reopened = Store::reopen(&path, true).unwrap();
+        assert_eq!(reopened.history.binding, Some(binding));
+        assert_eq!(reopened.history.prompt_fence, fence);
+        reopened.reserve_prompt(fence + 1).unwrap();
+        assert_eq!(reopened.history.prompt_fence, fence + PROMPT_RESERVATION);
+        reopened.readback().unwrap();
+        reopened.retire().unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn retained_torn_suffix_is_only_trimmed_after_open_and_validation() {
+        let root = TestDir::new();
+        let mut store = Store::create(&root.0, fixture_request().to_string(), Some(fixture_binding())).unwrap();
+        let path = store.path.clone();
+        let initial_len = store.committed_len;
+        store.file.seek(SeekFrom::End(0)).unwrap();
+        store.file.write_all(b"{\"kind\":\"bound").unwrap();
+        store.file.sync_all().unwrap();
+        drop(store);
+        let mut reopened = Store::reopen(&path, true).unwrap();
+        assert!(reopened.history.boundary.is_none());
+        assert_eq!(reopened.committed_len, initial_len);
+        assert!(reopened.torn_len.is_some());
+        assert!(fs::metadata(&path).unwrap().len() > initial_len);
+        reopened.trim_torn_tail().unwrap();
+        reopened.readback().unwrap();
+        reopened.commit_boundary(boundary(1)).unwrap();
+        reopened.reserve_prompt(10).unwrap();
+        reopened.commit_entry(entry(1)).unwrap();
+        let expected = reopened.history.clone();
+        let committed_len = reopened.committed_len;
+        reopened.file.seek(SeekFrom::End(0)).unwrap();
+        reopened.file.write_all(b"{\"kind\":\"decision\",\"entry\":").unwrap();
+        reopened.file.sync_all().unwrap();
+        drop(reopened);
+        let mut resumed = Store::reopen(&path, true).unwrap();
+        assert_eq!(resumed.history, expected);
+        resumed.trim_torn_tail().unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), committed_len);
+        resumed.readback().unwrap();
+        resumed.file.seek(SeekFrom::End(0)).unwrap();
+        resumed.file.write_all(b"not-json\n").unwrap();
+        drop(resumed);
+        assert!(Store::reopen(&path, true).is_err(), "complete corrupt records are not repaired");
+    }
+
     #[test]
     fn recovery_budget_scales_and_is_bounded() {
         assert_eq!(restore_budget(0), Duration::from_secs(120));
@@ -611,7 +1006,7 @@ mod tests {
     #[test]
     fn durable_prefix_and_same_prompt_tail_are_reconstructed() {
         let root = TestDir::new();
-        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        let mut store = Store::create(&root.0, "{}".into(), None).unwrap();
         store.commit_boundary(boundary(1)).unwrap();
         store.commit_entry(entry(1)).unwrap();
         store.commit_boundary(boundary(2)).unwrap();
@@ -631,7 +1026,7 @@ mod tests {
     #[test]
     fn disk_only_prefix_reconstructs_and_rejects_bad_records() {
         let root = TestDir::new();
-        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        let mut store = Store::create(&root.0, "{}".into(), None).unwrap();
         store.commit_boundary(boundary(1)).unwrap();
         store.commit_entry(entry(1)).unwrap();
         store.commit_boundary(boundary(2)).unwrap();
@@ -657,14 +1052,14 @@ mod tests {
         std::os::unix::fs::symlink(&path, &alias).unwrap();
         assert!(Store::reopen_for_test(&alias).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        let incomplete = Store::create(&root.0, "{}".into()).unwrap();
+        let incomplete = Store::create(&root.0, "{}".into(), None).unwrap();
         assert!(Store::reopen_for_test(&incomplete.path).is_err());
     }
 
     #[test]
     fn gap_and_corrupt_file_fail_closed() {
         let root = TestDir::new();
-        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        let mut store = Store::create(&root.0, "{}".into(), None).unwrap();
         assert!(store.commit_entry(entry(2)).is_err());
         assert_eq!(store.history.sequence(), 0);
         store.commit_boundary(boundary(1)).unwrap();
@@ -676,7 +1071,7 @@ mod tests {
     #[test]
     fn same_length_journal_tampering_is_rejected() {
         let root = TestDir::new();
-        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        let mut store = Store::create(&root.0, "{}".into(), None).unwrap();
         store.commit_boundary(boundary(1)).unwrap();
         store.commit_entry(entry(1)).unwrap();
         store.commit_boundary(boundary(2)).unwrap();
@@ -692,7 +1087,7 @@ mod tests {
     #[test]
     fn capacity_failure_does_not_advance_cursor() {
         let root = TestDir::new();
-        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        let mut store = Store::create(&root.0, "{}".into(), None).unwrap();
         store.committed_len = MAX_LOG_BYTES;
         assert!(store.commit_entry(entry(1)).is_err());
         assert_eq!(store.history.sequence(), 0);
@@ -704,7 +1099,7 @@ mod tests {
         for n in 0..MAX_JOURNALS_PER_NODE {
             fs::write(root.0.join(format!("{n}.journal")), "retained").unwrap();
         }
-        assert!(Store::create(&root.0, "{}".into()).is_err());
+        assert!(Store::create(&root.0, "{}".into(), None).is_err());
         assert_eq!(fs::read_dir(&root.0).unwrap().count(), MAX_JOURNALS_PER_NODE);
         for n in 0..MAX_JOURNALS_PER_NODE {
             assert_eq!(fs::read_to_string(root.0.join(format!("{n}.journal"))).unwrap(), "retained");
@@ -715,13 +1110,13 @@ mod tests {
     fn nonprivate_directory_rejected() {
         let root = TestDir::new();
         fs::set_permissions(&root.0, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(Store::create(&root.0, "{}".into()).is_err());
+        assert!(Store::create(&root.0, "{}".into(), None).is_err());
     }
 
     #[test]
     fn failed_write_preserves_previous_cursor_and_bytes() {
         let root = TestDir::new();
-        let mut store = Store::create(&root.0, "{}".into()).unwrap();
+        let mut store = Store::create(&root.0, "{}".into(), None).unwrap();
         store.commit_boundary(boundary(1)).unwrap();
         let before = fs::read(&store.path).unwrap();
         store.file = File::open(&store.path).unwrap();
@@ -798,13 +1193,48 @@ mod tests {
 
     #[test]
     #[ignore = "requires Linux native Forge worker and matching assets"]
+    fn native_retained_start_before_first_boundary_uses_original_seed() {
+        let root = TestDir::new();
+        let request = fixture_request();
+        let session = request["gameId"].as_str().unwrap();
+        let binding = fixture_binding();
+        let (reference, _) = native_worker();
+        assert_eq!(reference.start_game(&request.to_string()).unwrap(), session);
+        let start = HostedRecovery::verified_start(&reference, session, &request).unwrap();
+        let store = Store::create(&root.0, start, Some(binding.clone())).unwrap();
+        let path = store.path.clone();
+        reference.recovery_ack(session, 0).unwrap();
+        reference.recovery_boundary(session).unwrap();
+        let prompt = raw_prompt(&reference, session);
+        let views = all_views(&reference, session);
+        drop(reference);
+        drop(store);
+        let store = Store::reopen(&path, true).unwrap();
+        assert!(store.history.boundary.is_none());
+        let journal = RetainedJournal { binding: serde_json::from_value(binding).unwrap(), store };
+        let (fresh, _) = native_worker();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (mut active, offset) = HostedRecovery::resume(journal, &fresh, session, &request, &cancel).unwrap();
+        assert_eq!(offset, 0);
+        assert_eq!(raw_prompt(&fresh, session), prompt);
+        assert_eq!(all_views(&fresh, session), views);
+        active.reserve_prompt(prompt["promptId"].as_u64().unwrap() as u32).unwrap();
+        active.submit(&fresh, session, &answer(&prompt).to_string()).unwrap();
+        assert_eq!(active.store.history.sequence(), 1);
+        active.invalidate().unwrap();
+        assert!(!path.exists());
+        println!("NATIVE_RETAINED_INITIAL_BOUNDARY_RECOVERY_PASS");
+    }
+
+    #[test]
+    #[ignore = "requires Linux native Forge worker and matching assets"]
     fn native_worker_loss_before_and_after_durable_commit() {
         let root = TestDir::new();
         let cancel = Arc::new(AtomicBool::new(false));
         let (engine, _) = native_worker();
         let request = fixture_request();
         let session = engine.start_game(&request.to_string()).unwrap();
-        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request).unwrap();
+        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request, None).unwrap();
         for _ in 0..15 {
             let p = raw_prompt(&engine, &session);
             recovery.submit(&engine, &session, &answer(&p).to_string()).unwrap();
@@ -886,7 +1316,7 @@ mod tests {
         let (engine, _) = native_worker();
         let request = fixture_request();
         let session = engine.start_game(&request.to_string()).unwrap();
-        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request).unwrap();
+        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request, None).unwrap();
         for _ in 0..15 {
             let p = raw_prompt(&engine, &session);
             recovery.submit(&engine, &session, &answer(&p).to_string()).unwrap();
@@ -942,7 +1372,7 @@ mod tests {
             let (engine, _) = native_worker();
             let request = fixture_request();
             let session = engine.start_game(&request.to_string()).unwrap();
-            let mut active = HostedRecovery::start(&root.0, &engine, &session, &request).unwrap();
+            let mut active = HostedRecovery::start(&root.0, &engine, &session, &request, None).unwrap();
             for _ in 0..15 {
                 let p = raw_prompt(&engine, &session);
                 active.submit(&engine, &session, &answer(&p).to_string()).unwrap();
@@ -1004,7 +1434,7 @@ mod tests {
         let (engine, _) = native_worker();
         let request = fixture_request();
         let session = engine.start_game(&request.to_string()).unwrap();
-        assert!(HostedRecovery::start_or_continue(&root.0, &engine, &session, &request).unwrap().is_none());
+        assert!(HostedRecovery::start_or_continue(&root.0, &engine, &session, &request, None).unwrap().is_none());
         let before = raw_prompt(&engine, &session);
         engine.submit_action(&session, &answer(&before).to_string()).unwrap();
         let deadline = Instant::now()+Duration::from_secs(30);
@@ -1041,7 +1471,7 @@ for line in sys.stdin:
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let engine = ForgeEngine::from_test_worker(child).unwrap();
         let mut recovery = HostedRecovery {
-            store: Store::create(&root.0, "{}".into()).unwrap(),
+            store: Store::create(&root.0, "{}".into(), None).unwrap(),
             last_recovery: None,
             finished: false,
         };
@@ -1057,7 +1487,7 @@ for line in sys.stdin:
         let (engine, _) = native_worker();
         let request = fixture_request();
         let session = engine.start_game(&request.to_string()).unwrap();
-        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request).unwrap();
+        let mut recovery = HostedRecovery::start(&root.0, &engine, &session, &request, None).unwrap();
         for _ in 0..15 {
             let p = raw_prompt(&engine, &session);
             recovery.submit(&engine, &session, &answer(&p).to_string()).unwrap();
@@ -1123,6 +1553,8 @@ for line in sys.stdin:
                     Ok(engine)
                 },
                 Some(recovery_root),
+                None,
+                None,
             )
         });
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
