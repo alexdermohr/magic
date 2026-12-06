@@ -2702,18 +2702,28 @@ export class PromptLayer extends PromptModalLayer {
       activeAttackers.length === 0;
     if ((isAttackDecl || isBlockDecl || sample) && (activeAttackers.length > 0 || sample)) {
       visible = true;
-      const summary = summarizeCombat(activeAttackers, action.blockAssignments, action.resolveCard);
+      const summary = summarizeCombat(
+        activeAttackers,
+        action.blockAssignments,
+        action.resolveCard,
+        this.spec!.localPlayerId,
+      );
       const attackerCount = sample ? 3 : summary.attackerCount;
       const blockedCount = sample ? 1 : summary.blockedCount;
       const unblockedCount = attackerCount - blockedCount;
-      const incomingDamage = sample ? 7 : summary.estimatedDamage;
+      const showIncoming = isBlockDecl || sample;
+      const damage = sample
+        ? 7
+        : showIncoming
+          ? summary.estimatedPlayerDamage
+          : summary.estimatedDamage;
       const firstStrike = sample || summary.firstStrike;
-      const lethal =
+      const lifeRisk =
         sample ||
         (isBlockDecl &&
           action.combatDefenderLife != null &&
-          incomingDamage >= action.combatDefenderLife);
-      const showIncoming = isBlockDecl || sample;
+          damage != null &&
+          damage >= action.combatDefenderLife);
       const details = [
         promptText(
           `${attackerCount} ${attackerCount === 1 ? "attacker" : "attackers"}`,
@@ -2732,11 +2742,11 @@ export class PromptLayer extends PromptModalLayer {
             ]
           : []),
         promptText(
-          `${showIncoming ? "Est." : "Open"} ${incomingDamage}${lethal ? " · LETHAL?" : ""}`,
+          `${showIncoming ? "Est. to you:" : "Unblocked est.:"} ${damage ?? "?"}${lifeRisk ? " · LIFE RISK?" : ""}`,
           12,
-          lethal ? destructive : this.theme.appTheme.foreground,
+          lifeRisk ? destructive : this.theme.appTheme.foreground,
           {
-            weight: lethal ? "700" : "600",
+            weight: lifeRisk ? "700" : "600",
             width: availableWidth - 32,
           },
         ),
