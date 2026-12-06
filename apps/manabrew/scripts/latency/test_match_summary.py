@@ -1,10 +1,12 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from match_summary import summarize
+from match_summary import summarize, summarize_events
 
 INGEST_PATH = Path(__file__).resolve().parents[1] / "ingest-events.py"
 SPEC = importlib.util.spec_from_file_location("ingest_events", INGEST_PATH)
@@ -126,6 +128,70 @@ class MatchSummaryTest(unittest.TestCase):
         self.assertNotIn("private-value", json.dumps(report))
         with self.assertRaises(ValueError):
             summarize(self.db, "2026-12-02", "2026-12-01")
+
+    def test_daily_files_match_database_and_preserve_inputs(self):
+        directory = Path(self.temp.name) / "relay"
+        directory.mkdir()
+        start = {
+            "event": "game_started", "game_id": "private-game-id",
+            "ts": "2026-12-01T23:59:00Z", "engine": "Forge",
+            "format": "Commander", "hosted": True,
+            "players": [
+                {"username": "private-human", "is_bot": False,
+                 "deck_name": "Private deck", "commander": "Test Commander",
+                 "deck_fingerprint": self.fingerprint},
+                {"username": "bot-one", "is_bot": True,
+                 "deck_fingerprint": self.other},
+            ],
+        }
+        end = {
+            "event": "game_ended", "game_id": start["game_id"],
+            "ts": "2026-12-02T00:01:00Z", "duration_s": 120,
+            "reason": "game_over", "game_over": True, "reported": True,
+            "winner": "private-human",
+        }
+        lines = [json.dumps(event) + "\n" for event in (start, end)]
+        first = directory / "events-2026-12-01.jsonl"
+        second = directory / "events-2026-12-02.jsonl"
+        first.write_text(lines[0])
+        second.write_text(lines[0] + lines[1] + '{"partial":')
+        # A hub spool and unrelated file must not be interpreted as daily data.
+        (directory / "spool-ignored.jsonl").write_text("not JSON\n")
+        before = {f.name: f.read_bytes() for f in directory.iterdir()}
+        for line in lines:
+            ingest.ingest_line(self.db, line.rstrip("\n"))
+        for labels in (False, True):
+            with self.subTest(local_labels=labels):
+                local = summarize_events(directory, until="2026-12-02",
+                                         local_labels=labels)
+                self.assertEqual(local.pop("input"), {
+                    "kind": "relay_daily_events", "files": 2,
+                    "unique_match_events": 2, "files_with_partial_tail": 1,
+                })
+                self.assertEqual(local, summarize(self.db, until="2026-12-02",
+                                                  local_labels=labels))
+                self.assertEqual(local["games"][0]["outcome"], "decided")
+                self.assertEqual(sum(r["wins"] for r in local["deck_versions"]), 1)
+                encoded = json.dumps(local)
+                self.assertNotIn("private-game-id", encoded)
+                self.assertNotIn("private-human", encoded)
+                self.assertEqual("Private deck" in encoded, labels)
+        self.assertEqual(before, {f.name: f.read_bytes() for f in directory.iterdir()})
+
+    def test_daily_files_fail_closed_on_missing_or_malformed_input(self):
+        directory = Path(self.temp.name) / "relay"
+        directory.mkdir()
+        command = [sys.executable, "-B", str(Path(__file__).with_name("match_summary.py")),
+                   "--events-dir", str(directory)]
+        for payload in (None, "PRIVATE MALFORMED RECORD\n", "[]\n",
+                        '{"event":"game_started","ts":"2026-12-01T00:00:00Z"}\n'):
+            with self.subTest(payload=payload):
+                if payload is not None:
+                    (directory / "events-2026-12-01.jsonl").write_text(payload)
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("PRIVATE MALFORMED RECORD", result.stderr)
 
     def test_empty_database_is_not_a_zero_win_rate(self):
         report = summarize(self.db)
