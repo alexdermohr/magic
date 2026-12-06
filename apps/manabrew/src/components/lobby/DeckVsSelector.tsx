@@ -9,7 +9,7 @@ import { DeckSelectionCard } from "./DeckSelectionCard";
 import { useIsShortScreen, useIsTouch } from "@/hooks/useBreakpoints";
 import { useTheme } from "@/hooks/useTheme";
 import { cn } from "@/lib/utils";
-import { chooseRandomBotDecks } from "./randomBotDecks";
+import { chooseRandomBotDecks, recentBotDeckNames, recordBotGame } from "./randomBotDecks";
 import { toast } from "sonner";
 import { ROUTES } from "@/lib/constants";
 import { resolveAiOpponent } from "@/lib/aiOpponent";
@@ -464,6 +464,8 @@ export function DeckVsSelector({
       targets.length,
       occupied.map((deck) => deck.name),
       occupied.map((deck) => deck.sourceDeck),
+      Math.random,
+      recentBotDeckNames(),
     );
     if (!chosen.length) {
       toast.info("No different playable deck is available.");
@@ -503,6 +505,7 @@ export function DeckVsSelector({
       setStarting(false);
       return;
     }
+    recordBotGame(launch.opponentDecks.map((deck) => deck.name));
     if (launch.playerDeck.source === "hub" || launch.playerDeck.source === "preset") {
       void reportPublishedDeckPlay(launch.playerDeck.sourceId, launch.playerDeck.sourceDeck);
     }

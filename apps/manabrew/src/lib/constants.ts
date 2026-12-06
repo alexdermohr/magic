@@ -43,6 +43,7 @@ export const STORAGE_KEYS = {
   DECK_EDITOR_PRESENTATION: "manabrew-deck-editor-presentation",
   FORGE_WASM_VALIDATION: "manabrew-forge-wasm-validation",
   DECK_BRACKETS: "manabrew-deck-brackets",
+  BOT_OPPONENT_HISTORY: "manabrew-bot-opponent-history",
 } as const;
 
 export { DEFAULT_DECK_NAME, DEFAULT_IMPORT_NAME } from "./deckNames.constants";
