@@ -10,7 +10,7 @@ import type { QueuedDeck } from "@/types/server";
 export const ANALYSIS_CONCURRENCY = 4;
 
 /** Bump when `assessBracket` changes, so every stored bracket is recomputed. */
-export const DECK_BRACKET_CACHE_VERSION = 1;
+export const DECK_BRACKET_CACHE_VERSION = 2;
 const DECK_BRACKET_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DECK_BRACKET_CACHE_LIMIT = 500;
 

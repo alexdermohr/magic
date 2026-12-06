@@ -36,7 +36,7 @@ Deck
 1 Solitude
 1 Subtlety
 1 Overlord of the Hauntwoods
-1 Chulane, Teller of Tales
+1 Saryth, the Viper's Fang
 1 Vizier of the Menagerie
 1 Momir Vig, Simic Visionary
 1 Overcharged Amalgam

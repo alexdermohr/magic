@@ -1,4 +1,16 @@
-# Helga, Skittish Seer — Bant Creature-Engine (V2, Thorn Mammoth und Schutzrevision)
+# Helga, Skittish Seer — Bant Creature-Engine (V3)
+
+## V3 – Bracket-3-Korrektur (6. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt), identischer [V3-Snapshot](versions/2026-12-06-b3-v3.txt).
+
+**Chulane, Teller of Tales → Saryth, the Viper's Fang.** Der bislang übersehene Spellbook-Eintrag [1636-3314](https://commanderspellbook.com/combo/1636-3314/) kombiniert Chulane und Intruder Alarm mit einer weiteren Kreatur und Manaquellen zu wiederholtem Kartenziehen und Enttappen. EDHREC bewertete ihn am 6.12.2026 mit Bracket 4 (16 Stimmen, nicht kontrovers). Chulane ist im vorhandenen Kartenziehpaket entbehrlicher als Intruder Alarm, der die charakteristische Untap-Engine stützt.
+
+Saryth kostet {2}{G}{G}, löst Helgas Cast-Fähigkeit aus und enttappt für {1} und Tappen eine andere eigene Kreatur oder ein Land. Andere **ungetappte** eigene Kreaturen haben Hexproof, getappte Deathtouch; getappte Helga ist also nicht allein durch Saryth vor Removal geschützt. Der Verlust des Chulane-Kartenziehens und zusätzlichen Landspiels wird bewusst zugunsten der spezifischen Helga-Synergie akzeptiert.
+
+Die reale Scryfall-Prüfung bestätigt Saryth als legal, grün, kein Game Changer. Die geänderte Liste wurde vor Mutation über Commander Spellbook und EDHREC bewertet: Bracket 3, drei Game Changer, keine als B4 bewerteten Zweikartenkombos, keine Providerlücke. Die bestehenden mehrteiligen Engines und die beiden als Bracket 2 bewerteten Intruder-Alarm-Varianten bleiben. 100 Karten, 36 Länder, Commander und übrige Karten unverändert. Kein Nachweis einer realen Siegquote oder Turn-to-Win-Verteilung.
+
+Die folgenden Abschnitte dokumentieren den historischen Stand V2; die Chulane-Erwähnung dort beschreibt die vorherige Liste.
 
 **Stand:** 3. November 2026. **Ziel:** obere Leistungsgrenze von Commander Bracket 3 (Upgraded). **Budget:** offen.
 
