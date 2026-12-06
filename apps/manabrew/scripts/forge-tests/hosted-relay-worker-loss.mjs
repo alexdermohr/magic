@@ -1,8 +1,11 @@
 // Run only with an empty disposable relay bound to 127.0.0.1:29443.
-// The test owns its host process and kills only that process's Forge worker.
+// Set MANABREW_TEST_NATIVE_RELAY to own a local relay and test a full relay
+// restart; with MANABREW_TEST_WORKER_FAULT=kill or stop, test worker loss instead.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
@@ -19,6 +22,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const timeout = async (label, fn, ms = 90000) => {
   const end = Date.now()+ms;
   while (Date.now()<end) {
+    assert.equal(misdelivery,undefined,"private state or prompt reached the wrong seat");
     const result = await fn();
     if (result) return result;
     await sleep(20);
@@ -27,20 +31,73 @@ const timeout = async (label, fn, ms = 90000) => {
 };
 const decisions = Number(process.env.MANABREW_TEST_RECOVERY_DECISIONS??10);
 assert(Number.isSafeInteger(decisions)&&decisions>=10&&decisions<=5000);
-const fault = process.env.MANABREW_TEST_WORKER_FAULT??"kill";
-assert(["kill","stop"].includes(fault));
+const relayBinary = process.env.MANABREW_TEST_NATIVE_RELAY;
+const fault = process.env.MANABREW_TEST_WORKER_FAULT??(relayBinary?"relay-restart":"kill");
+assert(["kill","stop","relay-restart"].includes(fault));
+const relayRestart=fault==="relay-restart";
+assert(!relayRestart||relayBinary,"relay restart requires an owned relay binary");
 const commander = decisions>80?"Yargle and Multani":"Ghalta, Primal Hunger";
 const clients = [];
+let misdelivery;
 const tag = "RecoveryFixture"+process.pid;
 let host;
 let hostExit;
+let relay;
 let gameId;
+async function stopRelay() {
+  if (!relay) return;
+  if (relay.pid && relay.exitCode===null && relay.signalCode===null) {
+    const exited=once(relay,"exit");
+    relay.kill("SIGKILL");
+    await exited;
+  }
+  relay=undefined;
+}
+async function startRelay() {
+  assert(relayBinary && !relay);
+  // Fail before spawning if either of the fixture's ports is occupied.
+  for (const port of [29443,29444]) {
+    const probe=createServer();
+    try {
+      probe.listen(port,"127.0.0.1");
+      await once(probe,"listening");
+    } finally {
+      if (probe.listening) await new Promise((ok,fail)=>probe.close(e=>e?fail(e):ok()));
+    }
+  }
+  let spawnError;
+  relay=spawn(resolve(relayBinary),[],{cwd:scratch,env:{
+    PATH:process.env.PATH,HOME:scratch,FORGE_HOST:"127.0.0.1",
+    FORGE_PORT:"29443",FORGE_HEALTH_PORT:"29444",FORGE_MAX_ROOMS:"4",
+    MANABREW_SERVER_KEY:"forge",MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S:"120",
+  },stdio:"ignore"});
+  relay.on("error",error=>{spawnError=error;});
+  await timeout("owned relay health",async()=>{
+    if (spawnError) throw spawnError;
+    assert.equal(relay.exitCode,null,"fixture relay exited");
+    assert.equal(relay.signalCode,null,"fixture relay killed");
+    try {
+      const response=await fetch("http://127.0.0.1:29444/health",{signal:AbortSignal.timeout(1000)});
+      return response.ok;
+    } catch { return false; }
+  },15000);
+}
+function journalIdentity() {
+  const files=readdirSync(journal);
+  assert.equal(files.length,1);
+  return {file:files[0],digest:createHash("sha256").update(readFileSync(join(journal,files[0]))).digest("hex")};
+}
 const send = (c, data) => c.ws.send(JSON.stringify(data));
 async function connect(name, device, seat) {
   const c = {name,device,seat,ws:new WebSocket(url),messages:[],view:null,publicView:null};
   clients.push(c);
   c.ws.addEventListener("message", e => {
     const m=JSON.parse(e.data);
+    if (m.type==="StateUpdate" && (m.state.kind==="state" || m.state.kind==="prompt") &&
+        m.state.forPlayer && m.state.forPlayer!=="player-"+c.seat) {
+      misdelivery={expected:"player-"+c.seat,received:m.state.forPlayer};
+      return;
+    }
     if (m.type==="StateUpdate" && m.state.kind==="state") {
       const view=m.state.state.gameView;
       if (m.state.forPlayer==="player-"+c.seat) c.view=view;
@@ -86,6 +143,7 @@ function makeDeck(seat) {
   return {name:"Recovery synthetic "+seat,cards:Array.from({length:99},(_,i)=>card(decisions<=80&&seat!==0&&i>=40?"Llanowar Elves":"Forest")),commanders:[card(commander)]};
 }
 try {
+  if (relayBinary) await startRelay();
   const initial = await connect(tag+"-0",tag+"-device-0",0);
   send(initial,{type:"ListRooms"});
   const empty=await receive(initial,m=>m.type==="RoomList","empty isolated relay");
@@ -128,7 +186,9 @@ try {
     send(c,{type:"SetDeckSelection",deck_name:"Recovery synthetic "+i,deck:makeDeck(i),commander_name:commander});
     send(c,{type:"SetReady",ready:true});
   }
-  await roomUpdate(human,r=>r.players.length===4&&r.players.every(p=>p.selected_deck_name&&p.ready));
+  const initialRoster=(await roomUpdate(human,r=>r.players.length===4&&r.players.every(p=>p.selected_deck_name&&p.ready))).room.players;
+  const seatIdentity=roster=>roster.map(x=>({username:x.username,seat_index:x.seat_index,is_bot:x.is_bot})).sort((a,b)=>a.seat_index-b.seat_index);
+  const oldSeatIdentity=seatIdentity(initialRoster);
   send(human,{type:"StartGame"});
   const started=await receive(human,m=>m.type==="GameStarted","start game");
   gameId=started.game_id;
@@ -151,7 +211,7 @@ try {
   latencies.sort((a,b)=>a-b);
   console.log("RELAY_DECISIONS",{count:latencies.length,elapsedMs:Math.round(elapsed),p50Ms:Math.round(latencies[Math.floor(latencies.length*.5)]),p95Ms:Math.round(latencies[Math.floor(latencies.length*.95)])});
   await timeout("all private views",()=>seats.every(c=>c.view?.gameId===gameId));
-  const observer=await connect(tag+"-observer",tag+"-observer-device",-1);
+  let observer=await connect(tag+"-observer",tag+"-observer-device",-1);
   send(observer,{type:"JoinRoom",room_id:room.room_id,observe:true});
   send(observer,{type:"RequestResync"});
   await timeout("observer view",()=>observer.publicView?.gameId===gameId);
@@ -159,41 +219,88 @@ try {
   const oldPublic=observer.publicView;
   const oldPid=await timeout("worker pid",workerPid);
   const oldPrompt=p;
-  // Retain bot/observer sockets; reconnect the human while the host rebuilds.
-  const closed=once(human.ws,"close");
-  human.ws.close();
-  await closed;
-  await roomUpdate(seats[1],r=>r.players.some(x=>x.username===human.name&&!x.connected));
-  assert.equal(workerPid(),oldPid);
-  const faultAt=performance.now();
-  process.kill(oldPid,fault==="stop"?"SIGSTOP":"SIGKILL");
-  const replacement=await timeout("replacement worker",()=>{
-    const pid=workerPid();return pid&&pid!==oldPid?pid:false;
-  },150000);
-  human=await connect(human.name,human.device,0);
-  assert.equal(human.reconnected,true);
-  seats[0]=human;
-  send(human,{type:"RequestResync"});
-  p=await getPrompt(human,oldPrompt.promptId,Math.min(600000,Math.max(120000,60000+decisions*100))+10000);
-  const recoveryMs=Math.round(performance.now()-faultAt);
-  assert.deepEqual({...p,promptId:oldPrompt.promptId},oldPrompt);
-  assert.deepEqual(human.view,oldViews[0]);
-  for(let i=1;i<4;i++)assert.deepEqual(seats[i].view,oldViews[i]);
-  assert.deepEqual(observer.publicView,oldPublic);
-  assert.notEqual(oldPid,replacement);
-  // Relay routes a stale response but the host must reject it.
-  answer(human,oldPrompt);
-  const rejected=await receive(human,m=>m.type==="StateUpdate"&&m.state.kind==="error","stale response rejection");
-  assert.equal(rejected.state.error.code,"stalePrompt");
+  let recoveryMs;
+  if (relayRestart) {
+    const previousJournal=journalIdentity();
+    const previousHost=host.pid;
+    const faultAt=performance.now();
+    assert(clients.every(c=>c.ws.readyState===WebSocket.OPEN));
+    await stopRelay();
+    await timeout("old sockets closed",()=>clients.every(c=>c.ws.readyState===WebSocket.CLOSED),10000);
+    await startRelay();
+    human=await connect(human.name,human.device,0);
+    assert.equal(human.reconnected,false,"fresh relay must not retain old sessions");
+    const resurrected=await timeout("resurrected room",async()=>{
+      send(human,{type:"ListRooms"});
+      const m=await receive(human,m=>m.type==="RoomList","room list");
+      return m.rooms.find(r=>r.room_id===room.room_id && r.room_name===tag);
+    });
+    assert.equal(resurrected.host,room.host);
+    assert.deepEqual(seatIdentity(resurrected.players),oldSeatIdentity);
+    seats[0]=human;
+    for (let i=0;i<4;i++) {
+      if (i!==0) seats[i]=await connect(seats[i].name,seats[i].device,i);
+      const c=seats[i];
+      assert.equal(c.reconnected,false);
+      send(c,{type:"JoinRoom",room_id:room.room_id,as_bot:i!==0});
+      const joined=await roomUpdate(c,r=>r.players.some(x=>x.username===c.name&&x.connected));
+      assert.deepEqual(seatIdentity(joined.room.players),oldSeatIdentity);
+      send(c,{type:"RequestResync"});
+      const started=await receive(c,m=>m.type==="GameStarted","resumed game");
+      assert.equal(started.game_id,gameId);
+      assert.deepEqual(started.player_order,seats.map(x=>x.name));
+    }
+    observer=await connect(observer.name,observer.device,-1);
+    send(observer,{type:"JoinRoom",room_id:room.room_id,observe:true});
+    send(observer,{type:"RequestResync"});
+    p=await getPrompt(human);
+    await timeout("resumed private and public views",()=>seats.every(c=>c.view?.gameId===gameId)&&observer.publicView?.gameId===gameId);
+    recoveryMs=Math.round(performance.now()-faultAt);
+    assert.deepEqual(p,oldPrompt,"relay restart must not recreate or advance the engine prompt");
+    assert.deepEqual(seats.map(c=>c.view),oldViews);
+    assert.deepEqual(observer.publicView,oldPublic);
+    assert.equal(host.pid,previousHost);
+    assert.equal(workerPid(),oldPid);
+    assert.deepEqual(journalIdentity(),previousJournal,"relay restart must not change the durable decision prefix");
+    assert.equal(recoveryLog,false,"relay restart should not replace the Forge worker");
+  } else {
+    // Retain bot/observer sockets; reconnect the human while the host rebuilds.
+    const closed=once(human.ws,"close");
+    human.ws.close();
+    await closed;
+    await roomUpdate(seats[1],r=>r.players.some(x=>x.username===human.name&&!x.connected));
+    assert.equal(workerPid(),oldPid);
+    const faultAt=performance.now();
+    process.kill(oldPid,fault==="stop"?"SIGSTOP":"SIGKILL");
+    const replacement=await timeout("replacement worker",()=>{
+      const pid=workerPid();return pid&&pid!==oldPid?pid:false;
+    },150000);
+    human=await connect(human.name,human.device,0);
+    assert.equal(human.reconnected,true);
+    seats[0]=human;
+    send(human,{type:"RequestResync"});
+    p=await getPrompt(human,oldPrompt.promptId,Math.min(600000,Math.max(120000,60000+decisions*100))+10000);
+    recoveryMs=Math.round(performance.now()-faultAt);
+    assert.deepEqual({...p,promptId:oldPrompt.promptId},oldPrompt);
+    assert.deepEqual(human.view,oldViews[0]);
+    for(let i=1;i<4;i++)assert.deepEqual(seats[i].view,oldViews[i]);
+    assert.deepEqual(observer.publicView,oldPublic);
+    assert.notEqual(oldPid,replacement);
+    // Relay routes a stale response but the host must reject it.
+    answer(human,oldPrompt);
+    const rejected=await receive(human,m=>m.type==="StateUpdate"&&m.state.kind==="error","stale response rejection");
+    assert.equal(rejected.state.error.code,"stalePrompt");
+  }
   answer(human,p);
   const next=await getPrompt(human,p.promptId);
   assert(next.promptId>p.promptId);
-  await timeout("actual host recovery log",()=>recoveryLog,5000);
+  if (!relayRestart) await timeout("actual host recovery log",()=>recoveryLog,5000);
   const files=readdirSync(journal);
   assert.equal(files.length,1);
-  console.log("RELAY_NATIVE_WORKER_RECOVERY_PASS",{gameId,oldPrompt:oldPrompt.promptId,restoredPrompt:p.promptId,nextPrompt:next.promptId,journalBytes:statSync(join(journal,files[0])).size,fault,recoveryMs});
+  console.log(relayRestart?"RELAY_RESTART_RECOVERY_PASS":"RELAY_NATIVE_WORKER_RECOVERY_PASS",{gameId,oldPrompt:oldPrompt.promptId,restoredPrompt:p.promptId,nextPrompt:next.promptId,journalBytes:statSync(join(journal,files[0])).size,fault,recoveryMs});
   send(human,{type:"LeaveRoom"});
   await timeout("explicit leave journal cleanup",()=>readdirSync(journal).length===0,30000);
+  assert.equal(misdelivery,undefined,"private state or prompt reached the wrong seat");
   console.log("RELAY_EXPLICIT_LEAVE_CLEANUP_PASS");
 }finally{
   for(const c of clients){try{c.ws.close();}catch{}}
@@ -203,5 +310,6 @@ try {
     await Promise.race([exited,sleep(10000)]);
     if(hostExit===undefined){host.kill("SIGKILL");await exited;}
   }
+  await stopRelay();
   rmSync(scratch,{recursive:true,force:true});
 }
