@@ -96,6 +96,53 @@ explicitly counted as unavailable for action statistics. Win counts still includ
 prompt with the seat's view and the decision as one JSON line on stderr; a
 game the engine ends with an exception reports `outcome.reason` `engine_error`.
 
+## Paired Forge strength against a fixed opponent
+
+For an actual strength comparison between two Forge builds, use the existing
+mixed-seat population runner with **identical** options apart from the engine
+and output directory. Keep both engine directories and the external ManaBot
+build immutable for the run. Prefer an explicit personal-deck export and
+pre-register the pod, seed range and stopping point. This example rotates one
+Forge seat against three unchanged ManaBots, reducing the ceiling effect of
+two stronger Forge seats winning most games. Omit `--forge-count 1` for the
+historical two-vs-two rotation.
+
+```sh
+for arm in base candidate; do
+  node scripts/engine-bench/manabot-pop.mjs \
+    --engine "target/engines/$arm" --wasms /path/to/fixed-mana-wasm \
+    --personal-decks /path/to/personal-decks.json \
+    --decks personal:anowon-rogues,personal:helga-skittish-seer,personal:malcolm-breeches-pirates,personal:the-master-multiplied \
+    --forge-count 1 --games 32 --seed-base 510000 --jobs 1 \
+    --out "target/forge-paired/$arm"
+done
+node scripts/engine-bench/manabot-pop.mjs --compare-forge \
+  target/forge-paired/base,target/forge-paired/candidate
+```
+
+The read-only comparison checks the population manifests (fixed input paths
+and hashes, seed range, runtime, seat rotation and configuration), then checks
+actual deck/controller metadata and winning seat for each natural result.
+Only Forge engine artifacts may differ. Unplanned seeds, incompatible manifests,
+and invalid winners are rejected. Missing, timed-out, forced, drawn and other
+non-results are never awarded a win. The JSON reports paired gains/losses,
+complete-pair win-rate difference, a conservative range over incomplete pairs,
+an exploratory exact two-sided discordance test and separate completed/partial
+latency. The per-seed records make seat assignment and discordant outcomes
+auditable. Four pairs are a smoke test, not a strength verdict; use multiple
+distinct representative pods and adequate complete pairs for conclusions.
+
+This compares **Forge engine plus AI** against the same external opponent,
+not two different internal Forge builds inside one game. Only attribute
+differences specifically to AI when the candidate's source/patch delta and
+build inputs establish that isolation. External-policy ceiling/floor effects
+and correlated deck matchups limit generalization; direct decision probes remain
+necessary. Latencies are mixed-seat response intervals; separate controlled
+latency workloads are still needed. Run arms under comparable machine load
+and do not run heavy benchmarks against active production sessions.
+
+Tests: `node --test scripts/engine-bench/forge-strength-pairs.test.mjs`.
+
 ## Forge Commander lethal (default)
 
 The WebImage and hosted native build apply the narrow commander-lethal overlay
