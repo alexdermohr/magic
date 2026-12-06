@@ -250,3 +250,22 @@ a network endpoint or change ingestion. Nonresults do not count as losses, and
 observational win rates do not establish causal deck strength. Known load/probe
 accounts are excluded by prefix; other synthetic fixtures need separate inputs.
 The database may be incomplete or absent in a private installation.
+
+For a private relay that already writes daily JSONL files with
+`MANABREW_EVENTS_DIR` and no hub URL, the same report can read those files
+directly:
+
+```sh
+yarn analytics:matches --events-dir /path/to/relay/events --since 2026-12-01
+```
+
+This reuses the analytics ingester in an in-memory SQLite database, loading
+only start/end events from all retained daily files (including cross-midnight
+games). It ignores hub spool files and full game captures, deduplicates
+identical events, and reports the number of input files, unique match events
+and incomplete trailing lines. Missing files or malformed complete records
+fail instead of silently reporting an empty dataset. Coverage is limited to
+retained files and complete records; a nonzero partial-tail count means the
+input was incomplete. No new persistent database, upload or logging setting
+is created. Keep event files private and enable local collection only as
+part of a coordinated deployment with an appropriate retention policy.
