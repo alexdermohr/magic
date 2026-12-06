@@ -39,7 +39,11 @@ globalThis.Worker = class {
       argv: ["--serve"],
     });
     this.worker.on("message", (data) => this.onmessage?.({ data }));
-    this.worker.on("error", (error) => {
+    this.terminated = false;
+    let failed = false;
+    const fail = (error) => {
+      if (this.terminated || failed) return;
+      failed = true;
       const event = new Event("error", { cancelable: true });
       Object.defineProperties(event, {
         message: { value: error instanceof Error ? error.message : String(error) },
@@ -47,12 +51,17 @@ globalThis.Worker = class {
       });
       this.onerror?.(event);
       if (!event.defaultPrevented) throw error;
-    });
+    };
+    this.worker.on("error", fail);
+    this.worker.on("exit", (code) =>
+      fail(new Error(`Forge child worker exited unexpectedly (code ${code}).`)),
+    );
   }
   postMessage(message) {
     this.worker.postMessage(message);
   }
   terminate() {
+    this.terminated = true;
     void this.worker.terminate();
   }
 };
