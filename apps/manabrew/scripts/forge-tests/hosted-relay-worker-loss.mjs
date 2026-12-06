@@ -3,6 +3,8 @@
 // restart; with MANABREW_TEST_WORKER_FAULT=kill or stop, test worker loss instead.
 // host-restart kills the complete host process and uses opt-in cold recovery.
 // relay-then-host checks successive losses; both-loss must refuse fresh authority.
+// Set MANABREW_TEST_HOST_OWNED_BOTS=1 in host-restart mode to use real native
+// bot clients created by the host rather than the external fixture sockets.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -39,6 +41,8 @@ assert(["kill","stop","relay-restart","host-restart","relay-then-host","both-los
 const relayRestart=fault==="relay-restart"||fault==="relay-then-host";
 const hostRestart=["host-restart","relay-then-host","both-loss"].includes(fault);
 const bothLoss=fault==="both-loss";
+const ownedBots=process.env.MANABREW_TEST_HOST_OWNED_BOTS==="1";
+assert(!ownedBots||fault==="host-restart","owned-bot fixture requires host-restart");
 assert(!(relayRestart||hostRestart)||relayBinary,"process restart requires an owned relay binary");
 const commander = decisions>80?"Yargle and Multani":"Ghalta, Primal Hunger";
 const clients = [];
@@ -196,21 +200,36 @@ try {
   });
   let human=initial;
   const seats=[human];
-  for(let i=0;i<4;i++){
-    const c=i===0?human:await connect(tag+"-"+i,tag+"-device-"+i,i);
-    if(i>0)seats.push(c);
-    send(c,{type:"JoinRoom",room_id:room.room_id,as_bot:i!==0});
-    await roomUpdate(c,r=>r.players.some(p=>p.username===c.name));
-    send(c,{type:"SetDeckSelection",deck_name:"Recovery synthetic "+i,deck:makeDeck(i),commander_name:commander});
-    send(c,{type:"SetReady",ready:true});
+  if (ownedBots) {
+    send(human,{type:"JoinRoom",room_id:room.room_id,as_bot:false});
+    await roomUpdate(human,r=>r.players.some(p=>p.username===human.name));
+    send(human,{type:"SetDeckSelection",deck_name:"Recovery synthetic 0",deck:makeDeck(0),commander_name:commander});
+    send(human,{type:"SetReady",ready:true});
+    const decks=[1,2,3].map(i=>({deckName:"Recovery synthetic "+i,deck:makeDeck(i),commanderName:commander}));
+    send(human,{type:"BroadcastState",state:{kind:"roomRelay",protocol:"self-hosted-node",version:1,messageId:"owned-bots-fixture",roomId:room.room_id,payload:{type:"spawnBot",deck:decks[0],decks,forgeAi:true}}});
+  } else {
+    for(let i=0;i<4;i++){
+      const c=i===0?human:await connect(tag+"-"+i,tag+"-device-"+i,i);
+      if(i>0)seats.push(c);
+      send(c,{type:"JoinRoom",room_id:room.room_id,as_bot:i!==0});
+      await roomUpdate(c,r=>r.players.some(p=>p.username===c.name));
+      send(c,{type:"SetDeckSelection",deck_name:"Recovery synthetic "+i,deck:makeDeck(i),commander_name:commander});
+      send(c,{type:"SetReady",ready:true});
+    }
   }
-  const initialRoster=(await roomUpdate(human,r=>r.players.length===4&&r.players.every(p=>p.selected_deck_name&&p.ready))).room.players;
+  const initialRoster=(await roomUpdate(human,r=>r.players.length===4&&r.players.every(p=>p.connected&&p.selected_deck_name&&p.ready))).room.players;
   const seatIdentity=roster=>roster.map(x=>({username:x.username,seat_index:x.seat_index,is_bot:x.is_bot})).sort((a,b)=>a.seat_index-b.seat_index);
   const oldSeatIdentity=seatIdentity(initialRoster);
+  const names=oldSeatIdentity.map(p=>p.username);
+  const originalBots=initialRoster.filter(p=>p.is_bot).map(p=>p.username).sort();
+  if (ownedBots) {
+    assert.equal(originalBots.length,3);
+    console.log("OWNED_BOTS_STARTED",originalBots);
+  }
   send(human,{type:"StartGame"});
   const started=await receive(human,m=>m.type==="GameStarted","start game");
   gameId=started.game_id;
-  assert.deepEqual(started.player_order,seats.map(c=>c.name));
+  assert.deepEqual(started.player_order,names);
   let p=await getPrompt(human);
   const latencies=[];
   for(let i=0;i<decisions||p.input.type!=="chooseAction";i++){
@@ -288,7 +307,8 @@ try {
     const binding=records[0].retainedBinding;
     assert.equal(binding.request.game_id,gameId);
     assert.equal(binding.request.room_id,room.room_id);
-    assert.deepEqual(binding.request.player_order,seats.map(x=>x.name));
+    assert.deepEqual(binding.request.player_order,names);
+    if (ownedBots) assert.deepEqual(binding.owned_bots.slice().sort(),originalBots);
     const oldFence=records.filter(r=>r.kind==="promptFence").at(-1).through;
     assert(oldFence>=oldPrompt.promptId);
     const previousHost=host.pid;
@@ -302,7 +322,9 @@ try {
       const row=execFileSync("ps",["-p",String(oldPid),"-o","args="],{encoding:"utf8"});
       if(row.includes(node+" --forge-engine-worker ")) process.kill(oldPid,"SIGKILL");
     } catch(e) { if(e.status!==1&&e.code!=="ESRCH") throw e; }
-    await timeout("retained host disconnected",()=>seats[1].messages.some(m=>m.type==="PlayerDisconnected"&&m.username===room.host),15000);
+    const disconnectObserver=ownedBots?human:seats[1];
+    await timeout("retained host disconnected",()=>disconnectObserver.messages.some(m=>m.type==="PlayerDisconnected"&&m.username===room.host),15000);
+    if (ownedBots) await timeout("owned bots disconnected",()=>originalBots.every(name=>human.messages.some(m=>m.type==="PlayerDisconnected"&&m.username===name)),15000);
     if (bothLoss) {
       const before=journalIdentity();
       await stopRelay();
@@ -353,6 +375,16 @@ try {
       assert.equal(retained.room_id,room.room_id);
       assert.equal(retained.host,room.host);
       assert.deepEqual(seatIdentity(retained.players),oldSeatIdentity);
+      if (ownedBots) {
+        await timeout("original owned bots connected",async()=>{
+          send(human,{type:"ListRooms"});
+          const current=(await receive(human,m=>m.type==="RoomList","current roster")).rooms.find(r=>r.room_id===room.room_id);
+          if (!current) return false;
+          assert.deepEqual(seatIdentity(current.players),oldSeatIdentity);
+          return current.players.length===4&&current.players.every(p=>p.connected);
+        },15000);
+        console.log("ALL_ORIGINAL_OWNED_BOTS_RECONNECTED",originalBots);
+      }
       answer(human,oldPrompt);
       const rejected=await receive(human,m=>m.type==="StateUpdate"&&m.state.kind==="error","stale response rejection");
       assert.equal(rejected.state.error.code,"stalePrompt");
