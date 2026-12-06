@@ -47,6 +47,8 @@ const PRIVATE_MESSAGE_MISSING_PLAYER: &str =
 
 struct RelayClient {
     username: String,
+    player_id: Option<String>,
+    reconnected: bool,
     outbound: tokio_mpsc::UnboundedSender<Message>,
     supports_game_rematch: bool,
     pending_messages: VecDeque<ServerMessage>,
@@ -146,6 +148,7 @@ impl EngineSession {
 }
 
 struct BotState {
+    username: String,
     handle: JoinHandle<()>,
     shutdown: Arc<tokio::sync::Notify>,
 }
@@ -200,6 +203,7 @@ struct GameStart {
 
 #[derive(Default)]
 struct HostSnapshot {
+    retained_enabled: bool,
     room_info: Option<RoomInfo>,
     resume_token: Option<String>,
     game: Option<GameStart>,
@@ -555,7 +559,17 @@ async fn host_one_room(
         "starting room host"
     );
 
-    let snapshot: SharedHostSnapshot = Arc::new(Mutex::new(HostSnapshot::default()));
+    if shell.is_some() && std::env::var("SELF_HOSTED_NODE_FORGE_COLD_RECOVERY").ok().as_deref() == Some("1") {
+        return Err("cold recovery is not available for a bridged host".into());
+    }
+    let mut retained_startup = java_backend::retained_startup(&config)?;
+    if let Some(startup) = &retained_startup {
+        config.username = startup.username.clone();
+    }
+    let snapshot: SharedHostSnapshot = Arc::new(Mutex::new(HostSnapshot {
+        retained_enabled: retained_startup.is_some(),
+        ..HostSnapshot::default()
+    }));
     let engine_session: SharedEngineSession = Arc::new(Mutex::new(None));
     if let Some(sessions) = &sessions {
         if let Ok(mut registered) = sessions.lock() {
@@ -565,9 +579,18 @@ async fn host_one_room(
     let bot_state: SharedBotState = Arc::new(Mutex::new(Vec::new()));
     let (outbound_tx, mut outbound_rx) = tokio_mpsc::unbounded_channel::<ClientMessage>();
 
+    let device = retained_startup.as_ref().map(|startup| startup.device.clone());
     let mut host =
-        RelayClient::connect(&config.relay_url, &config.username, &config.password).await?;
-    let mut room_id = establish_room(&mut host, &config, &snapshot).await?;
+        RelayClient::connect(&config.relay_url, &config.username, &config.password, device.as_deref()).await?;
+    let retained = retained_startup.as_mut().and_then(|startup| startup.journal.take());
+    let resumed = retained.is_some();
+    let mut room_id = if let Some(journal) = retained {
+        resume_retained_host(
+            &mut host, &config, &engine_session, &snapshot, &bot_state, &outbound_tx, journal,
+        ).await?
+    } else {
+        establish_room(&mut host, &config, &snapshot).await?
+    };
 
     // Keep the sender alive without a shell, or `recv()` spins the select.
     let (bridge, mut bridge_rx, _idle_bridge_tx) = match shell {
@@ -593,7 +616,7 @@ async fn host_one_room(
         let _ = ready.send(room_id.clone());
     }
 
-    if config.bot_enabled {
+    if config.bot_enabled && !resumed {
         spawn_bots(
             &config,
             std::slice::from_ref(&config.bot_deck),
@@ -638,7 +661,7 @@ async fn host_one_room(
             }
             attempt += 1;
             let mut client =
-                match RelayClient::connect(&config.relay_url, &config.username, &config.password)
+                match RelayClient::connect(&config.relay_url, &config.username, &config.password, device.as_deref())
                     .await
                 {
                     Ok(client) => client,
@@ -995,6 +1018,106 @@ fn resume_room_request(
     }
 }
 
+fn retained_binding(
+    config: &Config,
+    client: &RelayClient,
+    snapshot: &SharedHostSnapshot,
+    bot_state: &SharedBotState,
+    room_id: &str,
+    forge_ai: bool,
+) -> Option<java_backend::RetainedBinding> {
+    let owned: HashSet<_> = bot_state.lock().ok()?.iter().map(|bot| bot.username.clone()).collect();
+    let snap = snapshot.lock().ok()?;
+    if !snap.retained_enabled {
+        return None;
+    }
+    let room = snap.room_info.as_ref()?;
+    let game = snap.game.as_ref()?;
+    if room.room_id != room_id || room.host != config.username || !room.hosted
+        || room.engine != EngineKind::Forge || room.draft_config.is_some() || room.sealed_config.is_some()
+    {
+        return None;
+    }
+    let mut request = resume_room_request(config, snap.resume_token.as_deref()?, game, room);
+    request.official_key = None;
+    request.password = None;
+    request.seat_indices.as_ref()?;
+    let owned_bots = request.bot_players.iter().filter(|name| owned.contains(*name)).cloned().collect();
+    Some(java_backend::RetainedBinding {
+        version: 1, relay_url: config.relay_url.clone(), host_username: config.username.clone(),
+        host_player_id: client.player_id.clone()?, forge_ai, owned_bots, request,
+    })
+}
+
+async fn resume_retained_host(
+    client: &mut RelayClient,
+    config: &Config,
+    engine_session: &SharedEngineSession,
+    snapshot: &SharedHostSnapshot,
+    bot_state: &SharedBotState,
+    outbound_tx: &tokio_mpsc::UnboundedSender<ClientMessage>,
+    journal: java_backend::RetainedJournal,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let binding = journal.binding.clone();
+    let spec = &binding.request;
+    // A prior live relay restart legitimately changes its ephemeral player ID.
+    // Require authenticated reclaim of a current service session, then let
+    // ResumeRetainedRoom verify its exact room attachment, token and roster.
+    // A cold disk journal alone cannot establish a fresh relay session.
+    if !client.reconnected || client.player_id.is_none() {
+        return Err("relay no longer retains the original host identity".into());
+    }
+    {
+        let mut snap = snapshot.lock().map_err(|error| error.to_string())?;
+        snap.resume_token = Some(spec.resume_token.clone());
+        snap.game = Some(GameStart {
+            game_id: spec.game_id.clone(), player_order: spec.player_order.clone(),
+            player_decks: spec.player_decks.clone(), starting_life: spec.starting_life,
+        });
+        snap.supports_game_rematch = client.supports_game_rematch;
+    }
+    // Never use ordinary ResumeRoom for a journal recovered from disk.
+    client.send(&ClientMessage::ResumeRetainedRoom(spec.clone())).await?;
+    let room = time::timeout(Duration::from_secs(30), wait_for_room_resumed(client, engine_session, snapshot))
+        .await??.ok_or("relay rejected retained game")?;
+    if room.room_id != spec.room_id || room.host != config.username || room.status != RoomStatus::InGame
+        || !snapshot.lock().map_err(|error| error.to_string())?.game.as_ref()
+            .is_some_and(|game| game.game_id == spec.game_id)
+    {
+        return Err("retained game changed during confirmation".into());
+    }
+    snapshot.lock().map_err(|error| error.to_string())?.room_info = Some(room);
+    let bots = spec.bot_players.iter().cloned().collect();
+    maybe_start_hosted_engine(
+        config, engine_session, snapshot, outbound_tx, spec.game_id.clone(),
+        spec.player_order.clone(), spec.player_decks.clone(), spec.starting_life,
+        &bots, binding.forge_ai, None, Some(journal),
+    );
+    if engine_session.lock().map_err(|error| error.to_string())?.is_none() {
+        return Err("retained engine session could not be started".into());
+    }
+    // Restore only bot clients originally owned by this process, under their
+    // exact names and original selections; external bots retain their own lifecycle.
+    let mut guard = bot_state.lock().map_err(|error| error.to_string())?;
+    for name in &binding.owned_bots {
+        let index = spec.player_order.iter().position(|player| player == name).ok_or("retained bot seat missing")?;
+        let deck = spec.player_decks.iter().find(|deck| &deck.username == name).ok_or("retained bot deck missing")?;
+        guard.push(spawn_bot_task(config, BotConfig {
+            username: name.clone(), password: config.password.clone(), room_id: spec.room_id.clone(),
+            seat_index: spec.seat_indices.as_ref().and_then(|seats| seats.get(index)).copied(),
+            room_password: config.room_password.clone(),
+            selection: Some(BotDeckSelection {
+                deck_name: deck.deck_name.clone(), deck: deck.deck.clone(),
+                published_deck_id: deck.published_deck_id.clone(), commander_name: deck.commander_name.clone(),
+                avatar_url: deck.avatar_url.clone(),
+            }),
+            agent: config.bot_agent, answer_delay_ms: None,
+        }));
+    }
+    info!(room_id = %spec.room_id, game_id = %spec.game_id, "retained host session confirmed");
+    Ok(spec.room_id.clone())
+}
+
 async fn wait_for_room_resumed(
     client: &mut RelayClient,
     engine_session: &SharedEngineSession,
@@ -1222,7 +1345,6 @@ fn spawn_bots(config: &Config, decks: &[DeckSelection], room_id: &str, bot_state
     for (index, deck) in decks.iter().take(open_seats).enumerate() {
         let tag = rand::thread_rng().gen_range(1000..10000);
         let username = format!("{}{}@{tag}", config.bot_username, index + 1);
-        let relay_url = config.relay_url.clone();
         let bot_config = BotConfig {
             username,
             password: config.password.clone(),
@@ -1239,15 +1361,21 @@ fn spawn_bots(config: &Config, decks: &[DeckSelection], room_id: &str, bot_state
             agent: config.bot_agent,
             answer_delay_ms: None,
         };
-        let shutdown = Arc::new(tokio::sync::Notify::new());
-        let bot_shutdown = shutdown.clone();
-        let handle = tokio::spawn(async move {
-            if let Err(error) = run_bot(relay_url, bot_config, bot_shutdown).await {
-                error!(%error, "bot task exited");
-            }
-        });
-        guard.push(BotState { handle, shutdown });
+        guard.push(spawn_bot_task(config, bot_config));
     }
+}
+
+fn spawn_bot_task(config: &Config, bot_config: BotConfig) -> BotState {
+    let username = bot_config.username.clone();
+    let relay_url = config.relay_url.clone();
+    let shutdown = Arc::new(tokio::sync::Notify::new());
+    let bot_shutdown = shutdown.clone();
+    let handle = tokio::spawn(async move {
+        if let Err(error) = run_bot(relay_url, bot_config, bot_shutdown).await {
+            error!(%error, "bot task exited");
+        }
+    });
+    BotState { username, handle, shutdown }
 }
 
 fn stop_bots(bot_state: &SharedBotState) {
@@ -1600,6 +1728,10 @@ async fn handle_server_message(
                     seats: left_the_relay,
                 });
             }
+            let binding = retained_binding(config, client, snapshot, bot_state, &room_id, *forge_ai);
+            if snapshot.lock().ok().is_some_and(|snap| snap.retained_enabled) && binding.is_none() {
+                warn!(game_id, "retained authority unavailable; using worker-only recovery");
+            }
             maybe_start_hosted_engine(
                 config,
                 engine_session,
@@ -1611,6 +1743,8 @@ async fn handle_server_message(
                 starting_life,
                 bot_usernames,
                 *forge_ai,
+                binding,
+                None,
             );
         }
         ServerMessage::RoomTransport { members, .. } => {
@@ -1904,6 +2038,8 @@ fn maybe_start_hosted_engine(
     starting_life: i32,
     bot_usernames: &HashSet<String>,
     forge_ai: bool,
+    retained_binding: Option<java_backend::RetainedBinding>,
+    retained_journal: Option<java_backend::RetainedJournal>,
 ) {
     if !config.engine_enabled {
         debug!("hosted engine disabled for this node");
@@ -2154,6 +2290,8 @@ fn maybe_start_hosted_engine(
                         game_over_tx,
                         cancel,
                         engine_clock,
+                        retained_binding,
+                        retained_journal,
                     )
                 }));
                 finish_hosted_engine(
@@ -3058,6 +3196,7 @@ impl RelayClient {
         relay_url: &str,
         username: &str,
         password: &str,
+        device: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         info!(relay_url, username, "connecting relay client");
         let (socket, _) = connect_async_with_config(relay_url, None, true).await?;
@@ -3066,6 +3205,8 @@ impl RelayClient {
         let writer = tokio::spawn(relay_writer(write, outbound_rx));
         let mut client = Self {
             username: username.to_string(),
+            player_id: None,
+            reconnected: false,
             outbound,
             supports_game_rematch: false,
             pending_messages: VecDeque::new(),
@@ -3079,7 +3220,7 @@ impl RelayClient {
                 service: true,
                 identity: Some(IdentityProof {
                     token: Some(self_minted_identity_token("node", username)),
-                    device: None,
+                    device: device.map(str::to_owned),
                 }),
                 client_platform: ClientPlatform::Unknown,
                 client_version: None,
@@ -3098,9 +3239,13 @@ impl RelayClient {
                     success,
                     error,
                     features,
+                    player_id,
+                    reconnected,
                     ..
                 }) => {
                     if success {
+                        self.player_id = player_id;
+                        self.reconnected = reconnected == Some(true);
                         self.supports_game_rematch = features.iter().any(|feature| {
                             feature == manabrew_relay_protocol::FEATURE_GAME_REMATCH
                         });
