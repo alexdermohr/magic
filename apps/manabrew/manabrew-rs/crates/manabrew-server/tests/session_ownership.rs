@@ -732,3 +732,154 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
         .unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retained_host_recovery_requires_original_session_game_and_roster() {
+    use manabrew_server::{
+        lobby,
+        protocol::{EngineKind, GameFormat, PlayerDeckInfo, RoomStatus},
+        replay::GameReplayCache,
+    };
+    use serde_json::json;
+
+    async fn service_client(
+        listener: &TcpListener,
+        state: Arc<ServerState>,
+        name: &str,
+    ) -> (TestSocket, JoinHandle<Result<(), ServerError>>, serde_json::Value) {
+        let (mut socket, task) = test_client(listener, state).await;
+        send(&mut socket, json!({
+            "type": "Authenticate", "username": name, "password": "test-key",
+            "service": true, "identity": {"device": format!("fixture-service-{name}")}
+        })).await;
+        let auth = receive(&mut socket, "AuthResult").await;
+        assert_eq!(auth["success"], true);
+        (socket, task, auth)
+    }
+
+    async fn rejected(socket: &mut TestSocket, request: serde_json::Value) {
+        send(socket, request).await;
+        let error = receive(socket, "Error").await;
+        assert_eq!(error["code"], "invalid_resume_token");
+    }
+
+    let state = Arc::new(ServerState::new(
+        "test-key".into(), 4, None, analytics::AnalyticsHandle::disabled(), None, None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut host, host_task, auth) = service_client(&listener, state.clone(), "recovery-host").await;
+    let host_id = auth["player_id"].as_str().unwrap().to_owned();
+    let (mut human, human_task, human_id) = named_client(&listener, state.clone(), "human").await;
+    let (mut bot, bot_task, bot_id) = named_client(&listener, state.clone(), "bot").await;
+    let (mut foreign, foreign_task, _) = service_client(&listener, state.clone(), "foreign-host").await;
+    let (info, _) = lobby::create_room_sync(
+        &state, &host_id, "Retained game fixture".into(), 4,
+        GameFormat::Commander, manabrew_server::protocol::PROTOCOL_VERSION, true,
+        EngineKind::Forge, None, None, None, None, Some(90), None,
+    ).unwrap();
+    let room_id = info.room_id;
+    lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();
+    lobby::join_room_sync(&state, &bot_id, &room_id, false, true, None, Some(2)).unwrap();
+
+    let game_id = "retained-game";
+    let names = vec!["human".to_string(), "bot".to_string()];
+    let decks: Vec<_> = names.iter().map(|name| PlayerDeckInfo {
+        username: name.clone(),
+        deck_name: format!("{name} deck"),
+        deck: Default::default(),
+        published_deck_id: None,
+        commander_name: None,
+        avatar_url: None,
+    }).collect();
+    let cached = json!({"kind":"state","state":{"gameId":game_id}});
+    let token = {
+        let mut room = state.rooms.get_mut(&room_id).unwrap();
+        room.status = RoomStatus::InGame;
+        room.game_started = true;
+        let mut replay = GameReplayCache::new(
+            game_id.into(), names.clone(), decks.clone(), vec!["human".into()], 40,
+        );
+        replay.last_state = Some(cached.clone());
+        room.replay = Some(replay);
+        room.resume_token.clone()
+    };
+    let request = json!({
+        "type":"ResumeRetainedRoom", "room_id":room_id, "resume_token":token,
+        "room_name":"Retained game fixture", "max_players":4, "format":"Commander",
+        "hosted":true, "engine":"Forge", "player_order":names, "seat_indices":[0,2],
+        "player_decks":decks, "starting_life":40, "bot_players":["bot"], "game_id":game_id
+    });
+
+    host.close(None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), host_task).await.unwrap().unwrap().unwrap();
+    assert!(!state.players.get(&host_id).unwrap().connected);
+    let (mut host, host_task, reclaimed) = service_client(&listener, state.clone(), "recovery-host").await;
+    assert_eq!(reclaimed["reconnected"], true);
+    assert_eq!(reclaimed["player_id"], host_id);
+
+    // Every rejected request leaves the original game and authority intact.
+    rejected(&mut foreign, request.clone()).await;
+    rejected(&mut human, request.clone()).await;
+    for (field, value) in [
+        ("room_id", json!("absent-room")),
+        ("resume_token", json!("wrong-token")),
+        ("game_id", json!("stale-game")),
+        ("player_order", json!(["bot", "human"])),
+        ("seat_indices", json!([2,0])),
+        ("seat_indices", serde_json::Value::Null),
+        ("bot_players", json!([])),
+        ("player_decks", json!([])),
+        ("starting_life", json!(20)),
+        ("hosted", json!(false)),
+        ("engine", json!("Manabrew")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        rejected(&mut host, invalid).await;
+    }
+    send(&mut host, request.clone()).await;
+    let resumed = receive(&mut host, "RoomResumed").await;
+    assert_eq!(resumed["room"]["room_id"], room_id);
+    assert_eq!(resumed["room"]["host"], "recovery-host");
+    assert_eq!(resumed["room"]["status"], "InGame");
+    assert_eq!(state.rooms.len(), 1);
+    {
+        let room = state.rooms.get(&room_id).unwrap();
+        assert_eq!(room.host_player_id, host_id);
+        assert_eq!(room.resume_token, token);
+        let replay = room.replay.as_ref().unwrap();
+        assert_eq!(replay.game_id, game_id);
+        assert_eq!(replay.last_state, Some(cached));
+        assert_eq!(room.players.len(), 2);
+    }
+    send(&mut host, json!({"type":"RequestResync"})).await;
+    let started = receive(&mut host, "GameStarted").await;
+    assert_eq!(started["game_id"], game_id);
+    assert_eq!(started["player_order"], json!(names));
+
+    // An outcome already recorded, a finished room and a lost room can
+    // never become authorized via the new message, even with the real token.
+    {
+        let mut room = state.rooms.get_mut(&room_id).unwrap();
+        room.replay.as_mut().unwrap().outcome.reported = true;
+    }
+    rejected(&mut host, request.clone()).await;
+    {
+        let mut room = state.rooms.get_mut(&room_id).unwrap();
+        room.status = RoomStatus::Finished;
+    }
+    rejected(&mut host, request.clone()).await;
+    state.rooms.remove(&room_id).unwrap();
+    rejected(&mut host, request).await;
+    assert!(state.rooms.is_empty());
+
+    for socket in [&mut host, &mut human, &mut bot, &mut foreign] {
+        let _ = socket.close(None).await;
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        host_task.await.unwrap().unwrap();
+        human_task.await.unwrap().unwrap();
+        bot_task.await.unwrap().unwrap();
+        foreign_task.await.unwrap().unwrap();
+    }).await.unwrap();
+}
