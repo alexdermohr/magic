@@ -57,7 +57,7 @@ for kind in "${patch_kinds[@]}"; do
       patch="$REPO_ROOT/patches/forge-ai-commander-lethal.patch"
       ;;
     commander-block)
-      source_paths=(forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java)
+      source_paths=(forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java forge-ai/src/main/java/forge/ai/AiBlockController.java)
       patch="$REPO_ROOT/patches/forge-ai-commander-block-threat.patch"
       ;;
   esac
