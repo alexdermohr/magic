@@ -115,6 +115,70 @@ Run the isolated tests with
 from the repository root. Those tests exercise integrity, preflight refusal and
 rollback control flow without Docker; they do not prove a live activation.
 
+## Automatic deck-only reconciliation (Heim-PC)
+
+The Commonserver has no Node/Pillow/Chromium build environment. Keep the
+existing Heim-PC build dependencies and use the same guarded web activator,
+not a new deployment authority. From a reviewed tool checkout:
+
+```sh
+python3 ops/commonserver/reconcile-deck-release.py
+python3 ops/commonserver/reconcile-deck-release.py --apply
+```
+
+Run from `apps/manabrew` with Python including Pillow, Node, Git, rsync,
+Playwright dependencies, and the existing batch-mode SSH access to the
+Commonserver. On NixOS use the working packaged Chrome/Chromium
+(`PLAYWRIGHT_CHROMIUM_EXECUTABLE` may select it explicitly). The default
+command checks only, using a separate sparse Git checkout of public Main and
+the hash-bound live deck payload. An identical collection performs no base
+copy, external card-data fetch, build or activation.
+
+With `--apply`, a real difference builds from the currently served release,
+runs the existing native Commander format validation and complete Forge
+start matrix, then transfers a separate immutable candidate and invokes
+`activate-web-release.py --deck-only-from <baseVersion> --apply`. A connected
+seat before the expensive build or transfer defers work. The existing remote
+lock, idle checks, manifest checks, runtime identity checks and rollback remain
+authoritative. Recheck deck source hashes after qualification and transfer;
+a changed live base or new deck revision is deferred rather than overwriting
+a newer release. A final live manifest and deck-hash readback is required for
+success. No relay/node or browser storage changes are performed.
+
+For the automatic 30-minute reconciliation, install the **reviewed immutable
+tool checkout** (with its Yarn dependencies) at
+`~/.local/share/manabrew-deck-reconcile/tools`. Keep a Nix GC-rooted Python
+environment including Pillow at
+`~/.local/share/manabrew-deck-reconcile/python`. Neither requires a NixOS
+generation change. The tool checkout is pinned to the reviewed revision,
+not automatically executed from newly fetched Main; the sparse checkout
+used for deck data alone follows Main. The native user service stores its
+own source checkout below `~/.local/state/manabrew-deck-reconcile`.
+
+From the installed tool checkout, link and enable the versioned units after
+an isolated qualification and a successful live check:
+
+```sh
+systemctl --user link "$PWD/ops/commonserver/manabrew-deck-reconcile.service" \
+  "$PWD/ops/commonserver/manabrew-deck-reconcile.timer"
+systemctl --user enable --now manabrew-deck-reconcile.timer
+systemctl --user start manabrew-deck-reconcile.service
+journalctl --user -u manabrew-deck-reconcile.service -n 40 --no-pager
+```
+
+The service is serial, unprivileged locally, and resource-bounded. It uses
+the existing remote authorization, not a new token or sudo grant. It starts
+no daemon of its own; systemd triggers the command after boot and thirty
+minutes after its previous completion. On expected busy or stale-base
+deferrals the next run reads the actual source and live state anew. Unexpected
+failures remain failures in the journal. Disable the timer before an operator
+changes the automation installation; use the existing release rollback if
+a deployed deck package must be reverted. No automatic cleanup of published
+release/rollback directories is introduced. Test the reconciliation and
+activation control flow with
+`python3 -B -m unittest discover -s apps/manabrew/ops/commonserver -p 'test_*.py'`
+from the repository root.
+
 ## Hosted Forge reconnect retention
 
 For the dedicated private relay, set `MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S=86400` on a relay build containing the hosted-Forge recovery policy. The operator override applies only to hosted Forge rooms without Draft/Sealed configuration, on both creation and relay-restart reconstruction. Ordinary rooms and Rust engines retain the 90-second cap. The maximum is 24 hours plus the existing five-second margin. This opt-in deliberately also retains absent opponents: connected players may wait for the missing seat for that duration instead of receiving an automatic concession after 90 seconds. Use it for the dedicated private table, not a public matchmaking relay. Keep the existing room and native-node concurrency limits; explicit leave and regular game end are unchanged. The Rust backend uses MpscTransport::new_relay (120-second response timeout); the native Forge host polls its independent action queue until a response, cancellation or game over. RoomNotFound during relay restart can be temporary while the host reconstructs the room, so the client backs off to 30 seconds between repeated misses rather than discarding a potentially recoverable game at 120 seconds. It still expires the advertised retention and handles explicit forfeiture. This preserves a live engine through long client absences, not through a native engine process loss. Durable journals and recovery from engine restarts are a separate acceptance requirement. Do not restart or replace the production relay/node while a user game is active. Verify a real four-seat Forge game resumes after more than 95 seconds with the same game ID and accepts an actual action before deployment.

@@ -1,0 +1,19 @@
+[Unit]
+Description=Reconcile Magic Commander decks with the Commonserver web release
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/manabrew-deck-reconcile/tools/apps/manabrew
+StateDirectory=manabrew-deck-reconcile
+StateDirectoryMode=0700
+Environment=PATH=%h/.nix-profile/bin:/run/current-system/sw/bin:/etc/profiles/per-user/%u/bin
+Environment=PLAYWRIGHT_CHROMIUM_EXECUTABLE=%h/.nix-profile/bin/google-chrome
+Environment=GIT_TERMINAL_PROMPT=0
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.local/share/manabrew-deck-reconcile/python/bin/python3 -B ops/commonserver/reconcile-deck-release.py --state-dir %S/manabrew-deck-reconcile --apply
+UMask=0077
+Nice=10
+CPUWeight=35
+IOWeight=40
+MemoryMax=8G
+TimeoutStartSec=90min
