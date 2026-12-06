@@ -1,9 +1,11 @@
-"""Read-only, aggregate Commander/Forge results from existing events.db."""
+"""Aggregate Commander/Forge results from existing analytics or local relay events."""
 
 import argparse
 import datetime
+import importlib.util
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 
@@ -111,22 +113,63 @@ def summarize(db, since=None, until=None):
     }
 
 
+def summarize_events(directory, since=None, until=None):
+    """Reuse the analytics ingester without creating a persistent database."""
+    files = sorted(directory.glob("events-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl"))
+    if not files:
+        raise ValueError("no daily relay events")
+    spec = importlib.util.spec_from_file_location(
+        "ingest_events", Path(__file__).resolve().parents[1] / "ingest-events.py"
+    )
+    ingest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ingest)
+    ingested = partial = 0
+    with closing(ingest.open_db(Path(":memory:"))) as db:
+        for path in files:
+            with path.open("rb") as stream:
+                for raw in stream:
+                    if not raw.endswith(b"\n"):
+                        partial += 1
+                        break
+                    line = raw.rstrip(b"\r\n").decode("utf-8")
+                    event = json.loads(line)
+                    if not isinstance(event, dict):
+                        raise ValueError("invalid relay event")
+                    if event.get("event") in ("game_started", "game_ended"):
+                        if not event.get("game_id") or not event.get("ts"):
+                            raise ValueError("missing game event identity")
+                        ingested += ingest.ingest_line(db, line)
+        report = summarize(db, since, until)
+    report["input"] = {
+        "kind": "relay_daily_events",
+        "files": len(files),
+        "unique_match_events": ingested,
+        "files_with_partial_tail": partial,
+    }
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", required=True, type=Path, help="existing analytics events.db")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--db", type=Path, help="existing analytics events.db")
+    source.add_argument("--events-dir", type=Path, help="local relay daily JSONL directory")
     parser.add_argument("--since", type=datetime.date.fromisoformat, help="inclusive UTC date")
     parser.add_argument("--until", type=datetime.date.fromisoformat, help="exclusive UTC date")
     args = parser.parse_args()
     since = args.since.isoformat() if args.since else None
     until = args.until.isoformat() if args.until else None
     try:
-        # Keep both queries in one read snapshot. Do not initialize or migrate the database.
-        with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
-            db.execute("PRAGMA query_only=ON")
-            db.execute("BEGIN")
-            report = summarize(db, since, until)
-    except (sqlite3.Error, ValueError):
-        parser.exit(2, "Cannot read report: check database, analytics schema and date range.\n")
+        if args.events_dir is not None:
+            report = summarize_events(args.events_dir, since, until)
+        else:
+            # Keep both queries in one read snapshot. Do not initialize or migrate the database.
+            with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                db.execute("PRAGMA query_only=ON")
+                db.execute("BEGIN")
+                report = summarize(db, since, until)
+    except (sqlite3.Error, ValueError, OSError, TypeError, AttributeError):
+        parser.exit(2, "Cannot read report: check input, analytics schema and date range.\n")
     print(json.dumps(report, indent=2))
 
 
