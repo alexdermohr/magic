@@ -229,3 +229,64 @@ test("unhandled non-Error rejection propagates to the parent", { timeout: 6000 }
   const f = await fixture(t, "Promise.reject(null);", null);
   assert.equal(await f.until(() => false, true), null);
 });
+
+
+test("supervisor forwards a silent child exit as one failure", { timeout: 6000 }, async (t) => {
+  const f = await fixture(t, 'process.exit(17);');
+  const response = await start(f, true);
+  assert.match(response.error, /child worker exited unexpectedly \(code 17\)/);
+  const forced = await f.until((m) => m.event === "game:forced_end");
+  assert.equal(forced.payload.message, response.error);
+  f.worker.postMessage({ type: "command", command: "end_game", requestId: 2 });
+  await f.until((m) => m.requestId === 2);
+  assert.equal(f.messages.filter((m) => m.event === "game:forced_end").length, 1);
+});
+
+for (const crash of ["process.exit(17);", 'throw new Error("post-ready failure");']) {
+  test("Node engine rejects pending requests and reports post-ready failure once: " + crash,
+    { timeout: 6000 }, async (t) => {
+      const { ForgeEngine } = await import("./node.js");
+      const dir = await mkdtemp(join(tmpdir(), "forge-node-engine-loss-"));
+      const workerUrl = join(dir, "worker.js");
+      await writeFile(workerUrl, `postMessage({type:"event",event:"worker:init",payload:{stage:"ready"}}); self.onmessage=()=>{${crash}};`);
+      const errors = [];
+      const engine = new ForgeEngine({ workerUrl, onError: (error) => errors.push(error) });
+      t.after(async () => { engine.dispose(); await rm(dir, { recursive: true, force: true }); });
+      await engine.init();
+      const request = engine.command("start_game");
+      await assert.rejects(request, /exited unexpectedly|post-ready failure/);
+      assert.equal(errors.length, 1);
+      assert.equal(engine.pending.size, 0);
+      assert.equal(engine.worker, null);
+      await assert.rejects(engine.command("start_game"), /not initialised/);
+      engine.dispose();
+      assert.equal(errors.length, 1);
+    });
+}
+
+test("Node engine rejects silent exit before ready", { timeout: 6000 }, async (t) => {
+  const { ForgeEngine } = await import("./node.js");
+  const dir = await mkdtemp(join(tmpdir(), "forge-node-engine-start-loss-"));
+  const workerUrl = join(dir, "worker.js");
+  await writeFile(workerUrl, "process.exit(0);");
+  const errors = [];
+  const engine = new ForgeEngine({ workerUrl, onError: (error) => errors.push(error) });
+  t.after(async () => { engine.dispose(); await rm(dir, { recursive: true, force: true }); });
+  await assert.rejects(engine.init(), /exited unexpectedly \(code 0\)/);
+  assert.equal(engine.worker, null);
+  assert.equal(errors.length, 0);
+});
+
+test("explicit Node engine disposal does not report a worker failure", { timeout: 6000 }, async (t) => {
+  const { ForgeEngine } = await import("./node.js");
+  const dir = await mkdtemp(join(tmpdir(), "forge-node-engine-dispose-"));
+  const workerUrl = join(dir, "worker.js");
+  await writeFile(workerUrl, 'postMessage({type:"event",event:"worker:init",payload:{stage:"ready"}});');
+  const errors = [];
+  const engine = new ForgeEngine({ workerUrl, onError: (error) => errors.push(error) });
+  t.after(async () => { engine.dispose(); await rm(dir, { recursive: true, force: true }); });
+  await engine.init();
+  engine.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(errors.length, 0);
+});
