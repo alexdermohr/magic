@@ -31,3 +31,41 @@ diff --git a/forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java b/forge-ai/
                  if (currentCommanderDamage >= ai.getGame().getRules().getCommanderDamageToLose()) {
                      res.add(c);
                  }
+@@ -435,18 +443,6 @@
+             return false;
+         }
+
+-        // TODO check for replacement effect instead
+-        CardCollectionView otb = ai.getCardsIn(ZoneType.Battlefield);
+-        // Special cases:
+-        // AI can't lose in combat in presence of Worship (with creatures)
+-        if (otb.anyMatch(CardPredicates.nameEquals("Worship")) && !ai.getCreaturesInPlay().isEmpty()) {
+-            return false;
+-        }
+-        // AI can't lose in combat in presence of Elderscale Wurm (at 7 life or more)
+-        if (otb.anyMatch(CardPredicates.nameEquals("Elderscale Wurm")) && ai.getLife() >= 7) {
+-            return false;
+-        }
+-
+         // check for creatures that must be blocked
+         final List<Card> attackers = attackersOfTeam(ai, combat);
+
+@@ -480,6 +476,18 @@
+             return true;
+         }
+
++        // TODO check for replacement effect instead
++        CardCollectionView otb = ai.getCardsIn(ZoneType.Battlefield);
++        // Special cases:
++        // AI can't lose in combat in presence of Worship (with creatures)
++        if (otb.anyMatch(CardPredicates.nameEquals("Worship")) && !ai.getCreaturesInPlay().isEmpty()) {
++            return false;
++        }
++        // AI can't lose in combat in presence of Elderscale Wurm (at 7 life or more)
++        if (otb.anyMatch(CardPredicates.nameEquals("Elderscale Wurm")) && ai.getLife() >= 7) {
++            return false;
++        }
++
+         int threshold = AiProfileUtil.getIntProperty(ai, AiProps.AI_IN_DANGER_THRESHOLD);
+         int maxTreshold = AiProfileUtil.getIntProperty(ai, AiProps.AI_IN_DANGER_MAX_THRESHOLD) - threshold;
+         int chance = MyRandom.getRandom().nextInt(80) + 5;
