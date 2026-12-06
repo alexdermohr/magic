@@ -6,7 +6,7 @@
 // Test restores the same game and all three seats after a real 130s disconnect
 // and one intentionally rejected bot WebSocket constructor. Never use live rooms.
 import {pathToFileURL} from 'node:url';
-import {launchOpts,pickPreset,deckButton,uniqueName} from './lib.mjs';
+import {launchOpts,pickPreset,pickBotPreset,deckButton,uniqueName} from './lib.mjs';
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE));
 if(process.env.BASE!=='http://127.0.0.1:28088'||process.env.MANABREW_ISOLATED_HOSTED_TEST!=='1')throw Error('Requires isolated fixture');
 const config=await (await fetch(process.env.BASE+'/config.js')).text();
@@ -29,6 +29,7 @@ let p;
 try {
   p=await c.newPage();observe(p);
   await p.goto(process.env.BASE+'/play',{waitUntil:'domcontentloaded'});
+  const terms=p.getByRole('button',{name:/Dismiss terms notice/i}); await terms.waitFor({timeout:15000}); await terms.click();
   const rename=p.getByRole('button',{name:/Change name/i}).first();
   await rename.waitFor({timeout:20000});await p.waitForTimeout(1200);await rename.click();await p.fill('#guest-username',uniqueName('ForgeResume'));await p.locator('#guest-username').press('Enter');await p.waitForTimeout(1200);
   await p.goto(process.env.BASE+'/lobby',{waitUntil:'domcontentloaded'});
@@ -36,7 +37,7 @@ try {
   const fmt=p.getByRole('dialog',{name:'Choose a format'});
   if(await Promise.race([fmt.waitFor({timeout:20000}).then(()=>true),deckButton(p).waitFor({timeout:20000}).then(()=>false)]))await fmt.getByRole('button',{name:/^Commander CMD/}).click();
   await deckButton(p).waitFor({timeout:20000});await pickPreset(p,()=>deckButton(p).click(),'Ashling, the Limitless');
-  for(let i=0;i<3;i++){await pickPreset(p,()=>p.getByRole('button',{name:/^Add a bot$/i}).click(),'Ashling, the Limitless');await wait(p,()=>botNames().length===i+1,'bot did not join');console.log('BOT_JOINED',i+1,botNames());}
+  for(let i=0;i<3;i++){await pickBotPreset(p,'Ashling, the Limitless');await wait(p,()=>botNames().length===i+1,'bot did not join');console.log('BOT_JOINED',i+1,botNames());}
   await wait(p,allConnected,'four connected seats missing');
   const originalBots=botNames();
   if(latestRoom.reconnect_timeout_s!==86400)throw Error('wrong room reconnect timeout');
@@ -72,4 +73,4 @@ try {
   await wait(p,()=>prompts.includes('chooseAction'),'no priority after human keep and three bots',100000);
   if(injected!==1||rejectedBotSpawn<1)throw Error('fault injection did not reach actual bot retry path: '+injected+'/'+rejectedBotSpawn);if(errors.length)throw Error('page errors: '+JSON.stringify(errors));
   console.log('HUMAN_KEEP_ACCEPTED_AFTER_130S_AND_TRANSIENT_BOT_FAILURE',originalId);
-}catch(e){console.error('FAIL',String(e).slice(0,500));if(p&&!p.isClosed())console.log('STATE',(await p.locator('body').innerText().catch(()=>'' )).slice(0,2400));process.exitCode=1;}finally{await b.close()}
+}catch(e){console.error('FAIL',String(e).slice(0,4000));if(p&&!p.isClosed())console.log('STATE',(await p.locator('body').innerText().catch(()=>'' )).slice(0,2400));process.exitCode=1;}finally{await b.close()}
