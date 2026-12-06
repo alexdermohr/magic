@@ -2,6 +2,43 @@
 
 **Aktuelle Prioritäten und verifizierte Release-Basis:** [MASTERPLAN.md](MASTERPLAN.md). Die nachfolgenden datierten Befunde sind Historie, kein aktueller PR- oder Betriebsstatus.
 
+## Deck-only-Updates ohne Engine-/Web-Neubau
+
+Das Repository bleibt die einzige Quelle der aktiven `decks/*/current.txt`.
+Der bestehende Export verwendet die Struktur-/Singleton-Prüfung aus
+`scripts/validate_decks.py` und prüft aufgelöste Scryfall-Kartennamen,
+Commander-Legalität, Farbidentität und vorhandenen Game-Changer-Status.
+Die Zahl der Game Changer wird ausgegeben; sie ist allein keine vollständige
+Bracket-Einstufung. Der Import ersetzt keine lokal geänderten Listen.
+Dauerhafte Slug-IDs und Quellhashes bleiben erhalten; unterschiedliche Listen
+mit demselben Commander erhalten eindeutige Anzeigenamen.
+
+Aus einem sauberen, versionierten Quellcheckout einen **separaten** Kandidaten
+erstellen (Python mit Pillow, Node und GNU cp; kein laufender Dienst wird
+geändert):
+
+```bash
+python3 apps/manabrew/scripts/update-ipad-decks.py /bisheriges/dist /neues/dist
+```
+
+Der Befehl überprüft das bisherige Assetmanifest und kopiert das Paket
+copy-on-write, soweit das Dateisystem es unterstützt. Er verwendet den
+vorhandenen Kartenexport und Artwork-Import, aktualisiert das bestehende
+Offline-Manifest und bricht ab, sobald sich ein Nicht-Deck-Asset ändert.
+Der Quellcheckout muss für `decks/` sauber sein; die Revision wird vor und nach
+dem Build abgeglichen. Der Zielordner darf nicht existieren, sein Elternordner
+muss existieren. Ohne zusätzliche Option werden die verwendeten Kartendrucke
+gegen Scryfall aktualisiert. `--cached-card-data` ist für isolierte Tests,
+kein Nachweis aktueller Legalität.
+
+**Abnahme und Auslieferung bleiben getrennt:** Den Kandidaten mit den
+vorhandenen Deckstart-/Offline-Tests prüfen, insbesondere die Kartenverfügbarkeit
+im gepinnten Forge-Cardset. Eine erfolgreiche Generierung beweist noch keine
+vollständige Commander-Regel- oder Engine-Kompatibilität. Über den bestehenden
+Releaseweg aktivieren, nicht die produktive Verzeichniskopie überschreiben.
+Der vorhandene Installer und seine Baselines bzw. Spielstandsschutzmechanismen
+bleiben maßgeblich; kein neues Deckdatenbanksystem.
+
 ## WebKit-Offline-Serienprüfung (Release-Gate, ab Dezember 2026)
 
 Vor einem PWA-Release mit Änderungen an Offline-Installation, Service Worker,
