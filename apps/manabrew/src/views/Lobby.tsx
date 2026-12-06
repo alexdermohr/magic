@@ -33,6 +33,8 @@ import {
   botUsername,
   chooseRandomBotDecks,
   chooseRandomBracketBotDecks,
+  recentBotDeckNames,
+  recordBotGame,
   type BotBracketFilter,
   type BotDeckChoice,
 } from "@/components/lobby/randomBotDecks";
@@ -425,7 +427,10 @@ export default function Lobby() {
             local.opponentDecks,
             "Forge",
           );
-        if (started) navigate(ROUTES.PLAY);
+        if (started) {
+          recordBotGame(local.opponentDecks.map((deck) => deck.name));
+          navigate(ROUTES.PLAY);
+        }
       } finally {
         setStartingGame(false);
       }
@@ -436,6 +441,11 @@ export default function Lobby() {
     try {
       await startGame();
       await ackPromise;
+      recordBotGame(
+        room.players.flatMap((player) =>
+          player.is_bot && player.selected_deck_name ? [player.selected_deck_name] : [],
+        ),
+      );
     } catch (e) {
       toast.error(`Failed to start game: ${String(e)}`);
     } finally {
@@ -696,6 +706,8 @@ export default function Lobby() {
         filter,
         completeDeckBracket,
         ANALYSIS_CONCURRENCY,
+        Math.random,
+        recentBotDeckNames(),
       );
       const latest = botLobby(roomId);
       if (!latest || latest.format !== room.format) return;

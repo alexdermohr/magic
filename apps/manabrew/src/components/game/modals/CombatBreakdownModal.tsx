@@ -76,9 +76,10 @@ export function CombatBreakdownModal({
         </p>
       </Modal.Header>
       <Modal.Instructions>
-        Estimated unblocked damage: {summary.estimatedDamage}
-        {defenderLife != null ? ` · Defender life: ${defenderLife}` : ""}. This estimate does not
-        model trample, prevention or replacement effects.
+        Unblocked attack estimate: {summary.estimatedDamage ?? "unknown"}
+        {defenderLife != null ? ` · Defender life: ${defenderLife}` : ""}. This is not a life-loss
+        prediction: attacks may target permanents, and the estimate excludes trample, prevention and
+        replacement effects.
       </Modal.Instructions>
       <Modal.Body className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-3">
