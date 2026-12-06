@@ -111,18 +111,22 @@ final class GameCheckpoint {
             if (!start.equals(manifest.get("startRequest").getAsString())) {
                 throw new IllegalStateException("replay manifest mismatch");
             }
+            final boolean commitBarrier = manifest.has("commitBarrier") && manifest.get("commitBarrier").getAsBoolean();
             adapter.acknowledgeDecisionJournal(sessionId, 0);
             for (final JsonElement value : history.getAsJsonArray("entries")) {
                 final JsonObject entry = value.getAsJsonObject();
                 final long sequence = entry.get("sequence").getAsLong();
-                // Queue the snapshot read behind the previous action on the game thread.
-                // A directive can consume input without replacing the pending prompt.
-                final JsonObject before = JsonParser.parseString(adapter.replayBoundary(sessionId)).getAsJsonObject();
-                if (before.get("nextSequence").getAsLong() != sequence) {
-                    throw new IllegalStateException("replay boundary sequence mismatch");
+                // With a commit barrier the game thread records the full pre-action
+                // witness and waits for ACK before applying the queued action.
+                // Without it, verify the boundary before submitting the action.
+                if (!commitBarrier) {
+                    final JsonObject before = JsonParser.parseString(adapter.replayBoundary(sessionId)).getAsJsonObject();
+                    if (before.get("nextSequence").getAsLong() != sequence) {
+                        throw new IllegalStateException("replay boundary sequence mismatch");
+                    }
+                    requireEqual(entry.get("prompt"), before.get("prompt"), "prompt", sequence);
+                    requireEqual(entry.get("verification"), before.get("verification"), "state/RNG", sequence);
                 }
-                requireEqual(entry.get("prompt"), before.get("prompt"), "prompt", sequence);
-                requireEqual(entry.get("verification"), before.get("verification"), "state/RNG", sequence);
                 adapter.submitAction(sessionId, entry.get("action").toString());
                 final long deadline = System.nanoTime() + STEP_TIMEOUT_NANOS;
                 JsonObject batch;

@@ -130,6 +130,12 @@ try{
  await assert.rejects(invalid.call("restoreReplaySnapshot",{payload:JSON.stringify(stored)}),/terminal state.RNG divergence/);
  console.log("CORRUPT_SNAPSHOT_REJECTED");
  await invalid.kill();invalid=engine();
+ const wrongEntry=JSON.parse(readFileSync(path,"utf8"));
+ wrongEntry.journal.entries[0].verification.state="invalid";
+ await assert.rejects(invalid.call("restoreReplaySnapshot",{payload:JSON.stringify(wrongEntry)}),/divergence at decision 1/);
+ await assert.rejects(invalid.call("getPrompt",{playerIndex:0}),/unknown session/);
+ console.log("CORRUPT_ENTRY_REJECTED");
+ await invalid.kill();invalid=engine();
  const wrongIdentity={...stored,identity:"0".repeat(64)};
  await assert.rejects(invalid.call("restoreReplaySnapshot",{payload:JSON.stringify(wrongIdentity)}),/identity mismatch/);
  console.log("WRONG_ARTIFACT_IDENTITY_REJECTED");
