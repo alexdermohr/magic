@@ -33,8 +33,19 @@ kein Nachweis aktueller Legalität.
 
 **Abnahme und Auslieferung bleiben getrennt:** Den Kandidaten mit den
 vorhandenen Deckstart-/Offline-Tests prüfen, insbesondere die Kartenverfügbarkeit
-im gepinnten Forge-Cardset. Eine erfolgreiche Generierung beweist noch keine
-vollständige Commander-Regel- oder Engine-Kompatibilität. Über den bestehenden
+im gepinnten Forge-Cardset. Die vollständige Startmatrix gegen einen isolierten
+Kandidaten-Origin ausführen (`cd apps/manabrew`):
+
+```bash
+yarn test:ipad-deck-start-matrix http://127.0.0.1:8088
+```
+
+Ohne Limitargument prüft die Matrix alle Decks des Kandidaten, in separaten
+Browserläufen mit jeweils höchstens acht Starts. Ein echter Mulligan-Prompt
+und bestätigtes Spielende sind erforderlich. Die Matrix prüft die
+Startfähigkeit, nicht den gesamten Kartenbestand während einer Vollpartie.
+Eine erfolgreiche Generierung beweist noch keine vollständige Commander-Regel-
+oder Engine-Kompatibilität. Über den bestehenden
 Releaseweg aktivieren, nicht die produktive Verzeichniskopie überschreiben.
 Der vorhandene Installer und seine Baselines bzw. Spielstandsschutzmechanismen
 bleiben maßgeblich; kein neues Deckdatenbanksystem.
