@@ -19,7 +19,8 @@ import forge.game.zone.CostPaymentStack;
 import forge.game.GameLogEntry;
 import forge.game.GameLogEntryType;
 import forge.game.GameLogVerbosity;
-import forge.game.GameSnapshot;
+import forge.game.undo.GameMemento;
+import forge.game.undo.UndoManager;
 import forge.game.ability.ApiType;
 import forge.game.GameEntity;
 import forge.game.Match;
@@ -129,11 +130,11 @@ public final class ManaBrewInteractiveSession {
     private final List<JsonObject> outboundDirectives = new ArrayList<>();
 
     static final class SessionSnapshot {
-        private final GameSnapshot game;
+        private final UndoManager.Mark mark;
         private final HandKnowledge.Snapshot handKnowledge;
 
-        private SessionSnapshot(final GameSnapshot game, final HandKnowledge.Snapshot handKnowledge) {
-            this.game = game;
+        private SessionSnapshot(final UndoManager.Mark mark, final HandKnowledge.Snapshot handKnowledge) {
+            this.mark = mark;
             this.handKnowledge = handKnowledge;
         }
     }
@@ -349,13 +350,20 @@ public final class ManaBrewInteractiveSession {
     }
 
     SessionSnapshot captureSnapshot() {
-        final GameSnapshot snapshot = new GameSnapshot(game);
-        snapshot.makeCopy();
-        return new SessionSnapshot(snapshot, handKnowledge.snapshot());
+        // Snapshot the live object graph; copying cards/stack entries loses spell targets and identities.
+        final GameMemento snapshot = GameMemento.capture(game);
+        if (!snapshot.problems.isEmpty()) {
+            throw new IllegalStateException("Memento capture failed: " + snapshot.problems);
+        }
+        return new SessionSnapshot(new UndoManager.Mark(snapshot, game.getGameLog().size()), handKnowledge.snapshot());
     }
 
     void restoreSnapshot(final SessionSnapshot snapshot) {
-        snapshot.game.restoreGameState(game);
+        if (!game.getUndoManager().rollbackTo(game, snapshot.mark)) {
+            throw new IllegalStateException("Memento restore failed: " + snapshot.mark.memento().problems);
+        }
+        // Native rollback truncates the game log. Do not retain a cursor past its end.
+        gameLogSeen = Math.min(gameLogSeen, game.getGameLog().size());
         AiCache.clear(game);
         handKnowledge.restore(snapshot.handKnowledge);
     }
@@ -2636,9 +2644,6 @@ public final class ManaBrewInteractiveSession {
     }
 
     void restoreSnapshot(final SessionSnapshot snapshot, final Player priorityPlayer) {
-        game.getStack().clear();
-        game.getStack().clearSimultaneousStack();
-        game.getStack().clearUndoStack();
         restoreSnapshot(snapshot);
         game.getPhaseHandler().setPriority(priorityPlayer);
         for (final Player player : game.getPlayers()) {
