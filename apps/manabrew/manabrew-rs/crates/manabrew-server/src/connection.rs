@@ -1831,6 +1831,17 @@ fn handle_client_message(
             }
         }
 
+        ClientMessage::ResumeRetainedRoom(request) => {
+            // The retained-room check is intentionally read-only. Do not
+            // rotate host authority, recreate a room, or resume a rematch.
+            match lobby::resume_retained_room_sync(state, player_id, request) {
+                Ok(resumed) => send_msg(sender, &ServerMessage::RoomResumed {
+                    room: resumed.room_info,
+                }),
+                Err(error) => send_error(sender, &error),
+            }
+        }
+
         ClientMessage::ResumeRoom(request) => {
             let room_id = request.room_id.clone();
             info!(
@@ -2983,6 +2994,7 @@ fn client_msg_type(msg: &ClientMessage) -> &'static str {
         ClientMessage::CreateRoom { .. } => "CreateRoom",
         ClientMessage::JoinRoom { .. } => "JoinRoom",
         ClientMessage::ResumeRoom { .. } => "ResumeRoom",
+        ClientMessage::ResumeRetainedRoom { .. } => "ResumeRetainedRoom",
         ClientMessage::LeaveRoom => "LeaveRoom",
         ClientMessage::SetReady { .. } => "SetReady",
         ClientMessage::SetDeckSelection { .. } => "SetDeckSelection",

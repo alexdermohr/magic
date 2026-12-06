@@ -794,6 +794,15 @@ export default function Game({ exitTo }: GameProps = {}) {
   });
   const blockRequirementError = useMemo<string | null>(() => {
     if (!blockRequirement) return null;
+    if (blockRequirement.kind === "totalMax") {
+      return (
+        "At most " +
+        blockRequirement.count +
+        " creatures can block this combat (" +
+        blockRequirement.assigned +
+        " assigned)."
+      );
+    }
     const name =
       gameView?.battlefield.find((c) => c.id === blockRequirement.attackerId)?.identity.name ??
       `This attacker`;

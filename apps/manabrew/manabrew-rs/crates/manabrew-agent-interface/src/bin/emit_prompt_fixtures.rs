@@ -94,6 +94,7 @@ fn main() {
         ChooseBlockers(choose_blockers::ChooseBlockersInput {
             attackers: vec![],
             available_blocker_ids: vec![],
+            max_total_blockers: Some(0),
             error: None,
         }),
         ChooseBoardTargets(choose_board_targets::ChooseBoardTargetsInput {
