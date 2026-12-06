@@ -1,4 +1,5 @@
 import type {
+  HostedRecoveryStatus,
   Prompt,
   PromptOutput,
   ProtocolError,
@@ -95,6 +96,7 @@ export interface GameState {
   relinquishedPriority: boolean;
   recording: RecordingStatus;
   repeatVote: RepeatVoteDto | null;
+  hostedRecoveryStatus: HostedRecoveryStatus | null;
   gameConfig: GameConfig | null;
   gauntletId: string | null;
   singlePlayerSetup: SinglePlayerSetup | null;

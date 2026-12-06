@@ -946,6 +946,8 @@ for line in sys.stdin:
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
+        let engine_clock = EngineClock::default();
+        let worker_clock = engine_clock.clone();
         let thread = std::thread::spawn(move || {
             let card = |name: &str| DeckCard {
                 identity: DeckCardIdentity { name:name.into(), ..Default::default() },
@@ -961,12 +963,18 @@ for line in sys.stdin:
                 "hosted-loop-recovery-test".into(), (0..4).map(|seat| format!("Seat {seat}")).collect(),
                 decks, vec![None;4], true, "Commander".into(), None,
                 vec![1,2,3], vec![], 40, prompt_tx, rxs, over_tx, worker_cancel,
-                || { let (engine,pid)=native_worker(); pid_tx.send(pid).unwrap(); Ok(engine) },
+                worker_clock.clone(),
+                || {
+                    let (engine,pid)=native_worker();
+                    pid_tx.send((pid, worker_clock.recovery_status())).unwrap();
+                    Ok(engine)
+                },
                 Some(recovery_root),
             )
         });
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let source = pid_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            let (source, initial_status) = pid_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert_eq!(initial_status, None);
             let deadline = Instant::now()+Duration::from_secs(180);
             let mut states = HashMap::new();
             let mut answered = 0;
@@ -991,8 +999,9 @@ for line in sys.stdin:
             assert_eq!(states.len(),5);
             let expected=states.clone();
             assert!(Command::new("kill").args(["-KILL",&source.to_string()]).status().unwrap().success());
-            let replacement=pid_rx.recv_timeout(Duration::from_secs(150)).unwrap();
+            let (replacement, replacement_status)=pid_rx.recv_timeout(Duration::from_secs(150)).unwrap();
             assert_ne!(source,replacement);
+            assert_eq!(replacement_status, Some(HostedRecoveryStatus::Restoring));
             let restored=loop {
                 let (seat,msg)=prompt_rx.recv_timeout(Duration::from_secs(150)).unwrap();
                 match msg {
@@ -1002,6 +1011,7 @@ for line in sys.stdin:
                     _=>{}
                 }
             };
+            assert_eq!(engine_clock.recovery_status(), Some(HostedRecoveryStatus::Ready));
             let mut normalized=serde_json::to_value(&restored).unwrap();
             normalized["promptId"]=json!(old.prompt_id);
             assert_eq!(normalized,serde_json::to_value(&old).unwrap());

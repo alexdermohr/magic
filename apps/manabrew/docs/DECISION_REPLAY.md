@@ -517,3 +517,39 @@ b5af6a5f9d824c31e4b647e379714b36d2b910db7b9957080abedddd0ca0db02):
 187.1s recovery, 26,608,916 journal bytes, no OOM or OOM kill; the cgroup
 reached its hard memory limit. That measurement includes reclaimable cache
 and fixture overhead and is not evidence of adequate production headroom.
+
+### Hosted recovery status
+
+For a recovery-enabled active game the existing self-hosted-node room heartbeat
+also carries its exact `gameId` and `recoveryStatus` (`ready`, `restoring`, or
+`unavailable`). The existing five-second host drain tick publishes this
+small status payload, so a reconnecting client does not depend on seeing an
+earlier transient message. The ordinary heartbeat and relay authorization
+remain unchanged; older clients ignore the optional fields. `HostedNodeHeartbeat`
+and `HostedRecoveryStatus` are defined in `manabrew-protocol` and exported by
+the existing Rust-to-TypeScript generator; both ordinary and recovery-aware
+heartbeats use that shared serializer. The browser
+accepts the status only from the current room host for the current active game,
+pauses automatic/manual prompt responses during restoration, and displays a
+waiting message or an explicit warning when recovery is unavailable. This is
+a phase indicator, not a percent-complete estimate. Short restorations can
+complete between heartbeats; terminal failure continues to use the existing
+fatal/game-aborted path.
+
+The native worker loss integration test now also asserts the engine status
+at replacement spawn and after the verified prompt is restored. The Graal
+build, 33 unit and five native integration tests passed (task
+1216da97a91741d4b53ca3d0, lifecycle
+7e8346f11c742c3e21c5c5602881aa25bdd76542875d969fb0c31a391b8cb8be).
+Frontend TypeScript checking and 18 targeted tests passed (task
+2e584ae148484a79b8c9747d, lifecycle
+067abff9a50d61dad4e93614841bf70be40d62a660ed363a84cf1111645f581e).
+These do not yet constitute a deployed browser/relay acceptance.
+
+The shared wire contract was regenerated and validated (task
+fb4e77bf1498434d8fcab33c, lifecycle
+d25bd559221e08e97121d890fcf15a95fe1d500af1335f07924e5f95f31f74fd):
+protocol crate tests, Graal node build, 33 node unit tests, five native
+integration tests, TypeScript checking, and 18 targeted frontend tests passed.
+The tracked binding mirror and Java prompt generation were verified in task
+ef0a89c2f8dd45688af0db83 (no unrelated binding drift).

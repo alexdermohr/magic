@@ -30,6 +30,16 @@ export type EngineDirective =
   | { type: "recording"; status: RecordingStatus }
   | { type: "repeatVote"; vote: RepeatVoteDto };
 
+export type HostedNodeHeartbeat = {
+  type: "heartbeat";
+  node: string;
+  capacity: number;
+  gameId?: string;
+  recoveryStatus?: HostedRecoveryStatus;
+};
+
+export type HostedRecoveryStatus = "ready" | "restoring" | "unavailable";
+
 export type ProtocolError = { code: ProtocolErrorCode; message: string; promptId?: number };
 
 export type ProtocolErrorCode =
