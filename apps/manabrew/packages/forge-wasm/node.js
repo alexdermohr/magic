@@ -29,11 +29,24 @@ const node = {
       workerData: { workerScript: location },
       argv: ["--serve"],
     });
+    let terminated = false;
     return {
       postMessage: (message) => worker.postMessage(message),
-      terminate: () => void worker.terminate(),
+      terminate: () => {
+        terminated = true;
+        void worker.terminate();
+      },
       onMessage: (handler) => worker.on("message", handler),
-      onError: (handler) => worker.on("error", handler),
+      onError: (handler) => {
+        let failed = false;
+        const fail = (error) => {
+          if (terminated || failed) return;
+          failed = true;
+          handler(error);
+        };
+        worker.on("error", fail);
+        worker.on("exit", (code) => fail(new Error(`Forge worker exited unexpectedly (code ${code}).`)));
+      },
     };
   },
 };

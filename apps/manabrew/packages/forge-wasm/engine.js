@@ -35,9 +35,23 @@ export class ForgeEngine {
         reject(new Error(unsupported));
         return;
       }
-      this.worker = this.platform.spawnWorker(this.locations.worker);
-      this.worker.onError((error) => reject(error));
-      this.worker.onMessage((message) => {
+      const worker = this.platform.spawnWorker(this.locations.worker);
+      this.worker = worker;
+      let initialized = false;
+      worker.onError((error) => {
+        if (this.worker !== worker) return;
+        this.worker = null;
+        this.dropDirectiveLanes();
+        for (const seat of this.seats.values()) seat.cancelled = true;
+        this.seats.clear();
+        for (const pending of this.pending.values()) pending.reject(error);
+        this.pending.clear();
+        worker.terminate();
+        reject(error);
+        if (initialized) this.options.onError?.(error);
+      });
+      worker.onMessage((message) => {
+        if (this.worker !== worker) return;
         if (message?.type === "response") {
           const pending = this.pending.get(message.requestId);
           if (!pending) return;
@@ -47,7 +61,10 @@ export class ForgeEngine {
           return;
         }
         if (message?.type !== "event") return;
-        if (message.event === "worker:init" && message.payload?.stage === "ready") resolve();
+        if (message.event === "worker:init" && message.payload?.stage === "ready") {
+          initialized = true;
+          resolve();
+        }
         if (message.event === "game:sab") this.attachSeat(LOCAL_SEAT, message.payload.buffer);
         if (message.event === "game:remote_sab") {
           this.attachSeat(message.payload.playerSlot, message.payload.buffer);
