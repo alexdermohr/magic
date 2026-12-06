@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 
 # Keep the pinned Forge checkout clean. Compile the WebImage overlays into a
 # disposable copy of the harness jar.
-patch_kinds=(forced-attacks commander-lethal commander-block)
+patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath)
 if [[ -n "${MANABREW_FORGE_AI_PATCH:-}" ]]; then
   case "$MANABREW_FORGE_AI_PATCH" in
     commander-block) ;;
@@ -60,6 +60,10 @@ for kind in "${patch_kinds[@]}"; do
       source_paths=(forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java)
       patch="$REPO_ROOT/patches/forge-ai-commander-block-threat.patch"
       ;;
+    card-property-fastpath)
+      source_paths=(forge-game/src/main/java/forge/game/card/CardProperty.java)
+      patch="$REPO_ROOT/patches/forge-card-property-fastpath.patch"
+      ;;
   esac
   for source_path in "${source_paths[@]}"; do
     if [[ ! -f "$scratch/$source_path" ]]; then
@@ -80,7 +84,8 @@ mkdir -p "$scratch/probe"
   forge-harness/src/test/java/forge/harness/common/ReplayAiBudgetProbe.java \
   forge-harness/src/test/java/forge/harness/common/ForcedAttackProbe.java \
   forge-harness/src/test/java/forge/harness/common/CommanderBlockThreatProbe.java \
-  forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java
+  forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java \
+  forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java
 "$JAVA_HOME/bin/java" -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ReplayAiBudgetProbe
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ForcedAttackProbe "$forge/forge-gui")
@@ -90,7 +95,9 @@ printf '%s\n' "$block_result"
 grep -Fxq 'COMMANDER_BLOCK_THREAT unblocked=1 assigned=0 blocked=0 danger=0 serious=0 trample=1 shielded=0 tallShield=0 deathtouchTrample=1 mandatoryAsUnblocked=1 optionalAsUnblocked=1' <<< "$block_result"
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.CommanderLethalAttackProbe "$forge/forge-gui")
-echo "Forge AI patches isolated for WebImage: ${patch_kinds[*]} ($pin)"
+(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
+  -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.CardPropertyFastpathProbe "$forge/forge-gui")
+echo "Forge patches isolated for WebImage: ${patch_kinds[*]} ($pin)"
 
 RES=forge/forge-gui/res
 BUNDLE="$REPO_ROOT/target/forge-assets-framed.txt"

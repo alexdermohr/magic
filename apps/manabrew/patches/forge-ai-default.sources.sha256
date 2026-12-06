@@ -1,2 +1,3 @@
 a34eeb77aed5e6b7fe2e2eea824fe98a4490a44ed6142d7bddc4f195badf2f86  forge-ai/src/main/java/forge/ai/AiAttackController.java
 d73cf7e73a09c717103a43a18bd4511bbce857e6152e9d37b76ca4ef17cde435  forge-ai/src/main/java/forge/ai/ComputerUtilCombat.java
+ee3ad51dac85b41288886d19bcdc98a63d93bc7992209e54fe4b4d567495fa08  forge-game/src/main/java/forge/game/card/CardProperty.java

@@ -1,0 +1,19 @@
+diff --git a/forge-game/src/main/java/forge/game/card/CardProperty.java b/forge-game/src/main/java/forge/game/card/CardProperty.java
+--- a/forge-game/src/main/java/forge/game/card/CardProperty.java
++++ b/forge-game/src/main/java/forge/game/card/CardProperty.java
+@@ -60,6 +60,15 @@
+         // a bare core type or supertype only ends at the type check at the bottom
+         if (CardType.isACardType(property) || CardType.isASupertype(property)) {
+             return card.getCurrentState().getTypeWithChanges().hasStringType(property);
++        }
++
++        // Common exact restrictions on wide boards. Preserve the existing
++        // phased-out and LKI semantics above; no cached game-state answers.
++        if ("YouCtrl".equals(property)) {
++            return controller.equals(sourceController);
++        }
++        if ("token".equals(property)) {
++            return card.isToken() || card.isTokenCard();
+         }
+
+         if (property.equals("IsCommander")) {
