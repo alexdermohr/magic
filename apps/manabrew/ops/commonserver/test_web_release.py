@@ -23,7 +23,7 @@ def make_release(root, version):
     (path / "Caddyfile").write_text("unchanged")
     entries = []
     for name in ("index.html", "config.js", "offline-sw.js", "offline-setup.html",
-                 "manifest.webmanifest"):
+                 "manifest.webmanifest", "personal-decks.json"):
         data = b"unchanged" if name == "config.js" else version.encode()
         (dist / name).write_bytes(data)
         entries.append({"url": "/" + name, "bytes": len(data),
@@ -137,6 +137,48 @@ class ReleaseTest(unittest.TestCase):
         _, events, _, _ = self.fixture()
         release.activate(self.root, NEW, self.sha)
         release.activate(self.root, OLD, self.old_sha, apply=True)
+        self.assertEqual(events, [])
+
+    def test_deck_only_refuses_stale_base_without_mutation(self):
+        _, events, _, _ = self.fixture()
+        with self.assertRaisesRegex(RuntimeError, "base version is no longer active"):
+            release.activate(self.root, NEW, self.sha, apply=True, deck_only_from="3" * 20)
+        self.assertEqual(events, [])
+
+    def test_deck_only_refuses_static_changes_without_mutation(self):
+        _, events, _, _ = self.fixture()
+        with self.assertRaisesRegex(RuntimeError, "changed a non-deck asset"):
+            release.activate(self.root, NEW, self.sha, apply=True, deck_only_from=OLD)
+        self.assertEqual(events, [])
+
+    def test_deck_only_accepts_identical_static_assets(self):
+        _, events, _, _ = self.fixture()
+        for filename in ("index.html", "config.js", "offline-sw.js", "offline-setup.html",
+                         "manifest.webmanifest"):
+            (self.new / "dist" / filename).write_bytes((self.old / "dist" / filename).read_bytes())
+        manifest = self.new / "dist/offline-assets.json"
+        data = json.loads((self.old / "dist/offline-assets.json").read_text())
+        data["version"] = NEW
+        deck = self.new / "dist/personal-decks.json"
+        deck.write_bytes(b'{"decks":[]}')
+        entry = next(e for e in data["files"] if e["url"] == "/personal-decks.json")
+        data["totalBytes"] += deck.stat().st_size - entry["bytes"]
+        entry.update(bytes=deck.stat().st_size, sha256=release.digest(deck))
+        manifest.write_text(json.dumps(data))
+        release.activate(self.root, NEW, release.digest(manifest), apply=True, deck_only_from=OLD)
+        self.assertEqual([e[0] for e in events], ["create", "stop", "rename", "rename", "start"])
+
+    def test_deck_only_refuses_missing_deck_payload(self):
+        _, events, _, _ = self.fixture()
+        manifest = self.new / "dist/offline-assets.json"
+        data = json.loads(manifest.read_text())
+        entry = next(e for e in data["files"] if e["url"] == "/personal-decks.json")
+        data["files"].remove(entry)
+        data["totalBytes"] -= entry["bytes"]
+        (self.new / "dist/personal-decks.json").unlink()
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(RuntimeError, "missing deck payload"):
+            release.activate(self.root, NEW, release.digest(manifest), apply=True, deck_only_from=OLD)
         self.assertEqual(events, [])
 
     def test_busy_refuses_without_mutation(self):

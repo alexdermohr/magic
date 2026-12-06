@@ -83,6 +83,13 @@ python3 activate-web-release.py <version> <manifest-sha256>
 python3 activate-web-release.py <version> <manifest-sha256> --apply
 ```
 
+For deck-only candidates, add `--deck-only-from <baseVersion>` to both commands.
+The activation then requires the still-active base version from the builder
+output and identical non-deck asset manifest entries. A newer active web release
+requires rebuilding the deck-only candidate from that release; never activate
+an older web/engine tree to publish deck changes. An already-active candidate
+is still a no-op. Use the same release lock and rollback path.
+
 The first command checks the full staged inventory, actual live web mount and
 manifest, isolation headers, public anonymous denial, relay health and absence
 of connected humans/bots. The second repeats these checks under the existing
