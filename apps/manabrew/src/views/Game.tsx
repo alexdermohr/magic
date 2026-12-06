@@ -1025,7 +1025,7 @@ export default function Game({ exitTo }: GameProps = {}) {
     gameView?.players?.find((p) => p.isHuman)?.id ??
     gameView?.players?.[0]?.id ??
     "";
-  const { unifiedPass, unifiedPassEndTurn } = usePromptEffects({
+  const { autoPass, unifiedPass, unifiedPassEndTurn } = usePromptEffects({
     currentPrompt: activePrompt,
     gameView,
     isWaitingForResponse,
@@ -2511,6 +2511,9 @@ export default function Game({ exitTo }: GameProps = {}) {
         chooseAttackersInput?.attackers.map((attacker) => attacker.attackerId) ?? [],
       pendingAttackers,
       onPassPriority: passPriority,
+      onAutoPassPriority: () => {
+        if (!shouldConfirmPassWithMana && !isSpectator && !relinquishedPriority) autoPass();
+      },
       onPassEndTurn: passEndTurn,
       selectedAttackDefenderId: attackDefenderId,
       multipleAttackDefenders,

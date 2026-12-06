@@ -63,6 +63,7 @@ export interface PromptActionSpec {
   availableAttackerIds: string[];
   pendingAttackers: string[];
   onPassPriority: () => void;
+  onAutoPassPriority: () => void;
   onPassEndTurn: () => void;
   selectedAttackDefenderId?: string | null;
   multipleAttackDefenders: boolean;
