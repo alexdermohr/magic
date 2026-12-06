@@ -68,6 +68,46 @@ configuration, or stop only this gateway. Preserve both the old private
 Commonserver and Heim-PC origins and browser storage until the new origin is
 accepted. A stopped gateway must never route to another app.
 
+
+## Web-only release activation
+
+For a qualified, already staged release under
+`~/.local/share/manabrew-commonserver/releases/<version>`, use the versioned
+activation tool on the Commonserver. Keep the existing host-specific Caddyfile
+and browser runtime config byte-identical to the live release, and regenerate
+the existing offline manifest after staging that config. Transfer and verify the
+artifact before activation; browser, Forge and release tests remain separate.
+
+```sh
+python3 activate-web-release.py <version> <manifest-sha256>
+python3 activate-web-release.py <version> <manifest-sha256> --apply
+```
+
+The first command checks the full staged inventory, actual live web mount and
+manifest, isolation headers, public anonymous denial, relay health and absence
+of connected humans/bots. The second repeats these checks under the existing
+rollout lock, creates a stopped candidate with the same Caddy image, requires
+the entire Docker runtime configuration to match except the two release bind
+sources, generated hostname and Docker's equivalent null/false default OOM-kill
+policy, then switches only the web container.
+It keeps the previous container stopped under a release-specific rollback name.
+No node, relay, frontdoor, NixOS generation, browser storage or retained game is
+changed. The live container mount and served manifest, not a second release
+registry, identify the active release.
+
+On a failed switch the tool restores the previous exact container and verifies
+its manifest and access boundary. A stopped failed candidate is retained for
+diagnosis. After a host crash or unverified rollback, inspect the exact
+candidate, active and previous containers before any further operation; do not
+delete a rollback or rerun blindly. This tool deliberately does not rotate
+credentials or activate a new relay/engine. The check-only mode does not start
+or replace containers.
+
+Run the isolated tests with
+`python3 -B -m unittest discover -s apps/manabrew/ops/commonserver -p test_web_release.py`
+from the repository root. Those tests exercise integrity, preflight refusal and
+rollback control flow without Docker; they do not prove a live activation.
+
 ## Hosted Forge reconnect retention
 
 For the dedicated private relay, set `MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S=86400` on a relay build containing the hosted-Forge recovery policy. The operator override applies only to hosted Forge rooms without Draft/Sealed configuration, on both creation and relay-restart reconstruction. Ordinary rooms and Rust engines retain the 90-second cap. The maximum is 24 hours plus the existing five-second margin. This opt-in deliberately also retains absent opponents: connected players may wait for the missing seat for that duration instead of receiving an automatic concession after 90 seconds. Use it for the dedicated private table, not a public matchmaking relay. Keep the existing room and native-node concurrency limits; explicit leave and regular game end are unchanged. The Rust backend uses MpscTransport::new_relay (120-second response timeout); the native Forge host polls its independent action queue until a response, cancellation or game over. RoomNotFound during relay restart can be temporary while the host reconstructs the room, so the client backs off to 30 seconds between repeated misses rather than discarding a potentially recoverable game at 120 seconds. It still expires the advertised retention and handles explicit forfeiture. This preserves a live engine through long client absences, not through a native engine process loss. Durable journals and recovery from engine restarts are a separate acceptance requirement. Do not restart or replace the production relay/node while a user game is active. Verify a real four-seat Forge game resumes after more than 95 seconds with the same game ID and accepts an actual action before deployment.
