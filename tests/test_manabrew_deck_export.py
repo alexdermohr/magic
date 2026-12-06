@@ -153,6 +153,10 @@ class DeckExportTests(unittest.TestCase):
                    "--cached-card-data"]
         out = subprocess.run(command, capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
+        summary = json.loads(out.stdout)
+        self.assertEqual(summary["decks"], 1)
+        self.assertEqual(summary["candidate"], str(candidate))
+        self.assertIn("Decks:", out.stderr)
         self.assertEqual((base / "offline-assets.json").read_bytes(), old_manifest)
         self.assertEqual((base / "personal-decks.json").read_text(), '{"decks": []}')
         self.assertEqual((candidate / "engine.wasm").read_bytes(), (base / "engine.wasm").read_bytes())

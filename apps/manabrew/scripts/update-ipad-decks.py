@@ -45,7 +45,7 @@ def manifest(root):
 
 
 def run(*argv):
-    subprocess.run(argv, check=True)
+    subprocess.run(argv, check=True, stdout=sys.stderr)
 
 
 def main():
