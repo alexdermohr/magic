@@ -31,7 +31,6 @@ export function useDeckBrackets(
   }, [key]);
 
   useEffect(() => {
-    // Drop removed or superseded entries instead of retaining old revisions.
     setChecked((current) =>
       Object.fromEntries(
         revisions.flatMap(({ id, signature }) =>
