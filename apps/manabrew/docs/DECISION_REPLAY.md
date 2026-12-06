@@ -28,7 +28,9 @@ Local session snapshots (legacy phase checkpoints, cancelled mana payments and
 failed action repeats) reuse Forge's in-place `GameMemento` and native
 `UndoManager.rollbackTo`. The old `GameSnapshot` card/stack copier could lose
 spell targets, reverse stack order and retain stale control. The memento keeps
-original object identities; capture/restore problems fail the session instead
+original object identities. One game-thread recorder reuses scratch space and
+unchanged immutable snapshots across independent standalone marks, without a
+new delta history. Capture/restore problems fail the session instead
 of resuming a partly restored game. Rollback truncates the native game log and
 retains the independent remembered-hand snapshot. The same reflection metadata
 is generated for native and WebImage builds. These are in-process marks only;

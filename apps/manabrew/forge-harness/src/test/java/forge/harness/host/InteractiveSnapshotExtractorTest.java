@@ -225,6 +225,8 @@ public final class InteractiveSnapshotExtractorTest {
         game.getStack().remove(before.get(0));
         p.setLife(17, null);
         game.getGameLog().add(GameLogEntryType.TURN, "discarded-rollback-marker");
+        // A later capture must not invalidate an earlier standalone mark.
+        session.captureSnapshot();
         if (restorePriority) session.restoreSnapshot(snapshot, p); else session.restoreSnapshot(snapshot);
         List<SpellAbilityStackInstance> after = stackEntries(game);
         assertEquals(2, after.size());
@@ -265,6 +267,13 @@ public final class InteractiveSnapshotExtractorTest {
         assertEquals(true, p.getCardsIn(ZoneType.Battlefield).contains(card));
         assertEquals(false, q.getCardsIn(ZoneType.Battlefield).contains(card));
         if (game.findById(card.getId()) != card) throw new AssertionError("card identity changed");
+        // Capture again after rollback: the shared recorder must describe the restored
+        // live state, not the previously captured branch.
+        var afterRollback = session.captureSnapshot();
+        moveController(game, card, p, q);
+        session.restoreSnapshot(afterRollback, p);
+        assertEquals(p, card.getController());
+        assertEquals(true, p.getCardsIn(ZoneType.Battlefield).contains(card));
     }
 
     private static Game newGame() {

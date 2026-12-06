@@ -124,6 +124,9 @@ public final class ManaBrewInteractiveSession {
     private boolean checkpointMetricsEnabled;
     private boolean forgeTeacherTraceEnabled;
     private final List<long[]> checkpointTimings = new ArrayList<>();
+    // Reuse Forge's scratch space and immutable snapshots between captures.
+    // Standalone marks remain independently restorable; no delta history is retained.
+    private final GameMemento.Recorder localSnapshotRecorder = new GameMemento.Recorder();
     private boolean priorityPromptOpen;
     private Set<Integer> botSeats = Set.of();
     private ActionRepeat actionRepeat;
@@ -351,7 +354,7 @@ public final class ManaBrewInteractiveSession {
 
     SessionSnapshot captureSnapshot() {
         // Snapshot the live object graph; copying cards/stack entries loses spell targets and identities.
-        final GameMemento snapshot = GameMemento.capture(game);
+        final GameMemento snapshot = localSnapshotRecorder.captureStandalone(game);
         if (!snapshot.problems.isEmpty()) {
             throw new IllegalStateException("Memento capture failed: " + snapshot.problems);
         }
