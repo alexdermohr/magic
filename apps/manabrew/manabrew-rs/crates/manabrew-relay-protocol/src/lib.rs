@@ -290,6 +290,12 @@ pub enum ClientMessage {
 
     ResumeRoom(ResumeRoomRequest),
 
+    /// Cold hosted recovery must prove that the relay still retains the exact
+    /// active game and its authenticated host. Unlike ResumeRoom, this must
+    /// never recreate a missing room. A distinct wire variant fails closed on
+    /// older relays instead of silently ignoring an optional strictness flag.
+    ResumeRetainedRoom(ResumeRoomRequest),
+
     LeaveRoom,
 
     SetReady {
