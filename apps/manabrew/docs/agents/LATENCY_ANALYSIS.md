@@ -283,3 +283,44 @@ retained files and complete records; a nonzero partial-tail count means the
 input was incomplete. No new persistent database, upload or logging setting
 is created. Keep event files private and enable local collection only as
 part of a coordinated deployment with an appropriate retention policy.
+
+### Private Commonserver installation
+
+Preserve the existing local-only collection across coordinated relay releases
+(see Magic issue #163). The relay has one dedicated read/write bind from
+`/home/alex/.local/share/manabrew-commonserver/analytics-events` to
+`/var/manabrew/events`, with `MANABREW_EVENTS_DIR=/var/manabrew/events`.
+Keep the host directory owned by the deployment user (UID/GID 1000, mode
+0700). Do not enable a Hub analytics destination or full game captures for
+this report; account JWKS verification is independent of analytics delivery.
+Do not reset existing access or identity configuration during a release.
+
+The existing systemd tmpfiles rule
+`/etc/tmpfiles.d/manabrew-analytics.conf` is scoped to this dedicated directory:
+
+```text
+e /home/alex/.local/share/manabrew-commonserver/analytics-events - - - mM:90d -
+```
+
+This uses 90 days from modification time; reading a file does not extend its
+retention. Do not mix recovery journals, backups or other data into this
+directory. Preserve the active native rule rather than introducing a second
+cleanup service. Verify the effective mount, environment key, directory
+ownership and retention after any relay replacement; do not log secret
+values. Do not restart the relay solely to check analytics.
+
+An authorized operator with access to the private directory can run the
+report from a qualified Magic checkout, or use the unchanged report and
+ingester sources together in a private temporary directory on Commonserver:
+
+```sh
+python3 -B apps/manabrew/scripts/latency/match_summary.py --events-dir /home/alex/.local/share/manabrew-commonserver/analytics-events
+```
+
+The example assumes the Magic repository root as the working directory.
+No Node/Yarn installation is needed for this Python report. A fallback
+operator with a different UID may correctly receive permission denied; do
+not broaden the directory permissions. Distinguish an inaccessible input
+from an empty dataset. Keep optional labels local and report aggregate
+counts only outside the authorized environment. A healthy relay or a
+written event file alone is not evidence of a completed match.
