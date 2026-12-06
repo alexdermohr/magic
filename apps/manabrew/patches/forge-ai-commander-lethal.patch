@@ -78,7 +78,84 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
      private boolean doAssault() {
          if (ai.cantWin()) {
              return false;
-@@ -889,7 +931,12 @@
+@@ -862,13 +904,71 @@
+     final boolean LOG_AI_ATTACKS = false;
+
+     /**
+-     * <p>
+-     * Getter for the field <code>attackers</code>.
+-     * </p>
+-     *
+-     * @return a {@link forge.game.combat.Combat} object.
++     * Preserve the native attack plan, but redirect an already attacking commander
++     * from a planeswalker to an opponent it can eliminate without another attacker.
++     * This deliberately does not force any additional creatures into combat.
+      */
++    private void redirectCommanderLethal(final Combat combat) {
++        final int threshold = ai.getGame().getRules().getCommanderDamageToLose();
++        if (threshold <= 0 || ai.cantWin()) {
++            return;
++        }
++        for (final Card commander : combat.getAttackers()) {
++            if (!commander.isCommander() || !commander.getController().equals(ai)
++                    || commander.getNetCombatDamage() <= 0) {
++                continue;
++            }
++            AITimeoutTracker.check();
++            final GameEntity original = combat.getDefenderByAttacker(commander);
++            if (!(original instanceof Card planeswalker) || !planeswalker.isPlaneswalker()
++                    || combat.getBandOfAttacker(commander).getAttackers().size() != 1) {
++                continue;
++            }
++            if (CombatUtil.getPossibleAttackers(ai).size() <= 1
++                    || combat.getAttackConstraints().countViolations(combat.getAttackersAndDefenders()) != 0) {
++                return;
++            }
++            for (final Player opponent : ai.getOpponents()) {
++                final int remaining = threshold - opponent.getCommanderDamage(commander);
++                if (remaining <= 0 || remaining > commander.getNetCombatDamage()
++                        || opponent.cantLose() || !combat.getDefenders().contains(opponent)
++                        || !CombatUtil.canAttack(commander, opponent)
++                        || CombatUtil.getAttackCost(ai.getGame(), commander, opponent) != null
++                        || isDamageProtected(opponent, commander)) {
++                    continue;
++                }
++                // Do not infer the new defender from the old combat assignment.
++                // Any plausible blocker is sufficient to decline this conservative redirect.
++                if (getOpponentCreatures(opponent).stream().anyMatch(blocker -> CombatUtil.canBlock(commander, blocker))
++                        || ai.getOpponents().stream().anyMatch(p -> ComputerUtil.hasAFogEffect(p, ai, true))
++                        || ComputerUtilCombat.damageIfUnblocked(commander, opponent, null, true) < remaining) {
++                    continue;
++                }
++                final Map<Card, GameEntity> redirected = Maps.newHashMap(combat.getAttackersAndDefenders());
++                redirected.put(commander, opponent);
++                if (combat.getAttackConstraints().countViolations(redirected) == 0) {
++                    combat.addAttacker(commander, opponent);
++                    return;
++                }
++            }
++        }
++    }
++
++    /** Declare attacks with the native AI, then consider a bounded Commander-only redirect. */
+     public final int declareAttackers(final Combat combat) {
++        final var rules = ai.getGame().getRules();
++        final boolean actualCommanderDeclaration = rules.hasAppliedVariant(GameType.Commander)
++                && !rules.hasSharedTeamTurns() && !singleAttacker && !nextTurn
++                && combat == ai.getGame().getCombat() && ai.getController().isAI()
++                && ai.equals(combat.getAttackingPlayer()) && combat.getAttackers().isEmpty();
++        final int aggression = declareAttackersNormally(combat);
++        if (actualCommanderDeclaration) {
++            redirectCommanderLethal(combat);
++        }
++        return aggression;
++    }
++
++    private int declareAttackersNormally(final Combat combat) {
+         // TODO plan the attack with teammates, so lethal that needs both players' creatures is found (CR 805.10b)
+         final boolean budgeted = ai.getGame().getRules().getAiWorkLimit() > 0;
+         final long id = AITimeoutTracker.key(ai.getGame().getId(), ai.getId());
+@@ -889,7 +989,12 @@
              }
 
              // TODO ideally requirements and attackMax are calculated first. so AI knows which attackers can't contribute
