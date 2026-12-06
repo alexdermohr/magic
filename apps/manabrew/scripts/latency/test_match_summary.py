@@ -63,6 +63,27 @@ class MatchSummaryTest(unittest.TestCase):
         self.assertEqual(rows[("bot", self.fingerprint)]["wins"], 0)
         self.assertEqual(rows[("bot", self.other)]["wins"], 1)
         self.assertEqual(report["unidentified_decided_seats"], 2)
+        # Opt-in labels retain the exact scoring cohort and version. Multiple
+        # observed labels are not allowed to split or merge the underlying counts.
+        self.db.execute("UPDATE game_players SET deck_name='another-label', commander='Test Commander' "
+                        "WHERE game_id='another-game' AND username='private-human'")
+        self.start("not-scored")
+        self.db.execute("UPDATE game_players SET deck_name='unscored-private-label' "
+                        "WHERE game_id='not-scored'")
+        local = summarize(self.db, local_labels=True)
+        local_rows = {(r["role"], r["deck_fingerprint"]): r for r in local["deck_versions"]}
+        self.assertEqual(local_rows[("human", self.fingerprint)]["local_deck_labels"], [
+            {"deck_name": "another-label", "commander": "Test Commander"},
+            {"deck_name": "secret-label", "commander": None},
+        ])
+        self.assertEqual(local_rows[("bot", self.fingerprint)]["local_deck_labels"], [])
+        self.assertEqual(local_rows[("human", self.fingerprint)]["wins"], 1)
+        self.assertEqual(local_rows[("human", self.fingerprint)]["decided_seats"], 2)
+        for row in local["deck_versions"]:
+            row.pop("local_deck_labels")
+        self.assertEqual(local, summarize(self.db))
+        self.assertNotIn("unscored-private-label", json.dumps(summarize(self.db, local_labels=True)))
+        self.assertNotIn("private-human", json.dumps(summarize(self.db, local_labels=True)))
         encoded = json.dumps(report)
         for private in ("private-human", "secret-label", "game-private", "bot-one", "another-game"):
             self.assertNotIn(private, encoded)

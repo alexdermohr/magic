@@ -256,6 +256,15 @@ observational win rates do not establish causal deck strength. Known load/probe
 accounts are excluded by prefix; other synthetic fixtures need separate inputs.
 The database may be incomplete or absent in a private installation.
 
+For **private local use only**, append `--local-labels` to either input mode.
+Each scored deck row then includes the distinct observed deck-name/commander
+pairs for that exact fingerprint, role and table cohort. Missing labels yield
+an empty list. Labels never replace the fingerprint or merge renamed versions.
+The default output remains redacted; the opt-in labels are user-supplied
+metadata and may contain private information, so do not publish or upload that
+output. No usernames, game IDs or card lists are added, and nonresults and
+ongoing games do not supply labels.
+
 For a private relay that already writes daily JSONL files with
 `MANABREW_EVENTS_DIR` and no hub URL, the same report can read those files
 directly:
