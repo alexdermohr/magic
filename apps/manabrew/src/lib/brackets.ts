@@ -1,5 +1,9 @@
 import type { Deck } from "@/protocol/deck";
-import type { SpellbookCombo } from "@/api/commanderSpellbook";
+import {
+  comboCardCount,
+  isConcreteTwoCardCombo,
+  type SpellbookCombo,
+} from "@/api/commanderSpellbook";
 import type { EdhrecComboVote } from "@/api/edhrec";
 import { normalizeCardName } from "@/lib/gameChangers";
 
@@ -48,8 +52,7 @@ export interface BracketAssessment {
 }
 
 function isEarlyTwoCardCombo(combo: SpellbookCombo): boolean {
-  const distinct = new Set(combo.uses.map((u) => normalizeCardName(u.card.name)));
-  if (distinct.size > 2) return false;
+  if (comboCardCount(combo) > 2) return false;
   return combo.produces.some((p) => /infinite|win the game|wins the game/i.test(p.feature.name));
 }
 
@@ -79,13 +82,14 @@ export function assessBracket(
   }
 
   const communityCombos = includedCombos.flatMap((combo) => {
-    const vote = comboVotes.get(combo.id);
+    const vote = isConcreteTwoCardCombo(combo) ? comboVotes.get(combo.id) : undefined;
     return vote
       ? [{ id: combo.id, names: combo.uses.map((u) => u.card.name).join(" + "), vote }]
       : [];
   });
+  const ratedComboIds = new Set(communityCombos.map(({ id }) => id));
   const fallbackCombos = includedCombos.filter(
-    (combo) => !comboVotes.has(combo.id) && isEarlyTwoCardCombo(combo),
+    (combo) => !ratedComboIds.has(combo.id) && isEarlyTwoCardCombo(combo),
   ).length;
   const earlyCombos =
     communityCombos.filter((combo) => combo.vote.bracket === 4).length + fallbackCombos;

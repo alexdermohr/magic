@@ -51,7 +51,7 @@ Deck
 1 Rhystic Study
 1 Double Down
 1 Shared Animosity
-1 Curiosity
+1 Mask of Memory
 1 Captain Vargus Wrath
 1 Passionate Archaeologist
 1 Cyclonic Rift

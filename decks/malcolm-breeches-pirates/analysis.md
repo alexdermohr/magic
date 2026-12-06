@@ -1,4 +1,14 @@
-# Malcolm, Keen-Eyed Navigator + Breeches, Brazen Plunderer – Die Piraten der endlosen Beute
+# Malcolm, Keen-Eyed Navigator + Breeches, Brazen Plunderer – Die Piraten der endlosen Beute (V23)
+
+## V23 – Bracket-3-Korrektur (6. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · [V22](versions/2026-12-01-b3-v22.txt) · [V23](versions/2026-12-06-b3-v23.txt).
+
+**Curiosity → Mask of Memory.** Die tatsächliche Spellbook-Kombo [1089-6428](https://commanderspellbook.com/combo/1089-6428/) mit Magmakin Artillerist löst bei übervollem Handkartenlimit im Cleanup wiederholt Abwerfen, Schaden an allen Gegnern und erneutes Kartenziehen aus. EDHREC bewertet sie mit Bracket 4 (23 Stimmen, nicht kontrovers). Magmakin bleibt als zentraler Pirate-Discard-Schadensmotor erhalten; der bisherige sehr effiziente Curiosity-Nichtkampfschaden-Draw weicht dem bereits mehrfach als sinnvoll dokumentierten Mask of Memory.
+
+Mask of Memory kostet {2}, Equip {1}. Nach erfolgreichem **Kampfschaden an einen Spieler** können zwei Karten gezogen und anschließend eine abgeworfen werden. Das triggert Magmakin und die vorhandenen Discard-Pirates, ohne durch deren Nichtkampfschaden einen neuen Mask-Trigger oder Cleanup-Zyklus zu erzeugen. Preis: langsamer als Curiosity, auf Kampftreffer angewiesen; dafür wiederverwendbar nach Verlust einer Kreatur.
+
+Reale Scryfall-Prüfung: legal, farblos, kein Game Changer. Die geänderte Liste wurde vor Mutation über Commander Spellbook und EDHREC bewertet: Bracket 3, drei Game Changer (Rhystic Study, Cyclonic Rift, Jeska's Will), keine identifizierten enthaltenen Spellbook-Kombos und keine Providerlücke. Kein zusätzlicher Landcut oder Austausch anderer Karten. 100 Karten und beide Commander unverändert. Kein Nachweis der realen Siegquote. Die folgenden Analysen und Game-Changer-Angaben dokumentieren ihre jeweiligen historischen Versionen.
 
 **V21 · 27.10.2026 · Commander Bracket 3 (Upgraded) · Izzet (Blau/Rot) · unbegrenztes Kartenbudget**
 
