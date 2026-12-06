@@ -1,0 +1,134 @@
+"""Read-only, aggregate Commander/Forge results from existing events.db."""
+
+import argparse
+import datetime
+import json
+import sqlite3
+from pathlib import Path
+
+
+CLASSIFIED = """
+WITH scoped AS (
+    SELECT g.game_id, g.player_count AS pod_size,
+           CASE WHEN g.hosted IN (0, 1) THEN g.hosted END AS hosted,
+           g.ended_at, g.duration_s, g.end_reason, g.reported,
+           g.game_over, g.winner
+    FROM games g
+    WHERE g.source = 'relay' AND lower(g.engine) = 'forge'
+      AND lower(g.format) = 'commander' AND g.started_at IS NOT NULL
+      AND (:since IS NULL OR g.started_at >= :since)
+      AND (:until IS NULL OR g.started_at < :until)
+      AND NOT EXISTS (
+          SELECT 1 FROM game_players p WHERE p.game_id = g.game_id
+          AND (lower(p.username) LIKE 'loadtest%' OR lower(p.username) LIKE 'probe%')
+      )
+), roster AS (
+    SELECT s.game_id, count(p.username) AS seats,
+           sum(CASE WHEN p.is_bot = 0 THEN 1 ELSE 0 END) AS humans,
+           sum(CASE WHEN p.is_bot IN (0, 1) THEN 1 ELSE 0 END) AS known_roles,
+           sum(CASE WHEN p.username = s.winner THEN 1 ELSE 0 END) AS winner_matches
+    FROM scoped s LEFT JOIN game_players p ON p.game_id = s.game_id
+    GROUP BY s.game_id
+), classified AS (
+    SELECT s.*,
+           CASE WHEN r.seats = r.known_roles AND r.seats = s.pod_size
+                THEN r.humans END AS human_count,
+           CASE
+             WHEN s.ended_at IS NULL THEN 'incomplete'
+             WHEN s.end_reason IS NULL THEN 'unknown_end'
+             WHEN s.end_reason <> 'game_over' THEN 'nonresult'
+             WHEN s.reported IS NOT 1 OR s.game_over IS NOT 1 THEN 'unverified_end'
+             WHEN s.pod_size IS NULL OR s.pod_size < 2 OR r.seats <> s.pod_size
+                 THEN 'inconsistent_roster'
+             WHEN s.winner IS NULL THEN 'completed_without_attributed_winner'
+             WHEN r.winner_matches <> 1 THEN 'unmatched_winner'
+             ELSE 'decided'
+           END AS outcome,
+           CASE WHEN s.end_reason IN (
+               'game_over', 'engine_fatal', 'engine_error', 'host_ended',
+               'reconnect_timeout', 'host_lost', 'stale_expired', 'abandoned'
+           ) THEN s.end_reason
+           WHEN s.end_reason IS NOT NULL THEN 'other'
+           END AS reason
+    FROM scoped s JOIN roster r ON r.game_id = s.game_id
+)
+"""
+
+GAMES = CLASSIFIED + """
+SELECT pod_size, human_count, hosted, outcome, reason, count(*) AS games,
+       count(CASE WHEN duration_s >= 0 AND ended_at IS NOT NULL THEN 1 END)
+           AS duration_samples,
+       round(avg(CASE WHEN duration_s >= 0 AND ended_at IS NOT NULL
+                     THEN duration_s END), 1) AS mean_duration_s
+FROM classified
+GROUP BY pod_size, human_count, hosted, outcome, reason
+ORDER BY pod_size, human_count, hosted, outcome, reason
+"""
+
+DECKS = CLASSIFIED + """
+SELECT g.pod_size, g.human_count, g.hosted,
+       CASE p.is_bot WHEN 0 THEN 'human' WHEN 1 THEN 'bot' ELSE 'unknown' END AS role,
+       CASE WHEN length(p.deck_fingerprint) = 64
+                 AND lower(p.deck_fingerprint) NOT GLOB '*[^0-9a-f]*'
+            THEN lower(p.deck_fingerprint) END AS deck_fingerprint,
+       count(*) AS decided_seats,
+       sum(CASE WHEN p.username = g.winner THEN 1 ELSE 0 END) AS wins
+FROM classified g JOIN game_players p ON p.game_id = g.game_id
+WHERE g.outcome = 'decided'
+GROUP BY 1, 2, 3, 4, 5
+ORDER BY g.pod_size, g.human_count, g.hosted, role, deck_fingerprint
+"""
+
+
+def summarize(db, since=None, until=None):
+    if since is not None and until is not None and since >= until:
+        raise ValueError("since must precede until")
+    args = {"since": since, "until": until}
+    db.row_factory = sqlite3.Row
+    games = [dict(row) for row in db.execute(GAMES, args)]
+    decks = []
+    unidentified = 0
+    for row in db.execute(DECKS, args):
+        result = dict(row)
+        if result["deck_fingerprint"] is None:
+            unidentified += result["decided_seats"]
+            continue
+        result["losses"] = result["decided_seats"] - result["wins"]
+        result["win_rate"] = round(result["wins"] / result["decided_seats"], 4)
+        decks.append(result)
+    return {
+        "scope": {
+            "source": "relay",
+            "engine": "Forge",
+            "format": "Commander",
+            "started_since": since,
+            "started_before": until,
+            "excludes_known_probe_accounts": True,
+        },
+        "games": games,
+        "deck_versions": decks,
+        "unidentified_decided_seats": unidentified,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", required=True, type=Path, help="existing analytics events.db")
+    parser.add_argument("--since", type=datetime.date.fromisoformat, help="inclusive UTC date")
+    parser.add_argument("--until", type=datetime.date.fromisoformat, help="exclusive UTC date")
+    args = parser.parse_args()
+    since = args.since.isoformat() if args.since else None
+    until = args.until.isoformat() if args.until else None
+    try:
+        # Keep both queries in one read snapshot. Do not initialize or migrate the database.
+        with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            report = summarize(db, since, until)
+    except (sqlite3.Error, ValueError):
+        parser.exit(2, "Cannot read report: check database, analytics schema and date range.\n")
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
