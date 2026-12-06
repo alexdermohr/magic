@@ -15,6 +15,16 @@ const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
 const RETAINED_NAME: &str = "retained.journal";
 const PROMPT_RESERVATION: u32 = 65_536;
 
+// The release Dockerfile pins Rust 1.88. File::try_lock is unstable there;
+// use the already locked workspace fs4 crate's native nonblocking flock.
+#[cfg(unix)]
+fn try_exclusive_lock(file: &File, failure: &str) -> Result<(), String> {
+    match fs4::fs_std::FileExt::try_lock_exclusive(file) {
+        Ok(true) => Ok(()),
+        Ok(false) | Err(_) => Err(failure.into()),
+    }
+}
+
 #[cfg(unix)]
 fn private_root(root: &Path) -> Result<fs::Metadata, String> {
     let meta = fs::symlink_metadata(root).map_err(|_| "recovery directory is unavailable")?;
@@ -51,7 +61,7 @@ pub(super) fn prepare_retained_startup(config: &crate::config::Config) -> Result
     let root = HostedRecovery::root().ok_or("cold recovery requires SELF_HOSTED_NODE_FORGE_RECOVERY_DIR")?;
     private_root(&root)?;
     let root_lock = File::open(&root).map_err(|_| "cannot open recovery directory")?;
-    root_lock.try_lock().map_err(|_| "recovery directory already owned or locking unavailable")?;
+    try_exclusive_lock(&root_lock, "recovery directory already owned or locking unavailable")?;
     let path = root.join(RETAINED_NAME);
     let journal = match fs::symlink_metadata(&path) {
         Ok(_) => {
@@ -316,7 +326,7 @@ impl Store {
         };
         let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
             .open(&path).map_err(|error| format!("cannot create private recovery log: {error}"))?;
-        file.try_lock().map_err(|_| "cannot lock recovery journal")?;
+        try_exclusive_lock(&file, "cannot lock recovery journal")?;
         let mut store = Self {
             path, file, committed_len: 0, invalidated: false, torn_len: None,
             history: History { start, entries: Vec::new(), boundary: None, binding, prompt_fence: 0 },
@@ -494,7 +504,7 @@ impl Store {
     #[cfg(unix)]
     fn reopen(path: &Path, retained: bool) -> Result<Self, String> {
         let mut file = private_open(path, true)?;
-        file.try_lock().map_err(|_| "recovery journal already owned or locking unavailable")?;
+        try_exclusive_lock(&file, "recovery journal already owned or locking unavailable")?;
         let len = file.metadata().map_err(|_| "cannot stat recovery journal")?.len();
         let mut entries = Vec::new();
         let (mut history, _, committed_len) = Self::scan(&mut file, len, None, retained, |entry| {
@@ -905,6 +915,17 @@ mod tests {
                 "game_id":"native-durable-recovery-fixture"
             }
         })
+    }
+
+    #[test]
+    fn recovery_directory_lock_is_nonblocking_and_released_on_close() {
+        let root = TestDir::new();
+        let first = File::open(&root.0).unwrap();
+        let second = File::open(&root.0).unwrap();
+        try_exclusive_lock(&first, "directory busy").unwrap();
+        assert_eq!(try_exclusive_lock(&second, "directory busy"), Err("directory busy".into()));
+        drop(first);
+        try_exclusive_lock(&second, "directory busy").unwrap();
     }
 
     #[test]

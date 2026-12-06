@@ -7105,6 +7105,7 @@ version = "0.57.0"
 dependencies = [
  "forge-carddb",
  "forge-foundation",
+ "fs4",
  "futures-util",
  "manabot",
  "manabrew-agent-interface",

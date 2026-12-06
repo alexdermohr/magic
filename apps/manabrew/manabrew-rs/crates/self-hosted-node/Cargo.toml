@@ -42,3 +42,5 @@ metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false, features = ["push-gateway-no-tls-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
+[target.'cfg(unix)'.dependencies]
+fs4 = "0.13"
