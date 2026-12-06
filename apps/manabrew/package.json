@@ -104,6 +104,7 @@
     "build:ipad-offline": "./scripts/build-ipad-offline.sh",
     "prepare:ipad-offline": "node scripts/prepare-ipad-dist.mjs",
     "gen:ipad-decks": "python3 scripts/generate-ipad-personal-decks.py",
+    "update:ipad-decks": "python3 scripts/update-ipad-decks.py",
     "gen:ipad-art": "python3 scripts/prepare-ipad-card-art.py",
     "gen:ipad-symbols": "python3 scripts/prepare-ipad-card-symbols.py",
     "gen:ipad-assets": "node scripts/generate-offline-assets.mjs",

@@ -1,19 +1,34 @@
 #!/usr/bin/env python3
+import argparse
+from collections import Counter
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
 
-source = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[3]
-dest = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("dist/personal-decks.json")
-cache_path = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else Path.home() / ".cache/manabrew-ipad-scryfall-cards.json"
+repo_root = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(repo_root / "scripts"))
+from validate_decks import validate_list, normalized_name
+
+parser = argparse.ArgumentParser(description="Export validated repository Commander decks for Manabrew")
+parser.add_argument("source", nargs="?", type=Path, default=repo_root)
+parser.add_argument("dest", nargs="?", type=Path, default=Path("dist/personal-decks.json"))
+parser.add_argument("cache", nargs="?", type=Path,
+                    default=Path.home() / ".cache/manabrew-ipad-scryfall-cards.json")
+parser.add_argument("--refresh-card-data", action="store_true",
+                    help="Revalidate every used printing against Scryfall, preserving printing IDs")
+args = parser.parse_args()
+source, dest, cache_path = (p.resolve() for p in (args.source, args.dest, args.cache))
+if dest == cache_path:
+    parser.error("Destination and card cache must be different files")
 prefix = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/alexdermohr/magic")
 basic_types = {"Basic", "Legendary", "Snow", "World", "Ongoing"}
 name_pattern = re.compile(r"^(\d+)\s+(.+)$")
@@ -40,14 +55,39 @@ def api(path, body=None):
         time.sleep(min(20, 2 ** attempt))
     raise RuntimeError("Scryfall unavailable: " + path)
 
+def atomic_json(path, value, mode=0o600):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # No partial deck package is visible if validation or writing fails.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=f".{path.name}.", delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.write("\n")
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            handle.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
 def save_cache():
-    tmp = cache_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")))
-    tmp.replace(cache_path)
+    atomic_json(cache_path, cache)
+
+def card_key(name):
+    return normalized_name(name.split(" // ")[0])
+
+def matches_name(requested, card):
+    # A full split/DFC name must match both faces; a front-only import is valid.
+    actual = card.get("name", "")
+    return normalized_name(requested) == normalized_name(actual) or (
+        " // " not in requested and normalized_name(requested) == card_key(actual)
+    )
 
 decks = []
 wanted = {}
 for path in sorted((source / "decks").glob("*/current.txt")):
+    validate_list(path)
     section = "main"
     contents = []
     for raw in path.read_text().splitlines():
@@ -67,7 +107,7 @@ for path in sorted((source / "decks").glob("*/current.txt")):
         if count < 1:
             raise ValueError(f"{path}: invalid count")
         contents.append({"name": name, "count": count, "section": section})
-        wanted.setdefault(name.split(" // ")[0].casefold(), name.split(" // ")[0])
+        wanted.setdefault(card_key(name), name.split(" // ")[0])
     if sum(x["count"] for x in contents) != 100:
         raise ValueError(f"{path}: Commander list must contain exactly 100 cards")
     if not any(x["section"] == "commanders" for x in contents):
@@ -76,32 +116,62 @@ for path in sorted((source / "decks").glob("*/current.txt")):
         raise ValueError(f"{path}: not 1/2 commanders")
     decks.append((path, contents))
 
-names = [(key, name) for key, name in sorted(wanted.items()) if key not in cache]
-print("Decks:", len(decks), "distinct cards:", len(wanted), "uncached:", len(names), flush=True)
+if not decks:
+    raise ValueError(f"{source}: no active Commander decks")
+
+names = [(key, name) for key, name in sorted(wanted.items())
+         if args.refresh_card_data or key not in cache]
+print("Decks:", len(decks), "distinct cards:", len(wanted), "to resolve:", len(names),
+      "fresh validation:", args.refresh_card_data, flush=True)
 for start in range(0, len(names), 75):
     batch = names[start:start + 75]
-    answer = api("/cards/collection", {"identifiers": [{"name": name} for _, name in batch]})
-    for card in answer.get("data", []):
-        cache[card["name"].split(" // ")[0].casefold()] = card
-    for missing in answer.get("not_found", []):
-        name = missing["name"]
-        key = name.casefold()
-        try:
-            found = api("/cards/named?fuzzy=" + urllib.parse.quote(name))
-            if found.get("object") == "card":
-                cache[key] = found
-            else:
-                print("UNRESOLVED", name, flush=True)
-        except RuntimeError as exc:
-            print("UNRESOLVED", name, str(exc)[:180], flush=True)
-        time.sleep(0.13)
-    save_cache()
+    identifiers = [
+        {"id": cache[key]["id"]} if key in cache and cache[key].get("id") else {"name": name}
+        for key, name in batch
+    ]
+    answer = api("/cards/collection", {"identifiers": identifiers})
+    by_id = {card["id"]: card for card in answer.get("data", [])}
+    by_name = {card_key(card["name"]): card for card in answer.get("data", [])}
+    for (key, name), identifier in zip(batch, identifiers):
+        found = (by_id.get(identifier["id"]) if "id" in identifier else by_name.get(key))
+        if found is None or not matches_name(name, found):
+            raise ValueError(f"Unresolved exact card: {name} ({identifier})")
+        cache[key] = found
     print("Resolved batch", min(start + 75, len(names)), "/", len(names), flush=True)
     time.sleep(0.16)
 
-missing = [(name, key) for key, name in wanted.items() if key not in cache]
-if missing:
-    raise ValueError("Missing cards: " + json.dumps(missing[:80], ensure_ascii=False))
+def validate_card_data(path, entries):
+    commanders = [entry for entry in entries if entry["section"] == "commanders"]
+    colors = set()
+    for entry in commanders:
+        card = cache[card_key(entry["name"])]
+        colors.update(card["color_identity"])
+    game_changers = set()
+    for entry in entries:
+        name = entry["name"]
+        card = cache[card_key(name)]
+        if not matches_name(name, card):
+            raise ValueError(f"{path}: {name!r} resolved to a different card: {card.get('name')!r}")
+        legality = card.get("legalities", {}).get("commander")
+        if legality != "legal":
+            raise ValueError(f"{path}: {name} has Commander legality {legality!r}")
+        identity = set(card["color_identity"])
+        if not identity <= colors:
+            raise ValueError(f"{path}: {name} is outside commander color identity {sorted(colors)}")
+        if not isinstance(card.get("game_changer"), bool):
+            raise ValueError(f"{path}: missing Game Changer status for {name}; refresh card data")
+        if card["game_changer"]:
+            game_changers.add(card_key(card["name"]))
+    # The collection convention is Bracket 3, not an assertion that card counts
+    # alone prove bracket suitability. Explicit higher-bracket decks remain possible.
+    print(f"{path.parent.name}: {len(game_changers)} Game Changers"
+          + (" (exceeds default Bracket 3 cap)" if len(game_changers) > 3 else ""),
+          flush=True)
+
+for path, entries in decks:
+    validate_card_data(path, entries)
+if names:
+    save_cache()
 
 def parse_type(sc):
     text = (sc.get("type_line") or sc.get("card_faces", [{}])[0].get("type_line") or "").split("//")[0]
@@ -122,7 +192,7 @@ def backface(sc):
     }
 
 def deck_card(source_slug, name, nth):
-    sc = cache[name.split(" // ")[0].casefold()]
+    sc = cache[card_key(name)]
     front = (sc.get("card_faces") or [{}])[0]
     uris = sc.get("image_uris") or front.get("image_uris")
     if not uris:
@@ -181,7 +251,15 @@ for path, entries in decks:
     if len(main) + len(commander) != 100:
         raise ValueError(slug + ": erroneous assembled count")
 
+# Different repository decks may have the same commander. Preserve the stable
+# slug-based ID and distinguish their displayed names so neither is hidden by
+# the lobby's name-based duplicate guard.
+name_counts = Counter(normalized_name(entry["deck"]["name"]) for entry in result)
+for entry in result:
+    name = entry["deck"]["name"]
+    if name_counts[normalized_name(name)] > 1:
+        entry["deck"]["name"] = f"{name} [{entry['slug']}]"
+
 data = {"source": "https://github.com/alexdermohr/magic", "revision": subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip(), "decks": result}
-dest.parent.mkdir(parents=True, exist_ok=True)
-dest.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
+atomic_json(dest, data, mode=0o644)
 print("WRITTEN", str(dest), "decks", len(result), "bytes", dest.stat().st_size, "per-card average", round(dest.stat().st_size / (len(result) * 100)), flush=True)
