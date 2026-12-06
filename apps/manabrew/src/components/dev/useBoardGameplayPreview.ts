@@ -181,6 +181,14 @@ export function useBoardGameplayPreview(
     setModal(null);
     setModalHidden(false);
   };
+  const passPriority = () => {
+    setTable((current) => ({
+      ...current,
+      priorityPlayerId: current.priorityPlayerId === LOCAL_PLAYER_ID ? opponentId : LOCAL_PLAYER_ID,
+      blocks: mode === "chooseBlockers" ? [] : current.blocks,
+    }));
+    finish(mode === "chooseBlockers" ? "Confirmed no blocks." : "Passed priority locally.");
+  };
   const action: PromptActionSpec = {
     promptType:
       modal?.input.type ?? (targeting ? "chooseBoardTargets" : mode === "none" ? undefined : mode),
@@ -188,15 +196,8 @@ export function useBoardGameplayPreview(
     isWaitingForOthers: false,
     availableAttackerIds: ownCreatures.map((card) => card.id),
     pendingAttackers: [],
-    onPassPriority: () => {
-      setTable((current) => ({
-        ...current,
-        priorityPlayerId:
-          current.priorityPlayerId === LOCAL_PLAYER_ID ? opponentId : LOCAL_PLAYER_ID,
-        blocks: mode === "chooseBlockers" ? [] : current.blocks,
-      }));
-      finish(mode === "chooseBlockers" ? "Confirmed no blocks." : "Passed priority locally.");
-    },
+    onPassPriority: passPriority,
+    onAutoPassPriority: passPriority,
     onPassEndTurn: () => {
       setTable((current) => ({
         ...current,

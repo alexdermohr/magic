@@ -20,6 +20,10 @@ export function passOutput(
   }
 }
 
+export function autoPassOutput(prompt: Prompt | null): PromptOutput["output"] | null {
+  return prompt?.input.type === "chooseAction" ? { type: "pass", exhaustStack: false } : null;
+}
+
 export function declareAttackersOutput(
   prompt: Prompt | null,
   attackerIds: string[],
