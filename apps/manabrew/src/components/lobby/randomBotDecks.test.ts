@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Deck } from "@/protocol/deck";
-import { botUsername, chooseRandomBotDecks, chooseRandomBracketBotDecks } from "./randomBotDecks";
+import {
+  botUsername,
+  chooseRandomBotDecks,
+  chooseRandomBracketBotDecks,
+  recentBotDeckNames,
+  recordBotGame,
+} from "./randomBotDecks";
 
 function choice(name: string) {
   return {
@@ -95,6 +101,95 @@ describe("random bot decks", () => {
       chosen: decks,
       unrated: 0,
     });
+  });
+
+  it("moderately downweights repeated opponents without excluding them", () => {
+    const a = choice("Frequent");
+    const b = choice("Fresh");
+    const recent = Array(12).fill(" FREQUENT ");
+    expect(chooseRandomBotDecks([a, b], 1, [], [], () => 0.4)).toEqual([a]);
+    expect(chooseRandomBotDecks([a, b], 1, [], [], () => 0.4, recent)).toEqual([b]);
+    expect(chooseRandomBotDecks([a, b], 1, [], [], () => 0.1, recent)).toEqual([a]);
+    expect(chooseRandomBotDecks([a], 3, [], [], () => 0.99, recent)).toEqual([a]);
+  });
+
+  it("favors distinct nonland strategies but never makes similarity a restriction", () => {
+    const make = (name: string, cards: string[]) => ({
+      name,
+      deck: {
+        ...choice(name).deck,
+        cards: cards.map((name) => ({ identity: { name }, types: ["Creature"] })),
+      } as Deck,
+    });
+    const occupied = make("Existing", ["A", "B", "C", "D"]);
+    const similar = make("Similar", ["A", "B", "C", "E"]);
+    const distinct = make("Distinct", ["W", "X", "Y", "Z"]);
+    expect(chooseRandomBotDecks([similar, distinct], 1, [], [occupied.deck], () => 0.45)).toEqual([
+      distinct,
+    ]);
+    expect(chooseRandomBotDecks([similar], 3, [], [occupied.deck], () => 0.99)).toEqual([similar]);
+  });
+
+  it("keeps recent-history weighting inside strict bracket selection", async () => {
+    const a = choice("Frequent");
+    const b = choice("Fresh");
+    const out = await chooseRandomBracketBotDecks(
+      [a, b, choice("High")],
+      1,
+      [],
+      [],
+      "3",
+      async (deck) => (deck.name === "High" ? 4 : 3),
+      1,
+      () => 0.4,
+      Array(12).fill("Frequent"),
+    );
+    expect(out.chosen).toEqual([b]);
+  });
+
+  it("handles invalid concurrency without hanging and does not relax the bracket", async () => {
+    const decks = [choice("Low"), choice("Mid")];
+    const out = await chooseRandomBracketBotDecks(
+      decks,
+      2,
+      [],
+      [],
+      "3",
+      async (deck) => (deck.name === "Low" ? 2 : 3),
+      0,
+      () => 0,
+    );
+    expect(out.chosen).toEqual([decks[1]]);
+  });
+
+  it("stores only a bounded per-game history and tolerates corrupt or unavailable storage", () => {
+    let value = "";
+    const storage = {
+      getItem: () => value,
+      setItem: (_key: string, next: string) => {
+        value = next;
+      },
+    } as unknown as Storage;
+    expect(recentBotDeckNames(storage)).toEqual([]);
+    recordBotGame(["old"], storage);
+    for (let i = 0; i < 12; i++) recordBotGame([" Fresh ", "fresh", "Other"], storage);
+    expect(recentBotDeckNames(storage)).toEqual(
+      Array.from({ length: 12 }, () => ["fresh", "other"]).flat(),
+    );
+    value = "{invalid";
+    expect(recentBotDeckNames(storage)).toEqual([]);
+    recordBotGame(["new"], storage);
+    expect(recentBotDeckNames(storage)).toEqual(["new"]);
+    const blocked = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    } as unknown as Storage;
+    expect(() => recordBotGame(["new"], blocked)).not.toThrow();
+    expect(recentBotDeckNames(blocked)).toEqual([]);
   });
 
   it("uses the deck name and keeps usernames distinct", () => {
