@@ -26,6 +26,16 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { cpus } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compareDirectories, manaSeatRotation } from "./forge-strength-pairs.mjs";
+
+// Comparison is read-only and never starts or replays games.
+const compareAt = process.argv.indexOf("--compare-forge");
+if (compareAt !== -1) {
+  const dirs = process.argv[compareAt + 1]?.split(",");
+  if (dirs?.length !== 2 || dirs.some(dir => !dir)) throw new Error("--compare-forge requires baseDir,candidateDir");
+  console.log(JSON.stringify(compareDirectories(...dirs), null, 2));
+  process.exit(0);
+}
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -65,15 +75,11 @@ if (tracePrompts && !["chooseAction"].includes(tracePrompts)) {
 }
 const seatCount = Number(option("seats", storedPlan?.seatCount ?? (decks ? decks.split(",").length : 4)));
 
-const PAIRS =
-  seatCount === 2
-    ? [[0], [1]]
-    : [
-        [0, 2],
-        [1, 3],
-        [0, 3],
-        [1, 2],
-      ];
+const forgeCount = Number(option("forge-count", storedPlan?.forgeCount ?? seatCount / 2));
+if (wasms.length === 2 && forgeCount !== seatCount / 2) {
+  throw new Error("--forge-count requires mixed Forge/ManaBot mode");
+}
+const PAIRS = manaSeatRotation(seatCount, forgeCount);
 const SEATS = Array.from({ length: seatCount }, (_, seat) => seat);
 
 function plan(index) {
@@ -140,7 +146,7 @@ function artifactHashes() {
     .split(",").map((path) => resolve(path));
   const selectedDecks = argument("decks", null).split(",");
   const paths = [
-    ...["manabot-pop.mjs", "manabot-game.mjs", "learned-policy.mjs", "forge-teacher-trace.mjs"]
+    ...["manabot-pop.mjs", "manabot-game.mjs", "learned-policy.mjs", "forge-teacher-trace.mjs", "forge-strength-pairs.mjs"]
       .map((name) => join(here, name)),
     ...readdirSync(forgeDir)
       .filter((name) => /\.(?:[cm]?js|wasm)$/.test(name) || name === "package.json")
@@ -164,7 +170,7 @@ async function runAll() {
   mkdirSync(out, { recursive: true });
   const manifestPath = join(out, "population-plan.json");
   const manifest = {
-    schemaVersion: 2, seedBase, games, seatCount, engine: resolve(engine),
+    schemaVersion: 2, seedBase, games, seatCount, forgeCount, engine: resolve(engine),
     nodeVersion: process.version, jobs, artifacts: artifactHashes(),
     wasms: wasms.map((path) => resolve(path)),
     decks, personalDecks: personalDecks ? resolve(personalDecks) : null,
