@@ -131,7 +131,8 @@ def validate_list(path: Path) -> str:
 
     seen: Counter[str] = Counter()
     for quantity, name in cards:
-        key = normalized_name(name)
+        # Importers resolve a front-only and full multiface name to the same card.
+        key = normalized_name(name.split(" // ")[0])
         key = NAME_ALIASES.get(key, key)
         seen[key] += quantity
         limit = None if key in BASIC_KEYS else COPY_LIMIT_KEYS.get(key, 1)

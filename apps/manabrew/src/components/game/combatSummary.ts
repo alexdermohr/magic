@@ -5,26 +5,40 @@ export interface CombatSummary {
   attackerCount: number;
   blockedCount: number;
   unblockedCount: number;
-  estimatedDamage: number;
+  estimatedDamage: number | null;
+  estimatedPlayerDamage: number | null;
   firstStrike: boolean;
 }
 export function summarizeCombat(
   attackerIds: string[],
   blocks: CombatAssignment[],
   resolveCard: (id: string) => CardDto | undefined,
+  defenderId?: string,
 ): CombatSummary {
   const blocked = new Set(blocks.map((block) => block.attackerId));
   const blockedCount = attackerIds.filter((id) => blocked.has(id)).length;
-  const estimatedDamage = attackerIds.reduce((sum, id) => {
-    if (blocked.has(id)) return sum;
+  let estimatedDamage: number | null = 0;
+  let estimatedPlayerDamage: number | null = defenderId == null ? null : 0;
+  for (const id of attackerIds) {
+    if (blocked.has(id)) continue;
     const card = resolveCard(id);
-    const parsed = Number.parseInt(card?.power ?? "0", 10);
-    const power = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
-    const doubleStrike = card?.keywords.some((keyword) =>
-      keyword.toLowerCase().startsWith("double strike"),
-    );
-    return sum + power * (doubleStrike ? 2 : 1);
-  }, 0);
+    const parsed = card?.power?.trim() ? Number(card.power) : NaN;
+    const damage = Number.isSafeInteger(parsed)
+      ? Math.max(0, parsed) *
+        (card?.keywords.some((keyword) => keyword.toLowerCase().startsWith("double strike"))
+          ? 2
+          : 1)
+      : null;
+    estimatedDamage = estimatedDamage == null || damage == null ? null : estimatedDamage + damage;
+
+    if (estimatedPlayerDamage == null) continue;
+    const target = card?.attackTargetId ?? card?.attackingPlayerId;
+    if (target == null) {
+      estimatedPlayerDamage = null;
+    } else if (target === defenderId) {
+      estimatedPlayerDamage = damage == null ? null : estimatedPlayerDamage + damage;
+    }
+  }
   const firstStrike = [...attackerIds, ...blocks.map((block) => block.blockerId)].some((id) =>
     resolveCard(id)?.keywords.some((keyword) => /^(first|double) strike/i.test(keyword)),
   );
@@ -33,6 +47,7 @@ export function summarizeCombat(
     blockedCount,
     unblockedCount: attackerIds.length - blockedCount,
     estimatedDamage,
+    estimatedPlayerDamage,
     firstStrike,
   };
 }
