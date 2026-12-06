@@ -18,6 +18,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - run: python3 scripts/test-manabrew-upstream-audit.py
+      - name: Test Commonserver web activation
+        run: python3 -B -m unittest discover -s apps/manabrew/ops/commonserver -p test_web_release.py
+      - name: Test local Commander outcome report
+        run: python3 -B -m unittest discover -s apps/manabrew/scripts/latency -p test_match_summary.py
       - name: Check PR freshness
         if: github.event_name == 'pull_request'
         env:

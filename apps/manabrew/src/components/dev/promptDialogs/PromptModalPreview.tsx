@@ -91,6 +91,7 @@ export function PromptModalPreview({ preview, fixtures, onClose }: PromptModalPr
       availableAttackerIds: [],
       pendingAttackers: [],
       onPassPriority: noAction,
+      onAutoPassPriority: noAction,
       onPassEndTurn: noAction,
       multipleAttackDefenders: false,
       attackAssignmentCount: 0,

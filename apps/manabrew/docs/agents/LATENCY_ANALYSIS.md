@@ -164,10 +164,15 @@ python3 scripts/latency/decision_latency.py 'captures/*/*.zst'
 python3 scripts/latency/board_size_and_floor.py 'captures/*/*.zst'
 ```
 
-`decision_latency.py` reports node time by deploy period, by prompt type, by
-kind of play, and by turn, plus player think time. Edit `ERAS` to the dates you
-care about; they are merge dates from `git log`, not verified deploy times, so
-treat boundaries as approximate.
+`decision_latency.py` reports relay-observed reply latency by historical era,
+prompt type, kind of play, and the last known turn for that seat. Turn is not
+board size; use `board_size_and_floor.py` for that comparison. The separate
+prompt-to-response wait mixes human and bot decisions, animation, client work
+and transport; it is neither human think time nor client RTT. Use the relay
+heartbeat metric for the latter. The report counts excluded and unusable files,
+requires explicit hosted Forge headers, and reports the observed UTC start-date
+span instead of assuming 40 days of data. Edit `ERAS` to the dates you care
+about; they are merge dates from `git log`, not verified deploy times.
 
 `board_size_and_floor.py` reports the per-game floor, whether the floor varies
 with game size, and node time by board size and by play type both raw and
@@ -250,3 +255,31 @@ a network endpoint or change ingestion. Nonresults do not count as losses, and
 observational win rates do not establish causal deck strength. Known load/probe
 accounts are excluded by prefix; other synthetic fixtures need separate inputs.
 The database may be incomplete or absent in a private installation.
+
+For **private local use only**, append `--local-labels` to either input mode.
+Each scored deck row then includes the distinct observed deck-name/commander
+pairs for that exact fingerprint, role and table cohort. Missing labels yield
+an empty list. Labels never replace the fingerprint or merge renamed versions.
+The default output remains redacted; the opt-in labels are user-supplied
+metadata and may contain private information, so do not publish or upload that
+output. No usernames, game IDs or card lists are added, and nonresults and
+ongoing games do not supply labels.
+
+For a private relay that already writes daily JSONL files with
+`MANABREW_EVENTS_DIR` and no hub URL, the same report can read those files
+directly:
+
+```sh
+yarn analytics:matches --events-dir /path/to/relay/events --since 2026-12-01
+```
+
+This reuses the analytics ingester in an in-memory SQLite database, loading
+only start/end events from all retained daily files (including cross-midnight
+games). It ignores hub spool files and full game captures, deduplicates
+identical events, and reports the number of input files, unique match events
+and incomplete trailing lines. Missing files or malformed complete records
+fail instead of silently reporting an empty dataset. Coverage is limited to
+retained files and complete records; a nonzero partial-tail count means the
+input was incomplete. No new persistent database, upload or logging setting
+is created. Keep event files private and enable local collection only as
+part of a coordinated deployment with an appropriate retention policy.
