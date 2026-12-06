@@ -67,27 +67,60 @@ GROUP BY pod_size, human_count, hosted, outcome, reason
 ORDER BY pod_size, human_count, hosted, outcome, reason
 """
 
-DECKS = CLASSIFIED + """
-SELECT g.pod_size, g.human_count, g.hosted,
-       CASE p.is_bot WHEN 0 THEN 'human' WHEN 1 THEN 'bot' ELSE 'unknown' END AS role,
-       CASE WHEN length(p.deck_fingerprint) = 64
-                 AND lower(p.deck_fingerprint) NOT GLOB '*[^0-9a-f]*'
-            THEN lower(p.deck_fingerprint) END AS deck_fingerprint,
-       count(*) AS decided_seats,
-       sum(CASE WHEN p.username = g.winner THEN 1 ELSE 0 END) AS wins
-FROM classified g JOIN game_players p ON p.game_id = g.game_id
-WHERE g.outcome = 'decided'
-GROUP BY 1, 2, 3, 4, 5
-ORDER BY g.pod_size, g.human_count, g.hosted, role, deck_fingerprint
+SCORED_SEATS = CLASSIFIED + """
+, scored_seats AS (
+    SELECT g.pod_size, g.human_count, g.hosted,
+           CASE p.is_bot WHEN 0 THEN 'human' WHEN 1 THEN 'bot' ELSE 'unknown' END AS role,
+           CASE WHEN length(p.deck_fingerprint) = 64
+                     AND lower(p.deck_fingerprint) NOT GLOB '*[^0-9a-f]*'
+                THEN lower(p.deck_fingerprint) END AS deck_fingerprint,
+           CASE WHEN p.username = g.winner THEN 1 ELSE 0 END AS won,
+           CASE WHEN typeof(p.deck_name) = 'text' AND length(trim(p.deck_name)) > 0
+                THEN p.deck_name END AS deck_name,
+           CASE WHEN typeof(p.commander) = 'text' AND length(trim(p.commander)) > 0
+                THEN p.commander END AS commander
+    FROM classified g JOIN game_players p ON p.game_id = g.game_id
+    WHERE g.outcome = 'decided'
+)
 """
 
+DECKS = SCORED_SEATS + """
+SELECT pod_size, human_count, hosted, role, deck_fingerprint,
+       count(*) AS decided_seats, sum(won) AS wins
+FROM scored_seats
+GROUP BY 1, 2, 3, 4, 5
+ORDER BY pod_size, human_count, hosted, role, deck_fingerprint
+"""
 
-def summarize(db, since=None, until=None):
+DECK_LABELS = SCORED_SEATS + """
+SELECT DISTINCT pod_size, human_count, hosted, role, deck_fingerprint,
+                deck_name, commander
+FROM scored_seats
+WHERE deck_fingerprint IS NOT NULL
+  AND (deck_name IS NOT NULL OR commander IS NOT NULL)
+ORDER BY pod_size, human_count, hosted, role, deck_fingerprint, deck_name, commander
+"""
+
+DECK_KEY = ("pod_size", "human_count", "hosted", "role", "deck_fingerprint")
+
+
+def deck_key(row):
+    return tuple(row[k] for k in DECK_KEY)
+
+
+def summarize(db, since=None, until=None, *, local_labels=False):
     if since is not None and until is not None and since >= until:
         raise ValueError("since must precede until")
     args = {"since": since, "until": until}
     db.row_factory = sqlite3.Row
     games = [dict(row) for row in db.execute(GAMES, args)]
+    labels = {}
+    if local_labels:
+        for row in db.execute(DECK_LABELS, args):
+            labels.setdefault(deck_key(row), []).append({
+                "deck_name": row["deck_name"],
+                "commander": row["commander"],
+            })
     decks = []
     unidentified = 0
     for row in db.execute(DECKS, args):
@@ -97,6 +130,8 @@ def summarize(db, since=None, until=None):
             continue
         result["losses"] = result["decided_seats"] - result["wins"]
         result["win_rate"] = round(result["wins"] / result["decided_seats"], 4)
+        if local_labels:
+            result["local_deck_labels"] = labels.get(deck_key(result), [])
         decks.append(result)
     return {
         "scope": {
@@ -113,7 +148,7 @@ def summarize(db, since=None, until=None):
     }
 
 
-def summarize_events(directory, since=None, until=None):
+def summarize_events(directory, since=None, until=None, *, local_labels=False):
     """Reuse the analytics ingester without creating a persistent database."""
     files = sorted(directory.glob("events-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl"))
     if not files:
@@ -139,7 +174,7 @@ def summarize_events(directory, since=None, until=None):
                         if not event.get("game_id") or not event.get("ts"):
                             raise ValueError("missing game event identity")
                         ingested += ingest.ingest_line(db, line)
-        report = summarize(db, since, until)
+        report = summarize(db, since, until, local_labels=local_labels)
     report["input"] = {
         "kind": "relay_daily_events",
         "files": len(files),
@@ -156,18 +191,20 @@ def main():
     source.add_argument("--events-dir", type=Path, help="local relay daily JSONL directory")
     parser.add_argument("--since", type=datetime.date.fromisoformat, help="inclusive UTC date")
     parser.add_argument("--until", type=datetime.date.fromisoformat, help="exclusive UTC date")
+    parser.add_argument("--local-labels", action="store_true",
+                        help="include private deck names/commanders from decided seats; local use only")
     args = parser.parse_args()
     since = args.since.isoformat() if args.since else None
     until = args.until.isoformat() if args.until else None
     try:
         if args.events_dir is not None:
-            report = summarize_events(args.events_dir, since, until)
+            report = summarize_events(args.events_dir, since, until, local_labels=args.local_labels)
         else:
-            # Keep both queries in one read snapshot. Do not initialize or migrate the database.
+            # Keep all queries in one read snapshot. Do not initialize or migrate the database.
             with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN")
-                report = summarize(db, since, until)
+                report = summarize(db, since, until, local_labels=args.local_labels)
     except (sqlite3.Error, ValueError, OSError, TypeError, AttributeError):
         parser.exit(2, "Cannot read report: check input, analytics schema and date range.\n")
     print(json.dumps(report, indent=2))
