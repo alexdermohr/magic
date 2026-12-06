@@ -130,6 +130,26 @@ class DeckExportTests(unittest.TestCase):
                 runpy.run_path(str(EXPORT), run_name="__main__")
         self.assertEqual(self.dest.read_bytes(), good)
 
+    def test_source_snapshot_rejects_ignored_deck(self):
+        snapshot = runpy.run_path(str(UPDATE))["source_snapshot"]
+        revision, hashes = snapshot(self.source)
+        self.assertEqual(hashes, {"sample": hashlib.sha256(self.deck.read_bytes()).hexdigest()})
+        self.assertEqual(revision, self.git("rev-parse", "HEAD").strip())
+        (self.source / ".git/info/exclude").write_text("decks/ignored/\n")
+        ignored = self.source / "decks/ignored/current.txt"
+        ignored.parent.mkdir()
+        ignored.write_bytes(self.deck.read_bytes())
+        with self.assertRaisesRegex(ValueError, "exactly Git-tracked"):
+            snapshot(self.source)
+
+    def test_exported_hashes_rejects_duplicate_or_invalid_identity(self):
+        hashes = runpy.run_path(str(UPDATE))["exported_hashes"]
+        entry = {"slug": "sample", "sourceHash": "1" * 64}
+        self.assertEqual(hashes({"decks": [entry]}), {"sample": "1" * 64})
+        for entries in ([entry, entry], [{**entry, "sourceHash": "invalid"}]):
+            with self.assertRaisesRegex(ValueError, "Invalid or duplicate"):
+                hashes({"decks": entries})
+
     @unittest.skipUnless(shutil.which("node"), "offline asset generator needs Node")
     def test_deck_only_candidate_keeps_base_and_static_assets(self):
         base = self.root / "base"
@@ -154,6 +174,7 @@ class DeckExportTests(unittest.TestCase):
         out = subprocess.run(command, capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         summary = json.loads(out.stdout)
+        self.assertEqual(summary["status"], "built")
         self.assertEqual(summary["decks"], 1)
         self.assertEqual(summary["candidate"], str(candidate))
         self.assertIn("Decks:", out.stderr)
@@ -164,6 +185,29 @@ class DeckExportTests(unittest.TestCase):
         self.assertNotEqual((candidate / "offline-assets.json").read_bytes(), old_manifest)
         again = subprocess.run(command, capture_output=True, text=True, timeout=30)
         self.assertNotEqual(again.returncode, 0)
+        skipped = self.root / "skipped"
+        no_op = [sys.executable, str(UPDATE), str(candidate), str(skipped),
+                 "--source", str(self.source), "--cache", str(self.root / "missing-cache"),
+                 "--if-changed"]
+        unchanged = subprocess.run(no_op, capture_output=True, text=True, timeout=30)
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual(json.loads(unchanged.stdout)["status"], "unchanged")
+        self.assertIsNone(json.loads(unchanged.stdout)["candidate"])
+        self.assertFalse(json.loads(unchanged.stdout)["freshCardData"])
+        self.assertFalse(skipped.exists())
+        self.deck.write_text("1 Sample Commander\n1 Bala Ged Recovery\n98 Forest\n")
+        dirty = subprocess.run(no_op, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(dirty.returncode, 0)
+        self.assertIn("must be committed", dirty.stderr)
+        self.git("add", "decks")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "changed deck")
+        changed = subprocess.run([*no_op[:7], str(self.cache), "--if-changed",
+                                  "--cached-card-data"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertEqual(json.loads(changed.stdout)["status"], "built")
+        self.assertEqual(json.loads((skipped / "personal-decks.json").read_text())["decks"][0]["sourceHash"],
+                         hashlib.sha256(self.deck.read_bytes()).hexdigest())
         # A corrupt source artifact cannot become a new release candidate.
         (base / "engine.wasm").write_text("tampered")
         rejected = self.root / "rejected"

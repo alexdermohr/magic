@@ -179,7 +179,17 @@ def wait_live(version, expected_sha):
             time.sleep(1)
 
 
-def activate(root, version, expected_sha, apply=False):
+def static_assets(release):
+    data = json.loads(regular(release / "dist/offline-assets.json").read_text())
+    entries = {entry["url"]: entry for entry in data["files"]}
+    require("/personal-decks.json" in entries, "Deck-only release missing deck payload")
+    return {url: entry for url, entry in entries.items()
+            if url != "/personal-decks.json" and not url.startswith("/a/")}
+
+
+def activate(root, version, expected_sha, apply=False, deck_only_from=None):
+    if deck_only_from is not None:
+        require(re.fullmatch(r"[a-f0-9]{20}", deck_only_from), "Invalid deck-only base version")
     release = verify_release(root, version, expected_sha)
     current = live_version()
     require(re.fullmatch(r"[a-f0-9]{20}", current), "Invalid live version")
@@ -197,6 +207,10 @@ def activate(root, version, expected_sha, apply=False):
     if current == version:
         print(f"ALREADY_ACTIVE {version} {expected_sha}")
         return
+    if deck_only_from is not None:
+        require(current == deck_only_from, "Deck-only base version is no longer active")
+        require(static_assets(old_release) == static_assets(release),
+                "Deck-only candidate changed a non-deck asset")
     idle()
     candidate = f"{WEB}-candidate-{version}"
     backup = f"{WEB}-rollback-{current}"
@@ -258,6 +272,7 @@ def main():
     parser.add_argument("version", help="staged 20-character asset release version")
     parser.add_argument("manifest_sha256", help="SHA-256 of the staged offline-assets.json")
     parser.add_argument("--apply", action="store_true", help="activate; default is read-only preflight")
+    parser.add_argument("--deck-only-from", help="require this live base and identical non-deck assets")
     args = parser.parse_args()
     def interrupted(signum, frame):
         raise KeyboardInterrupt("Activation interrupted")
@@ -265,7 +280,7 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     with (ROOT / "relay-reconnect-rollout.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        activate(ROOT, args.version, args.manifest_sha256, args.apply)
+        activate(ROOT, args.version, args.manifest_sha256, args.apply, args.deck_only_from)
 
 
 if __name__ == "__main__":
