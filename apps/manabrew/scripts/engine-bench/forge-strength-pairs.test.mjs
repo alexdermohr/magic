@@ -111,3 +111,19 @@ test("single Forge mode rotates exactly one Forge across all four seats", () => 
   b.rows.get(10).agents[3]="/other";
   assert.throws(()=>comparePopulations(a,b),/unbound external opponent/);
 });
+
+test("runaway guard draw is a nonresult even with a reported winner", () => {
+  const a = fixture("/base", 10, ["forge","mana","forge","forge"]);
+  const b = fixture("/candidate", 11, ["forge","mana","forge","forge"]);
+  for (const p of [a,b]) {
+    const row = p.rows.get(12);
+    row.outcome = {reason: "runaway_guard", error: "Runaway game: 132 copies of one token from one effect"};
+  }
+  const r = comparePopulations(a,b);
+  assert.equal(r.completePairs, 3);
+  assert.equal(r.base.forgeWins, 2);
+  assert.equal(r.candidate.forgeWins, 2);
+  assert.deepEqual(r.base.nonResultReasons, {runaway_guard:1});
+  assert.deepEqual(r.candidate.nonResultReasons, {runaway_guard:1});
+  assert.equal(r.counts.incomplete, 1);
+});

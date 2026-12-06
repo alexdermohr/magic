@@ -380,7 +380,8 @@ const engine = await createForgeEngine({
     lastResponseAt = performance.now();
     engine.respond(prompt.promptId, action, slot || undefined);
   },
-  onError: (error, slot) => finish({ reason: "error", error: String(error), slot }),
+  onError: (error, slot) =>
+    finish({ reason: "error", error: String(error?.message ?? error), slot }),
   onEvent: (event, payload) => {
     if (event === "forge:decision") {
       windows.push({ ...payload, turn });
@@ -441,8 +442,10 @@ const sortedBot = botMs.toSorted((left, right) => left - right);
 const percentileOf = (values, value) =>
   values.length === 0 ? 0 : values[Math.min(values.length - 1, Math.floor(values.length * value))];
 const percentile = (value) => percentileOf(sorted, value);
-if (engineError && outcome.reason === "game:over") {
-  outcome.reason = "engine_error";
+if (engineError && ["game:over", "game:forced_end", "error"].includes(outcome.reason)) {
+  // The engine reports the guard as an interactive error even when it first
+  // records a Draw. This is a safety abort, not a naturally decided game.
+  outcome.reason = engineError.includes("Runaway game:") ? "runaway_guard" : "engine_error";
   outcome.error = engineError;
 }
 if (forgeTeacherTraceFile && !forgeTeacher.samples && outcome.reason === "game:over") {
