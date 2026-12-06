@@ -53,7 +53,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
 +            }
 +            for (final Player opponent : ai.getOpponents()) {
 +                final int remaining = threshold - opponent.getCommanderDamage(commander);
-+                if (remaining <= 0 || remaining > commander.getNetCombatDamage()
++                if (remaining <= 0 || remaining > ComputerUtilCombat.getAttack(commander)
 +                        || opponent.cantLose() || !combat.getDefenders().contains(opponent)
 +                        || !CombatUtil.canAttack(commander, opponent)
 +                        || CombatUtil.getAttackCost(ai.getGame(), commander, opponent) != null
@@ -113,7 +113,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/
 +            }
 +            for (final Player opponent : ai.getOpponents()) {
 +                final int remaining = threshold - opponent.getCommanderDamage(commander);
-+                if (remaining <= 0 || remaining > commander.getNetCombatDamage()
++                if (remaining <= 0 || remaining > ComputerUtilCombat.getAttack(commander)
 +                        || opponent.cantLose() || !combat.getDefenders().contains(opponent)
 +                        || !CombatUtil.canAttack(commander, opponent)
 +                        || CombatUtil.getAttackCost(ai.getGame(), commander, opponent) != null
