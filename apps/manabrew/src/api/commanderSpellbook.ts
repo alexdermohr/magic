@@ -29,7 +29,31 @@ export interface SpellbookCombo {
   easyPrerequisites: string;
   notablePrerequisites: string;
   uses: { card: SpellbookComboCard; quantity: number }[];
+  /** Wildcard cards are additional required combo pieces, not optional context. */
+  requires?: { template: { id: number; name: string }; quantity: number }[];
   produces: { feature: { name: string } }[];
+}
+
+/** Spellbook variants may require both named cards and wildcard templates. */
+export function comboCardCount(combo: SpellbookCombo): number {
+  const requirements = combo.requires ?? [];
+  if (combo.id.includes("--") && !requirements.length) {
+    throw new Error("Missing required cards for Commander Spellbook template variant.");
+  }
+  const pieces = [...combo.uses, ...requirements];
+  if (
+    !pieces.length ||
+    pieces.some(({ quantity }) => !Number.isInteger(quantity) || quantity < 1)
+  ) {
+    throw new Error("Invalid Commander Spellbook combo card count.");
+  }
+  return pieces.reduce((count, { quantity }) => count + quantity, 0);
+}
+
+/** EDHREC's concrete combo ID must describe the same cards, not the prefix
+ * of a different generic variant. Template combos use the fallback estimate. */
+export function isConcreteTwoCardCombo(combo: SpellbookCombo): boolean {
+  return comboCardCount(combo) <= 2 && !combo.requires?.length && /^\d+(?:-\d+)?$/.test(combo.id);
 }
 
 export interface FindMyCombosResult {

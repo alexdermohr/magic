@@ -1,4 +1,4 @@
-import type { SpellbookCombo } from "@/api/commanderSpellbook";
+import { isConcreteTwoCardCombo, type SpellbookCombo } from "@/api/commanderSpellbook";
 import { platformFetch } from "@/lib/platformFetch";
 import { getPlatformType } from "@/platform";
 
@@ -81,12 +81,12 @@ export async function fetchComboVotes(combos: SpellbookCombo[]): Promise<{
 }> {
   const votes = new Map<string, EdhrecComboVote>();
   let unavailable = false;
-  const pending = combos.filter((combo) => combo.uses.length <= 2);
+  const pending = combos.filter(isConcreteTwoCardCombo);
   async function worker() {
     for (let combo = pending.pop(); combo; combo = pending.pop()) {
       const color = COLOR_PATHS[combo.identity.split("").sort().join("")];
-      const id = combo.id.split("--")[0];
-      if (!color || !/^\d+(?:-\d+)?$/.test(id)) continue;
+      const id = combo.id;
+      if (!color) continue;
       const path = `/combos/${color}/${id}`;
       let cached = voteCache.get(path);
       if (!cached || cached.expires <= Date.now()) {
