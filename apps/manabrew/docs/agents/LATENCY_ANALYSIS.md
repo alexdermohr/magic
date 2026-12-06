@@ -233,7 +233,7 @@ Use the existing materialized analytics database, not the private decision journ
 From the Manabrew directory:
 
 ```sh
-python3 scripts/latency/match_summary.py --db /path/to/events.db --since 2026-12-01
+yarn analytics:matches --db /path/to/events.db --since 2026-12-01
 ```
 
 The report opens the database read-only and uses one snapshot. It groups relay
