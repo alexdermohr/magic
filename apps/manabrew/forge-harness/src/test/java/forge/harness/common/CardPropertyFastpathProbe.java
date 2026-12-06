@@ -1,0 +1,179 @@
+package forge.harness.common;
+
+import forge.StaticData;
+import forge.ai.LobbyPlayerAi;
+import forge.deck.Deck;
+import forge.game.Game;
+import forge.game.GameRules;
+import forge.game.GameStage;
+import forge.game.GameType;
+import forge.game.Match;
+import forge.game.ability.ApiType;
+import forge.game.ability.AbilityUtils;
+import forge.game.ability.effects.TokenEffect;
+import forge.game.card.Card;
+import forge.game.card.CardCopyService;
+import forge.game.card.token.TokenInfo;
+import forge.game.phase.PhaseType;
+import forge.game.player.Player;
+import forge.game.player.RegisteredPlayer;
+import forge.game.spellability.SpellAbility;
+import forge.game.zone.ZoneType;
+import forge.gui.GuiBase;
+import forge.item.IPaperCard;
+import forge.localinstance.properties.ForgePreferences.FPref;
+import forge.model.FModel;
+import forge.util.MyRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+public final class CardPropertyFastpathProbe {
+    private static Card load(String name, Player owner, Game game) {
+        IPaperCard paper = FModel.getMagicDb().getCommonCards().getCard(name);
+        if (paper == null) {
+            StaticData.instance().attemptToLoadCard(name);
+            paper = FModel.getMagicDb().getCommonCards().getCard(name);
+        }
+        if (paper == null) throw new AssertionError(name);
+        Card card = Card.fromPaperCard(paper, owner);
+        card.setGameTimestamp(game.getNextTimestamp());
+        owner.getZone(ZoneType.Battlefield).add(card);
+        card.setSickness(false);
+        return card;
+    }
+
+    private static void run(int amount, int cap, boolean chatterfang, boolean heavy) {
+        Game.setRunawayTokensPerEffectCap(cap);
+        Game.setRunawayCardsPerTurnCap(1000);
+        Game.setRunawayTriggersPerTurnCap(5000);
+        MyRandom.setRandom(new Random(9472));
+        List<RegisteredPlayer> players = new ArrayList<>();
+        for (int i = 0; i < 4; i++) players.add(new RegisteredPlayer(new Deck()).setPlayer(new LobbyPlayerAi("player-" + i, null)));
+        GameRules rules = new GameRules(GameType.Commander);
+        rules.addAppliedVariant(GameType.Commander);
+        rules.setAiWorkLimit(20000);
+        rules.setRenderAbilityText(false);
+        Game game = new Game(players, rules, new Match(rules, players, "CardPropertyFastpathProbe"));
+        game.setAge(GameStage.Play);
+        Player player = game.getPlayers().get(0);
+        for (Player p : game.getPlayers()) {
+            p.setStartingLife(40);
+            p.setLife(40, null);
+        }
+        game.getPhaseHandler().devModeSet(PhaseType.MAIN1, player);
+        game.getPhaseHandler().onStackResolved();
+        Card girl = load("The Unbeatable Squirrel Girl", player, game);
+        Card commander = chatterfang ? load("Chatterfang, Squirrel General", player, game) : null;
+        if (commander != null) player.addCommander(commander);
+        SpellAbility ability = girl.getSpellAbilities().stream().filter(sa -> sa.getApi() == ApiType.Token && sa.hasParam("TokenAmount")).findFirst().orElseThrow();
+        ability.setActivatingPlayer(player);
+        for (int i = (chatterfang ? 2 : 1); i < amount; i++) {
+            Card token = TokenInfo.getProtoType("g_1_1_squirrel", ability, player, false);
+            token.setGamePieceType(forge.card.GamePieceType.TOKEN);
+            token.setGameTimestamp(game.getNextTimestamp());
+            player.getZone(ZoneType.Battlefield).add(token);
+            token.setSickness(false);
+        }
+        if (heavy) {
+            load("Cryptolith Rite", player, game);
+            load("Jaheira, Friend of the Forest", player, game);
+            load("Nadier's Nightblade", player, game);
+            load("Rhystic Study", game.getPlayers().get(1), game);
+            load("Ishai, Ojutai Dragonspeaker", game.getPlayers().get(1), game);
+            load("Marchesa, the Black Rose", game.getPlayers().get(2), game);
+        }
+        game.getAction().checkStaticAbilities();
+        int expected = AbilityUtils.calculateAmount(girl, ability.getParam("TokenAmount"), ability);
+        if (expected != amount) throw new AssertionError("fixture expected " + amount + " actual " + expected);
+        int before = player.getCardsIn(ZoneType.Battlefield).size();
+        long started = System.nanoTime();
+        boolean guard = false;
+        try {
+            new TokenEffect().resolve(ability);
+        } catch (Game.RunawayGameException e) {
+            guard = true;
+            System.out.println("GUARD_MESSAGE " + e.getMessage());
+        }
+        long ms = (System.nanoTime() - started)/1000000;
+        int after = player.getCardsIn(ZoneType.Battlefield).size();
+        System.out.println("FINITE_TOKEN amount="+amount+" cap="+cap+" chatterfang="+chatterfang+" heavy="+heavy+" guard="+guard+" added="+(after-before)+" ms="+ms+" gameOver="+game.isGameOver());
+        if (!chatterfang && amount > cap && (!guard || !game.isGameOver())) throw new AssertionError("guard missing");
+        if (!chatterfang && amount <= cap && (guard || after-before != amount || game.isGameOver())) throw new AssertionError("finite resolution failed");
+        if (chatterfang && !guard && (after-before != amount * 2 || game.isGameOver())) throw new AssertionError("replacement count mismatch");
+        if (!chatterfang && amount > cap) {
+            if (after != before) throw new AssertionError("partial effect on rejected boundary");
+            return;
+        }
+        if (guard || game.isGameOver()) throw new AssertionError("unexpected finite effect abort");
+        StringBuilder witness = new StringBuilder();
+        Card token = null;
+        for (Player p : game.getPlayers()) {
+            witness.append(p.getId()).append(':').append(p.getLife()).append(':').append(p.getNumTokenCreatedThisTurn()).append(';');
+            for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
+                witness.append(c.getId()).append(':').append(c.getName()).append(':').append(c.getController().getId())
+                    .append(':').append(c.getOwner().getId()).append(':').append(c.getNetPower()).append(':').append(c.getNetToughness())
+                    .append(':').append(c.getGamePieceType()).append(':').append(c.isTokenCard()).append(':').append(c.isTapped()).append(':')
+                    .append(c.getManaAbilities().size()).append(':').append(c.getTriggers().size()).append(':').append(c.getStaticAbilities().size());
+                for (SpellAbility mana : c.getManaAbilities()) witness.append(':').append(mana.getDescription());
+                for (String prop : List.of("token", "tokenCreated", "!token", "YouCtrl", "YouDontCtrl", "YouOwn", "OppCtrl", "Creature"))
+                    for (Player perspective : game.getPlayers())
+                        witness.append(c.hasProperty(prop, perspective, girl, ability) ? '1' : '0');
+                witness.append(';');
+                if (token == null && c.isToken() && p == player) token = c;
+            }
+        }
+        if (token == null || !token.hasProperty("token",player,girl,ability) || girl.hasProperty("token",player,girl,ability))
+            throw new AssertionError("token identity");
+        if (heavy && token.getManaAbilities().size() != 2) throw new AssertionError("granted mana abilities " + token.getManaAbilities().size());
+        Player other = game.getPlayers().get(1);
+        if (!token.hasProperty("YouCtrl",player,girl,ability) || token.hasProperty("YouCtrl",other,girl,ability)) throw new AssertionError("control");
+        token.setPhasedOut(player);
+        if (token.hasProperty("token",player,girl,ability) || token.hasProperty("YouCtrl",player,girl,ability)
+                || !token.hasProperty("phasedOuttoken",player,girl,ability) || !token.hasProperty("phasedOutYouCtrl",player,girl,ability))
+            throw new AssertionError("phasing");
+        token.setPhasedOut(null);
+        Card lki = CardCopyService.getLKICopy(token);
+        game.addChangeZoneLKIInfo(lki);
+        token.setController(other,game.getNextTimestamp());
+        if (!token.hasProperty("YouCtrl",player,girl,ability) || token.hasProperty("YouCtrl",other,girl,ability)) throw new AssertionError("LKI control");
+        game.clearChangeZoneLKIInfo();
+        if (token.hasProperty("YouCtrl",player,girl,ability) || !token.hasProperty("YouCtrl",other,girl,ability)) throw new AssertionError("current control");
+        token.setCastSA(ability);
+        if (!token.hasProperty("token",player,girl,ability) || token.hasProperty("tokenCreated",player,girl,ability))
+            throw new AssertionError("Created suffix");
+        girl.setTokenCard(true);
+        if (!girl.hasProperty("token",player,girl,ability)) throw new AssertionError("token-card");
+        try {
+            byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(witness.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            System.out.println("STATE amount="+amount+" heavy="+heavy+" sha="+java.util.HexFormat.of().formatHex(hash));
+        } catch (java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
+
+    }
+
+    public static void main(String[] args) {
+        GuiBase.setInterface(new HeadlessGuiBase(args[0]));
+        FModel.initialize(null, prefs -> {
+            prefs.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, true);
+            prefs.setPref(FPref.UI_LANGUAGE, "en-US");
+            return null;
+        });
+        if (args.length > 1) {
+            // Explicit isolated performance experiment only; never change runtime caps.
+            boolean heavy = args[1].equals("heavy");
+            for (int rep=0; rep<3; rep++)
+                for (int size : List.of(33, 66, 132))
+                    run(size, 160, true, heavy);
+            System.out.println("TOKEN_BOARD_PROFILE_PASS");
+        } else {
+            // Deterministic acceptance, not a timing gate. Actual host cap remains 100.
+            run(33, 100, true, false);
+            run(66, 100, true, true);
+            run(100, 100, false, false);
+            run(101, 100, false, false);
+            System.out.println("CARD_PROPERTY_FASTPATH_PROBE_PASS");
+        }
+        System.exit(0);
+    }
+}
+

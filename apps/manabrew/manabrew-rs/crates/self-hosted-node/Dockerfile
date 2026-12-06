@@ -95,13 +95,13 @@ COPY --from=protocol-builder /generated/forge/harness/protocol/ \
     forge-harness/src/main/java/forge/harness/protocol/
 
 # The Docker context has no Forge Git metadata. Check the exact pinned
-# preimages before applying the same default combat fixes as WebImage.
-COPY patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/
+# preimages before applying the same default Forge patches as WebImage.
+COPY patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/
 RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
     git apply --check ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
     git apply ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
-    git apply --check ../patches/forge-ai-commander-lethal.patch && \
-    git apply ../patches/forge-ai-commander-lethal.patch
+    git apply --check ../patches/forge-ai-commander-lethal.patch ../patches/forge-card-property-fastpath.patch && \
+    git apply ../patches/forge-ai-commander-lethal.patch ../patches/forge-card-property-fastpath.patch
 
 RUN --mount=type=cache,target=/root/.m2/repository \
     mvn -pl forge-harness -am -DskipTests -Dcheckstyle.skip package -q
@@ -112,7 +112,8 @@ RUN set -eu; \
     javac -cp "$jar" -d "$probe" \
         forge-harness/src/test/java/forge/harness/common/ForcedAttackProbe.java \
         forge-harness/src/test/java/forge/harness/common/CommanderBlockThreatProbe.java \
-        forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java; \
+        forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java \
+        forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java; \
     cd "$probe"; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.ForcedAttackProbe /build/forge/forge-gui; \
@@ -122,6 +123,8 @@ RUN set -eu; \
     printf '%s\n' "$block_result" | grep -Fxq 'COMMANDER_BLOCK_THREAT unblocked=1 assigned=0 blocked=0 danger=0 serious=0 trample=1 shielded=0 tallShield=0 deathtouchTrample=1 mandatoryAsUnblocked=1 optionalAsUnblocked=1'; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.CommanderLethalAttackProbe /build/forge/forge-gui; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.CardPropertyFastpathProbe /build/forge/forge-gui; \
     cd /build; rm -rf "$probe"
 
 # ── Stage 2: GraalVM native-image → libforgeharness.so ──────────────
