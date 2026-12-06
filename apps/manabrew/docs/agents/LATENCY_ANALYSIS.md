@@ -226,3 +226,27 @@ p50 for a priority pass, by board size, before `#691` against after `#738`:
   heap still being filled by the leak.
 - Counts thin out fast after 08-20: 4,471 games before, 222 in the last era.
   Cells above 220 cards run to tens of decisions and should not be quoted.
+
+## Commander outcome report
+
+Use the existing materialized analytics database, not the private decision journal.
+From the Manabrew directory:
+
+```sh
+python3 scripts/latency/match_summary.py --db /path/to/events.db --since 2026-12-01
+```
+
+The report opens the database read-only and uses one snapshot. It groups relay
+Forge Commander games by pod size, human count and hosting mode, and separates
+incomplete records, technical nonresults, unverified endings and unattributed
+winners from scored games. Only verified game-over records with a consistent
+roster and a matched winner contribute to win rates. Deck rows are seat-level
+counts keyed by the existing deck fingerprint and human/bot role, not by display
+name. A fingerprint includes deck name and composition, so renames can also
+change it. Missing fingerprints are counted separately. The date range applies
+to start dates (UTC); `--until` is exclusive. No individual player names, game IDs,
+card lists or live-game deck identities appear in the report. It does not expose
+a network endpoint or change ingestion. Nonresults do not count as losses, and
+observational win rates do not establish causal deck strength. Known load/probe
+accounts are excluded by prefix; other synthetic fixtures need separate inputs.
+The database may be incomplete or absent in a private installation.
