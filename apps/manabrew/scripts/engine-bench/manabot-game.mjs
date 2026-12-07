@@ -193,12 +193,24 @@ const lifeByTurn = [];
 const boardByTurn = [];
 let finalView = null;
 let lastResponseAt = null;
+let terminalLatencyMs = null;
 let lastBlockAttempt = null;
 const terminalPrompts = [];
 const engineLog = [];
 const engineWarnings = [];
 const forgeTeacher = { samples: 0, rejected: 0 };
 let engineError = null;
+// A response opens one timing window. The first subsequent prompt (or
+// terminal event without a prompt) closes it; gameOver broadcasts to several
+// seats must not repeat the same final sample.
+function closeResponseWindow(now, terminal = false) {
+  if (lastResponseAt === null) return;
+  const elapsed = now - lastResponseAt;
+  lastResponseAt = null;
+  intervals.push(elapsed);
+  if (terminal) terminalLatencyMs = elapsed;
+}
+
 let finish;
 const startedAt = performance.now();
 const ended = new Promise((resolve) => {
@@ -236,7 +248,7 @@ const engine = await createForgeEngine({
   onPrompt: (prompt, slot) => {
     const seat = slot ? Number(slot.slice("player-".length)) : enginePlayerIndex;
     const now = performance.now();
-    if (lastResponseAt !== null) intervals.push(now - lastResponseAt);
+    closeResponseWindow(now, prompt.input?.type === "gameOver");
     seats[seat].prompts += 1;
     increment(seats[seat].promptTypes, prompt.input?.type ?? prompt.type ?? "unknown");
     if (prompt.input?.type === "chooseAction") {
@@ -245,7 +257,10 @@ const engine = await createForgeEngine({
       ).length;
       increment(seats[seat].actionCandidates, Math.min(candidates, 3));
     }
-    if (prompt.input?.type === "gameOver") terminalPrompts.push({ seat, input: prompt.input });
+    if (prompt.input?.type === "gameOver") {
+      terminalPrompts.push({ seat, input: prompt.input });
+      return; // a terminal notification never needs another response
+    }
     const decideStart = performance.now();
     const promptJson = JSON.stringify(prompt);
     const raw = bots[seat].decide(promptJson);
@@ -431,6 +446,7 @@ const engine = await createForgeEngine({
       if (line.includes("interactive game error")) engineError = line;
     }
     if (event === "game:over" || event === "game:forced_end") {
+      closeResponseWindow(performance.now(), true);
       finish({ reason: event, payload });
     }
   },
@@ -498,6 +514,8 @@ const summary = {
     },
   } : {}),
   latency: {
+    measurement: "answer-to-first-signal-v2",
+    terminalMs: terminalLatencyMs === null ? null : Math.round(terminalLatencyMs),
     samples: sorted.length,
     p50: Math.round(percentile(0.5)),
     p90: Math.round(percentile(0.9)),
