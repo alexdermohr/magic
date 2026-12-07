@@ -83,6 +83,7 @@ struct Board {
 
 pub struct BotState {
     config: BotConfig,
+    device: Option<String>,
     agent: Box<dyn BotAgent + Send>,
     phase: Phase,
     failure: Option<String>,
@@ -132,6 +133,7 @@ impl BotState {
     pub fn with_agent(config: BotConfig, agent: Box<dyn BotAgent + Send>) -> Self {
         Self {
             config,
+            device: None,
             agent,
             phase: Phase::PendingOpen,
             failure: None,
@@ -141,6 +143,12 @@ impl BotState {
             selection_pending: false,
             selection_dirty: false,
         }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn with_device(mut self, device: Option<String>) -> Self {
+        self.device = device;
+        self
     }
 
     pub fn set_deck_selection(
@@ -190,7 +198,7 @@ impl BotState {
             service: true,
             identity: Some(IdentityProof {
                 token: Some(self_minted_identity_token("bot", &self.config.username)),
-                device: None,
+                device: self.device.clone(),
             }),
             client_platform: ClientPlatform::Unknown,
             client_version: None,
