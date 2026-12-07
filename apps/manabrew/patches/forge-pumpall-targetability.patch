@@ -1,0 +1,19 @@
+diff --git a/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java b/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java
+--- a/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java
++++ b/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java
+@@ -1612,8 +1612,14 @@
+             }
+         }
+
+-        if (!c.canBeTargetedBy(sa)) {
++        // PumpAll without a target or Defined affects valid cards, not targets.
++        // Keep the owner and phasing exclusions, but not targeting protection.
++        if (sa.getApi() == ApiType.PumpAll && !sa.usesTargeting() && !sa.hasParam("Defined")) {
++            if (!c.getOwner().isInGame() || c.isPhasedOut()) {
++                return false;
++            }
++        } else if (!c.canBeTargetedBy(sa)) {
+             return false;
+         }
+
+         if (c.getNetToughness() + toughness <= 0) {
