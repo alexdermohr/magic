@@ -26,6 +26,7 @@ import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.game.spellability.SpellAbility;
+import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.trigger.Trigger;
 import forge.game.trigger.TriggerHandler;
 import forge.game.trigger.WrappedAbility;
@@ -65,6 +66,12 @@ public final class ManaBrewInteractiveControllerTest {
         run("costedTriggerIsNotConfirmedUpFront", ManaBrewInteractiveControllerTest::costedTriggerIsNotConfirmedUpFront, failures);
         run("swordOfSinewAndSteelCanTargetArtifactCreature", ManaBrewInteractiveControllerTest::swordOfSinewAndSteelCanTargetArtifactCreature, failures);
         run("sacrificeCostCanBeCancelled", ManaBrewInteractiveControllerTest::sacrificeCostCanBeCancelled, failures);
+        for (String land : List.of("Island", "City of Brass")) {
+            for (String response : List.of("Counterspell", "Mana Drain", "Deflecting Swat", "Lightning Bolt")) {
+                run("stackPaymentCancellation/" + land + "/" + response,
+                        () -> stackPaymentCancellation(land, response), failures);
+            }
+        }
         run("blightCostOnLoneCreatureCanBeDeclined", ManaBrewInteractiveControllerTest::blightCostOnLoneCreatureCanBeDeclined, failures);
         run("glarbPlaysLandFromTopOfLibrary", ManaBrewInteractiveControllerTest::glarbPlaysLandFromTopOfLibrary, failures);
         run("announcedXCountsImprovise", ManaBrewInteractiveControllerTest::announcedXCountsImprovise, failures);
@@ -77,6 +84,58 @@ public final class ManaBrewInteractiveControllerTest {
             System.exit(1);
         }
         System.exit(0);
+    }
+
+    private static SpellAbility push(Fixture f, Player owner, String name, forge.game.GameObject target) {
+        Card c=f.add(name,owner,ZoneType.Hand);
+        owner.getZone(ZoneType.Hand).remove(c);
+        f.game.getStackZone().add(c);
+        c.setZone(f.game.getStackZone());
+        SpellAbility sa=c.getFirstSpellAbility();
+        sa.setActivatingPlayer(owner);
+        if(target!=null)sa.getTargets().add(target);
+        f.game.getStack().add(sa);
+        return f.game.getStack().peekAbility();
+    }
+
+    private static void stackPaymentCancellation(String landName,String response) {
+        Fixture f=new Fixture();
+        Player other=f.game.getPlayers().get(1);
+        f.p.setLife(40,null);
+        other.setLife(40,null);
+        Card land=f.add(landName,f.p,ZoneType.Battlefield);
+        Card payFor=f.add("Divination",f.p,ZoneType.Hand);
+        SpellAbility bear=push(f,f.p,"Grizzly Bears",null);
+        SpellAbility counter=push(f,other,response,response.equals("Lightning Bolt")?f.p:bear);
+        if(!counter.getHostCard().getName().equals(response)||f.game.getStack().size()!=2)
+            throw new AssertionError("fixture stack");
+        f.game.getAction().checkStaticAbilities();
+        SpellAbility pay=payFor.getFirstSpellAbility();
+        pay.setActivatingPlayer(f.p);
+        f.bridge.answers.add(input->{
+            assertEquals("payManaCost",input.get("type").getAsString(),"first prompt");
+            var action=input.getAsJsonArray("actions").asList().stream().map(x->x.getAsJsonObject())
+                .filter(x->x.get("type").getAsString().equals("activateManaAbility")&&x.get("cardId").getAsString().equals(SnapshotExtractor.javaCardId(land))).findFirst().orElseThrow();
+            return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"act\",\"actionId\":"+action.get("id")+"}}";
+        });
+        f.bridge.answers.add(input->{
+            assertEquals("payManaCost",input.get("type").getAsString(),"second prompt");
+            assertTrue(land.isTapped(),"land not tapped");
+            assertTrue(f.p.getManaPool().getAmountOfColor(MagicColor.BLUE)+f.p.getManaPool().getAmountOfColor(MagicColor.WHITE)+f.p.getManaPool().getAmountOfColor(MagicColor.BLACK)+f.p.getManaPool().getAmountOfColor(MagicColor.RED)+f.p.getManaPool().getAmountOfColor(MagicColor.GREEN)>0,"no floated mana");
+            return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"cancel\"}}";
+        });
+        boolean paid=f.controller.payManaCost(new ManaCost("2 U"),null,pay,"test",null,false);
+        assertTrue(!paid,"cancel paid");
+        assertEquals(2,f.bridge.prompts.size(),"prompt count");
+        assertTrue(!land.isTapped(),"tap not undone");
+        assertTrue(f.p.getManaPool().isEmpty(),"pool not undone");
+        assertEquals(40,f.p.getLife(),"life");
+        List<SpellAbilityStackInstance> stack=new ArrayList<>();
+        for(SpellAbilityStackInstance e:f.game.getStack())stack.add(e);
+        assertEquals(2,stack.size(),"stack size");
+        assertTrue(stack.get(0).getSpellAbility()==counter&&stack.get(1).getSpellAbility()==bear,"stack order/identity");
+        assertTrue(counter.getTargets().get(0)==(response.equals("Lightning Bolt")?f.p:bear),"target identity");
+        System.out.println("MANA_CANCEL_STACK "+landName+" "+response+" PASS");
     }
 
     private static void run(final String name, final Runnable test, final List<String> failures) {

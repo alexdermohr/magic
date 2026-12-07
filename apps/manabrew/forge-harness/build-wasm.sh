@@ -63,19 +63,9 @@ rm -rf "$WASM_CLASSES"; mkdir -p "$WASM_CLASSES"
 
 echo "==> generating reflect-config (same closure as build-native.sh)"
 rm -rf "$GEN"; mkdir -p "$GEN"
-{
-  "$JAR_BIN" --list --file "$JAR" \
-    | grep -E '^forge/.*\.class$' \
-    | grep -vE '^forge/harness/(protocol|host)/' \
-    | sed 's#\.class$##; s#/#.#g' \
-    | sed 's/$/\t"allDeclaredConstructors":true/'
-  "$JAR_BIN" --list --file "$JAR" \
-    | grep -E '^forge/harness/(protocol|host)/[^/]+\.class$' \
-    | sed 's#\.class$##; s#/#.#g' \
-    | sed 's/$/\t"allDeclaredFields":true,"allDeclaredConstructors":true,"allDeclaredMethods":true/'
-} | sort -u \
-  | awk -F'\t' 'BEGIN{print "["} {if(NR>1)printf ",\n"; printf "  {\"name\":\"%s\",%s}", $1, $2} END{print "\n]"}' \
-  > "$GEN/reflect-config.json"
+# GameMemento walks the live Forge game object graph, including inherited
+# fields in the pinned class hierarchy. Use exactly the same closure on both runtimes.
+bash "$HARNESS_DIR/native/gen-reflect-config.sh" "$JAR_BIN" "$JAR" "$GEN/reflect-config.json"
 echo "    registered $(grep -c '"name"' "$GEN/reflect-config.json") classes for reflection"
 
 echo "==> native-image --tool:svm-wasm"

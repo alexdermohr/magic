@@ -7,6 +7,8 @@ import forge.ai.LobbyPlayerAi;
 import forge.card.CardStateName;
 import forge.deck.Deck;
 import forge.game.Game;
+import forge.game.GameObject;
+import forge.game.GameLogEntryType;
 import forge.game.GameRules;
 import forge.game.GameStage;
 import forge.game.GameType;
@@ -17,6 +19,9 @@ import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.game.spellability.SpellAbility;
+import forge.game.spellability.SpellAbilityStackInstance;
+import forge.game.trigger.Trigger;
+import forge.game.trigger.WrappedAbility;
 import forge.game.zone.ZoneType;
 import forge.gui.GuiBase;
 import forge.harness.common.HeadlessGuiBase;
@@ -24,6 +29,7 @@ import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Objects;
 import java.util.Set;
 
@@ -44,6 +50,15 @@ public final class InteractiveSnapshotExtractorTest {
         manaPreviewDoesNotChangeSpellAbility();
         combatPreviewDoesNotUseAiCache();
         legacyRestoreClearsAiCache();
+        for (boolean restorePriority : List.of(false, true)) {
+            for (String response : List.of("Counterspell", "Mana Drain", "Deflecting Swat", "Lightning Bolt")) {
+                stackRollback(response, restorePriority);
+            }
+            abilityStackRollback(false, restorePriority);
+            abilityStackRollback(true, restorePriority);
+        }
+        successiveControllerRollback();
+        System.out.println("PASS: 12 stack identity/target rollbacks and successive control rollback");
         System.out.println("PASS: mana preview, Fog preview cache isolation, and legacy restore");
     }
 
@@ -119,6 +134,146 @@ public final class InteractiveSnapshotExtractorTest {
         session.restoreSnapshot(snapshot, player);
         final Card restoredAttacker = game.findById(attacker.getId());
         assertEquals(2, ComputerUtilCombat.predictDamageTo(opponent, 2, restoredAttacker, true));
+    }
+
+    private static ManaBrewInteractiveSession snapshotSession(Game game) {
+        final ManaBrewInteractiveSession session = new ManaBrewInteractiveSession("stack-rollback", bytes -> {
+            try {
+                return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new AssertionError(e);
+            }
+        });
+        session.attach(game.getMatch(), game, Set.of(), true);
+        return session;
+    }
+
+    private static SpellAbility pushSpell(Game game, Player owner, String name, GameObject target) {
+        Card card = addCard(name, owner, ZoneType.Hand);
+        owner.getZone(ZoneType.Hand).remove(card);
+        game.getStackZone().add(card);
+        card.setZone(game.getStackZone());
+        SpellAbility ability = card.getFirstSpellAbility();
+        ability.setActivatingPlayer(owner);
+        if (target != null) ability.getTargets().add(target);
+        game.getStack().add(ability);
+        return game.getStack().peekAbility();
+    }
+
+    private static List<SpellAbilityStackInstance> stackEntries(Game game) {
+        List<SpellAbilityStackInstance> entries = new ArrayList<>();
+        for (SpellAbilityStackInstance entry : game.getStack()) entries.add(entry);
+        return entries;
+    }
+
+    private static void stackRollback(String response, boolean restorePriority) {
+        Game game = newGame();
+        Player p = game.getPlayers().get(0);
+        Player q = game.getPlayers().get(1);
+        p.setLife(40, null);
+        q.setLife(40, null);
+        game.getPhaseHandler().onStackResolved();
+        SpellAbility bear = pushSpell(game, p, "Grizzly Bears", null);
+        GameObject target = response.equals("Lightning Bolt") ? p : bear;
+        SpellAbility answer = pushSpell(game, q, response, target);
+        assertEquals(response, answer.getHostCard().getName());
+        assertEquals(2, game.getStack().size());
+        assertEquals(target, answer.getTargets().get(0));
+        checkStackRollback(game, p, answer, target, bear, null, restorePriority);
+    }
+
+    private static void abilityStackRollback(boolean triggered, boolean restorePriority) {
+        Game game = newGame();
+        Player p = game.getPlayers().get(0);
+        Player q = game.getPlayers().get(1);
+        p.setLife(40, null);
+        q.setLife(40, null);
+        game.getPhaseHandler().onStackResolved();
+        Card source = addCard(triggered ? "Luminarch Aspirant" : "Prodigal Pyromancer", p, ZoneType.Battlefield);
+        source.setSickness(false);
+        GameObject abilityTarget = triggered ? source : q;
+        SpellAbility ability;
+        if (triggered) {
+            Trigger trigger = source.getTriggers().get(0);
+            SpellAbility inner = trigger.ensureAbility();
+            inner.setActivatingPlayer(p);
+            inner.getTargets().add(abilityTarget);
+            ability = new WrappedAbility(trigger, inner, p);
+        } else {
+            ability = source.getSpellAbilities().stream().filter(sa -> sa.isActivatedAbility() && !sa.isManaAbility())
+                    .findFirst().orElseThrow();
+            ability.getTargets().add(abilityTarget);
+        }
+        ability.setActivatingPlayer(p);
+        game.getStack().add(ability);
+        SpellAbility liveAbility = game.getStack().peekAbility();
+        assertEquals(triggered, liveAbility.isTrigger());
+        assertEquals(abilityTarget, liveAbility.getTargets().get(0));
+        SpellAbility stifle = pushSpell(game, q, "Stifle", liveAbility);
+        assertEquals("Stifle", stifle.getHostCard().getName());
+        assertEquals(2, game.getStack().size());
+        checkStackRollback(game, p, stifle, liveAbility, liveAbility, abilityTarget, restorePriority);
+    }
+
+    private static void checkStackRollback(Game game, Player p, SpellAbility top, GameObject target,
+            SpellAbility bottom, GameObject bottomTarget, boolean restorePriority) {
+        ManaBrewInteractiveSession session = snapshotSession(game);
+        List<SpellAbilityStackInstance> before = stackEntries(game);
+        var snapshot = session.captureSnapshot();
+        top.getTargets().clear();
+        if (bottomTarget != null) bottom.getTargets().clear();
+        game.getStack().remove(before.get(0));
+        p.setLife(17, null);
+        game.getGameLog().add(GameLogEntryType.TURN, "discarded-rollback-marker");
+        // A later capture must not invalidate an earlier standalone mark.
+        session.captureSnapshot();
+        if (restorePriority) session.restoreSnapshot(snapshot, p); else session.restoreSnapshot(snapshot);
+        List<SpellAbilityStackInstance> after = stackEntries(game);
+        assertEquals(2, after.size());
+        if (after.get(0) != before.get(0) || after.get(1) != before.get(1)
+                || after.get(0).getSpellAbility() != top || after.get(1).getSpellAbility() != bottom
+                || top.getTargets().get(0) != target
+                || (bottomTarget != null && bottom.getTargets().get(0) != bottomTarget)) {
+            throw new AssertionError("stack identity or target changed during rollback");
+        }
+        assertEquals(40, p.getLife());
+        assertEquals(false, game.getGameLog().getAllEntries().stream()
+                .anyMatch(entry -> entry.message().equals("discarded-rollback-marker")));
+    }
+
+    private static void moveController(Game game, Card card, Player old, Player next) {
+        old.getZone(ZoneType.Battlefield).remove(card);
+        card.setController(next, game.getNextTimestamp());
+        next.getZone(ZoneType.Battlefield).add(card);
+        card.setZone(next.getZone(ZoneType.Battlefield));
+    }
+
+    private static void successiveControllerRollback() {
+        Game game = newGame();
+        Player p = game.getPlayers().get(0);
+        Player q = game.getPlayers().get(1);
+        Card card = addCard("Grizzly Bears", p, ZoneType.Battlefield);
+        ManaBrewInteractiveSession session = snapshotSession(game);
+        var original = session.captureSnapshot();
+        moveController(game, card, p, q);
+        var transferred = session.captureSnapshot();
+        moveController(game, card, q, p);
+        session.restoreSnapshot(transferred, p);
+        assertEquals(q, card.getController());
+        assertEquals(true, q.getCardsIn(ZoneType.Battlefield).contains(card));
+        assertEquals(false, p.getCardsIn(ZoneType.Battlefield).contains(card));
+        session.restoreSnapshot(original, p);
+        assertEquals(p, card.getController());
+        assertEquals(true, p.getCardsIn(ZoneType.Battlefield).contains(card));
+        assertEquals(false, q.getCardsIn(ZoneType.Battlefield).contains(card));
+        if (game.findById(card.getId()) != card) throw new AssertionError("card identity changed");
+        // Capture again after rollback: the shared recorder must describe the restored
+        // live state, not the previously captured branch.
+        var afterRollback = session.captureSnapshot();
+        moveController(game, card, p, q);
+        session.restoreSnapshot(afterRollback, p);
+        assertEquals(p, card.getController());
+        assertEquals(true, p.getCardsIn(ZoneType.Battlefield).contains(card));
     }
 
     private static Game newGame() {

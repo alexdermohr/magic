@@ -24,11 +24,18 @@ verification and the single-game isolation requirement still apply.
 
 Magic also retains the explicit synchronous experimentalInternalAiReplay proof path and private durable browser recovery boundaries. These are compatibility paths, not evidence that old saved games can replay across engine artifacts. The integrated browser and native launch paths require independent recovery and rematch regression tests.
 
-Legacy `GameSnapshot` rewind has a control-restoration limitation. After an
-assimilated permanent returns to its owner through Saga chapter III, restoring
-an earlier snapshot can place it in the saved controller's battlefield without
-restoring `Card.controller`. This affects the Forge AI snapshot path; verify
-Assimilate rewind through isolated journal reconstruction, not legacy copying.
+Local session snapshots (legacy phase checkpoints, cancelled mana payments and
+failed action repeats) reuse Forge's in-place `GameMemento` and native
+`UndoManager.rollbackTo`. The old `GameSnapshot` card/stack copier could lose
+spell targets, reverse stack order and retain stale control. The memento keeps
+original object identities. One game-thread recorder reuses scratch space and
+unchanged immutable snapshots across independent standalone marks, without a
+new delta history. Capture/restore problems fail the session instead
+of resuming a partly restored game. Rollback truncates the native game log and
+retains the independent remembered-hand snapshot. The same reflection metadata
+is generated for native and WebImage builds. These are in-process marks only;
+they are not persisted or used for cross-artifact recovery. Durable journal
+reconstruction remains the independent verification path.
 
 ## Reconstruction and promotion
 
