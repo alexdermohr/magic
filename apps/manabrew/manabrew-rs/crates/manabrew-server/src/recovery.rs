@@ -561,6 +561,58 @@ mod tests {
     }
 
     #[test]
+    fn only_durable_authoritative_absence_is_a_terminal_reply() {
+        use crate::lobby::resume_retained_room_sync;
+        use crate::protocol::ResumeRoomRequest;
+        use std::sync::Arc;
+        let scratch = Scratch::new();
+        let record = fixture();
+        let spec = ResumeRoomRequest {
+            room_id: record.room_id.clone(), resume_token: record.resume_token.clone(),
+            room_name: record.room_name.clone(), max_players: record.max_players,
+            format: record.format.clone(), hosted: true, allow_spectators: Some(true),
+            engine: EngineKind::Forge, official_key: None, password: None,
+            reconnect_timeout_s: Some(120), table_style: None, draft_config: None,
+            sealed_config: None, player_order: vec!["human".into(), "bot".into()],
+            seat_indices: Some(vec![0, 2]), player_decks: record.decks.clone(),
+            starting_life: record.starting_life, bot_players: vec!["bot".into()],
+            game_id: record.game_id.clone(),
+        };
+        { Store::open(scratch.0.clone()).unwrap().write(&record).unwrap(); }
+        let relay = Arc::new(state().with_recovery_store(scratch.0.clone()).unwrap());
+        let host_id = &record.host.player_id;
+        let human_id = &record.seats[0].owner.player_id;
+        for id in [host_id, human_id] {
+            relay.players.get_mut(id).unwrap().connected = true;
+        }
+        let mut wrong = spec.clone();
+        wrong.resume_token = id();
+        assert!(matches!(resume_retained_room_sync(&relay, host_id, wrong.clone()), Err(ServerError::InvalidResumeToken)));
+        assert!(matches!(resume_retained_room_sync(&relay, human_id, spec.clone()), Err(ServerError::InvalidResumeToken)));
+        assert!(resume_retained_room_sync(&relay, host_id, spec.clone()).is_ok());
+        {
+            let mut room = relay.rooms.get_mut(&record.room_id).unwrap();
+            invalidate(&relay, &mut room).unwrap();
+            room.status = RoomStatus::Lobby;
+            room.replay = None;
+        }
+        assert!(matches!(resume_retained_room_sync(&relay, host_id, wrong), Err(ServerError::InvalidResumeToken)));
+        assert!(matches!(resume_retained_room_sync(&relay, host_id, spec.clone()), Err(ServerError::RetainedGameGone)));
+        // Explicit cold-host leave removes only its own room and all seat bindings.
+        assert!(!crate::cleanup::remove_owned_hosted_room(&relay, &record.room_id, human_id).unwrap());
+        assert!(crate::cleanup::remove_owned_hosted_room(&relay, &record.room_id, host_id).unwrap());
+        assert!(relay.rooms.is_empty());
+        assert!(relay.players.get(host_id).unwrap().room_id.is_none());
+        assert!(matches!(resume_retained_room_sync(&relay, host_id, spec.clone()), Err(ServerError::RetainedGameGone)));
+        let legacy = Arc::new(state());
+        let mut host = record.host.restore(&record.room_id, Instant::now());
+        host.connected = true;
+        host.room_id = None;
+        legacy.players.insert(host_id.clone(), host);
+        assert!(matches!(resume_retained_room_sync(&legacy, host_id, spec), Err(ServerError::InvalidResumeToken)));
+    }
+
+    #[test]
     fn mismatched_roster_or_duplicate_identity_is_rejected() {
         let mut record = fixture();
         record.seats[1].seat_index = record.seats[0].seat_index;

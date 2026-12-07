@@ -687,6 +687,37 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
     }
 }
 
+/// Explicit leave by the authenticated non-playing Forge host. Commit the
+/// durable invalidation under the same room guard as removal, then notify
+/// the former members and release their sessions.
+pub(crate) fn remove_owned_hosted_room(
+    state: &Arc<ServerState>, room_id: &str, player_id: &str,
+) -> Result<bool, crate::error::ServerError> {
+    let mut error = None;
+    let removed = state.rooms.remove_if(room_id, |_, room| {
+        if !crate::recovery::ordinary_hosted_forge(room) || !room.is_host(player_id) {
+            return false;
+        }
+        if let Err(e) = crate::recovery::remove_before_room_loss(state, room) {
+            error = Some(e);
+            return false;
+        }
+        true
+    });
+    if let Some(e) = error { return Err(e); }
+    let Some((_, room)) = removed else { return Ok(false); };
+    if room.status != RoomStatus::Lobby {
+        let aborted = ServerMessage::GameAborted { room_id: room_id.into() };
+        if let Ok(json) = serde_json::to_string(&aborted) {
+            for pid in room.connected_player_ids() {
+                if pid != player_id { emit_to(state, &pid, &aborted, &json); }
+            }
+        }
+    }
+    clear_removed_room(state, room, GameEndReason::HostLost);
+    Ok(true)
+}
+
 pub fn remove_room_and_clear_sessions(
     state: &Arc<ServerState>,
     room_id: &str,

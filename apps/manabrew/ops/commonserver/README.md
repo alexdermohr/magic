@@ -228,20 +228,29 @@ seat; a legacy identity-less game is not durable. Terminal outcomes and
 explicit forfeiture/roster changes invalidate the retained start authority
 rather than resurrect a stale roster. Expired records are removed; malformed
 or insecure final records fail startup closed. Do not discard them blindly.
-A start interrupted before the host creates its journal, or a terminal
-transition interrupted before host journal cleanup, needs explicit isolated
-qualification before enabling production recovery. Do not infer that a retained
-room alone is sufficient to recreate a missing engine journal.
+If a dedicated cold host has no journal, it explicitly leaves its own
+orphan room on a durable relay before creating a fresh one. An incomplete
+unpublished journal start file is discarded under the exclusive host lock.
+A complete stale journal is retired byte-for-byte only after the durable
+relay explicitly confirms authoritative absence or a terminal game with the
+original room token. Identity mismatches, ambiguous rejection, transport
+errors and malformed final records do not authorize retirement. Archived
+journals still count against the existing bounded evidence capacity.
+The host cannot recreate a missing engine journal from relay metadata; the
+interrupted game is aborted, not falsely resumed.
 
 For isolated qualification run `scripts/forge-tests/hosted-relay-worker-loss.mjs`
 with `MANABREW_ISOLATED_HOSTED_TEST=1`,
 `MANABREW_TEST_NATIVE_NODE`, `MANABREW_TEST_NATIVE_RELAY` and
 `MANABREW_TEST_NATIVE_ASSETS` pointing to matching qualified local artifacts,
 `MANABREW_TEST_DURABLE_RELAY=1` and `MANABREW_TEST_HOST_OWNED_BOTS=1`.
-Run separately with `MANABREW_TEST_WORKER_FAULT=relay-restart` and
-`MANABREW_TEST_WORKER_FAULT=both-loss`. The latter requires original game,
+Run separately with `MANABREW_TEST_WORKER_FAULT=relay-restart`,
+`both-loss`, `before-journal`, and `after-authority`. The combined-loss test requires original game,
 human and native bot identities, rejects foreign device proofs, checks
 continuation of an actual Forge decision and verifies that a terminal game
-cannot be resurrected after another relay restart. This is not a production
-rollout authorization. Keep the existing production deployment unchanged
-until the remaining lifecycle boundaries and release/rollback are qualified.
+cannot be resurrected after another relay restart. The two boundary tests
+suspend the actual host before journal publication or after terminal relay
+invalidation, kill both processes and require a fresh playable Commander
+game, not merely a healthy listener. The before-journal test also injects
+a synthetic torn unpublished start file. Keep the production deployment
+unchanged until the reviewed release and rollback are qualified.

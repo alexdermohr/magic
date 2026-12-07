@@ -570,7 +570,7 @@ fn broadcast_to_lobby(state: &Arc<ServerState>, msg: &ServerMessage) {
 }
 
 fn advertised_features(state: &Arc<ServerState>) -> Vec<String> {
-    crate::protocol::FEATURES
+    let mut features: Vec<String> = crate::protocol::FEATURES
         .iter()
         .filter(|f| {
             state.direct_transport
@@ -578,7 +578,11 @@ fn advertised_features(state: &Arc<ServerState>) -> Vec<String> {
                     && **f != crate::protocol::FEATURE_PEER_SIGNAL)
         })
         .map(|f| f.to_string())
-        .collect()
+        .collect();
+    if state.recovery.is_some() {
+        features.push(crate::protocol::FEATURE_DURABLE_HOSTED_RELAY.into());
+    }
+    features
 }
 
 /// Pushes the room's data-plane roster to its members only.

@@ -201,16 +201,35 @@ pub fn resume_retained_room_sync(
     player_id: &str,
     spec: ResumeRoomRequest,
 ) -> Result<ResumedRoom, ServerError> {
-    let username = {
+    let (username, attached_room, device_bound) = {
         let player = state.players.get(player_id).ok_or(ServerError::InvalidResumeToken)?;
-        if !player.connected || !player.is_service
-            || player.room_id.as_deref() != Some(spec.room_id.as_str())
-        {
+        if !player.connected || !player.is_service {
             return Err(ServerError::InvalidResumeToken);
         }
-        player.username.clone()
+        (player.username.clone(), player.room_id.clone(),
+            player.identity.iter().any(|id| matches!(id, crate::identity::SessionIdentity::Device(_))))
     };
-    let room = state.rooms.get(&spec.room_id).ok_or(ServerError::InvalidResumeToken)?;
+    // Only an explicitly durable relay can distinguish authoritative absence
+    // from an old in-memory relay that forgot its sessions on restart.
+    let durable_claim = state.recovery.is_some() && device_bound && spec.hosted
+        && spec.engine == EngineKind::Forge && spec.draft_config.is_none()
+        && spec.sealed_config.is_none();
+    let Some(room) = state.rooms.get(&spec.room_id) else {
+        return Err(if durable_claim && attached_room.is_none() {
+            ServerError::RetainedGameGone
+        } else { ServerError::InvalidResumeToken });
+    };
+    if attached_room.as_deref() != Some(spec.room_id.as_str()) {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    if durable_claim && room.is_host(player_id) && room.host_username == username
+        && room.resume_token == spec.resume_token && crate::recovery::ordinary_hosted_forge(&room)
+        && ((room.status == RoomStatus::Lobby && room.replay.is_none())
+            || (room.replay.as_ref().is_some_and(|r| r.game_id == spec.game_id
+                && (room.status == RoomStatus::Finished || r.outcome.reported || r.outcome.game_over))))
+    {
+        return Err(ServerError::RetainedGameGone);
+    }
     if room.host_player_id != player_id || room.host_username != username
         || room.resume_token != spec.resume_token
         || !room.hosted || !spec.hosted
@@ -645,6 +664,14 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
             .and_then(|p| p.room_id.clone())
             .ok_or(ServerError::NotInRoom)?
     };
+    // A non-playing hosted engine cannot transfer authority to its seats.
+    // In durable mode a cold host without a journal explicitly leaves its
+    // orphan room; remove it rather than retaining a table with no engine.
+    if state.recovery.is_some()
+        && crate::cleanup::remove_owned_hosted_room(state, &room_id, player_id)?
+    {
+        return Ok(());
+    }
     let parent_id = state
         .rooms
         .get(&room_id)

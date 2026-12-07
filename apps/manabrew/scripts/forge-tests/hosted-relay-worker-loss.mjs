@@ -4,11 +4,12 @@
 // host-restart kills the complete host process and uses opt-in cold recovery.
 // relay-then-host checks successive losses; both-loss must refuse fresh authority
 // without persistence, or preserve the original game with MANABREW_TEST_DURABLE_RELAY=1.
+// before-journal / after-authority stop the host at the two cross-store gaps.
 // Set MANABREW_TEST_HOST_OWNED_BOTS=1 in host-restart mode to use real native
 // bot clients created by the host rather than the external fixture sockets.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, existsSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -42,12 +43,14 @@ const decisions = Number(process.env.MANABREW_TEST_RECOVERY_DECISIONS??10);
 assert(Number.isSafeInteger(decisions)&&decisions>=10&&decisions<=5000);
 const relayBinary = process.env.MANABREW_TEST_NATIVE_RELAY;
 const fault = process.env.MANABREW_TEST_WORKER_FAULT??(relayBinary?"relay-restart":"kill");
-assert(["kill","stop","relay-restart","host-restart","relay-then-host","both-loss"].includes(fault));
+assert(["kill","stop","relay-restart","host-restart","relay-then-host","both-loss","before-journal","after-authority"].includes(fault));
+const orphanBoundary=["before-journal","after-authority"].includes(fault);
 const relayRestart=fault==="relay-restart"||fault==="relay-then-host";
-const hostRestart=["host-restart","relay-then-host","both-loss"].includes(fault);
+const hostRestart=["host-restart","relay-then-host","both-loss"].includes(fault)||orphanBoundary;
 const bothLoss=fault==="both-loss";
 const ownedBots=process.env.MANABREW_TEST_HOST_OWNED_BOTS==="1";
-assert(!ownedBots||fault==="host-restart"||(durableRelay&&(bothLoss||relayRestart)),"owned-bot fixture requires host-restart or durable relay restart");
+assert(!ownedBots||fault==="host-restart"||(durableRelay&&(bothLoss||relayRestart||orphanBoundary)),"owned-bot fixture requires host-restart or durable relay restart");
+assert(!orphanBoundary||(durableRelay&&ownedBots&&relayBinary),"orphan boundary tests require durable relay and native bots");
 assert(!(relayRestart||hostRestart)||relayBinary,"process restart requires an owned relay binary");
 const commander = decisions>80?"Yargle and Multani":"Ghalta, Primal Hunger";
 const clients = [];
@@ -195,6 +198,87 @@ function startHost() {
   return host;
 }
 
+async function freezeHost() {
+  assert(host?.pid && hostExit===undefined);
+  host.kill("SIGSTOP");
+  await timeout("host suspended",()=>execFileSync("ps",["-p",String(host.pid),"-o","stat="],{encoding:"utf8"}).trim().startsWith("T"),5000);
+}
+async function restartOrphan(oldRoom,human,oldWorker,oldDigest) {
+  const before=fault==="before-journal";
+  const oldGame=gameId;
+  assert.equal(existsSync(join(journal,"retained.journal")),!before);
+  if(before) {
+    // Model an interrupted unpublished first journal write separately from
+    // the real stopped-host cut before the engine received GameStarted.
+    writeFileSync(join(journal,".retained.journal.new"),"{torn",{mode:0o600,flag:"wx"});
+  }
+  hostDownExpected=true;
+  const exited=once(host,"exit");
+  host.kill("SIGKILL");
+  await exited;
+  if(oldWorker) {
+    try {
+      const row=execFileSync("ps",["-p",String(oldWorker),"-o","args="],{encoding:"utf8"});
+      if(row.includes(node+" --forge-engine-worker "))process.kill(oldWorker,"SIGKILL");
+    } catch(e) {if(e.status!==1&&e.code!=="ESRCH")throw e;}
+  }
+  await stopRelay();
+  await timeout("old sockets closed",()=>clients.every(c=>c.ws.readyState===WebSocket.CLOSED),10000);
+  await startRelay();
+  const health=async()=>await (await fetch("http://127.0.0.1:29444/health")).json();
+  assert.equal((await health()).rooms,before?1:0);
+  const oldHuman=human;
+  human=await connect(human.name,human.device,0);
+  assert.equal(human.reconnected,before);
+  if(before)assert.equal(human.playerId,oldHuman.playerId);
+  startHost();
+  if(before) {
+    await timeout("orphan start explicitly aborted",()=>human.messages.some(m=>m.type==="GameAborted"&&m.room_id===oldRoom.room_id),15000);
+    human.messages=human.messages.filter(m=>m.type!=="GameAborted");
+  }
+  gameId=undefined;
+  const fresh=await timeout("fresh host room",async()=>{
+    send(human,{type:"ListRooms"});
+    const m=await receive(human,m=>m.type==="RoomList","fresh rooms");
+    assert(!m.rooms.some(r=>r.room_id===oldRoom.room_id&&r.status==="InGame"));
+    const candidate=m.rooms.find(r=>r.room_name===tag&&r.hosted&&r.room_id!==oldRoom.room_id);
+    if(candidate)assert.equal(m.rooms.length,1);
+    return candidate;
+  },30000);
+  assert.equal(fresh.host,oldRoom.host);
+  assert.equal(authorityFiles().length,0);
+  assert.equal(existsSync(join(journal,"retained.journal")),false);
+  assert.equal(existsSync(join(journal,".retained.journal.new")),false);
+  if(before)assert.equal(journalFiles().length,0);
+  else {
+    assert.equal(journalFiles().length,1);
+    assert.equal(journalIdentity().digest,oldDigest,"obsolete evidence must be preserved byte-for-byte");
+    assert.notEqual(journalIdentity().file,"retained.journal");
+  }
+  assert.equal(recoveryLog,false,"must never reconstruct an orphaned game");
+  // A fresh usable table is the acceptance criterion, not process liveness.
+  send(human,{type:"JoinRoom",room_id:fresh.room_id,as_bot:false});
+  await roomUpdate(human,r=>r.room_id===fresh.room_id&&r.players.some(p=>p.username===human.name));
+  send(human,{type:"SetDeckSelection",deck_name:"Recovery synthetic 0",deck:makeDeck(0),commander_name:commander});
+  send(human,{type:"SetReady",ready:true});
+  const decks=[1,2,3].map(i=>({deckName:"Recovery synthetic "+i,deck:makeDeck(i),commanderName:commander}));
+  send(human,{type:"BroadcastState",state:{kind:"roomRelay",protocol:"self-hosted-node",version:1,messageId:"fresh-bots-fixture",roomId:fresh.room_id,payload:{type:"spawnBot",deck:decks[0],decks,forgeAi:true}}});
+  await roomUpdate(human,r=>r.room_id===fresh.room_id&&r.players.length===4&&r.players.every(p=>p.connected&&p.selected_deck_name&&p.ready));
+  send(human,{type:"StartGame"});
+  const started=await receive(human,m=>m.type==="GameStarted","fresh game");
+  gameId=started.game_id;
+  assert.notEqual(gameId,oldGame);
+  const prompt=await getPrompt(human);
+  answer(human,prompt);
+  const next=await getPrompt(human,prompt.promptId);
+  assert(next.promptId>prompt.promptId);
+  send(human,{type:"LeaveRoom"});
+  await timeout("fresh game cleanup",()=>!existsSync(join(journal,"retained.journal"))&&authorityFiles().length===0,30000);
+  assert.equal(journalFiles().length,before?0:1);
+  console.log(before?"ORPHAN_START_BOUNDARY_PASS":"OBSOLETE_TERMINAL_JOURNAL_BOUNDARY_PASS",
+    {oldGame,newGame:gameId,oldRoom:oldRoom.room_id,newRoom:fresh.room_id,archived:!before,nextPrompt:next.promptId});
+}
+
 try {
   if (relayBinary) await startRelay();
   const initial = await connect(tag+"-0",tag+"-device-0",0);
@@ -235,6 +319,7 @@ try {
     assert.equal(originalBots.length,3);
     console.log("OWNED_BOTS_STARTED",originalBots);
   }
+  if(fault==="before-journal")await freezeHost();
   send(human,{type:"StartGame"});
   const started=await receive(human,m=>m.type==="GameStarted","start game");
   gameId=started.game_id;
@@ -247,6 +332,9 @@ try {
     assert.equal(record.seats[0].owner.player_id,human.playerId);
     assert(!Object.hasOwn(record,"pending_prompts")&&!Object.hasOwn(record,"last_state"));
   }
+  if(fault==="before-journal"){
+    await restartOrphan(room,human,null,null);
+  } else {
   let p=await getPrompt(human);
   const latencies=[];
   for(let i=0;i<decisions||p.input.type!=="chooseAction";i++){
@@ -265,6 +353,15 @@ try {
   latencies.sort((a,b)=>a-b);
   console.log("RELAY_DECISIONS",{count:latencies.length,elapsedMs:Math.round(elapsed),p50Ms:Math.round(latencies[Math.floor(latencies.length*.5)]),p95Ms:Math.round(latencies[Math.floor(latencies.length*.95)])});
   await timeout("all private views",()=>seats.every(c=>c.view?.gameId===gameId));
+  if(fault==="after-authority"){
+    const oldWorker=await timeout("worker pid",workerPid);
+    await freezeHost();
+    const before=journalIdentity();
+    send(human,{type:"LeaveRoom"});
+    await timeout("relay terminal authority removed while host suspended",()=>authorityFiles().length===0,15000);
+    assert.deepEqual(journalIdentity(),before);
+    await restartOrphan(room,human,oldWorker,before.digest);
+  } else {
   let observer=await connect(tag+"-observer",tag+"-observer-device",-1);
   send(observer,{type:"JoinRoom",room_id:room.room_id,observe:true});
   send(observer,{type:"RequestResync"});
@@ -503,6 +600,8 @@ try {
       console.log("TERMINAL_RELAY_RESTART_NO_RESURRECTION_PASS");
     }
   }
+  } // ordinary recovery fixture
+  } // after start boundary
 }catch(error){
   if(hostRestart) console.error("fixture host log tail",hostLogTail.replace(/\x1b\[[0-9;]*m/g,""));
   throw error;
