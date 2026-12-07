@@ -4,59 +4,55 @@ import {
   tableIsReady,
   tableStartsAutomatically,
 } from "@/components/lobby/tables.utils";
-import type { Deck } from "@/protocol/deck";
-import { usePresetDecks } from "@/stores/usePresetDecksStore";
+import { isExactBotBracket, type ExactBotBracket } from "@/components/lobby/randomBotDecks";
 import type { RoomInfo } from "@/types/server";
-
-interface BotDeck {
-  name: string;
-  deck: Deck;
-  commanderName?: string;
-}
 
 interface TableAutoStartParams {
   room: RoomInfo | null;
   username: string | null;
-  spawnBot(botName: string, deck: BotDeck): Promise<void>;
+  canAct: boolean;
+  canFillBots: boolean;
+  fillBots(bracket: ExactBotBracket): Promise<void> | void;
   start(): Promise<void>;
 }
 
-export function useTableAutoStart({ room, username, spawnBot, start }: TableAutoStartParams) {
-  const presets = usePresetDecks("Forge");
+export function useTableAutoStart({
+  room, username, canAct, canFillBots, fillBots, start,
+}: TableAutoStartParams) {
   const filledRoom = useRef<string | null>(null);
   const startedRoom = useRef<string | null>(null);
 
   useEffect(() => {
-    if (
-      !room ||
-      room.status !== "Lobby" ||
-      !tableStartsAutomatically(room) ||
-      (room.hosted && room.matchmade_bracket)
-    ) {
+    if (!room || room.status !== "Lobby") {
+      startedRoom.current = null;
+      filledRoom.current = null;
+      return;
+    }
+    if (!tableStartsAutomatically(room) || (room.hosted && room.matchmade_bracket)) {
       startedRoom.current = null;
       return;
     }
-    if (tableController(room) !== username) return;
-    const commanderPresets = presets.filter(
-      (deck) => deck.format === "commander" && (deck.commanders?.length ?? 0) > 0,
-    );
-    if (
-      !room.hosted &&
-      room.matchmade_bot_fill &&
-      filledRoom.current !== room.room_id &&
-      commanderPresets.length > 0
-    ) {
-      filledRoom.current = room.room_id;
-      const decks = Array.from({ length: room.max_players - room.players.length }, () => {
-        const deck = commanderPresets[Math.floor(Math.random() * commanderPresets.length)];
-        return { name: deck.name, deck, commanderName: deck.commanders?.[0]?.identity.name };
-      });
-      const stamp = Date.now().toString(36);
-      decks.forEach((deck, index) => void spawnBot(`Manabot-${stamp}-${index}`, deck));
-    }
+    if (tableController(room) !== username || !canAct) return;
     if (tableIsReady(room) && startedRoom.current !== room.room_id) {
       startedRoom.current = room.room_id;
       void start();
+      return;
     }
-  }, [presets, room, spawnBot, start, username]);
+    // A native hosted table owns its own bot lifecycle. Browser-owned
+    // matchmaking uses the same strict, distinct deck selection as manual fill.
+    const bracket = room.matchmade_bracket;
+    const key = room.room_id + ":" + bracket;
+    if (
+      !room.hosted &&
+      room.format === "Commander" &&
+      room.matchmade_bot_fill &&
+      isExactBotBracket(bracket) &&
+      room.players.length < room.max_players &&
+      canFillBots &&
+      filledRoom.current !== key
+    ) {
+      filledRoom.current = key;
+      void fillBots(bracket);
+    }
+  }, [room, username, canAct, canFillBots, fillBots, start]);
 }

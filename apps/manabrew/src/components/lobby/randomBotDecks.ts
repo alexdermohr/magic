@@ -10,6 +10,11 @@ export const BOT_BRACKET_FILTERS = [
 ] as const;
 
 export type BotBracketFilter = (typeof BOT_BRACKET_FILTERS)[number]["value"];
+export type ExactBotBracket = 1 | 2 | 3 | 4 | 5;
+
+export function isExactBotBracket(value: unknown): value is ExactBotBracket {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5;
+}
 
 export interface BotDeckChoice {
   name: string;
@@ -184,7 +189,7 @@ export async function chooseRandomBracketBotDecks<T extends BotDeckChoice>(
   count: number,
   occupiedNames: readonly string[],
   occupiedDecks: readonly Deck[],
-  filter: BotBracketFilter,
+  filter: BotBracketFilter | ExactBotBracket,
   resolveBracket: (deck: Deck) => Promise<number>,
   concurrency: number,
   random = Math.random,
@@ -223,7 +228,9 @@ export async function chooseRandomBracketBotDecks<T extends BotDeckChoice>(
       }
       const bracket = rating.value;
       const matches =
-        filter === "low" ? bracket <= 2 : filter === "high" ? bracket >= 4 : bracket === 3;
+        typeof filter === "number"
+          ? bracket === filter
+          : filter === "low" ? bracket <= 2 : filter === "high" ? bracket >= 4 : bracket === 3;
       if (matches && chosen.length < count) chosen.push(batch[index]);
     });
   }
