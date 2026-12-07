@@ -1,0 +1,26 @@
+diff --git a/forge-ai/src/main/java/forge/ai/simulation/ComboAssembly.java b/forge-ai/src/main/java/forge/ai/simulation/ComboAssembly.java
+--- a/forge-ai/src/main/java/forge/ai/simulation/ComboAssembly.java
++++ b/forge-ai/src/main/java/forge/ai/simulation/ComboAssembly.java
+@@ -87,5 +87,22 @@
+             return false;
+         }
+         sa.setActivatingPlayer(ai);
++        // This is a veto, not a choice of X. A plain mana-only permanent
++        // has no second constraint that can reduce a positive X to zero.
++        // Leave the actual value to the normal permanent AI / combo evaluator;
++        // never publish a guessed positive X as the payment amount.
++        if (sa instanceof forge.game.spellability.SpellPermanent
++                && sa.isBasicSpell() && sa.getRootAbility() == sa
++                && sa.getApi() == ApiType.PermanentCreature
++                && sa.getPayCosts() != null && sa.getPayCosts().isOnlyManaCost()
++                && sa.costHasManaX() && sa.getSVar("X").equals("Count$xPaid")
++                && !sa.usesTargeting() && sa.getSubAbility() == null
++                && !sa.hasParam("XMax") && !sa.hasParam("AIXMax")
++                && !sa.hasParam("XAlternative") && !sa.hasParam("Announce")
++                && !sa.hasParam("AICheckSVar") && sa.getXColor() == null) {
++            final boolean positive = ComputerUtilMana.canPayManaCost(sa, ai, 1, false);
++            sa.setXManaCostPaid(positive ? null : 0);
++            return !positive;
++        }
+         return ComputerUtilCost.setMaxXValue(sa, ai, false) < 1;
+     }
