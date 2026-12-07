@@ -17,3 +17,20 @@ diff --git a/forge-game/src/main/java/forge/game/card/CardProperty.java b/forge-
          }
 
          if (property.equals("IsCommander")) {
+diff --git a/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java b/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java
+--- a/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java
++++ b/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java
+@@ -1125,7 +1125,10 @@
+                 affectedCardsOriginal = new CardCollection(affectedCards);
+             }
+-
++
+-            affectedCards = CardLists.getValidCards(affectedCards, stAb.getParam("Affected"), controller, hostCard, stAb);
++            // This collection is local and already ordered/unique. Filter in place
++            // using the same split restrictions and validity predicate as getValidCards.
++            affectedCards.removeIf(CardPredicates.restriction(
++                    stAb.getParam("Affected").split(","), controller, hostCard, stAb).negate());
+-
++
+             // Add back all cards that are in other player's graveyard, and meet the restrictions without YouOwn/YouCtrl (treat it as in your graveyard)
+             if (affectedCardsOriginal != null) {

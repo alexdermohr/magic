@@ -13,6 +13,12 @@ import forge.game.ability.AbilityUtils;
 import forge.game.ability.effects.TokenEffect;
 import forge.game.card.Card;
 import forge.game.card.CardCopyService;
+import forge.game.card.CardCollection;
+import forge.game.card.CardCollectionView;
+import forge.game.card.CardLists;
+import forge.game.card.CardPredicates;
+import forge.game.staticability.StaticAbility;
+import forge.game.staticability.StaticAbilityContinuous;
 import forge.game.card.token.TokenInfo;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
@@ -126,6 +132,7 @@ public final class CardPropertyFastpathProbe {
         if (token == null || !token.hasProperty("token",player,girl,ability) || girl.hasProperty("token",player,girl,ability))
             throw new AssertionError("token identity");
         if (heavy && token.getManaAbilities().size() != 2) throw new AssertionError("granted mana abilities " + token.getManaAbilities().size());
+        if (heavy) verifyStaticFilters(game, player, token);
         Player other = game.getPlayers().get(1);
         if (!token.hasProperty("YouCtrl",player,girl,ability) || token.hasProperty("YouCtrl",other,girl,ability)) throw new AssertionError("control");
         token.setPhasedOut(player);
@@ -149,6 +156,48 @@ public final class CardPropertyFastpathProbe {
             System.out.println("STATE amount="+amount+" heavy="+heavy+" sha="+java.util.HexFormat.of().formatHex(hash));
         } catch (java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
 
+    }
+
+    // Compare the local in-place filter with the old allocation-based result,
+    // including the actual object identity and order, not only List.equals().
+    private static void verifyStaticFilters(Game game, Player player, Card token) {
+        Card lki = CardCopyService.getLKICopy(token);
+        lki.setLastKnownZone(player.getZone(ZoneType.Battlefield));
+        CardCollection preList = new CardCollection(lki);
+        int checks = 0;
+        for (Card host : player.getCardsIn(ZoneType.Battlefield)) {
+            if (!List.of("Cryptolith Rite", "Jaheira, Friend of the Forest").contains(host.getName())) continue;
+            for (StaticAbility st : host.getStaticAbilities()) {
+                String affected = st.getParam("Affected");
+                if (!"Creature.YouCtrl".equals(affected) && !"Card.token+YouCtrl".equals(affected)) continue;
+                CardCollectionView ignored = st.getIgnoreEffectCards();
+                try {
+                    for (boolean withPreList : new boolean[]{false, true}) {
+                        CardCollectionView pre = withPreList ? preList : CardCollection.EMPTY;
+                        for (boolean ignore : new boolean[]{false, true}) {
+                            st.setIgnoreEffectCards(ignore ? new CardCollection(token) : CardCollection.EMPTY);
+                            CardCollection all = CardLists.filter(pre, CardPredicates.inZone(ZoneType.Battlefield));
+                            all.addAll(game.getCardsIn(ZoneType.Battlefield));
+                            CardCollection expected = CardLists.getValidCards(all, st.getParam("Affected"), player, host, st);
+                            expected.removeAll(st.getIgnoreEffectCards());
+                            CardCollectionView actual = StaticAbilityContinuous.getAffectedCards(st, pre);
+                            if (actual.size() != expected.size()) throw new AssertionError("static filter size");
+                            for (int i = 0; i < expected.size(); i++) {
+                                if (actual.get(i) != expected.get(i)) throw new AssertionError("static filter identity/order at " + i);
+                            }
+                            if (withPreList && !ignore && (actual.isEmpty() || actual.getFirst() != lki))
+                                throw new AssertionError("prelist precedence");
+                            if (ignore && actual.contains(token)) throw new AssertionError("ignored token");
+                            checks++;
+                        }
+                    }
+                } finally {
+                    st.setIgnoreEffectCards(ignored);
+                }
+            }
+        }
+        if (checks != 8) throw new AssertionError("static filter fixture checks " + checks);
+        System.out.println("STATIC_FILTER_ORDER_IDENTITY_PASS " + checks);
     }
 
     public static void main(String[] args) {
