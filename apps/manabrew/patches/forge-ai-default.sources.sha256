@@ -3,3 +3,4 @@ d73cf7e73a09c717103a43a18bd4511bbce857e6152e9d37b76ca4ef17cde435  forge-ai/src/m
 ee3ad51dac85b41288886d19bcdc98a63d93bc7992209e54fe4b4d567495fa08  forge-game/src/main/java/forge/game/card/CardProperty.java
 4c4b2856fffbac5d37fb9cf26412dad24c9e230b55a068b920bfa959e0295454  forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
 5b69f592ccb04e354ba1dac325722744d23835f7e182567b9621a5fcbe2a6b5e  forge-ai/src/main/java/forge/ai/simulation/ComboAssembly.java
+a1cb75060dddac13b761cdfbb6348ad3f002b51a666c7d67df401e13577b14e2  forge-game/src/main/java/forge/game/staticability/StaticAbilityCantTarget.java

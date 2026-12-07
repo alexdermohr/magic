@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 
 # Keep the pinned Forge checkout clean. Compile the WebImage overlays into a
 # disposable copy of the harness jar.
-patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath inert-immediate-guard x-eligibility)
+patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath inert-immediate-guard x-eligibility target-exception-order)
 if [[ -n "${MANABREW_FORGE_AI_PATCH:-}" ]]; then
   case "$MANABREW_FORGE_AI_PATCH" in
     commander-block) ;;
@@ -72,6 +72,10 @@ for kind in "${patch_kinds[@]}"; do
       source_paths=(forge-ai/src/main/java/forge/ai/simulation/ComboAssembly.java)
       patch="$REPO_ROOT/patches/forge-x-eligibility.patch"
       ;;
+    target-exception-order)
+      source_paths=(forge-game/src/main/java/forge/game/staticability/StaticAbilityCantTarget.java)
+      patch="$REPO_ROOT/patches/forge-target-exception-order.patch"
+      ;;
   esac
   for source_path in "${source_paths[@]}"; do
     if [[ ! -f "$scratch/$source_path" ]]; then
@@ -95,7 +99,8 @@ mkdir -p "$scratch/probe"
   forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java \
   forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java \
   forge-harness/src/test/java/forge/harness/common/InertImmediateGuardProbe.java \
-  forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java
+  forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
+  forge-harness/src/test/java/forge/harness/common/TargetExceptionOrderProbe.java
 "$JAVA_HOME/bin/java" -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ReplayAiBudgetProbe
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ForcedAttackProbe "$forge/forge-gui")
@@ -111,6 +116,8 @@ grep -Fxq 'COMMANDER_BLOCK_THREAT unblocked=1 assigned=0 blocked=0 danger=0 seri
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.InertImmediateGuardProbe "$forge/forge-gui")
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.XEligibilityProbe "$forge/forge-gui")
+(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
+  -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.TargetExceptionOrderProbe "$forge/forge-gui")
 echo "Forge patches isolated for WebImage: ${patch_kinds[*]} ($pin)"
 
 RES=forge/forge-gui/res

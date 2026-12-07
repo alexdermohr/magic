@@ -1,0 +1,18 @@
+diff --git a/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantTarget.java b/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantTarget.java
+--- a/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantTarget.java
++++ b/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantTarget.java
+@@ -85,10 +85,12 @@
+         final Card source = spellAbility.getHostCard();
+         final Player activator = spellAbility.getActivatingPlayer();
+
+-        if ((stAb.isKeyword(Keyword.HEXPROOF) || stAb.isKeyword(Keyword.SHROUD)) && StaticAbilityIgnoreHexproofShroud.ignore(entity, spellAbility, stAb)) {
++        // The keyword only restricts its actual target. Do not scan the
++        // entire board for ignore effects for an unrelated target.
++        if (!stAb.matchesValidParam("ValidTarget", entity)) {
+             return false;
+         }
+
+-        if (!stAb.matchesValidParam("ValidTarget", entity)) {
++        if ((stAb.isKeyword(Keyword.HEXPROOF) || stAb.isKeyword(Keyword.SHROUD)) && StaticAbilityIgnoreHexproofShroud.ignore(entity, spellAbility, stAb)) {
+             return false;
+         }
