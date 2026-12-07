@@ -149,6 +149,7 @@ impl EngineSession {
 
 struct BotState {
     username: String,
+    room_bound: bool,
     handle: JoinHandle<()>,
     shutdown: Arc<tokio::sync::Notify>,
 }
@@ -622,6 +623,7 @@ async fn host_one_room(
             std::slice::from_ref(&config.bot_deck),
             &room_id,
             &bot_state,
+            false,
         );
     }
 
@@ -688,6 +690,7 @@ async fn host_one_room(
                                 std::slice::from_ref(&config.bot_deck),
                                 &new_room_id,
                                 &bot_state,
+                                false,
                             );
                         }
                         room_id = new_room_id;
@@ -1112,7 +1115,7 @@ async fn resume_retained_host(
                 avatar_url: deck.avatar_url.clone(),
             }),
             agent: config.bot_agent, answer_delay_ms: None,
-        }));
+        }, true));
     }
     info!(room_id = %spec.room_id, game_id = %spec.game_id, "retained host session confirmed");
     Ok(spec.room_id.clone())
@@ -1332,7 +1335,7 @@ fn end_game_without_humans(
     let _ = outbound_tx.send(ClientMessage::EndGame { game_id });
 }
 
-fn spawn_bots(config: &Config, decks: &[DeckSelection], room_id: &str, bot_state: &SharedBotState) {
+fn spawn_bots(config: &Config, decks: &[DeckSelection], room_id: &str, bot_state: &SharedBotState, room_bound: bool) {
     stop_bots(bot_state);
     let mut guard = match bot_state.lock() {
         Ok(guard) => guard,
@@ -1361,11 +1364,11 @@ fn spawn_bots(config: &Config, decks: &[DeckSelection], room_id: &str, bot_state
             agent: config.bot_agent,
             answer_delay_ms: None,
         };
-        guard.push(spawn_bot_task(config, bot_config));
+        guard.push(spawn_bot_task(config, bot_config, room_bound));
     }
 }
 
-fn spawn_bot_task(config: &Config, bot_config: BotConfig) -> BotState {
+fn spawn_bot_task(config: &Config, bot_config: BotConfig, room_bound: bool) -> BotState {
     let username = bot_config.username.clone();
     let relay_url = config.relay_url.clone();
     let shutdown = Arc::new(tokio::sync::Notify::new());
@@ -1375,21 +1378,52 @@ fn spawn_bot_task(config: &Config, bot_config: BotConfig) -> BotState {
             error!(%error, "bot task exited");
         }
     });
-    BotState { username, handle, shutdown }
+    BotState { username, room_bound, handle, shutdown }
 }
 
 fn stop_bots(bot_state: &SharedBotState) {
     match bot_state.lock() {
         Ok(mut state) => {
             for bot in state.drain(..) {
-                bot.shutdown.notify_one();
-                let mut handle = bot.handle;
-                tokio::spawn(async move {
-                    if time::timeout(BOT_STOP_TIMEOUT, &mut handle).await.is_err() {
-                        handle.abort();
-                    }
-                });
+                stop_bot(bot);
             }
+        }
+        Err(error) => warn!(%error, "bot state lock poisoned"),
+    }
+}
+
+fn stop_bot(bot: BotState) {
+    bot.shutdown.notify_one();
+    let mut handle = bot.handle;
+    tokio::spawn(async move {
+        if time::timeout(BOT_STOP_TIMEOUT, &mut handle).await.is_err() {
+            handle.abort();
+        }
+    });
+}
+
+/// A relay lobby without any human seat has no owner for transient bots.
+/// A disconnected human still occupies a seat, and a finished room may
+/// still offer a rematch. Do not equate absence of a connection with leaving.
+fn stop_room_bound_bots_if_empty(config: &Config, room: &RoomInfo, bot_state: &SharedBotState) {
+    if room.host != config.username
+        || room.status != RoomStatus::Lobby
+        || room.players.iter().any(|seat| !seat.is_bot)
+    {
+        return;
+    }
+    match bot_state.lock() {
+        Ok(mut state) => {
+            // Keep explicitly configured always-on bots on their own lifecycle.
+            let mut retained = Vec::new();
+            for bot in state.drain(..) {
+                if bot.room_bound {
+                    stop_bot(bot);
+                } else {
+                    retained.push(bot);
+                }
+            }
+            *state = retained;
         }
         Err(error) => warn!(%error, "bot state lock poisoned"),
     }
@@ -1629,6 +1663,7 @@ async fn handle_server_message(
             log_room_update(&client.username, &room);
             if room.status == RoomStatus::Lobby {
                 abort_stale_engine_session(engine_session, snapshot, "room reset to lobby");
+                stop_room_bound_bots_if_empty(config, &room, bot_state);
             } else if room.status == RoomStatus::Finished {
                 release_finished_engine(engine_session, snapshot, &room);
             } else {
@@ -1820,7 +1855,7 @@ async fn handle_state_update(
                             .unwrap_or(config.forge_ai);
                         info!(observer = %client.username, room_id, forge_ai = *forge_ai, "received spawnBot request");
                         let bot_decks = bot_decks_from_payload(config, &payload);
-                        spawn_bots(config, &bot_decks, room_id, bot_state);
+                        spawn_bots(config, &bot_decks, room_id, bot_state, true);
                     } else {
                         debug!(
                             observer = %client.username,
@@ -1909,7 +1944,7 @@ fn maybe_fill_matchmade_seats(
     info!(room_id = %room.room_id, open_seats, "filling matchmade seats with bots");
     *bot_fill_spawned = true;
     *forge_ai = config.forge_ai;
-    spawn_bots(config, &decks, &room.room_id, bot_state);
+    spawn_bots(config, &decks, &room.room_id, bot_state, true);
 }
 
 async fn maybe_start_matchmade_room(
@@ -3382,6 +3417,51 @@ mod local_bot_tests {
         config.bot_local_answers = local;
         config.forge_ai = forge_ai;
         config
+    }
+
+    #[tokio::test]
+    async fn empty_lobby_releases_transient_bots_but_preserves_retained_seats() {
+        let config = config(false, false, false);
+        let mut room: RoomInfo = serde_json::from_value(json!({
+            "room_id": "r", "room_name": "t", "host": config.username,
+            "players": [], "max_players": 4, "format": "Any", "status": "Lobby"
+        })).expect("room fixture");
+        let (stopped_tx, mut stopped_rx) = tokio_mpsc::unbounded_channel();
+        let mut bots = Vec::new();
+        for (name, room_bound) in [("transient", true), ("configured", false)] {
+            let shutdown = Arc::new(tokio::sync::Notify::new());
+            let listener = shutdown.clone();
+            let tx = stopped_tx.clone();
+            let handle = tokio::spawn(async move {
+                listener.notified().await;
+                let _ = tx.send(name);
+            });
+            bots.push(BotState { username: name.into(), room_bound, handle, shutdown });
+        }
+        let state = Arc::new(Mutex::new(bots));
+        room.players.push(serde_json::from_value(json!({
+            "username": "alice", "ready": true, "connected": false, "is_bot": false
+        })).unwrap());
+        stop_room_bound_bots_if_empty(&config, &room, &state);
+        assert_eq!(state.lock().unwrap().len(), 2);
+        room.players.clear();
+        room.status = RoomStatus::InGame;
+        stop_room_bound_bots_if_empty(&config, &room, &state);
+        assert_eq!(state.lock().unwrap().len(), 2);
+        room.status = RoomStatus::Finished;
+        stop_room_bound_bots_if_empty(&config, &room, &state);
+        assert_eq!(state.lock().unwrap().len(), 2);
+        room.status = RoomStatus::Lobby;
+        stop_room_bound_bots_if_empty(&config, &room, &state);
+        assert_eq!(state.lock().unwrap().len(), 1);
+        assert_eq!(state.lock().unwrap()[0].username, "configured");
+        assert_eq!(time::timeout(Duration::from_secs(2), stopped_rx.recv()).await.unwrap(), Some("transient"));
+        // Idempotence: repeated empty-room updates do not touch the persistent bot.
+        stop_room_bound_bots_if_empty(&config, &room, &state);
+        assert_eq!(state.lock().unwrap().len(), 1);
+        assert!(stopped_rx.try_recv().is_err());
+        stop_bots(&state);
+        assert_eq!(time::timeout(Duration::from_secs(2), stopped_rx.recv()).await.unwrap(), Some("configured"));
     }
 
     fn prompt(seat: usize, prompt_id: u32) -> AgentPrompt {
