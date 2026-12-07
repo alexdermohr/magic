@@ -73,6 +73,17 @@ describe("random bot decks", () => {
     ).toEqual([decks[2]]);
   });
 
+  it("matches an exact numeric bracket rather than the manual low/high bands", async () => {
+    const decks = [1, 2, 3, 4, 5].map((n) => choice(String(n)));
+    for (const bracket of [1, 2, 3, 4, 5] as const) {
+      const result = await chooseRandomBracketBotDecks(
+        [...decks, decks[bracket - 1]], 3, [], [], bracket,
+        async (deck) => Number(deck.name), 2, () => 0,
+      );
+      expect(result.chosen).toEqual([decks[bracket - 1]]);
+    }
+  });
+
   it("excludes occupied decks and unknown ratings without falling back", async () => {
     const decks = [choice("Occupied"), choice("Unknown"), choice("High"), choice("Mid")];
     const assess = async (deck: Deck) => {
@@ -90,6 +101,20 @@ describe("random bot decks", () => {
       () => 0,
     );
     expect(result).toEqual({ chosen: [], unrated: 1 });
+  });
+
+  it("never substitutes a nearby bracket or duplicates an occupied list when exact rating fails", async () => {
+    const occupied = choice("Occupied");
+    const alias = { ...occupied, name: "Alias" };
+    const exact = choice("Exact");
+    const result = await chooseRandomBracketBotDecks(
+      [alias, choice("Unknown"), choice("Nearby"), exact, exact], 3, [], [occupied.deck], 2,
+      async (deck) => {
+        if (deck.name === "Unknown") throw new Error("provider unavailable");
+        return deck.name === "Nearby" ? 1 : 2;
+      }, 2, () => 0,
+    );
+    expect(result).toEqual({ chosen: [exact], unrated: 1 });
   });
 
   it("does not analyze decks for an unrestricted draw", async () => {
