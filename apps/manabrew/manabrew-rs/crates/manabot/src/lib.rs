@@ -17,4 +17,4 @@ pub use state::{BotConfig, BotDeckSelection, BotState};
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
-pub use native::run_bot;
+pub use native::{run_bot, run_bot_with_device};

@@ -33,6 +33,7 @@ futures-util = "0.3"
 serde = { workspace = true }
 serde_json = { workspace = true }
 rand = "0.8"
+ring = "0.17"
 uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
