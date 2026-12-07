@@ -77,6 +77,14 @@ const output = option("out", null);
 const trace = new Set(option("trace", "").split(",").filter(Boolean));
 const traceFile = option("trace-file", null);
 if (traceFile) writeFileSync(resolve(traceFile), "");
+// The diagnostic Forge overlay is deliberately excluded from release builds.
+// Keep its complete, bounded provenance out of the ordinary warning/log tails.
+const forgeGuardTraceFile = option("forge-guard-trace-file", null);
+const forgeGuardTrace = { lines: 0, truncated: false };
+const FORGE_GUARD_TRACE_LIMIT = 30000;
+if (forgeGuardTraceFile) {
+  writeFileSync(resolve(forgeGuardTraceFile), "", { flag: "wx", mode: 0o600 });
+}
 const forgeTeacherTraceFile = option("forge-teacher-trace-file", null);
 if (forgeTeacherTraceFile && !forgeAiSeats.length) {
   throw new Error("--forge-teacher-trace-file requires at least one --forge-ai-seats seat");
@@ -406,7 +414,17 @@ const engine = await createForgeEngine({
       }
     }
     if (event === "forge:log") {
-      const line = `${payload.level} ${String(payload.text).slice(0, 400)}`;
+      const raw = String(payload.text);
+      if (forgeGuardTraceFile && (raw.startsWith("GUARD_PROBE\t") || raw === "GUARD_PROBE_LIMIT")) {
+        if (raw === "GUARD_PROBE_LIMIT" || forgeGuardTrace.lines >= FORGE_GUARD_TRACE_LIMIT) {
+          forgeGuardTrace.truncated = true;
+        } else {
+          appendFileSync(resolve(forgeGuardTraceFile), raw + "\n");
+          forgeGuardTrace.lines++;
+        }
+        return;
+      }
+      const line = `${payload.level} ${raw.slice(0, 400)}`;
       engineLog.push(line);
       if (engineLog.length > 400) engineLog.splice(0, 200);
       if (payload.level !== "log") engineWarnings.push(line);
@@ -470,6 +488,7 @@ const summary = {
   engineLogTail: finalView?.winnerId ? [] : engineLog.slice(-40),
   seats,
   ...(forgeTeacherTraceFile ? { forgeTeacher } : {}),
+  ...(forgeGuardTraceFile ? { forgeGuardTrace } : {}),
   ...(learnedModel ? {
     learned: {
       policy: learnedModelPath,
