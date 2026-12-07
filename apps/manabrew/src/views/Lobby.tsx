@@ -37,6 +37,7 @@ import {
   recordBotGame,
   type BotBracketFilter,
   type BotDeckChoice,
+  type ExactBotBracket,
 } from "@/components/lobby/randomBotDecks";
 import { usePresetDecks } from "@/stores/usePresetDecksStore";
 import { useCardPool } from "@/hooks/useCardPool";
@@ -652,10 +653,9 @@ export default function Lobby() {
     }
   }
 
-  function handleRandomBots(fill: boolean, replace?: string, seatIndex?: number) {
-    if (!currentRoom || !botFormat) return;
-    const roomId = currentRoom.room_id;
+  function botDeckChoices(): BotDeckChoice[] {
     const format = botFormat;
+    if (!format) return [];
     const asChoice = (deck: Deck): BotDeckChoice => ({
       name: deck.name,
       deck,
@@ -665,7 +665,7 @@ export default function Lobby() {
       (deck.format ?? "standard") === roomDeckFormat &&
       deck.cards.length > 0 &&
       (!format.deckRules.requiresCommander || !!deck.commanders?.[0]?.identity.name);
-    const candidates = [
+    return [
       ...botOwnedDecks.filter(
         (deck) =>
           eligible(deck) &&
@@ -677,11 +677,23 @@ export default function Lobby() {
       ),
       ...botPresets.filter(eligible),
     ].map(asChoice);
-    void runBotAction(async () => {
+  }
+
+  function handleRandomBots(
+    fill: boolean, replace?: string, seatIndex?: number, exactBracket?: ExactBotBracket,
+  ) {
+    if (!currentRoom || !botFormat) return;
+    const roomId = currentRoom.room_id;
+    const candidates = botDeckChoices();
+    const matchesAutoFill = (room: RoomInfo) =>
+      exactBracket === undefined ||
+      (!room.hosted && room.format === "Commander" &&
+        room.matchmade_bot_fill && room.matchmade_bracket === exactBracket);
+    return runBotAction(async () => {
       const room = botLobby(roomId);
-      if (!room || room.format !== currentRoom.format) return;
+      if (!room || room.format !== currentRoom.format || !matchesAutoFill(room)) return;
       const count = fill ? room.max_players - room.players.length : 1;
-      const filter = room.format === "Commander" ? botBracketFilter : "all";
+      const filter = room.format === "Commander" ? (exactBracket ?? botBracketFilter) : "all";
       const occupied = (live: RoomInfo) => {
         const bots = peekSpawnedBots(roomId);
         return {
@@ -710,7 +722,7 @@ export default function Lobby() {
         recentBotDeckNames(),
       );
       const latest = botLobby(roomId);
-      if (!latest || latest.format !== room.format) return;
+      if (!latest || latest.format !== room.format || !matchesAutoFill(latest)) return;
       const knownBots = peekSpawnedBots(roomId);
       const liveOccupied = occupied(latest);
       const chosen = chooseRandomBotDecks(
@@ -751,13 +763,10 @@ export default function Lobby() {
       }
       for (const choice of chosen) {
         const live = botLobby(roomId);
-        if (!live || live.format !== room.format || live.players.length >= live.max_players) break;
-        if (
-          live.players.some(
-            (player) =>
-              player.selected_deck_name?.trim().toLowerCase() === choice.name.trim().toLowerCase(),
-          )
-        )
+        if (!live || live.format !== room.format || !matchesAutoFill(live) ||
+            live.players.length >= live.max_players) break;
+        const liveOccupied = occupied(live);
+        if (!chooseRandomBotDecks([choice], 1, liveOccupied.names, liveOccupied.decks).length)
           continue;
         if (
           seatIndex !== undefined &&
@@ -786,21 +795,12 @@ export default function Lobby() {
   useTableAutoStart({
     room: currentRoom,
     username,
-    spawnBot: async (botName, deck) => {
-      if (!currentRoom) return;
-      try {
-        await deckSelection.spawnBot({
-          roomId: currentRoom.room_id,
-          roomPassword,
-          username: botName,
-          deckName: deck.name,
-          deck: deck.deck,
-          commanderName: deck.commanderName ?? null,
-        });
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Failed to spawn bot.");
-      }
-    },
+    canAct: !botBusy && !startingGame && !deckSelection.busy,
+    canFillBots: !!currentRoom && !currentRoom.hosted &&
+      currentRoom.format === "Commander" && currentRoom.matchmade_bot_fill === true &&
+      currentRoom.players.length < currentRoom.max_players &&
+      botDeckChoices().length > 0,
+    fillBots: (bracket) => handleRandomBots(true, undefined, undefined, bracket),
     start: handleStartGame,
   });
   return (

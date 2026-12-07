@@ -4,29 +4,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoomInfo } from "@/types/server";
 
-const fixture = vi.hoisted(() => ({
-  send: vi.fn(),
-  presets: [
-    {
-      name: "Elves",
-      format: "commander",
-      cards: [],
-      sideboard: [],
-      commanders: [{ identity: { name: "Lathril" } }],
-    },
-  ],
-}));
-vi.mock("@/platform", () => ({
-  getPlatform: () => ({ server: { sendRoomMessage: fixture.send } }),
-}));
-vi.mock("@/stores/usePresetDecksStore", () => ({ usePresetDecks: () => fixture.presets }));
 import { useTableAutoStart } from "./useTableAutoStart";
 
 const start = vi.fn(async () => {});
-const spawnBot = vi.fn(async () => {});
+const fillBots = vi.fn(async (_bracket: number) => {});
 let root: Root;
-function Probe({ room, username = "Alex" }: { room: RoomInfo; username?: string }) {
-  useTableAutoStart({ room, username, start, spawnBot });
+function Probe({
+  room, username = "Alex", canAct = true, canFillBots = true,
+}: { room: RoomInfo; username?: string; canAct?: boolean; canFillBots?: boolean }) {
+  useTableAutoStart({ room, username, start, fillBots, canAct, canFillBots });
   return null;
 }
 function table(overrides: Partial<RoomInfo> = {}): RoomInfo {
@@ -50,8 +36,10 @@ function table(overrides: Partial<RoomInfo> = {}): RoomInfo {
     ...overrides,
   } as RoomInfo;
 }
-async function render(room: RoomInfo, username?: string) {
-  await act(async () => root.render(createElement(Probe, { room, username })));
+async function render(
+  room: RoomInfo, username?: string, canAct = true, canFillBots = true,
+) {
+  await act(async () => root.render(createElement(Probe, { room, username, canAct, canFillBots })));
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -99,21 +87,44 @@ describe("automatic table startup", () => {
     await render(table({ format }));
     expect(start).not.toHaveBeenCalled();
   });
-  it("spawns opted-in browser bots once and waits for them", async () => {
-    await render(table({ max_players: 4, matchmade_bot_fill: true }));
-    await render(table({ max_players: 4, matchmade_bot_fill: true }));
-    expect(spawnBot).toHaveBeenCalledTimes(2);
+  it("requests one strict fill for the exact bracket and waits for ready seats", async () => {
+    const room = table({ max_players: 4, matchmade_bot_fill: true, matchmade_bracket: 2 });
+    await render(room);
+    await render(room);
+    expect(fillBots).toHaveBeenCalledExactlyOnceWith(2);
     expect(start).not.toHaveBeenCalled();
+    await render({ ...room, players: [...room.players,
+      { ...room.players[0], username: "Bot1", is_bot: true },
+      { ...room.players[1], username: "Bot2", is_bot: true },
+    ] }, "Alex", false);
+    expect(start).not.toHaveBeenCalled();
+    await render({ ...room, players: [...room.players,
+      { ...room.players[0], username: "Bot1", is_bot: true },
+      { ...room.players[1], username: "Bot2", is_bot: true },
+    ] });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(fillBots).toHaveBeenCalledTimes(1);
+  });
+  it("waits for the controller, an available deck pool and an idle action", async () => {
+    const room = table({ max_players: 4, matchmade_bot_fill: true, matchmade_bracket: 4 });
+    await render(room, "Sam");
+    await render(room, "Alex", false);
+    await render(room, "Alex", true, false);
+    expect(fillBots).not.toHaveBeenCalled();
+    await render(room);
+    expect(fillBots).toHaveBeenCalledExactlyOnceWith(4);
+  });
+  it.each([undefined, 0, 6, 2.5])("does not fill an invalid or missing bracket %s", async (bracket) => {
+    await render(table({ max_players: 4, matchmade_bot_fill: true, matchmade_bracket: bracket }));
+    expect(fillBots).not.toHaveBeenCalled();
   });
   it("leaves hosted bot fill to the native node without sending competing requests", async () => {
-    await render(table({ hosted: true, host: "Node", max_players: 4, matchmade_bot_fill: true }));
-    expect(fixture.send).not.toHaveBeenCalled();
-    expect(spawnBot).not.toHaveBeenCalled();
+    await render(table({ hosted: true, host: "Node", max_players: 4, matchmade_bot_fill: true, matchmade_bracket: 3 }));
+    expect(fillBots).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
   });
   it("never fills a public table with bots without opt-in", async () => {
     await render(table({ max_players: 4 }));
-    expect(spawnBot).not.toHaveBeenCalled();
-    expect(fixture.send).not.toHaveBeenCalled();
+    expect(fillBots).not.toHaveBeenCalled();
   });
 });
