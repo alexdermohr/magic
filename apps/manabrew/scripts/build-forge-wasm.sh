@@ -61,11 +61,11 @@ for kind in "${patch_kinds[@]}"; do
       patch="$REPO_ROOT/patches/forge-ai-commander-block-threat.patch"
       ;;
     card-property-fastpath)
-      source_paths=(forge-game/src/main/java/forge/game/card/CardProperty.java)
+      source_paths=(forge-game/src/main/java/forge/game/card/CardProperty.java forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java)
       patch="$REPO_ROOT/patches/forge-card-property-fastpath.patch"
       ;;
     inert-immediate-guard)
-      source_paths=(forge-game/src/main/java/forge/game/trigger/TriggerHandler.java)
+      source_paths=(forge-game/src/main/java/forge/game/trigger/TriggerHandler.java forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java)
       patch="$REPO_ROOT/patches/forge-inert-immediate-guard.patch"
       ;;
     x-eligibility)

@@ -5,3 +5,5 @@ ee3ad51dac85b41288886d19bcdc98a63d93bc7992209e54fe4b4d567495fa08  forge-game/src
 5b69f592ccb04e354ba1dac325722744d23835f7e182567b9621a5fcbe2a6b5e  forge-ai/src/main/java/forge/ai/simulation/ComboAssembly.java
 a1cb75060dddac13b761cdfbb6348ad3f002b51a666c7d67df401e13577b14e2  forge-game/src/main/java/forge/game/staticability/StaticAbilityCantTarget.java
 843a35b7b4ae9e1e5a49e4b72419ade3dc87e84cce7ad17cc81525bd346b860f  forge-ai/src/main/java/forge/ai/ComputerUtilCard.java
+00fe2cfd330ea5f9ed4a8635f2a22be77d3ea08fe008f07c2b9bab1cfe7a7cf7  forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java
+d099e2c6a87ee9c557ae3c55e64c134c79a07aa721bf544dc5a7dd6a0d993831  forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java

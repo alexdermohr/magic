@@ -12,7 +12,16 @@ import forge.game.ability.ApiType;
 import forge.game.ability.AbilityUtils;
 import forge.game.ability.effects.TokenEffect;
 import forge.game.card.Card;
+import forge.game.card.CardZoneTable;
+import forge.game.card.TokenCreateTable;
+import org.apache.commons.lang3.mutable.MutableBoolean;
 import forge.game.card.CardCopyService;
+import forge.game.card.CardCollection;
+import forge.game.card.CardCollectionView;
+import forge.game.card.CardLists;
+import forge.game.card.CardPredicates;
+import forge.game.staticability.StaticAbility;
+import forge.game.staticability.StaticAbilityContinuous;
 import forge.game.card.token.TokenInfo;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
@@ -126,6 +135,7 @@ public final class CardPropertyFastpathProbe {
         if (token == null || !token.hasProperty("token",player,girl,ability) || girl.hasProperty("token",player,girl,ability))
             throw new AssertionError("token identity");
         if (heavy && token.getManaAbilities().size() != 2) throw new AssertionError("granted mana abilities " + token.getManaAbilities().size());
+        if (heavy) verifyStaticFilters(game, player, token);
         Player other = game.getPlayers().get(1);
         if (!token.hasProperty("YouCtrl",player,girl,ability) || token.hasProperty("YouCtrl",other,girl,ability)) throw new AssertionError("control");
         token.setPhasedOut(player);
@@ -151,6 +161,97 @@ public final class CardPropertyFastpathProbe {
 
     }
 
+    // Compare the local in-place filter with the old allocation-based result,
+    // including the actual object identity and order, not only List.equals().
+    private static void verifyStaticFilters(Game game, Player player, Card token) {
+        Card lki = CardCopyService.getLKICopy(token);
+        lki.setLastKnownZone(player.getZone(ZoneType.Battlefield));
+        CardCollection preList = new CardCollection(lki);
+        int checks = 0;
+        for (Card host : player.getCardsIn(ZoneType.Battlefield)) {
+            if (!List.of("Cryptolith Rite", "Jaheira, Friend of the Forest").contains(host.getName())) continue;
+            for (StaticAbility st : host.getStaticAbilities()) {
+                String affected = st.getParam("Affected");
+                if (!"Creature.YouCtrl".equals(affected) && !"Card.token+YouCtrl".equals(affected)) continue;
+                CardCollectionView ignored = st.getIgnoreEffectCards();
+                try {
+                    for (boolean withPreList : new boolean[]{false, true}) {
+                        CardCollectionView pre = withPreList ? preList : CardCollection.EMPTY;
+                        for (boolean ignore : new boolean[]{false, true}) {
+                            st.setIgnoreEffectCards(ignore ? new CardCollection(token) : CardCollection.EMPTY);
+                            CardCollection all = CardLists.filter(pre, CardPredicates.inZone(ZoneType.Battlefield));
+                            all.addAll(game.getCardsIn(ZoneType.Battlefield));
+                            CardCollection expected = CardLists.getValidCards(all, st.getParam("Affected"), player, host, st);
+                            expected.removeAll(st.getIgnoreEffectCards());
+                            CardCollectionView actual = StaticAbilityContinuous.getAffectedCards(st, pre);
+                            if (actual.size() != expected.size()) throw new AssertionError("static filter size");
+                            for (int i = 0; i < expected.size(); i++) {
+                                if (actual.get(i) != expected.get(i)) throw new AssertionError("static filter identity/order at " + i);
+                            }
+                            if (withPreList && !ignore && (actual.isEmpty() || actual.getFirst() != lki))
+                                throw new AssertionError("prelist precedence");
+                            if (ignore && actual.contains(token)) throw new AssertionError("ignored token");
+                            checks++;
+                        }
+                    }
+                } finally {
+                    st.setIgnoreEffectCards(ignored);
+                }
+            }
+        }
+        if (checks != 8) throw new AssertionError("static filter fixture checks " + checks);
+        System.out.println("STATIC_FILTER_ORDER_IDENTITY_PASS " + checks);
+    }
+
+    private static final class TokenCellGuardProbe extends TokenEffect {
+        private static void run(int a, int b) {
+            Game.setRunawayTokensPerEffectCap(100);
+            Game.setRunawayCardsPerTurnCap(1000);
+            Game.setRunawayTriggersPerTurnCap(5000);
+            MyRandom.setRandom(new Random(9472));
+            List<RegisteredPlayer> players = new ArrayList<>();
+            for (int i=0;i<4;i++) players.add(new RegisteredPlayer(new Deck()).setPlayer(new LobbyPlayerAi("player-"+i,null)));
+            GameRules rules=new GameRules(GameType.Commander);
+            rules.addAppliedVariant(GameType.Commander);
+            rules.setRenderAbilityText(false);
+            Game game=new Game(players,rules,new Match(rules,players,"TokenCellGuardProbe"));
+            game.setAge(GameStage.Play);
+            Player p=game.getPlayers().get(0), q=game.getPlayers().get(1);
+            for(Player pl:game.getPlayers()){pl.setStartingLife(40);pl.setLife(40,null);}
+            game.getPhaseHandler().devModeSet(PhaseType.MAIN1,p);
+            game.getPhaseHandler().onStackResolved();
+            String name="The Unbeatable Squirrel Girl";
+            StaticData.instance().attemptToLoadCard(name);
+            IPaperCard paper=FModel.getMagicDb().getCommonCards().getCard(name);
+            Card host=Card.fromPaperCard(paper,p);
+            host.setGameTimestamp(game.getNextTimestamp());p.getZone(ZoneType.Battlefield).add(host);
+            SpellAbility sa=host.getSpellAbilities().stream().filter(x->x.getApi()==ApiType.Token&&x.hasParam("TokenAmount")).findFirst().orElseThrow();
+            sa.setActivatingPlayer(p);
+            Card pa=TokenInfo.getProtoType("g_1_1_squirrel",sa,p,false);
+            Card pb=TokenInfo.getProtoType("g_1_1_squirrel",sa,q,false);
+            pa.setTokenSpawningAbility(sa);pb.setTokenSpawningAbility(sa);
+            TokenCreateTable table=new TokenCreateTable();
+            table.put(p,pa,a);table.put(q,pb,b);
+            if(table.cellSet().iterator().next().getRowKey()!=p)throw new AssertionError("fixture order");
+            game.getAction().checkStaticAbilities();
+            int beforeP=p.getCardsIn(ZoneType.Battlefield).size(),beforeQ=q.getCardsIn(ZoneType.Battlefield).size();
+            CardZoneTable trigger=new CardZoneTable();
+            boolean guard=false;
+            try{
+                new TokenCellGuardProbe().makeTokenTable(table,false,trigger,new MutableBoolean(false),sa);
+                trigger.triggerChangesZoneAll(game,sa);
+            }catch(Game.RunawayGameException ex){guard=true;System.out.println("GUARD "+ex.getMessage());}
+            int dp=p.getCardsIn(ZoneType.Battlefield).size()-beforeP,dq=q.getCardsIn(ZoneType.Battlefield).size()-beforeQ;
+            System.out.println("CELL a="+a+" b="+b+" guard="+guard+" added="+dp+","+dq+" gameOver="+game.isGameOver()+" created="+p.getNumTokenCreatedThisTurn()+","+q.getNumTokenCreatedThisTurn());
+            boolean rejected=a>100||b>100;
+            if(guard!=rejected||game.isGameOver()!=rejected)throw new AssertionError("guard status");
+            int expectedP=rejected?0:a;
+            int expectedQ=rejected?0:b;
+            if(dp!=expectedP||dq!=expectedQ||p.getNumTokenCreatedThisTurn()!=expectedP||q.getNumTokenCreatedThisTurn()!=expectedQ)
+                throw new AssertionError("cell state");
+        }
+    }
+
     public static void main(String[] args) {
         GuiBase.setInterface(new HeadlessGuiBase(args[0]));
         FModel.initialize(null, prefs -> {
@@ -171,6 +272,10 @@ public final class CardPropertyFastpathProbe {
             run(66, 100, true, true);
             run(100, 100, false, false);
             run(101, 100, false, false);
+            TokenCellGuardProbe.run(2, 3);
+            TokenCellGuardProbe.run(101, 1);
+            TokenCellGuardProbe.run(1, 101);
+            System.out.println("CELL_PREFLIGHT_PASS");
             System.out.println("CARD_PROPERTY_FASTPATH_PROBE_PASS");
         }
         System.exit(0);
