@@ -12,6 +12,9 @@ import forge.game.ability.ApiType;
 import forge.game.ability.AbilityUtils;
 import forge.game.ability.effects.TokenEffect;
 import forge.game.card.Card;
+import forge.game.card.CardZoneTable;
+import forge.game.card.TokenCreateTable;
+import org.apache.commons.lang3.mutable.MutableBoolean;
 import forge.game.card.CardCopyService;
 import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
@@ -200,6 +203,55 @@ public final class CardPropertyFastpathProbe {
         System.out.println("STATIC_FILTER_ORDER_IDENTITY_PASS " + checks);
     }
 
+    private static final class TokenCellGuardProbe extends TokenEffect {
+        private static void run(int a, int b) {
+            Game.setRunawayTokensPerEffectCap(100);
+            Game.setRunawayCardsPerTurnCap(1000);
+            Game.setRunawayTriggersPerTurnCap(5000);
+            MyRandom.setRandom(new Random(9472));
+            List<RegisteredPlayer> players = new ArrayList<>();
+            for (int i=0;i<4;i++) players.add(new RegisteredPlayer(new Deck()).setPlayer(new LobbyPlayerAi("player-"+i,null)));
+            GameRules rules=new GameRules(GameType.Commander);
+            rules.addAppliedVariant(GameType.Commander);
+            rules.setRenderAbilityText(false);
+            Game game=new Game(players,rules,new Match(rules,players,"TokenCellGuardProbe"));
+            game.setAge(GameStage.Play);
+            Player p=game.getPlayers().get(0), q=game.getPlayers().get(1);
+            for(Player pl:game.getPlayers()){pl.setStartingLife(40);pl.setLife(40,null);}
+            game.getPhaseHandler().devModeSet(PhaseType.MAIN1,p);
+            game.getPhaseHandler().onStackResolved();
+            String name="The Unbeatable Squirrel Girl";
+            StaticData.instance().attemptToLoadCard(name);
+            IPaperCard paper=FModel.getMagicDb().getCommonCards().getCard(name);
+            Card host=Card.fromPaperCard(paper,p);
+            host.setGameTimestamp(game.getNextTimestamp());p.getZone(ZoneType.Battlefield).add(host);
+            SpellAbility sa=host.getSpellAbilities().stream().filter(x->x.getApi()==ApiType.Token&&x.hasParam("TokenAmount")).findFirst().orElseThrow();
+            sa.setActivatingPlayer(p);
+            Card pa=TokenInfo.getProtoType("g_1_1_squirrel",sa,p,false);
+            Card pb=TokenInfo.getProtoType("g_1_1_squirrel",sa,q,false);
+            pa.setTokenSpawningAbility(sa);pb.setTokenSpawningAbility(sa);
+            TokenCreateTable table=new TokenCreateTable();
+            table.put(p,pa,a);table.put(q,pb,b);
+            if(table.cellSet().iterator().next().getRowKey()!=p)throw new AssertionError("fixture order");
+            game.getAction().checkStaticAbilities();
+            int beforeP=p.getCardsIn(ZoneType.Battlefield).size(),beforeQ=q.getCardsIn(ZoneType.Battlefield).size();
+            CardZoneTable trigger=new CardZoneTable();
+            boolean guard=false;
+            try{
+                new TokenCellGuardProbe().makeTokenTable(table,false,trigger,new MutableBoolean(false),sa);
+                trigger.triggerChangesZoneAll(game,sa);
+            }catch(Game.RunawayGameException ex){guard=true;System.out.println("GUARD "+ex.getMessage());}
+            int dp=p.getCardsIn(ZoneType.Battlefield).size()-beforeP,dq=q.getCardsIn(ZoneType.Battlefield).size()-beforeQ;
+            System.out.println("CELL a="+a+" b="+b+" guard="+guard+" added="+dp+","+dq+" gameOver="+game.isGameOver()+" created="+p.getNumTokenCreatedThisTurn()+","+q.getNumTokenCreatedThisTurn());
+            boolean rejected=a>100||b>100;
+            if(guard!=rejected||game.isGameOver()!=rejected)throw new AssertionError("guard status");
+            int expectedP=rejected?0:a;
+            int expectedQ=rejected?0:b;
+            if(dp!=expectedP||dq!=expectedQ||p.getNumTokenCreatedThisTurn()!=expectedP||q.getNumTokenCreatedThisTurn()!=expectedQ)
+                throw new AssertionError("cell state");
+        }
+    }
+
     public static void main(String[] args) {
         GuiBase.setInterface(new HeadlessGuiBase(args[0]));
         FModel.initialize(null, prefs -> {
@@ -220,6 +272,10 @@ public final class CardPropertyFastpathProbe {
             run(66, 100, true, true);
             run(100, 100, false, false);
             run(101, 100, false, false);
+            TokenCellGuardProbe.run(2, 3);
+            TokenCellGuardProbe.run(101, 1);
+            TokenCellGuardProbe.run(1, 101);
+            System.out.println("CELL_PREFLIGHT_PASS");
             System.out.println("CARD_PROPERTY_FASTPATH_PROBE_PASS");
         }
         System.exit(0);
