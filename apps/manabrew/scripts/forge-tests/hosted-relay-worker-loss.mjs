@@ -342,19 +342,21 @@ try {
     } else {
       // The persisted host device must reclaim its service session; a
       // different device with the fixture server key cannot take its place.
-      const foreign = new WebSocket(url);
-      try {
-        let auth;
-        foreign.addEventListener("message",e=>{
-          const m=JSON.parse(e.data);
-          if(m.type==="AuthResult")auth=m;
-        });
-        await timeout("foreign socket open",()=>foreign.readyState===WebSocket.OPEN,10000);
-        foreign.send(JSON.stringify({type:"Authenticate",username:room.host,password:"forge",service:true,identity:{device:"foreign-fixture-device-"+process.pid}}));
-        await timeout("foreign host auth result",()=>auth,10000);
-        assert.equal(auth.success,false,"foreign device must not reclaim retained host");
-        console.log("FOREIGN_HOST_DEVICE_REJECTED");
-      } finally {foreign.close();}
+      for (const username of [room.host, ...(ownedBots ? originalBots : [])]) {
+        const foreign = new WebSocket(url);
+        try {
+          let auth;
+          foreign.addEventListener("message",e=>{
+            const m=JSON.parse(e.data);
+            if(m.type==="AuthResult")auth=m;
+          });
+          await timeout("foreign socket open",()=>foreign.readyState===WebSocket.OPEN,10000);
+          foreign.send(JSON.stringify({type:"Authenticate",username,password:"forge",service:true,identity:{device:"foreign-fixture-device-"+process.pid}}));
+          await timeout("foreign service auth result",()=>auth,10000);
+          assert.equal(auth.success,false,"foreign device must not reclaim retained service "+username);
+          console.log(username===room.host?"FOREIGN_HOST_DEVICE_REJECTED":"FOREIGN_BOT_DEVICE_REJECTED",username);
+        } finally {foreign.close();}
+      }
       // This response was never committed and must not be blindly executed.
       answer(human,oldPrompt);
       for(const c of seats)c.view=null;

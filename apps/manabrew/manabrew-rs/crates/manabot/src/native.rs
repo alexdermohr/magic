@@ -29,9 +29,21 @@ pub async fn run_bot(
     config: BotConfig,
     shutdown: Arc<Notify>,
 ) -> Result<(), String> {
+    run_bot_with_device(relay_url, config, shutdown, None).await
+}
+
+/// Bind all reconnects of a native bot to a caller-owned device secret.
+/// The host may derive a stable secret for a retained room; browser and
+/// legacy native callers keep their existing authentication contract.
+pub async fn run_bot_with_device(
+    relay_url: String,
+    config: BotConfig,
+    shutdown: Arc<Notify>,
+    device: Option<String>,
+) -> Result<(), String> {
     let mut attempt: usize = 0;
     loop {
-        match run_bot_session(&relay_url, config.clone(), &shutdown).await {
+        match run_bot_session(&relay_url, config.clone(), &shutdown, device.clone()).await {
             Ok(SessionEnd::Shutdown) => {
                 info!("bot socket closed on shutdown");
                 return Ok(());
@@ -57,13 +69,14 @@ async fn run_bot_session(
     relay_url: &str,
     config: BotConfig,
     shutdown: &Notify,
+    device: Option<String>,
 ) -> Result<SessionEnd, String> {
     let (socket, _) = connect_async(relay_url)
         .await
         .map_err(|error| format!("Failed to connect bot to {relay_url}: {error}"))?;
     let (mut sink, mut stream) = socket.split();
 
-    let mut state = BotState::new(config);
+    let mut state = BotState::new(config).with_device(device);
     for outbound in state.on_open() {
         send(&mut sink, &outbound).await?;
     }

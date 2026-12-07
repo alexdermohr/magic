@@ -11,7 +11,7 @@ use crate::shell_bridge::{ShellBridge, ShellCommand};
 use crate::updater::{run_stale_monitor, StaleConfig};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use manabot::{run_bot, BotConfig, BotDeckSelection, BotResponder};
+use manabot::{run_bot_with_device, BotConfig, BotDeckSelection, BotResponder};
 use manabrew_agent_interface::agent_impl::Responder;
 use manabrew_agent_interface::ids_codec::{parse_player_slot, player_slot};
 use manabrew_agent_interface::prompt::{AgentMessage, ClientToServerMessage, PromptOutput};
@@ -192,7 +192,24 @@ fn draining() -> bool {
     DRAINING.load(Ordering::Relaxed)
 }
 
-type SharedBotState = Arc<Mutex<Vec<BotState>>>;
+struct BotTasks {
+    tasks: Mutex<Vec<BotState>>,
+    // The existing private retained host device is the only stable key.
+    // Never include it in BotConfig (which also crosses the WASM boundary).
+    device_key: Option<String>,
+}
+
+type SharedBotState = Arc<BotTasks>;
+
+fn bot_device(key: Option<&str>, room_id: &str, username: &str) -> Option<String> {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key?.as_bytes());
+    let mut context = ring::hmac::Context::with_key(&key);
+    context.update(b"manabrew-native-bot-device-v1\0");
+    context.update(&(room_id.len() as u64).to_be_bytes());
+    context.update(room_id.as_bytes());
+    context.update(username.as_bytes());
+    Some(context.sign().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+}
 
 #[derive(Clone)]
 struct GameStart {
@@ -577,7 +594,10 @@ async fn host_one_room(
             registered.push(engine_session.clone());
         }
     }
-    let bot_state: SharedBotState = Arc::new(Mutex::new(Vec::new()));
+    let bot_state: SharedBotState = Arc::new(BotTasks {
+        tasks: Mutex::new(Vec::new()),
+        device_key: retained_startup.as_ref().map(|startup| startup.device.clone()),
+    });
     let (outbound_tx, mut outbound_rx) = tokio_mpsc::unbounded_channel::<ClientMessage>();
 
     let device = retained_startup.as_ref().map(|startup| startup.device.clone());
@@ -1029,7 +1049,7 @@ fn retained_binding(
     room_id: &str,
     forge_ai: bool,
 ) -> Option<java_backend::RetainedBinding> {
-    let owned: HashSet<_> = bot_state.lock().ok()?.iter().map(|bot| bot.username.clone()).collect();
+    let owned: HashSet<_> = bot_state.tasks.lock().ok()?.iter().map(|bot| bot.username.clone()).collect();
     let snap = snapshot.lock().ok()?;
     if !snap.retained_enabled {
         return None;
@@ -1101,7 +1121,7 @@ async fn resume_retained_host(
     }
     // Restore only bot clients originally owned by this process, under their
     // exact names and original selections; external bots retain their own lifecycle.
-    let mut guard = bot_state.lock().map_err(|error| error.to_string())?;
+    let mut guard = bot_state.tasks.lock().map_err(|error| error.to_string())?;
     for name in &binding.owned_bots {
         let index = spec.player_order.iter().position(|player| player == name).ok_or("retained bot seat missing")?;
         let deck = spec.player_decks.iter().find(|deck| &deck.username == name).ok_or("retained bot deck missing")?;
@@ -1115,7 +1135,7 @@ async fn resume_retained_host(
                 avatar_url: deck.avatar_url.clone(),
             }),
             agent: config.bot_agent, answer_delay_ms: None,
-        }, true));
+        }, true, bot_state.device_key.as_deref()));
     }
     info!(room_id = %spec.room_id, game_id = %spec.game_id, "retained host session confirmed");
     Ok(spec.room_id.clone())
@@ -1337,7 +1357,7 @@ fn end_game_without_humans(
 
 fn spawn_bots(config: &Config, decks: &[DeckSelection], room_id: &str, bot_state: &SharedBotState, room_bound: bool) {
     stop_bots(bot_state);
-    let mut guard = match bot_state.lock() {
+    let mut guard = match bot_state.tasks.lock() {
         Ok(guard) => guard,
         Err(error) => {
             warn!(%error, "bot state lock poisoned");
@@ -1364,17 +1384,18 @@ fn spawn_bots(config: &Config, decks: &[DeckSelection], room_id: &str, bot_state
             agent: config.bot_agent,
             answer_delay_ms: None,
         };
-        guard.push(spawn_bot_task(config, bot_config, room_bound));
+        guard.push(spawn_bot_task(config, bot_config, room_bound, bot_state.device_key.as_deref()));
     }
 }
 
-fn spawn_bot_task(config: &Config, bot_config: BotConfig, room_bound: bool) -> BotState {
+fn spawn_bot_task(config: &Config, bot_config: BotConfig, room_bound: bool, device_key: Option<&str>) -> BotState {
+    let device = bot_device(device_key, &bot_config.room_id, &bot_config.username);
     let username = bot_config.username.clone();
     let relay_url = config.relay_url.clone();
     let shutdown = Arc::new(tokio::sync::Notify::new());
     let bot_shutdown = shutdown.clone();
     let handle = tokio::spawn(async move {
-        if let Err(error) = run_bot(relay_url, bot_config, bot_shutdown).await {
+        if let Err(error) = run_bot_with_device(relay_url, bot_config, bot_shutdown, device).await {
             error!(%error, "bot task exited");
         }
     });
@@ -1382,7 +1403,7 @@ fn spawn_bot_task(config: &Config, bot_config: BotConfig, room_bound: bool) -> B
 }
 
 fn stop_bots(bot_state: &SharedBotState) {
-    match bot_state.lock() {
+    match bot_state.tasks.lock() {
         Ok(mut state) => {
             for bot in state.drain(..) {
                 stop_bot(bot);
@@ -1412,7 +1433,7 @@ fn stop_room_bound_bots_if_empty(config: &Config, room: &RoomInfo, bot_state: &S
     {
         return;
     }
-    match bot_state.lock() {
+    match bot_state.tasks.lock() {
         Ok(mut state) => {
             // Keep explicitly configured always-on bots on their own lifecycle.
             let mut retained = Vec::new();
@@ -3419,6 +3440,18 @@ mod local_bot_tests {
         config
     }
 
+    #[test]
+    fn retained_bot_device_is_stable_and_scoped() {
+        let derive = |key, room, bot| bot_device(Some(key), room, bot).unwrap();
+        let original = derive("private-host-key", "room-a", "bot-a");
+        assert_eq!(original.len(), 64);
+        assert_eq!(original, derive("private-host-key", "room-a", "bot-a"));
+        assert_ne!(original, derive("another-host-key", "room-a", "bot-a"));
+        assert_ne!(original, derive("private-host-key", "room-b", "bot-a"));
+        assert_ne!(original, derive("private-host-key", "room-a", "bot-b"));
+        assert_eq!(bot_device(None, "room-a", "bot-a"), None);
+    }
+
     #[tokio::test]
     async fn empty_lobby_releases_transient_bots_but_preserves_retained_seats() {
         let config = config(false, false, false);
@@ -3438,27 +3471,27 @@ mod local_bot_tests {
             });
             bots.push(BotState { username: name.into(), room_bound, handle, shutdown });
         }
-        let state = Arc::new(Mutex::new(bots));
+        let state = Arc::new(BotTasks { tasks: Mutex::new(bots), device_key: None });
         room.players.push(serde_json::from_value(json!({
             "username": "alice", "ready": true, "connected": false, "is_bot": false
         })).unwrap());
         stop_room_bound_bots_if_empty(&config, &room, &state);
-        assert_eq!(state.lock().unwrap().len(), 2);
+        assert_eq!(state.tasks.lock().unwrap().len(), 2);
         room.players.clear();
         room.status = RoomStatus::InGame;
         stop_room_bound_bots_if_empty(&config, &room, &state);
-        assert_eq!(state.lock().unwrap().len(), 2);
+        assert_eq!(state.tasks.lock().unwrap().len(), 2);
         room.status = RoomStatus::Finished;
         stop_room_bound_bots_if_empty(&config, &room, &state);
-        assert_eq!(state.lock().unwrap().len(), 2);
+        assert_eq!(state.tasks.lock().unwrap().len(), 2);
         room.status = RoomStatus::Lobby;
         stop_room_bound_bots_if_empty(&config, &room, &state);
-        assert_eq!(state.lock().unwrap().len(), 1);
-        assert_eq!(state.lock().unwrap()[0].username, "configured");
+        assert_eq!(state.tasks.lock().unwrap().len(), 1);
+        assert_eq!(state.tasks.lock().unwrap()[0].username, "configured");
         assert_eq!(time::timeout(Duration::from_secs(2), stopped_rx.recv()).await.unwrap(), Some("transient"));
         // Idempotence: repeated empty-room updates do not touch the persistent bot.
         stop_room_bound_bots_if_empty(&config, &room, &state);
-        assert_eq!(state.lock().unwrap().len(), 1);
+        assert_eq!(state.tasks.lock().unwrap().len(), 1);
         assert!(stopped_rx.try_recv().is_err());
         stop_bots(&state);
         assert_eq!(time::timeout(Duration::from_secs(2), stopped_rx.recv()).await.unwrap(), Some("configured"));
