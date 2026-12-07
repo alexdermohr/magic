@@ -2,7 +2,8 @@
 // Set MANABREW_TEST_NATIVE_RELAY to own a local relay and test a full relay
 // restart; with MANABREW_TEST_WORKER_FAULT=kill or stop, test worker loss instead.
 // host-restart kills the complete host process and uses opt-in cold recovery.
-// relay-then-host checks successive losses; both-loss must refuse fresh authority.
+// relay-then-host checks successive losses; both-loss must refuse fresh authority
+// without persistence, or preserve the original game with MANABREW_TEST_DURABLE_RELAY=1.
 // Set MANABREW_TEST_HOST_OWNED_BOTS=1 in host-restart mode to use real native
 // bot clients created by the host rather than the external fixture sockets.
 import assert from "node:assert/strict";
@@ -22,6 +23,10 @@ const assets = resolve(process.env.MANABREW_TEST_NATIVE_ASSETS);
 const scratch = mkdtempSync(join(tmpdir(), "manabrew-relay-worker-loss-"));
 const journal = join(scratch, "journal");
 mkdirSync(journal, {mode:0o700});
+const authority=join(scratch,"relay-authority");
+mkdirSync(authority,{mode:0o700});
+const durableRelay=process.env.MANABREW_TEST_DURABLE_RELAY==="1";
+const authorityFiles=()=>readdirSync(authority).filter(name=>name.endsWith(".json"));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const timeout = async (label, fn, ms = 90000) => {
   const end = Date.now()+ms;
@@ -42,7 +47,7 @@ const relayRestart=fault==="relay-restart"||fault==="relay-then-host";
 const hostRestart=["host-restart","relay-then-host","both-loss"].includes(fault);
 const bothLoss=fault==="both-loss";
 const ownedBots=process.env.MANABREW_TEST_HOST_OWNED_BOTS==="1";
-assert(!ownedBots||fault==="host-restart","owned-bot fixture requires host-restart");
+assert(!ownedBots||fault==="host-restart"||(durableRelay&&(bothLoss||relayRestart)),"owned-bot fixture requires host-restart or durable relay restart");
 assert(!(relayRestart||hostRestart)||relayBinary,"process restart requires an owned relay binary");
 const commander = decisions>80?"Yargle and Multani":"Ghalta, Primal Hunger";
 const clients = [];
@@ -50,6 +55,7 @@ let misdelivery;
 const tag = "RecoveryFixture"+process.pid;
 let host;
 let hostExit;
+let hostDownExpected=false;
 let relay;
 let gameId;
 async function stopRelay() {
@@ -78,6 +84,7 @@ async function startRelay() {
     PATH:process.env.PATH,HOME:scratch,FORGE_HOST:"127.0.0.1",
     FORGE_PORT:"29443",FORGE_HEALTH_PORT:"29444",FORGE_MAX_ROOMS:"4",
     MANABREW_SERVER_KEY:"forge",MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S:"120",
+    ...(durableRelay?{MANABREW_RELAY_RECOVERY_DIR:authority}:{})
   },stdio:"ignore"});
   relay.on("error",error=>{spawnError=error;});
   await timeout("owned relay health",async()=>{
@@ -120,11 +127,12 @@ async function connect(name, device, seat) {
   const auth=await receive(c,m=>m.type==="AuthResult","auth");
   assert.equal(auth.success,true,auth.error);
   c.reconnected=auth.reconnected;
+  c.playerId=auth.player_id;
   return c;
 }
 async function receive(c, predicate, label, ms=90000) {
   return timeout(label,()=>{
-    if(hostExit!==undefined) throw Error("test node exited "+hostExit);
+    if(hostExit!==undefined&&!hostDownExpected) throw Error("test node exited "+hostExit);
     while(c.messages.length) {
       const m=c.messages.shift();
       if(m.type==="Error" || m.type==="GameAborted" || m.state?.kind==="fatal")
@@ -155,6 +163,7 @@ let recoveryLog=false;
 let hostLogTail="";
 function startHost() {
   hostExit=undefined;
+  hostDownExpected=false;
   host=spawn(node,[],{cwd:scratch,env:{
     // Use only the isolated fixture's config; do not inherit service credentials.
     PATH:process.env.PATH, LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH??"",
@@ -167,7 +176,7 @@ function startHost() {
     SELF_HOSTED_NODE_BOT_ENABLED:"false", SELF_HOSTED_NODE_FORGE_AI:"true",
     SELF_HOSTED_NODE_STATE_DELTA:"false", SELF_HOSTED_NODE_RECONNECT_TIMEOUT_S:"120",
     SELF_HOSTED_NODE_FORGE_ASSETS_DIR:assets,SELF_HOSTED_NODE_FORGE_RECOVERY_DIR:journal,
-    ...(hostRestart?{SELF_HOSTED_NODE_FORGE_COLD_RECOVERY:"1"}:{})
+    ...((hostRestart||durableRelay)?{SELF_HOSTED_NODE_FORGE_COLD_RECOVERY:"1"}:{})
   },stdio:["ignore","pipe","pipe"]});
   recoveryLog=false;
   for (const stream of [host.stdout,host.stderr]) {
@@ -230,6 +239,14 @@ try {
   const started=await receive(human,m=>m.type==="GameStarted","start game");
   gameId=started.game_id;
   assert.deepEqual(started.player_order,names);
+  if(durableRelay){
+    assert.deepEqual(authorityFiles(),[room.room_id+".json"],"authority must be durable before GameStarted");
+    const record=JSON.parse(readFileSync(join(authority,authorityFiles()[0]),"utf8"));
+    assert.equal(record.game_id,gameId);
+    assert.equal(record.host.username,room.host);
+    assert.equal(record.seats[0].owner.player_id,human.playerId);
+    assert(!Object.hasOwn(record,"pending_prompts")&&!Object.hasOwn(record,"last_state"));
+  }
   let p=await getPrompt(human);
   const latencies=[];
   for(let i=0;i<decisions||p.input.type!=="chooseAction";i++){
@@ -265,8 +282,10 @@ try {
     await stopRelay();
     await timeout("old sockets closed",()=>clients.every(c=>c.ws.readyState===WebSocket.CLOSED),10000);
     await startRelay();
+    const oldHuman=human;
     human=await connect(human.name,human.device,0);
-    assert.equal(human.reconnected,false,"fresh relay must not retain old sessions");
+    assert.equal(human.reconnected,durableRelay);
+    if(durableRelay) assert.equal(human.playerId,oldHuman.playerId);
     const resurrected=await timeout("resurrected room",async()=>{
       send(human,{type:"ListRooms"});
       const m=await receive(human,m=>m.type==="RoomList","room list");
@@ -275,21 +294,36 @@ try {
     assert.equal(resurrected.host,room.host);
     assert.deepEqual(seatIdentity(resurrected.players),oldSeatIdentity);
     seats[0]=human;
-    for (let i=0;i<4;i++) {
-      if (i!==0) seats[i]=await connect(seats[i].name,seats[i].device,i);
+    for (let i=0;i<seats.length;i++) {
+      if (i!==0) {
+        const previous=seats[i];
+        seats[i]=await connect(previous.name,previous.device,i);
+        if(durableRelay) assert.equal(seats[i].playerId,previous.playerId);
+      }
       const c=seats[i];
-      assert.equal(c.reconnected,false);
-      send(c,{type:"JoinRoom",room_id:room.room_id,as_bot:i!==0});
-      const joined=await roomUpdate(c,r=>r.players.some(x=>x.username===c.name&&x.connected));
-      assert.deepEqual(seatIdentity(joined.room.players),oldSeatIdentity);
+      assert.equal(c.reconnected,durableRelay);
+      if(!durableRelay){
+        send(c,{type:"JoinRoom",room_id:room.room_id,as_bot:i!==0});
+        const joined=await roomUpdate(c,r=>r.players.some(x=>x.username===c.name&&x.connected));
+        assert.deepEqual(seatIdentity(joined.room.players),oldSeatIdentity);
+      }
       send(c,{type:"RequestResync"});
       const started=await receive(c,m=>m.type==="GameStarted","resumed game");
       assert.equal(started.game_id,gameId);
-      assert.deepEqual(started.player_order,seats.map(x=>x.name));
+      assert.deepEqual(started.player_order,names);
     }
+    if(durableRelay) await timeout("retained roster and spectator state",async()=>{
+      send(human,{type:"ListRooms"});
+      const current=(await receive(human,m=>m.type==="RoomList","current roster")).rooms.find(r=>r.room_id===room.room_id);
+      if(!current)return false;
+      assert.deepEqual(seatIdentity(current.players),oldSeatIdentity);
+      return current.can_spectate&&current.players.every(p=>p.connected);
+    });
     observer=await connect(observer.name,observer.device,-1);
     send(observer,{type:"JoinRoom",room_id:room.room_id,observe:true});
     send(observer,{type:"RequestResync"});
+    // Roster queries consume queued messages; request the current prompt again.
+    send(human,{type:"RequestResync"});
     p=await getPrompt(human);
     await timeout("resumed private and public views",()=>seats.every(c=>c.view?.gameId===gameId)&&observer.publicView?.gameId===gameId);
     recoveryMs=Math.round(performance.now()-faultAt);
@@ -314,6 +348,7 @@ try {
     const previousHost=host.pid;
     const faultAt=performance.now();
     const exited=once(host,"exit");
+    hostDownExpected=true;
     host.kill("SIGKILL");
     await exited;
     // The bridge's stdin closes with the host. Do not leave a fixture worker
@@ -325,7 +360,21 @@ try {
     const disconnectObserver=ownedBots?human:seats[1];
     await timeout("retained host disconnected",()=>disconnectObserver.messages.some(m=>m.type==="PlayerDisconnected"&&m.username===room.host),15000);
     if (ownedBots) await timeout("owned bots disconnected",()=>originalBots.every(name=>human.messages.some(m=>m.type==="PlayerDisconnected"&&m.username===name)),15000);
-    if (bothLoss) {
+    if (bothLoss && durableRelay) {
+      await stopRelay();
+      await timeout("old sockets closed",()=>clients.every(c=>c.ws.readyState===WebSocket.CLOSED),10000);
+      await startRelay();
+      const health=await (await fetch("http://127.0.0.1:29444/health")).json();
+      assert.equal(health.rooms,1,"original authority restored before host or clients reconnect");
+      for(let i=0;i<seats.length;i++){
+        const previous=seats[i];
+        seats[i]=await connect(previous.name,previous.device,i);
+        assert.equal(seats[i].reconnected,true);
+        assert.equal(seats[i].playerId,previous.playerId);
+      }
+      human=seats[0];
+    }
+    if (bothLoss && !durableRelay) {
       const before=journalIdentity();
       await stopRelay();
       await timeout("old sockets closed",()=>clients.every(c=>c.ws.readyState===WebSocket.CLOSED),10000);
@@ -342,7 +391,7 @@ try {
     } else {
       // The persisted host device must reclaim its service session; a
       // different device with the fixture server key cannot take its place.
-      for (const username of [room.host, ...(ownedBots ? originalBots : [])]) {
+      for (const username of [room.host, ...(ownedBots ? originalBots : []), ...(bothLoss&&durableRelay?[human.name]:[])]) {
         const foreign = new WebSocket(url);
         try {
           let auth;
@@ -351,10 +400,10 @@ try {
             if(m.type==="AuthResult")auth=m;
           });
           await timeout("foreign socket open",()=>foreign.readyState===WebSocket.OPEN,10000);
-          foreign.send(JSON.stringify({type:"Authenticate",username,password:"forge",service:true,identity:{device:"foreign-fixture-device-"+process.pid}}));
+          foreign.send(JSON.stringify({type:"Authenticate",username,password:"forge",service:username!==human.name,identity:{device:"foreign-fixture-device-"+process.pid}}));
           await timeout("foreign service auth result",()=>auth,10000);
           assert.equal(auth.success,false,"foreign device must not reclaim retained service "+username);
-          console.log(username===room.host?"FOREIGN_HOST_DEVICE_REJECTED":"FOREIGN_BOT_DEVICE_REJECTED",username);
+          console.log(username===room.host?"FOREIGN_HOST_DEVICE_REJECTED":username===human.name?"FOREIGN_HUMAN_DEVICE_REJECTED":"FOREIGN_BOT_DEVICE_REJECTED",username);
         } finally {foreign.close();}
       }
       // This response was never committed and must not be blindly executed.
@@ -365,6 +414,16 @@ try {
       assert.notEqual(host.pid,previousHost);
       p=await getPrompt(human,oldFence,Math.min(600000,Math.max(120000,60000+decisions*100))+10000);
       recoveryMs=Math.round(performance.now()-faultAt);
+      if(bothLoss&&durableRelay){
+        await timeout("restored public view available",async()=>{
+          send(human,{type:"ListRooms"});
+          const listing=await receive(human,m=>m.type==="RoomList","spectator readiness");
+          return listing.rooms.some(r=>r.room_id===room.room_id&&r.can_spectate);
+        });
+        observer=await connect(observer.name,observer.device,-1);
+        send(observer,{type:"JoinRoom",room_id:room.room_id,observe:true});
+        send(observer,{type:"RequestResync"});
+      }
       await timeout("all freshly restored views",()=>seats.every(c=>c.view?.gameId===gameId)&&observer.publicView?.gameId===gameId);
       assert.deepEqual({...p,promptId:oldPrompt.promptId},oldPrompt);
       assert.deepEqual(seats.map(c=>c.view),oldViews);
@@ -419,18 +478,30 @@ try {
     const rejected=await receive(human,m=>m.type==="StateUpdate"&&m.state.kind==="error","stale response rejection");
     assert.equal(rejected.state.error.code,"stalePrompt");
   }
-  if (!bothLoss) {
+  if (!bothLoss || durableRelay) {
     answer(human,p);
     const next=await getPrompt(human,p.promptId);
     assert(next.promptId>p.promptId);
     if (!relayRestart || hostRestart) await timeout("actual host recovery log",()=>recoveryLog,5000);
     const files=journalFiles();
     assert.equal(files.length,1);
-    console.log(fault==="relay-then-host"?"SEQUENTIAL_RELAY_THEN_HOST_RECOVERY_PASS":hostRestart?"NATIVE_HOST_RESTART_RECOVERY_PASS":relayRestart?"RELAY_RESTART_RECOVERY_PASS":"RELAY_NATIVE_WORKER_RECOVERY_PASS",{gameId,oldPrompt:oldPrompt.promptId,restoredPrompt:p.promptId,nextPrompt:next.promptId,journalBytes:statSync(join(journal,files[0])).size,fault,recoveryMs});
+    console.log(bothLoss&&durableRelay?"SIMULTANEOUS_RELAY_HOST_RECOVERY_PASS":fault==="relay-then-host"?"SEQUENTIAL_RELAY_THEN_HOST_RECOVERY_PASS":hostRestart?"NATIVE_HOST_RESTART_RECOVERY_PASS":relayRestart?"RELAY_RESTART_RECOVERY_PASS":"RELAY_NATIVE_WORKER_RECOVERY_PASS",{gameId,oldPrompt:oldPrompt.promptId,restoredPrompt:p.promptId,nextPrompt:next.promptId,journalBytes:statSync(join(journal,files[0])).size,fault,recoveryMs});
     send(human,{type:"LeaveRoom"});
     await timeout("explicit leave journal cleanup",()=>journalFiles().length===0,30000);
     assert.equal(misdelivery,undefined,"private state or prompt reached the wrong seat");
     console.log("RELAY_EXPLICIT_LEAVE_CLEANUP_PASS");
+    if(durableRelay){
+      await timeout("terminal authority cleanup",()=>authorityFiles().length===0,30000);
+      await stopRelay();
+      await startRelay();
+      assert.equal(authorityFiles().length,0,"completed game must not be re-created");
+      const afterLeave=await connect(human.name,human.device,0);
+      assert.equal(afterLeave.reconnected,false,"completed game identity must not be resurrected");
+      send(afterLeave,{type:"ListRooms"});
+      const listing=await receive(afterLeave,m=>m.type==="RoomList","post-terminal relay rooms");
+      assert(!listing.rooms.some(r=>r.room_id===room.room_id&&r.status==="InGame"));
+      console.log("TERMINAL_RELAY_RESTART_NO_RESURRECTION_PASS");
+    }
   }
 }catch(error){
   if(hostRestart) console.error("fixture host log tail",hostLogTail.replace(/\x1b\[[0-9;]*m/g,""));

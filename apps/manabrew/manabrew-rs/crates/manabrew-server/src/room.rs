@@ -55,6 +55,8 @@ pub struct Room {
     pub replay: Option<GameReplayCache>,
     pub rematch: Option<RematchInfo>,
     pub resume_token: String,
+    // Present only while this room has a durable authority record.
+    pub(crate) recovery_until: Option<i64>,
     pub humanless_since: Option<Instant>,
     pub limited_session_id: Option<String>,
     pub draft_clock: Option<crate::draft_clock::DraftClock>,
@@ -143,6 +145,7 @@ impl Room {
             replay: None,
             rematch: None,
             resume_token: uuid::Uuid::new_v4().to_string(),
+            recovery_until: None,
             humanless_since: None,
             limited_session_id: None,
             draft_clock: None,

@@ -210,3 +210,38 @@ bots and a real two-browser game continuation require separate tests before
 claiming complete recovery. Apply the relay configuration only through the
 coordinated release with an empty lobby, retained rollback and post-switch
 functional checks.
+
+## Durable hosted Forge relay authority (opt-in)
+
+The relay can restore the original hosted Forge room and seat identities after
+a process restart. Set `MANABREW_RELAY_RECOVERY_DIR` to an absolute, private
+(mode 0700), persistent directory owned by the relay user. Mount it outside the
+container's disposable writable layer. Only one relay process may own this
+directory. Do not copy records or identity material into logs or share the
+directory with a second active relay. The host must use its existing durable
+Forge journal and stable cold-recovery device identity; native bots need the
+host-derived device proof. The relay stores frozen room/start/seat authority,
+not engine state, prompts or a second game journal.
+
+This is disabled by default. It requires identity proof for every original
+seat; a legacy identity-less game is not durable. Terminal outcomes and
+explicit forfeiture/roster changes invalidate the retained start authority
+rather than resurrect a stale roster. Expired records are removed; malformed
+or insecure final records fail startup closed. Do not discard them blindly.
+A start interrupted before the host creates its journal, or a terminal
+transition interrupted before host journal cleanup, needs explicit isolated
+qualification before enabling production recovery. Do not infer that a retained
+room alone is sufficient to recreate a missing engine journal.
+
+For isolated qualification run `scripts/forge-tests/hosted-relay-worker-loss.mjs`
+with `MANABREW_ISOLATED_HOSTED_TEST=1`,
+`MANABREW_TEST_NATIVE_NODE`, `MANABREW_TEST_NATIVE_RELAY` and
+`MANABREW_TEST_NATIVE_ASSETS` pointing to matching qualified local artifacts,
+`MANABREW_TEST_DURABLE_RELAY=1` and `MANABREW_TEST_HOST_OWNED_BOTS=1`.
+Run separately with `MANABREW_TEST_WORKER_FAULT=relay-restart` and
+`MANABREW_TEST_WORKER_FAULT=both-loss`. The latter requires original game,
+human and native bot identities, rejects foreign device proofs, checks
+continuation of an actual Forge decision and verifies that a terminal game
+cannot be resurrected after another relay restart. This is not a production
+rollout authorization. Keep the existing production deployment unchanged
+until the remaining lifecycle boundaries and release/rollback are qualified.
