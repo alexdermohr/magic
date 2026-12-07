@@ -1,0 +1,53 @@
+diff --git a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
+--- a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
++++ b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
+@@ -297,13 +297,39 @@
+         boolean haveWaiting = false;
+         for (final TriggerWaiting wt : waiting) {
+-            // Endstep patch 24: count waiting-trigger fires toward the
+-            // per-turn runaway soft cap — an unbounded mandatory-trigger
+-            // cascade never returns to the priority loop patch 21 bounds.
+-            // Throws Game.RunawayGameException past the cap (game already
+-            // force-ended as a Draw). See Game.recordTriggerFired().
+-            game.recordTriggerFired();
+-            haveWaiting |= runWaitingTrigger(wt);
+-        }
+-
+-        return haveWaiting;
++            // Static checks enqueue empty Immediate notifications even when
++            // no reflexive/delayed ability can consume them. Discard only at
++            // dispatch, not enqueue: a trigger may have registered meanwhile.
++            if (isInertImmediate(wt)) {
++                continue;
++            }
++            // Keep the existing safety budget for every other queued event,
++            // including Immediate events with any possible trigger candidate.
++            game.recordTriggerFired();
++            haveWaiting |= runWaitingTrigger(wt);
++        }
++
++        return haveWaiting;
++    }
++
++    private boolean isInertImmediate(final TriggerWaiting wt) {
++        if (wt.getMode() != TriggerType.Immediate || !wt.getParams().isEmpty()) {
++            return false;
++        }
++        // Collected triggers retain their event-time eligibility even if no
++        // longer registered. Static and delayed triggers are checked live.
++        final Iterable<Trigger> collected = wt.getTriggers();
++        if (collected != null && collected.iterator().hasNext()) {
++            return false;
++        }
++        for (final Trigger t : activeTriggers) {
++            if (t.getMode() == TriggerType.Immediate) {
++                return false;
++            }
++        }
++        for (final Trigger t : delayedTriggers) {
++            if (t.getMode() == TriggerType.Immediate) {
++                return false;
++            }
++        }
++        return true;
+     }
