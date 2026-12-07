@@ -146,7 +146,9 @@ export function fetchHubCapabilities(): Promise<HubCapabilities> {
 
 export function fetchAccountCollection(): Promise<CardCollection> {
   return withRequestTimeout(15_000, (signal) =>
-    hubRequest("/api/collection", { signal }, true).then((response) => response.json()),
+    hubRequest("/api/collection", { signal, cache: "no-store" }, true).then((response) =>
+      response.json(),
+    ),
   );
 }
 

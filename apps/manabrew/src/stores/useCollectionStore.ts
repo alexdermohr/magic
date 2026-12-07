@@ -10,6 +10,8 @@ import { useAuthStore } from "@/stores/useAuthStore";
 
 const LOCAL_COLLECTION_KEY = "manabrew-card-collection";
 const PENDING_ACCOUNT_COLLECTION_KEY = "manabrew-pending-account-collection";
+const COLLECTION_LOCK = "manabrew:collection:v1";
+let observedPending: { accountId: string; draft: PendingAccountCollection | null } | undefined;
 let collectionQueue: Promise<unknown> = Promise.resolve();
 let collectionLoad: Promise<void> | undefined;
 let collectionGeneration = 0;
@@ -43,8 +45,18 @@ function syncFailure(error: unknown): SyncFailure {
   return "transient";
 }
 
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const task = collectionQueue.then(operation);
+function enqueue<T>(
+  operation: (canWrite: boolean) => Promise<T>,
+  allowUnlockedRead = false,
+): Promise<T> {
+  const task = collectionQueue.then(async () => {
+    const locks = globalThis.navigator?.locks;
+    if (locks) return locks.request(COLLECTION_LOCK, () => operation(true));
+    if (allowUnlockedRead) return operation(false);
+    throw new CollectionReplacementError(
+      "This browser cannot safely coordinate collection edits. Use a supported browser.",
+    );
+  });
   collectionQueue = task.catch(() => undefined);
   return task;
 }
@@ -120,15 +132,41 @@ function readPendingAccountCollections(): Record<string, PendingAccountCollectio
   }
 }
 
+function sameDraft(a: PendingAccountCollection | null, b: PendingAccountCollection | null) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function rememberPending(accountId: string, draft: PendingAccountCollection | null) {
+  observedPending = { accountId, draft };
+}
+
+function changedDraft(accountId: string): never {
+  if (useCollectionStore.getState().accountId === accountId) {
+    useCollectionStore.setState({ loadError: "transient" });
+  }
+  throw new CollectionReplacementError(
+    "Pending collection changes changed in another tab. Reload your collection before editing.",
+  );
+}
+
+function verifyObservedPending(accountId: string, pendingSync: boolean) {
+  const current = readPendingAccountCollection(accountId);
+  const expected =
+    pendingSync && observedPending?.accountId === accountId ? observedPending.draft : null;
+  if ((pendingSync && !expected) || !sameDraft(current, expected)) changedDraft(accountId);
+  return current;
+}
+
 function writePendingAccountCollection(
   accountId: string,
   draft: PendingAccountCollection,
-  expected?: PendingAccountCollection,
+  expected: PendingAccountCollection | null,
 ) {
   const pending = readPendingAccountCollections();
-  if (expected && JSON.stringify(pending[accountId]) !== JSON.stringify(expected)) return;
+  if (!sameDraft(pending[accountId] ?? null, expected)) changedDraft(accountId);
   pending[accountId] = draft;
   localStorage.setItem(PENDING_ACCOUNT_COLLECTION_KEY, JSON.stringify(pending));
+  rememberPending(accountId, draft);
 }
 
 function readPendingAccountCollection(accountId: string): PendingAccountCollection | null {
@@ -141,13 +179,14 @@ function clearPendingAccountCollection(
 ) {
   if (!expected) return;
   const pending = readPendingAccountCollections();
-  if (JSON.stringify(pending[accountId]) !== JSON.stringify(expected)) return;
+  if (!sameDraft(pending[accountId] ?? null, expected)) changedDraft(accountId);
   delete pending[accountId];
   if (Object.keys(pending).length > 0) {
     localStorage.setItem(PENDING_ACCOUNT_COLLECTION_KEY, JSON.stringify(pending));
   } else {
     localStorage.removeItem(PENDING_ACCOUNT_COLLECTION_KEY);
   }
+  rememberPending(accountId, null);
 }
 
 function collectionChanges(draft: PendingAccountCollection): CollectionChanges {
@@ -256,7 +295,7 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
       changes: draft.changes,
       attemptedVersion: version,
     };
-    writePendingAccountCollection(accountId, sending);
+    writePendingAccountCollection(accountId, sending, draft);
     try {
       const saved = await saveAccountCollection(toPayload(quantities, version));
       draft = sending;
@@ -271,17 +310,10 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
       if (!(error instanceof HubRequestError)) throw error;
       const failure = syncFailure(error);
       const conflict = error.status === 409;
-      if (conflict || failure === "rate-limit" || failure === "rejected") {
-        writePendingAccountCollection(
-          accountId,
-          !uncertain && failure === "rejected" && error.status !== 401
-            ? { ...previous, rejected: true }
-            : previous,
-          sending,
-        );
+      if (failure === "rejected" && error.status !== 401) {
+        writePendingAccountCollection(accountId, { ...sending, rejected: true }, sending);
       }
-      if (conflict && attempt === 0) {
-        draft = previous;
+      if (conflict) {
         requireCurrentAccount(accountId, generation);
         let remote;
         try {
@@ -293,18 +325,43 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
           throw readError;
         }
         requireCurrentAccount(accountId, generation);
-        quantities = rebaseDraft(draft, remote.quantities, remote.version);
-        syncedQuantities = remote.quantities;
-        version = remote.version;
-        setAccountSnapshot(version, syncedQuantities, quantities);
-        continue;
+        // A transport can retry a committed PUT and return a conflict for the retry.
+        // Only one different intervening snapshot proves this fresh attempt did not commit.
+        if (
+          !uncertain &&
+          remote.version === version + 1 &&
+          !equalQuantities(remote.quantities, quantities)
+        ) {
+          writePendingAccountCollection(accountId, previous, sending);
+          draft = previous;
+          quantities = rebaseDraft(draft, remote.quantities, remote.version);
+          syncedQuantities = remote.quantities;
+          version = remote.version;
+          setAccountSnapshot(version, syncedQuantities, quantities);
+          if (attempt === 0) continue;
+          throw error;
+        }
+        const desired = rebaseDraft(sending, remote.quantities, remote.version);
+        setAccountSnapshot(remote.version, remote.quantities, desired);
+        if (
+          remote.version !== version &&
+          !Object.values(collectionChanges(sending)).some((change) => "add" in change) &&
+          equalQuantities(desired, remote.quantities)
+        ) {
+          draft = sending;
+          version = remote.version;
+          quantities = remote.quantities;
+          break;
+        }
+        throw new CollectionSyncUnconfirmedError("Collection write could not be confirmed");
       }
       throw error;
     }
   }
   try {
     clearPendingAccountCollection(accountId, draft);
-  } catch {
+  } catch (error) {
+    if (error instanceof CollectionReplacementError) throw error;
     // The persisted attempt still has its original version, so it cannot overwrite newer rows on retry.
   }
   if (isCurrentAccount(accountId, generation)) {
@@ -323,7 +380,7 @@ function editCollection(
     if (!expectedAccountId) {
       if (useAuthStore.getState().account || state.accountId)
         throw new Error("Collection account changed");
-      const { quantities } = update(state.quantities);
+      const { quantities } = update(readLocalCollection());
       localStorage.setItem(LOCAL_COLLECTION_KEY, JSON.stringify(quantities));
       useCollectionStore.setState({ quantities });
       return;
@@ -337,13 +394,13 @@ function editCollection(
     ) {
       throw new Error("Load your collection before editing it");
     }
+    const previous = verifyObservedPending(expectedAccountId, state.pendingSync);
     const { quantities, changes: edits } = update(state.quantities);
     if (
       Object.keys(edits).length === 0 ||
       (equalQuantities(quantities, state.quantities) && !state.pendingSync)
     )
       return;
-    const previous = state.pendingSync ? readPendingAccountCollection(expectedAccountId) : null;
     const changes = {
       ...collectionChanges(
         previous ?? {
@@ -373,7 +430,7 @@ function editCollection(
           ? (previous.attemptedChanges ?? collectionChanges(previous))
           : undefined,
     };
-    writePendingAccountCollection(expectedAccountId, draft);
+    writePendingAccountCollection(expectedAccountId, draft, previous);
     useCollectionStore.setState({ quantities, pendingSync: true });
     if (state.syncError && state.syncError !== "rejected" && state.syncError !== "storage") {
       throw new PendingCollectionSyncError(state.syncError);
@@ -457,7 +514,8 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       previous.accountLoaded &&
       !previous.loadError &&
       !previous.syncError &&
-      !previous.pendingSync
+      !previous.pendingSync &&
+      !readPendingAccountCollection(accountId)
     )
       return;
     const generation = sameAccount ? collectionGeneration : ++collectionGeneration;
@@ -476,7 +534,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       });
     }
     set({ loading: true });
-    const task = enqueue(async () => {
+    const task = enqueue(async (canWrite) => {
       if (!isCurrentAccount(accountId, generation)) return;
       let remote;
       try {
@@ -487,15 +545,24 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       }
       if (!isCurrentAccount(accountId, generation)) return;
       let draft = readPendingAccountCollection(accountId);
+      rememberPending(accountId, draft);
+      const device = readLocalCollection();
+      if (!canWrite && (draft || Object.keys(device).length > 0)) {
+        const quantities = draft
+          ? rebaseDraft(draft, remote.quantities, remote.version)
+          : remote.quantities;
+        setAccountSnapshot(remote.version, remote.quantities, quantities);
+        set({ pendingSync: !!draft, syncError: "storage" });
+        return;
+      }
       if (!draft) {
-        const device = readLocalCollection();
         if (Object.keys(device).length > 0) {
           draft = {
             quantities: mergeDeviceCollection(device, remote.quantities),
             syncedQuantities: remote.quantities,
           };
           try {
-            writePendingAccountCollection(accountId, draft);
+            writePendingAccountCollection(accountId, draft, null);
           } catch {
             setAccountSnapshot(remote.version, remote.quantities);
             set({ syncError: "storage" });
@@ -526,10 +593,12 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       } catch (error) {
         if (isCurrentAccount(accountId, generation)) set({ syncError: syncFailure(error) });
       }
-    });
+    }, true);
     collectionLoad = task;
     try {
       await task;
+    } catch (error) {
+      if (isCurrentAccount(accountId, generation)) set({ loadError: syncFailure(error) });
     } finally {
       if (collectionLoad === task) {
         collectionLoad = undefined;
@@ -545,7 +614,8 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       if (loading || loadError || syncError !== "unconfirmed") {
         throw new Error("Reload your collection before discarding changes.");
       }
-      clearPendingAccountCollection(accountId, readPendingAccountCollection(accountId));
+      const expected = verifyObservedPending(accountId, get().pendingSync);
+      clearPendingAccountCollection(accountId, expected);
       set({ quantities: syncedQuantities, pendingSync: false, syncError: null });
     });
   },
@@ -598,6 +668,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
           "Load your collection and sync pending changes first.",
         );
       }
+      verifyObservedPending(accountId, state.pendingSync);
       if (state.version !== expectedVersion) {
         throw new CollectionReplacementError(
           "Your collection changed. Review it before trying again.",

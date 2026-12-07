@@ -39,6 +39,19 @@ import { PendingCollectionSyncError, useCollectionStore } from "./useCollectionS
 
 describe("collection account saves", () => {
   beforeEach(() => {
+    let lockTail = Promise.resolve();
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: (_name: string, operation: () => Promise<unknown>) => {
+          const task = lockTail.then(operation);
+          lockTail = task.then(
+            () => undefined,
+            () => undefined,
+          );
+          return task;
+        },
+      },
+    });
     localStorage.clear();
     account.id = "acct-1";
     fetchAccountCollection.mockReset();
@@ -56,7 +69,10 @@ describe("collection account saves", () => {
       replacing: false,
     });
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it("rebases a local edit and retries after a version conflict", async () => {
     useCollectionStore.setState({
@@ -295,6 +311,181 @@ describe("collection account saves", () => {
     });
     expect(saveAccountCollection).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem("manabrew-pending-account-collection")).not.toBeNull();
+  });
+
+  it("does not add twice when a committed PUT is retried and returns a conflict", async () => {
+    saveAccountCollection.mockRejectedValueOnce(new HubRequestError(409, "conflict"));
+    fetchAccountCollection.mockResolvedValue({
+      version: 1,
+      cards: [{ cardKey: "counterspell", quantity: 2 }],
+    });
+
+    await expect(
+      useCollectionStore.getState().mergeQuantities({ counterspell: 2 }),
+    ).rejects.toBeInstanceOf(PendingCollectionSyncError);
+    expect(saveAccountCollection).toHaveBeenCalledTimes(1);
+    expect(useCollectionStore.getState()).toMatchObject({
+      version: 1,
+      syncError: "unconfirmed",
+      pendingSync: true,
+      quantities: { counterspell: 2 },
+    });
+    const key = "manabrew-pending-account-collection";
+    expect(JSON.parse(localStorage.getItem(key)!)["acct-1"].attemptedVersion).toBe(0);
+    await useCollectionStore.getState().initialize("acct-1");
+    expect(saveAccountCollection).toHaveBeenCalledTimes(1);
+    expect(useCollectionStore.getState().syncError).toBe("unconfirmed");
+    await useCollectionStore.getState().discardUnconfirmedChanges("acct-1");
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(useCollectionStore.getState().quantities).toEqual({ counterspell: 2 });
+  });
+
+  it("rebases an additive change after one provably different intervening snapshot", async () => {
+    saveAccountCollection
+      .mockRejectedValueOnce(new HubRequestError(409, "conflict"))
+      .mockResolvedValueOnce({ version: 2, cards: [] });
+    fetchAccountCollection.mockResolvedValue({
+      version: 1,
+      cards: [{ cardKey: "sol ring", quantity: 1 }],
+    });
+    await useCollectionStore.getState().mergeQuantities({ counterspell: 2 });
+    expect(saveAccountCollection).toHaveBeenNthCalledWith(2, {
+      version: 1,
+      cards: [
+        { cardKey: "sol ring", quantity: 1 },
+        { cardKey: "counterspell", quantity: 2 },
+      ],
+    });
+    expect(useCollectionStore.getState().quantities).toEqual({ "sol ring": 1, counterspell: 2 });
+  });
+
+  it("does not infer an uncommitted attempt from several intervening versions", async () => {
+    saveAccountCollection.mockRejectedValueOnce(new HubRequestError(409, "conflict"));
+    fetchAccountCollection.mockResolvedValue({
+      version: 2,
+      cards: [{ cardKey: "counterspell", quantity: 3 }],
+    });
+    await expect(
+      useCollectionStore.getState().mergeQuantities({ counterspell: 2 }),
+    ).rejects.toBeInstanceOf(PendingCollectionSyncError);
+    expect(saveAccountCollection).toHaveBeenCalledTimes(1);
+    expect(useCollectionStore.getState()).toMatchObject({
+      syncError: "unconfirmed",
+      pendingSync: true,
+    });
+    expect(
+      JSON.parse(localStorage.getItem("manabrew-pending-account-collection")!)["acct-1"]
+        .attemptedVersion,
+    ).toBe(0);
+  });
+
+  it("retains attempt metadata after rate limit and rejection responses", async () => {
+    for (const status of [429, 422]) {
+      localStorage.clear();
+      useCollectionStore.setState({
+        version: 0,
+        quantities: {},
+        syncedQuantities: {},
+        pendingSync: false,
+        loadError: null,
+        syncError: null,
+      });
+      saveAccountCollection.mockReset();
+      saveAccountCollection.mockRejectedValueOnce(new HubRequestError(status, "rejected"));
+      await expect(
+        useCollectionStore.getState().mergeQuantities({ counterspell: 2 }),
+      ).rejects.toBeInstanceOf(PendingCollectionSyncError);
+      expect(
+        JSON.parse(localStorage.getItem("manabrew-pending-account-collection")!)["acct-1"]
+          .attemptedVersion,
+      ).toBe(0);
+      fetchAccountCollection.mockResolvedValue({
+        version: 1,
+        cards: [{ cardKey: "counterspell", quantity: 2 }],
+      });
+      await useCollectionStore.getState().initialize("acct-1");
+      expect(saveAccountCollection).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("preserves another loaded tab's pending draft and attempt metadata", async () => {
+    vi.resetModules();
+    const { useCollectionStore: other } = await import("./useCollectionStore");
+    other.setState({
+      accountId: "acct-1",
+      accountLoaded: true,
+      version: 0,
+    });
+    saveAccountCollection.mockRejectedValue(new Error("offline"));
+
+    await expect(useCollectionStore.getState().setQuantity("counterspell", 2)).rejects.toThrow(
+      "offline",
+    );
+    const saved = localStorage.getItem("manabrew-pending-account-collection");
+    expect(saved).toContain('"attemptedVersion":0');
+    await expect(other.getState().setQuantity("sol ring", 1)).rejects.toThrow("another tab");
+    expect(localStorage.getItem("manabrew-pending-account-collection")).toBe(saved);
+    expect(saveAccountCollection).toHaveBeenCalledTimes(1);
+
+    fetchAccountCollection.mockResolvedValue({ version: 0, cards: [] });
+    saveAccountCollection.mockResolvedValue({ version: 1, cards: [] });
+    await other.getState().initialize("acct-1");
+    expect(other.getState().quantities).toEqual({ counterspell: 2 });
+    expect(localStorage.getItem("manabrew-pending-account-collection")).toBeNull();
+    saveAccountCollection.mockResolvedValue({ version: 2, cards: [] });
+    await other.getState().setQuantity("sol ring", 1);
+    expect(other.getState().quantities).toEqual({ counterspell: 2, "sol ring": 1 });
+    expect(saveAccountCollection).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not replace or discard an unobserved pending draft", async () => {
+    const key = "manabrew-pending-account-collection";
+    const draft = JSON.stringify({
+      "acct-1": {
+        quantities: { counterspell: 2 },
+        syncedQuantities: {},
+        changes: { counterspell: { add: 2 } },
+        attemptedVersion: 0,
+      },
+    });
+    localStorage.setItem(key, draft);
+    await expect(useCollectionStore.getState().replaceQuantities({})).rejects.toThrow(
+      "another tab",
+    );
+    expect(saveAccountCollection).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).toBe(draft);
+
+    fetchAccountCollection.mockResolvedValue({
+      version: 1,
+      cards: [{ cardKey: "counterspell", quantity: 2 }],
+    });
+    await useCollectionStore.getState().initialize("acct-1");
+    expect(useCollectionStore.getState().syncError).toBe("unconfirmed");
+    const changed = JSON.stringify({
+      "acct-1": { quantities: { "sol ring": 3 }, syncedQuantities: {} },
+    });
+    localStorage.setItem(key, changed);
+    await expect(useCollectionStore.getState().discardUnconfirmedChanges("acct-1")).rejects.toThrow(
+      "another tab",
+    );
+    expect(localStorage.getItem(key)).toBe(changed);
+    expect(saveAccountCollection).not.toHaveBeenCalled();
+  });
+
+  it("does not write collection data without cross-context locking support", async () => {
+    vi.stubGlobal("navigator", {});
+    fetchAccountCollection.mockResolvedValue({
+      version: 3,
+      cards: [{ cardKey: "sol ring", quantity: 1 }],
+    });
+    useCollectionStore.setState({ accountLoaded: false });
+    await useCollectionStore.getState().initialize("acct-1");
+    expect(useCollectionStore.getState().quantities).toEqual({ "sol ring": 1 });
+    await expect(useCollectionStore.getState().setQuantity("counterspell", 2)).rejects.toThrow(
+      "supported browser",
+    );
+    expect(saveAccountCollection).not.toHaveBeenCalled();
+    expect(localStorage.getItem("manabrew-pending-account-collection")).toBeNull();
   });
 
   it("does not apply an unstarted edit to a different account", async () => {
