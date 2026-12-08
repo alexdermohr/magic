@@ -1,11 +1,10 @@
 diff --git a/forge-game/src/main/java/forge/game/card/CardProperty.java b/forge-game/src/main/java/forge/game/card/CardProperty.java
 --- a/forge-game/src/main/java/forge/game/card/CardProperty.java
 +++ b/forge-game/src/main/java/forge/game/card/CardProperty.java
-@@ -60,6 +60,15 @@
-         // a bare core type or supertype only ends at the type check at the bottom
-         if (CardType.isACardType(property) || CardType.isASupertype(property)) {
+@@ -62,6 +62,20 @@
              return card.getCurrentState().getTypeWithChanges().hasStringType(property);
-+        }
+         }
+-
 +
 +        // Common exact restrictions on wide boards. Preserve the existing
 +        // phased-out and LKI semantics above; no cached game-state answers.
@@ -14,9 +13,16 @@ diff --git a/forge-game/src/main/java/forge/game/card/CardProperty.java b/forge-
 +        }
 +        if ("token".equals(property)) {
 +            return card.isToken() || card.isTokenCard();
-         }
-
++        }
++
++        return cardHasPropertyGeneral(card, property, sourceController, source, spellAbility, game, combat, lki, controller);
++    }
++
++    private static boolean cardHasPropertyGeneral(Card card, String property, Player sourceController, Card source,
++            CardTraitBase spellAbility, Game game, Combat combat, Card lki, Player controller) {
          if (property.equals("IsCommander")) {
+             if (!card.isCommander()) {
+                 return false;
 diff --git a/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java b/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java
 --- a/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java
 +++ b/forge-game/src/main/java/forge/game/staticability/StaticAbilityContinuous.java
