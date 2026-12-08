@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Build a source-bound Forge release candidate without changing live services."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[4]
+HEX = re.compile(r"[0-9a-f]{40}")
+IMAGE = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
+
+
+def run(argv, *, cwd=None, env=None, capture=False):
+    return subprocess.run(argv, cwd=cwd, env=env, check=True,
+                          stdout=subprocess.PIPE if capture else sys.stderr,
+                          text=True).stdout
+
+
+def git(source, *args):
+    return run(["git", "-C", str(source), *args], capture=True).strip()
+
+
+def identity(source, revision):
+    if Path(git(source, "rev-parse", "--show-toplevel")).resolve() != source:
+        raise ValueError("Source must be the repository root")
+    if revision != "HEAD" and not HEX.fullmatch(revision):
+        raise ValueError("Use HEAD or an exact full source commit")
+    commit = git(source, "rev-parse", "--verify", revision + "^{commit}")
+    if not HEX.fullmatch(commit):
+        raise ValueError("Invalid source commit")
+    return commit, git(source, "rev-parse", commit + "^{tree}")
+
+
+APP = "apps/manabrew/"
+SHARED_PUBLIC = "public/preset_decks/"
+NATIVE_NODE = "manabrew-rs/crates/self-hosted-node/"
+TOOL_FILES = {
+    "ops/commonserver/prepare-forge-release.py",
+    "ops/commonserver/test_prepare_forge_release.py",
+}
+
+
+def changes_since(source, baseline, target):
+    if not HEX.fullmatch(baseline):
+        raise ValueError("Baseline must be an exact deployed commit")
+    base, _ = identity(source, baseline)
+    if base != target and subprocess.run(
+            ["git", "-C", str(source), "merge-base", "--is-ancestor", base, target],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE).returncode:
+        raise ValueError("Baseline is not a verified ancestor of target")
+    raw = subprocess.check_output(
+        ["git", "-C", str(source), "diff", "--no-renames", "--name-only",
+         "-z", base, target, "--"])
+    return sorted(os.fsdecode(path) for path in raw.split(bytes([0])) if path)
+
+
+def impact(path):
+    if path.startswith("decks/"):
+        return {"decks"}
+    if path.startswith("docs/") or path in ("README.md", "CONTRIBUTING.md"):
+        return set()
+    if path.startswith(APP):
+        rel = path[len(APP):]
+        if rel in TOOL_FILES or rel.startswith("scripts/engine-bench/"):
+            return set()
+        # The native Dockerfile copies public/preset_decks; generated protocol
+        # input is used to compile Java prompts. Neither is UI-only.
+        if (rel.startswith("src/") and not rel.startswith("src/protocol/")) or (
+                rel.startswith("public/") and not rel.startswith(SHARED_PUBLIC)):
+            return {"web", "relay-review"}
+        if rel.startswith(NATIVE_NODE + "src/") or rel == NATIVE_NODE + "Dockerfile":
+            return {"native", "relay-review"}
+        if rel.startswith(("patches/forge-", "forge/")):
+            return {"native", "web", "webimage"}
+    # Unknown/shared inputs must never silently select stale artifacts.
+    return {"native", "web", "webimage", "relay-review"}
+
+
+def source_plan(source, baseline, revision, native_baseline=None):
+    target, tree = identity(source, revision)
+    native_baseline = native_baseline or baseline
+    web_changes = changes_since(source, baseline, target)
+    native_changes = (web_changes if native_baseline == baseline else
+                      changes_since(source, native_baseline, target))
+    web_impact = set().union(*(impact(path) for path in web_changes))
+    native_impact = set().union(*(impact(path) for path in native_changes))
+    components = {component for component, effects in (
+        ("web", web_impact), ("native", native_impact)) if component in effects}
+    selection = ("both" if len(components) == 2 else
+                 next(iter(components)) if components else "none")
+    deck_changes = "decks" in web_impact
+    return {"baseline": baseline, "nativeBaseline": native_baseline,
+            "sourceCommit": target, "sourceTree": tree,
+            "changedPaths": sorted(set(web_changes) | set(native_changes)),
+            "components": selection,
+            "deckChanges": deck_changes, "deckOnly": deck_changes and not components,
+            "webImageSourceChanged": "webimage" in web_impact,
+            "relayCompatibilityReview": bool(components and
+                "relay-review" in (web_impact | native_impact))}
+
+
+HOSTED_NODES = tuple("manabrew-commonserver-forge-" + suffix for suffix in
+                     ("reserve", "duel", "stack-overflow", "war-of-the-spark"))
+WEB_URL = "http://127.0.0.1:18087"
+
+
+def live_snapshot(remote):
+    def fetch(name):
+        return remote("curl", "--fail", "--silent", "--show-error", "--max-time",
+                      "30", WEB_URL + "/" + name, timeout=45)
+
+    manifest_bytes = fetch("offline-assets.json")
+    manifest = json.loads(manifest_bytes)
+    version = manifest["version"]
+    if not re.fullmatch(r"[a-f0-9]{20}", version):
+        raise ValueError("Invalid live web version")
+    info_entries = [entry for entry in manifest["files"]
+                    if entry["url"] == "/forge-build-info.json"]
+    if len(info_entries) > 1:
+        raise ValueError("Ambiguous live Forge build identity")
+    info = None
+    info_sha = None
+    if info_entries:
+        data = fetch("forge-build-info.json")
+        info_sha = hashlib.sha256(data).hexdigest()
+        if info_sha != info_entries[0]["sha256"] or len(data) != info_entries[0]["bytes"]:
+            raise ValueError("Live Forge build identity differs from manifest")
+        info = json.loads(data)
+        wasm_entries = [entry for entry in manifest["files"]
+                        if entry["sha256"] == info["forgeWebImageSha256"]
+                        and entry["url"].endswith(".wasm")]
+        if not wasm_entries:
+            raise ValueError("Live Forge WebImage is absent from manifest")
+    def inspect_nodes():
+        return remote("sudo", "-n", "docker", "inspect", "--format",
+                      "{{.Name}} {{.Id}} {{.Image}} {{.State.Running}}",
+                      *HOSTED_NODES, timeout=60)
+
+    raw = inspect_nodes()
+    nodes = {}
+    labels = {}
+    for line in raw.decode().splitlines():
+        name, cid, iid, running = line.split()
+        name = name.removeprefix("/")
+        if (name not in HOSTED_NODES or name in nodes or running != "true"
+                or not re.fullmatch(r"[a-f0-9]{64}", cid)):
+            raise ValueError("Unexpected or non-running hosted Forge node")
+        iid = image_id(iid)
+        if iid not in labels:
+            value = remote("sudo", "-n", "docker", "image", "inspect", "--format",
+                           '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}',
+                           iid, timeout=45).decode().strip().split(maxsplit=1)
+            if not value or image_id(value[0]) != iid:
+                raise ValueError("Native image identity drift")
+            label = value[1] if len(value) == 2 else ""
+            labels[iid] = label if HEX.fullmatch(label) else None
+        nodes[name] = {"containerId": cid, "imageId": iid, "sourceCommit": labels[iid]}
+    if set(nodes) != set(HOSTED_NODES):
+        raise ValueError("Incomplete hosted Forge node inventory")
+    # Refuse a mixed observation if a web release changed during inspection.
+    if fetch("offline-assets.json") != manifest_bytes or inspect_nodes() != raw:
+        raise ValueError("Live deployment changed during source inspection")
+    return {"webVersion": version,
+            "webManifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "webBuildInfoSha256": info_sha, "webBuildInfo": info, "nativeNodes": nodes}
+
+
+def plan_live(source, revision, snapshot):
+    target, tree = identity(source, revision)
+    info = snapshot["webBuildInfo"]
+    components = set()
+    changed = set()
+    relay_review = False
+    if info is None:
+        # Legacy deployments lack a manifest-bound source identity.
+        components.add("web")
+        engine_changed = True
+        deck_changes = False
+        relay_review = True
+    else:
+        web = info["sourceCommit"]
+        engine = info["forgeWebImageSourceCommit"]
+        if (identity(source, web) != (web, info["sourceTree"]) or
+                identity(source, engine) != (engine, info["forgeWebImageSourceTree"])):
+            raise ValueError("Live web source identity does not match Git")
+        paths = changes_since(source, web, target)
+        effects = set().union(*(impact(path) for path in paths))
+        changed.update(paths)
+        engine_paths = changes_since(source, engine, target)
+        engine_changed = any("webimage" in impact(path) for path in engine_paths)
+        deck_changes = "decks" in effects
+        if "web" in effects or engine_changed:
+            components.add("web")
+            relay_review |= "relay-review" in effects or any(
+                "relay-review" in impact(path) for path in engine_paths)
+    needs_native = []
+    compared = {}
+    for name, node in snapshot["nativeNodes"].items():
+        baseline = node["sourceCommit"]
+        if baseline is None:
+            components.add("native")
+            needs_native.append(name)
+            relay_review = True
+            continue
+        if baseline not in compared:
+            paths = changes_since(source, baseline, target)
+            compared[baseline] = set().union(*(impact(path) for path in paths))
+            changed.update(paths)
+        effects = compared[baseline]
+        if "native" in effects:
+            components.add("native")
+            needs_native.append(name)
+            relay_review |= "relay-review" in effects
+    selection = ("both" if len(components) == 2 else
+                 next(iter(components)) if components else "none")
+    return {"sourceCommit": target, "sourceTree": tree, "changedPaths": sorted(changed),
+            "components": selection, "deckChanges": deck_changes,
+            "deckOnly": deck_changes and not components,
+            "webImageSourceChanged": engine_changed,
+            "relayCompatibilityReview": relay_review,
+            "nativeNodesNeedingUpdate": sorted(needs_native), "live": snapshot}
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def image_id(value):
+    match = IMAGE.fullmatch(value.strip())
+    if not match:
+        raise ValueError("Invalid native image identity")
+    return "sha256:" + match.group(1)
+
+
+NATIVE_REVISION_LABEL = "org.opencontainers.image.revision"
+NATIVE_TREE_LABEL = "net.commonthing.magic.source-tree"
+
+
+def verify_native_image(container, iid, commit, tree, *, cwd=None, env=None):
+    iid = image_id(iid)
+    images = json.loads(run([container, "image", "inspect", iid],
+                           cwd=cwd, env=env, capture=True))
+    if len(images) != 1 or image_id(images[0]["Id"]) != iid:
+        raise ValueError("Native image identity differs from candidate")
+    config = images[0]["Config"]
+    entrypoint = config.get("Entrypoint") or []
+    if (not entrypoint or Path(entrypoint[0]).name != "self-hosted-node"
+            or "SELF_HOSTED_NODE_ENGINE_BACKEND=forge" not in (config.get("Env") or [])):
+        raise ValueError("OCI image is not a native Hosted Forge node")
+    labels = config.get("Labels") or {}
+    if labels.get(NATIVE_REVISION_LABEL) != commit or labels.get(NATIVE_TREE_LABEL) != tree:
+        raise ValueError("Native image does not identify the exact committed source tree")
+    return iid
+
+
+def reusable_webimage(source, candidate, revision, expected_info_sha):
+    app = candidate.resolve(strict=True) / "source/apps/manabrew"
+    dist = app / "dist"
+    info_path = dist / "forge-build-info.json"
+    manifest = json.loads((dist / "offline-assets.json").read_bytes())
+    if (not re.fullmatch(r"[a-f0-9]{64}", expected_info_sha or "")
+            or sha(info_path) != expected_info_sha):
+        raise ValueError("Cached Forge metadata differs from verified release identity")
+    info = json.loads(info_path.read_bytes())
+    entries = [entry for entry in manifest["files"]
+               if entry["url"] == "/forge-build-info.json"]
+    if (len(entries) != 1 or entries[0]["sha256"] != sha(info_path)
+            or entries[0]["bytes"] != info_path.stat().st_size):
+        raise ValueError("Previous Forge metadata is not bound to its manifest")
+    commit = info["forgeWebImageSourceCommit"]
+    tree = info["forgeWebImageSourceTree"]
+    if not HEX.fullmatch(commit) or identity(source, commit) != (commit, tree):
+        raise ValueError("Previous Forge source identity cannot be verified")
+    target, _ = identity(source, revision)
+    if any("webimage" in impact(path) for path in changes_since(source, commit, target)):
+        return None
+    raw = app / "packages/forge-wasm"
+    wasm = raw / "forgeharness.js.wasm"
+    if (sha(wasm) != info["forgeWebImageSha256"] or
+            sha(raw / "forgeharness.js") != info["forgeWebImageJsSha256"]):
+        raise ValueError("Cached Forge WebImage bytes differ from metadata")
+    matches = [entry for entry in manifest["files"]
+               if entry["sha256"] == info["forgeWebImageSha256"]
+               and entry["url"].endswith(".wasm")]
+    if not matches:
+        raise ValueError("Cached Forge WebImage is absent from previous inventory")
+    for entry in matches:
+        asset = (dist / entry["url"].lstrip("/")).resolve(strict=True)
+        if (not asset.is_relative_to(dist.resolve()) or sha(asset) != sha(wasm)
+                or asset.stat().st_size != entry["bytes"]):
+            raise ValueError("Previous manifest does not describe the actual WebImage")
+    return raw, commit, tree, info["forgeWebImageSha256"], info["forgeWebImageJsSha256"]
+
+
+def prepare(source, output, revision, components, container, reuse_webimage=None,
+            reuse_info_sha=None, reuse_native=None):
+    source = source.resolve(strict=True)
+    if bool(reuse_webimage) != bool(reuse_info_sha):
+        raise ValueError("WebImage reuse requires both a candidate and verified metadata hash")
+    commit, tree = identity(source, revision)
+    output = output.resolve()
+    if output.is_relative_to(source):
+        raise ValueError("Use a new candidate directory outside the source checkout")
+    output.mkdir()
+    checkout = output / "source"
+    run(["git", "clone", "--local", "--no-checkout", "--", str(source), str(checkout)])
+    run(["git", "-C", str(checkout), "checkout", "--detach", commit])
+    if identity(checkout, "HEAD") != (commit, tree) or git(checkout, "status", "--porcelain"):
+        raise ValueError("Candidate checkout differs from the exact committed source")
+    app = checkout / "apps" / "manabrew"
+    result = {"sourceCommit": commit, "sourceTree": tree, "candidate": str(output)}
+    env = os.environ.copy()
+    # Do not silently import an unbound engine or diagnostic AI overlay.
+    for name in ("MANABREW_FORGE_WEBIMAGE_DIR", "MANABREW_FORGE_AI_PATCH", "HARNESS_JAR"):
+        env.pop(name, None)
+    env.update(APP_BUILD_COMMIT=commit, APP_BUILD_TARGET="commonserver-pwa",
+               VITE_SCRYFALL_ASSET_BASE="/", VITE_COLLECTION_SCANNER_PACK="0")
+    if components != "native" or not reuse_native:
+        run([str(app / "scripts/bootstrap-forge.sh")], cwd=app, env=env)
+
+    # Build native before browser-generated files enter the Docker context.
+    if components in ("both", "native"):
+        iidfile = output / "native-image.id"
+        if reuse_native:
+            iid = verify_native_image(container, reuse_native, commit, tree, cwd=app, env=env)
+            iidfile.write_text(iid + chr(10))
+        else:
+            run([container, "build", "--iidfile", str(iidfile),
+                 "--label", NATIVE_REVISION_LABEL + "=" + commit,
+                 "--label", NATIVE_TREE_LABEL + "=" + tree,
+                 "--tag", "localhost/manabrew-forge-candidate:" + commit,
+                 "--file", str(app / "manabrew-rs/crates/self-hosted-node/Dockerfile"),
+                 str(app)], cwd=app, env=env)
+            iid = verify_native_image(container, iidfile.read_text(), commit, tree,
+                                      cwd=app, env=env)
+        result.update(nativeImageId=iid, nativeImageReused=bool(reuse_native))
+
+    if components in ("both", "web"):
+        prior = (reusable_webimage(source, reuse_webimage, commit, reuse_info_sha)
+                 if reuse_webimage else None)
+        engine_commit, engine_tree = commit, tree
+        if prior:
+            raw, engine_commit, engine_tree, expected_wasm, expected_js = prior
+            env["MANABREW_FORGE_WEBIMAGE_DIR"] = str(raw)
+        run([str(app / "scripts/build-ipad-offline.sh")], cwd=app, env=env)
+        dist = app / "dist"
+        manifest_path = dist / "offline-assets.json"
+        wasm = app / "packages/forge-wasm/forgeharness.js.wasm"
+        wasm_sha = sha(wasm)
+        js_sha = sha(wasm.with_suffix(""))
+        if prior and (wasm_sha != expected_wasm or js_sha != expected_js):
+            raise ValueError("PWA builder did not use the verified WebImage")
+        build_info = dist / "forge-build-info.json"
+        if build_info.exists():
+            raise ValueError("Unexpected preexisting Forge build metadata")
+        build_info.write_text(json.dumps({
+            "sourceCommit": commit, "sourceTree": tree,
+            "forgeWebImageSha256": wasm_sha, "forgeWebImageJsSha256": js_sha,
+            "forgeWebImageSourceCommit": engine_commit,
+            "forgeWebImageSourceTree": engine_tree,
+        }, sort_keys=True) + "\n")
+        run(["node", str(app / "scripts/generate-offline-assets.mjs"), str(dist)],
+            cwd=app, env=env)
+        manifest = json.loads(manifest_path.read_bytes())
+        info_entries = [entry for entry in manifest["files"]
+                        if entry["url"] == "/forge-build-info.json"]
+        if (len(info_entries) != 1 or info_entries[0]["sha256"] != sha(build_info)
+                or info_entries[0]["bytes"] != build_info.stat().st_size):
+            raise ValueError("Forge build metadata is not bound to the offline manifest")
+        wasm_entries = [entry for entry in manifest["files"]
+                        if entry["sha256"] == wasm_sha and entry["url"].endswith(".wasm")]
+        if not wasm_entries:
+            raise ValueError("Built Forge WebImage is missing from the offline manifest")
+        for entry in wasm_entries:
+            asset = (dist / entry["url"].lstrip("/")).resolve(strict=True)
+            if (not asset.is_relative_to(dist.resolve()) or sha(asset) != wasm_sha
+                    or asset.stat().st_size != entry["bytes"]):
+                raise ValueError("Offline Forge WebImage does not match the compiled artifact")
+        result.update(webDist=str(dist), webVersion=manifest["version"],
+                      webManifestSha256=sha(manifest_path), forgeWebImageSha256=wasm_sha,
+                      forgeWebImageSourceCommit=engine_commit, forgeWebImageJsSha256=js_sha,
+                      webBuildInfoSha256=sha(build_info), forgeWebImageReused=bool(prior))
+
+    if identity(checkout, "HEAD") != (commit, tree):
+        raise ValueError("Candidate source identity changed during build")
+    result["status"] = "built"
+    # This is a build output, not an activation receipt. Existing release tests,
+    # runtime configuration staging and the guarded activator still apply.
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=ROOT)
+    parser.add_argument("--revision", default="HEAD")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--components", choices=("both", "native", "web", "auto"))
+    parser.add_argument("--live", action="store_true",
+                        help="Resolve current source identities through the existing Commonserver read path")
+    parser.add_argument("--compare", help="Exact deployed web/common source commit")
+    parser.add_argument("--native-from", help="Exact native source if different from web")
+    parser.add_argument("--reuse-webimage-from", type=Path,
+                        help="Previously built, manifest-bound candidate directory")
+    parser.add_argument("--reuse-info-sha256",
+                        help="Verified forge-build-info.json hash from the previous release")
+    parser.add_argument("--reuse-native-image",
+                        help="Previously qualified immutable OCI image ID for the exact target tree")
+    parser.add_argument("--container", choices=("podman", "docker"), default="podman")
+    parser.add_argument("--build", action="store_true", help="Build, but do not deploy")
+    args = parser.parse_args()
+    source = args.source.resolve(strict=True)
+    if args.live:
+        if args.compare or args.native_from or args.components not in (None, "auto"):
+            parser.error("--live resolves baselines and components itself")
+        if not HEX.fullmatch(args.revision):
+            parser.error("--live requires an exact target revision")
+        remote = runpy.run_path(str(Path(__file__).with_name("reconcile-deck-release.py")))["remote"]
+        plan = plan_live(source, args.revision, live_snapshot(remote))
+        if args.reuse_webimage_from and not args.reuse_info_sha256:
+            args.reuse_info_sha256 = plan["live"]["webBuildInfoSha256"]
+            if args.reuse_info_sha256 is None:
+                # The initial legacy deployment has no verified cache identity.
+                args.reuse_webimage_from = None
+        if not args.build or plan["components"] == "none":
+            print(json.dumps({"status": "no-engine-build" if args.build else "planned",
+                              **plan}, sort_keys=True))
+            return
+        components = plan["components"]
+        revision = plan["sourceCommit"]
+    elif args.compare:
+        if args.components not in (None, "auto"):
+            parser.error("--compare selects components automatically")
+        plan = source_plan(source, args.compare, args.revision, args.native_from)
+        if not args.build or plan["components"] == "none":
+            print(json.dumps({"status": "no-engine-build" if args.build else "planned",
+                              **plan}, sort_keys=True))
+            return
+        components = plan["components"]
+        revision = plan["sourceCommit"]
+    else:
+        if args.native_from:
+            parser.error("--native-from requires --compare")
+        if args.components == "auto":
+            parser.error("automatic selection requires --compare or --live")
+        plan = None
+        components = args.components or "both"
+        revision = args.revision
+    if bool(args.reuse_webimage_from) != bool(args.reuse_info_sha256):
+        parser.error("WebImage reuse requires both a candidate and verified metadata hash")
+    if args.build:
+        if args.output is None:
+            parser.error("--build requires a new --output directory")
+        result = prepare(source, args.output, revision, components, args.container,
+                         args.reuse_webimage_from, args.reuse_info_sha256,
+                         args.reuse_native_image)
+        if plan is not None:
+            result["plan"] = plan
+    else:
+        commit, tree = identity(source, revision)
+        result = {"status": "check-only", "sourceCommit": commit, "sourceTree": tree,
+                  "components": components}
+    print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
