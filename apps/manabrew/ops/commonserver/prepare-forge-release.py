@@ -240,6 +240,27 @@ def image_id(value):
     return "sha256:" + match.group(1)
 
 
+NATIVE_REVISION_LABEL = "org.opencontainers.image.revision"
+NATIVE_TREE_LABEL = "net.commonthing.magic.source-tree"
+
+
+def verify_native_image(container, iid, commit, tree, *, cwd=None, env=None):
+    iid = image_id(iid)
+    images = json.loads(run([container, "image", "inspect", iid],
+                           cwd=cwd, env=env, capture=True))
+    if len(images) != 1 or image_id(images[0]["Id"]) != iid:
+        raise ValueError("Native image identity differs from candidate")
+    config = images[0]["Config"]
+    entrypoint = config.get("Entrypoint") or []
+    if (not entrypoint or Path(entrypoint[0]).name != "self-hosted-node"
+            or "SELF_HOSTED_NODE_ENGINE_BACKEND=forge" not in (config.get("Env") or [])):
+        raise ValueError("OCI image is not a native Hosted Forge node")
+    labels = config.get("Labels") or {}
+    if labels.get(NATIVE_REVISION_LABEL) != commit or labels.get(NATIVE_TREE_LABEL) != tree:
+        raise ValueError("Native image does not identify the exact committed source tree")
+    return iid
+
+
 def reusable_webimage(source, candidate, revision, expected_info_sha):
     app = candidate.resolve(strict=True) / "source/apps/manabrew"
     dist = app / "dist"
@@ -280,7 +301,7 @@ def reusable_webimage(source, candidate, revision, expected_info_sha):
 
 
 def prepare(source, output, revision, components, container, reuse_webimage=None,
-            reuse_info_sha=None):
+            reuse_info_sha=None, reuse_native=None):
     source = source.resolve(strict=True)
     if bool(reuse_webimage) != bool(reuse_info_sha):
         raise ValueError("WebImage reuse requires both a candidate and verified metadata hash")
@@ -302,24 +323,25 @@ def prepare(source, output, revision, components, container, reuse_webimage=None
         env.pop(name, None)
     env.update(APP_BUILD_COMMIT=commit, APP_BUILD_TARGET="commonserver-pwa",
                VITE_SCRYFALL_ASSET_BASE="/", VITE_COLLECTION_SCANNER_PACK="0")
-    run([str(app / "scripts/bootstrap-forge.sh")], cwd=app, env=env)
+    if components != "native" or not reuse_native:
+        run([str(app / "scripts/bootstrap-forge.sh")], cwd=app, env=env)
 
     # Build native before browser-generated files enter the Docker context.
     if components in ("both", "native"):
         iidfile = output / "native-image.id"
-        label = "org.opencontainers.image.revision"
-        run([container, "build", "--iidfile", str(iidfile),
-             "--label", label + "=" + commit,
-             "--tag", "localhost/manabrew-forge-candidate:" + commit,
-             "--file", str(app / "manabrew-rs/crates/self-hosted-node/Dockerfile"),
-             str(app)], cwd=app, env=env)
-        iid = image_id(iidfile.read_text())
-        images = json.loads(run([container, "image", "inspect", iid],
-                               cwd=app, env=env, capture=True))
-        if (len(images) != 1 or image_id(images[0]["Id"]) != iid
-                or images[0]["Config"]["Labels"].get(label) != commit):
-            raise ValueError("Native image does not identify the committed source")
-        result["nativeImageId"] = iid
+        if reuse_native:
+            iid = verify_native_image(container, reuse_native, commit, tree, cwd=app, env=env)
+            iidfile.write_text(iid + chr(10))
+        else:
+            run([container, "build", "--iidfile", str(iidfile),
+                 "--label", NATIVE_REVISION_LABEL + "=" + commit,
+                 "--label", NATIVE_TREE_LABEL + "=" + tree,
+                 "--tag", "localhost/manabrew-forge-candidate:" + commit,
+                 "--file", str(app / "manabrew-rs/crates/self-hosted-node/Dockerfile"),
+                 str(app)], cwd=app, env=env)
+            iid = verify_native_image(container, iidfile.read_text(), commit, tree,
+                                      cwd=app, env=env)
+        result.update(nativeImageId=iid, nativeImageReused=bool(reuse_native))
 
     if components in ("both", "web"):
         prior = (reusable_webimage(source, reuse_webimage, commit, reuse_info_sha)
@@ -389,6 +411,8 @@ def main():
                         help="Previously built, manifest-bound candidate directory")
     parser.add_argument("--reuse-info-sha256",
                         help="Verified forge-build-info.json hash from the previous release")
+    parser.add_argument("--reuse-native-image",
+                        help="Previously qualified immutable OCI image ID for the exact target tree")
     parser.add_argument("--container", choices=("podman", "docker"), default="podman")
     parser.add_argument("--build", action="store_true", help="Build, but do not deploy")
     args = parser.parse_args()
@@ -435,7 +459,8 @@ def main():
         if args.output is None:
             parser.error("--build requires a new --output directory")
         result = prepare(source, args.output, revision, components, args.container,
-                         args.reuse_webimage_from, args.reuse_info_sha256)
+                         args.reuse_webimage_from, args.reuse_info_sha256,
+                         args.reuse_native_image)
         if plan is not None:
             result["plan"] = plan
     else:

@@ -70,11 +70,15 @@ state = Path(os.environ["FAKE_NATIVE_STATE"])
 iid = "sha256:" + "a" * 64
 if args[0] == "build":
     assert not Path("dist").exists()
-    k, v = args[args.index("--label") + 1].split("=", 1)
+    labels = dict(args[i + 1].split("=", 1) for i, v in enumerate(args) if v == "--label")
     Path(args[args.index("--iidfile") + 1]).write_text(iid)
     if os.environ.get("WRONG_NATIVE_REVISION"):
-        v = "0" * 40
-    state.write_text(json.dumps([{"Id": iid, "Config": {"Labels": {k: v}}}]))
+        labels["org.opencontainers.image.revision"] = "0" * 40
+    if os.environ.get("WRONG_NATIVE_TREE"):
+        labels["net.commonthing.magic.source-tree"] = "0" * 40
+    state.write_text(json.dumps([{"Id": iid, "Config": {"Labels": labels,
+        "Entrypoint": ["manabrew-server" if os.environ.get("WRONG_NATIVE_ROLE") else "self-hosted-node"],
+        "Env": ["SELF_HOSTED_NODE_ENGINE_BACKEND=forge"]}}]))
 elif args[:2] == ["image", "inspect"]:
     assert args[2] == iid
     print(state.read_text())
@@ -99,10 +103,12 @@ else:
         return subprocess.check_output(["git", "-C", str(self.source), *args],
                                        text=True).strip()
 
-    def prepare(self, name, components="both", revision="HEAD", reuse=None, info_sha=None):
+    def prepare(self, name, components="both", revision="HEAD", reuse=None, info_sha=None,
+                reuse_native=None):
         with patch.dict(os.environ, self.env):
             return module.prepare(self.source, self.root / name, revision,
-                                  components, str(self.container), reuse, info_sha)
+                                  components, str(self.container), reuse, info_sha,
+                                  reuse_native)
 
     def test_both_are_bound_to_same_commit_and_source_is_unchanged(self):
         result = self.prepare("both")
@@ -351,6 +357,27 @@ else:
                        self.live_fixture(info, changed_nodes=True)):
             with self.assertRaises(ValueError):
                 module.live_snapshot(remote)
+
+    def test_native_image_exact_revision_and_tree_can_be_reused(self):
+        old = self.prepare("old", "native")
+        self.env["WRONG_NATIVE_REVISION"] = "1"  # Must not start a build.
+        new = self.prepare("new", "native", reuse_native=old["nativeImageId"])
+        self.assertTrue(new["nativeImageReused"])
+        self.assertEqual(new["nativeImageId"], old["nativeImageId"])
+        self.assertFalse((self.root / "new/source/apps/manabrew/dist").exists())
+        target = self.commit_path("apps/manabrew/patches/forge-new.patch")
+        with self.assertRaises(ValueError):
+            self.prepare("drift", "native", target, reuse_native=old["nativeImageId"])
+
+    def test_native_image_wrong_source_tree_is_rejected(self):
+        self.env["WRONG_NATIVE_TREE"] = "1"
+        with self.assertRaises(ValueError):
+            self.prepare("wrong", "native")
+
+    def test_relay_with_same_revision_is_not_native_forge(self):
+        self.env["WRONG_NATIVE_ROLE"] = "1"
+        with self.assertRaises(ValueError):
+            self.prepare("relay", "native")
 
     def test_refuses_unpinned_revision_and_inside_source_output(self):
         with self.assertRaises(ValueError):
