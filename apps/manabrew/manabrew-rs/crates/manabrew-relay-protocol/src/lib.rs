@@ -882,6 +882,8 @@ pub const FEATURE_LIMITED_SESSIONS: &str = "limited_sessions";
 pub const FEATURE_LIMITED_DRAFT_CLOCKS: &str = "limited_draft_clocks";
 pub const FEATURE_LIMITED_SESSION_RECOVERY: &str = "limited_session_recovery";
 pub const FEATURE_GAME_REMATCH: &str = "game_rematch";
+/// Advertised only by a relay with an open, validated persistent authority store.
+pub const FEATURE_DURABLE_HOSTED_RELAY: &str = "durable_hosted_relay";
 pub const FEATURE_ROOM_SEATS: &str = "room_seats";
 
 /// Names [`ClientMessage::AnnounceTransport`] in `AuthResult::features`.

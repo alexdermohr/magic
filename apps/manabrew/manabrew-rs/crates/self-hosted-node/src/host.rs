@@ -51,6 +51,7 @@ struct RelayClient {
     reconnected: bool,
     outbound: tokio_mpsc::UnboundedSender<Message>,
     supports_game_rematch: bool,
+    supports_durable_relay: bool,
     pending_messages: VecDeque<ServerMessage>,
     read: WsRead,
     writer: JoinHandle<()>,
@@ -604,12 +605,19 @@ async fn host_one_room(
     let mut host =
         RelayClient::connect(&config.relay_url, &config.username, &config.password, device.as_deref()).await?;
     let retained = retained_startup.as_mut().and_then(|startup| startup.journal.take());
-    let resumed = retained.is_some();
-    let mut room_id = if let Some(journal) = retained {
+    let retained_room = if let Some(journal) = retained {
         resume_retained_host(
             &mut host, &config, &engine_session, &snapshot, &bot_state, &outbound_tx, journal,
         ).await?
-    } else {
+    } else { None };
+    let resumed = retained_room.is_some();
+    let mut room_id = if let Some(room_id) = retained_room { room_id } else {
+        if retained_startup.is_some() && host.supports_durable_relay && host.reconnected {
+            // The dedicated cold host has no usable journal. Its old room
+            // cannot be continued, even if relay authority survived. Leave
+            // only its own authenticated room, then create a fresh table.
+            host.send(&ClientMessage::LeaveRoom).await?;
+        }
         establish_room(&mut host, &config, &snapshot).await?
     };
 
@@ -855,7 +863,7 @@ async fn reestablish_room(
         let room_id = request.room_id.clone();
         client.send(&ClientMessage::ResumeRoom(request)).await?;
         match wait_for_room_resumed(client, engine_session, snapshot).await? {
-            Some(room) => {
+            ResumeReply::Room(room) => {
                 let already_finished = room.status == RoomStatus::Finished;
                 let (
                     last_state,
@@ -976,7 +984,7 @@ async fn reestablish_room(
                 info!(room_id, "room resumed; snapshot re-broadcast");
                 return Ok(room_id);
             }
-            None => {
+            ResumeReply::Rejected | ResumeReply::Gone => {
                 warn!(room_id, "room resume rejected; abandoning hosted game");
                 abort_engine_session(engine_session);
                 while outbound_rx.try_recv().is_ok() {}
@@ -1080,14 +1088,14 @@ async fn resume_retained_host(
     bot_state: &SharedBotState,
     outbound_tx: &tokio_mpsc::UnboundedSender<ClientMessage>,
     journal: java_backend::RetainedJournal,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
     let binding = journal.binding.clone();
     let spec = &binding.request;
     // A prior live relay restart legitimately changes its ephemeral player ID.
     // Require authenticated reclaim of a current service session, then let
     // ResumeRetainedRoom verify its exact room attachment, token and roster.
     // A cold disk journal alone cannot establish a fresh relay session.
-    if !client.reconnected || client.player_id.is_none() {
+    if client.player_id.is_none() || (!client.reconnected && !client.supports_durable_relay) {
         return Err("relay no longer retains the original host identity".into());
     }
     {
@@ -1101,8 +1109,21 @@ async fn resume_retained_host(
     }
     // Never use ordinary ResumeRoom for a journal recovered from disk.
     client.send(&ClientMessage::ResumeRetainedRoom(spec.clone())).await?;
-    let room = time::timeout(Duration::from_secs(30), wait_for_room_resumed(client, engine_session, snapshot))
-        .await??.ok_or("relay rejected retained game")?;
+    let room = match time::timeout(Duration::from_secs(30), wait_for_room_resumed(client, engine_session, snapshot)).await?? {
+        ResumeReply::Room(room) => room,
+        ResumeReply::Gone if client.supports_durable_relay => {
+            journal.retire_obsolete()?;
+            let mut snap = snapshot.lock().map_err(|error| error.to_string())?;
+            *snap = HostSnapshot { retained_enabled: true, supports_game_rematch: client.supports_game_rematch,
+                ..HostSnapshot::default() };
+            info!(game_id=%spec.game_id, "obsolete retained journal retired after durable relay confirmation");
+            return Ok(None);
+        }
+        _ => return Err("relay rejected retained game".into()),
+    };
+    if !client.reconnected {
+        return Err("relay did not reclaim the retained host identity".into());
+    }
     if room.room_id != spec.room_id || room.host != config.username || room.status != RoomStatus::InGame
         || !snapshot.lock().map_err(|error| error.to_string())?.game.as_ref()
             .is_some_and(|game| game.game_id == spec.game_id)
@@ -1138,14 +1159,16 @@ async fn resume_retained_host(
         }, true, bot_state.device_key.as_deref()));
     }
     info!(room_id = %spec.room_id, game_id = %spec.game_id, "retained host session confirmed");
-    Ok(spec.room_id.clone())
+    Ok(Some(spec.room_id.clone()))
 }
+
+enum ResumeReply { Room(RoomInfo), Gone, Rejected }
 
 async fn wait_for_room_resumed(
     client: &mut RelayClient,
     engine_session: &SharedEngineSession,
     snapshot: &SharedHostSnapshot,
-) -> Result<Option<RoomInfo>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<ResumeReply, Box<dyn std::error::Error + Send + Sync>> {
     let mut resumed_room: Option<RoomInfo> = None;
     let mut game_started = None;
     loop {
@@ -1168,7 +1191,7 @@ async fn wait_for_room_resumed(
                     client.pending_messages.push_back(message);
                 }
             }
-            return Ok(resumed_room);
+            return Ok(ResumeReply::Room(resumed_room.expect("confirmed room")));
         }
         match client.recv().await? {
             Some(ServerMessage::RoomResumed { room }) => {
@@ -1232,7 +1255,7 @@ async fn wait_for_room_resumed(
             }
             Some(ServerMessage::Error { code, message }) => {
                 warn!(code, message, "resume rejected by relay");
-                return Ok(None);
+                return Ok(if code == "retained_game_gone" { ResumeReply::Gone } else { ResumeReply::Rejected });
             }
             Some(other) => debug!(?other, "ignored message while waiting for room resume"),
             None => return Err("relay closed while waiting for room resume".into()),
@@ -1452,7 +1475,7 @@ fn stop_room_bound_bots_if_empty(config: &Config, room: &RoomInfo, bot_state: &S
 
 async fn wait_for_host_room(
     client: &mut RelayClient,
-    config: &Config,
+    _config: &Config,
     snapshot: &SharedHostSnapshot,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     loop {
@@ -1470,10 +1493,8 @@ async fn wait_for_host_room(
                 }
                 return Ok(room_id);
             }
-            Some(ServerMessage::RoomUpdate { room }) if room.host == config.username => {
-                info!(room_id = %room.room_id, room_name = %room.room_name, "host room update");
-                return Ok(room.room_id);
-            }
+            // A reclaimed session can have queued updates from the old
+            // room. Only RoomCreated acknowledges this CreateRoom request.
             Some(ServerMessage::AuthResult { success, error, .. }) => {
                 if !success {
                     return Err(format!("authentication failed: {error:?}").into());
@@ -3265,6 +3286,7 @@ impl RelayClient {
             reconnected: false,
             outbound,
             supports_game_rematch: false,
+            supports_durable_relay: false,
             pending_messages: VecDeque::new(),
             read,
             writer,
@@ -3304,6 +3326,9 @@ impl RelayClient {
                         self.reconnected = reconnected == Some(true);
                         self.supports_game_rematch = features.iter().any(|feature| {
                             feature == manabrew_relay_protocol::FEATURE_GAME_REMATCH
+                        });
+                        self.supports_durable_relay = features.iter().any(|feature| {
+                            feature == manabrew_relay_protocol::FEATURE_DURABLE_HOSTED_RELAY
                         });
                         info!(username = %self.username, "authenticated");
                         return Ok(());

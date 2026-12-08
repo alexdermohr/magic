@@ -13,6 +13,7 @@ pub mod matchmaking;
 pub mod metrics;
 pub mod protocol;
 pub mod replay;
+pub(crate) mod recovery;
 pub mod room;
 pub mod seal;
 pub mod self_update;

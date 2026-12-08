@@ -13,7 +13,7 @@ use crate::state::ServerState;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 const STALE_CONNECTED_TIMEOUT: Duration = Duration::from_secs(180);
 const IN_GAME_DISCONNECTED_GRACE: Duration = Duration::from_secs(3600);
-const RECONNECT_ABORT_MARGIN: Duration = Duration::from_secs(5);
+pub(crate) const RECONNECT_ABORT_MARGIN: Duration = Duration::from_secs(5);
 
 pub async fn cleanup_loop(state: Arc<ServerState>) {
     let mut ticker = tokio::time::interval(CLEANUP_INTERVAL);
@@ -55,6 +55,7 @@ fn cleanup_stale_state(state: &Arc<ServerState>) {
     let mut humanless_rooms = Vec::new();
     for mut entry in state.rooms.iter_mut() {
         let room = entry.value_mut();
+        crate::recovery::refresh_connected(state, room);
         if !matches!(room.status, RoomStatus::InGame | RoomStatus::Finished)
             || room.has_connected_human()
         {
@@ -124,7 +125,15 @@ pub(crate) fn paired_room_has_participants(
 }
 
 fn abort_humanless_room(state: &Arc<ServerState>, room_id: &str) {
-    let Some((info, notify)) = lobby::reset_room_to_lobby(state, room_id, GameEndReason::Abandoned)
+    let Some((info, notify)) = lobby::reset_room_to_lobby_if(
+        state, room_id, GameEndReason::Abandoned, |room| {
+            matches!(room.status, RoomStatus::InGame | RoomStatus::Finished)
+                && !room.has_connected_human()
+                && !room.players.iter().filter(|seat| !seat.is_bot).any(|seat|
+                    state.players.get(&seat.player_id).is_some_and(|p| p.connected))
+                && room.humanless_since.is_some_and(|since| since.elapsed()
+                    >= Duration::from_secs(u64::from(room.reconnect_timeout_s)) + RECONNECT_ABORT_MARGIN)
+        })
     else {
         return;
     };
@@ -161,9 +170,15 @@ pub fn schedule_host_resume_abort(
         .get(&host_player_id)
         .and_then(|p| p.disconnected_at);
 
+    let remaining = (timeout + RECONNECT_ABORT_MARGIN)
+        .saturating_sub(disconnected_at.map_or(Duration::ZERO, |at| at.elapsed()));
     tokio::spawn(async move {
-        tokio::time::sleep(timeout + RECONNECT_ABORT_MARGIN).await;
+        tokio::time::sleep(remaining).await;
 
+        // Share the same session gate as authentication, so a reclaim cannot
+        // race the final disconnected check and durable invalidation.
+        let username = state.players.get(&host_player_id).map(|p| p.username.clone());
+        let _session_guard = username.as_deref().map(|name| state.lock_session(name));
         // ResumeRoom rotates host_player_id and session reclaim flips the
         // player back to connected; either one disarms this abort.
         let host_still_gone = state
@@ -183,6 +198,9 @@ pub fn schedule_host_resume_abort(
             return;
         }
 
+        if let Some(mut room) = state.rooms.get_mut(&room_id) {
+            if crate::recovery::invalidate(&state, &mut room).is_err() { return; }
+        } else { return; }
         info!(
             "[cleanup] hosted in-game room {} host never resumed -- removing",
             &room_id[..8.min(room_id.len())]
@@ -266,9 +284,13 @@ pub fn schedule_seat_forfeit(state: Arc<ServerState>, room_id: String, player_id
         .get(&player_id)
         .and_then(|p| p.disconnected_at);
 
+    let remaining = (timeout + RECONNECT_ABORT_MARGIN)
+        .saturating_sub(disconnected_at.map_or(Duration::ZERO, |at| at.elapsed()));
     tokio::spawn(async move {
-        tokio::time::sleep(timeout + RECONNECT_ABORT_MARGIN).await;
+        tokio::time::sleep(remaining).await;
 
+        let username = state.players.get(&player_id).map(|p| p.username.clone());
+        let _session_guard = username.as_deref().map(|name| state.lock_session(name));
         // A reconnect flips the player back to connected; a rejoin re-keys the
         // seat's player_id (disarming via the seat check below). No player
         // entry at all means a pending-rejoin seat resurrected after a relay
@@ -303,6 +325,8 @@ fn forfeit_seat(state: &Arc<ServerState>, room_id: &str, player_id: &str) {
         let Some(mut room) = state.rooms.get_mut(room_id) else {
             return;
         };
+        if !room.players.iter().any(|slot| slot.player_id == player_id) { return; }
+        if crate::recovery::invalidate(state, &mut room).is_err() { return; }
         let Some(slot) = room.remove_player(player_id) else {
             return;
         };
@@ -384,6 +408,7 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                 );
                 return;
             }
+            if !player.connected { return; } // duplicate teardown must not reset the deadline
             player.connected = false;
             player.disconnected_at = Some(Instant::now());
             (player.username.clone(), player.room_id.clone())
@@ -391,6 +416,9 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
             return;
         }
     };
+    if let Some(id) = &room_id {
+        crate::recovery::note_disconnect(state, id, player_id);
+    }
     let parent_id = room_id.as_ref().and_then(|id| {
         crate::draft_clock::pause_disconnected_host(state, id, player_id);
         state
@@ -660,13 +688,45 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
     }
 }
 
+/// Explicit leave by the authenticated non-playing Forge host. Commit the
+/// durable invalidation under the same room guard as removal, then notify
+/// the former members and release their sessions.
+pub(crate) fn remove_owned_hosted_room(
+    state: &Arc<ServerState>, room_id: &str, player_id: &str,
+) -> Result<bool, crate::error::ServerError> {
+    let mut error = None;
+    let removed = state.rooms.remove_if(room_id, |_, room| {
+        if !crate::recovery::ordinary_hosted_forge(room) || !room.is_host(player_id) {
+            return false;
+        }
+        if let Err(e) = crate::recovery::remove_before_room_loss(state, room) {
+            error = Some(e);
+            return false;
+        }
+        true
+    });
+    if let Some(e) = error { return Err(e); }
+    let Some((_, room)) = removed else { return Ok(false); };
+    if room.status != RoomStatus::Lobby {
+        let aborted = ServerMessage::GameAborted { room_id: room_id.into() };
+        if let Ok(json) = serde_json::to_string(&aborted) {
+            for pid in room.connected_player_ids() {
+                if pid != player_id { emit_to(state, &pid, &aborted, &json); }
+            }
+        }
+    }
+    clear_removed_room(state, room, GameEndReason::HostLost);
+    Ok(true)
+}
+
 pub fn remove_room_and_clear_sessions(
     state: &Arc<ServerState>,
     room_id: &str,
     reason: GameEndReason,
 ) {
     let Some((_, room)) = state.rooms.remove_if(room_id, |_, room| {
-        reason != GameEndReason::StaleExpired || room_is_stale(state, room, Instant::now())
+        (reason != GameEndReason::StaleExpired || room_is_stale(state, room, Instant::now()))
+            && crate::recovery::remove_before_room_loss(state, room).is_ok()
     }) else {
         return;
     };
