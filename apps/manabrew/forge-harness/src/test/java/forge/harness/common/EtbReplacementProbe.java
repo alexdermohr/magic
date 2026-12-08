@@ -23,7 +23,6 @@ import forge.model.FModel;
 import forge.util.MyRandom;
 import java.util.*;
 
-/** Exercises real Forge ETB replacement layers, simultaneous entry and counter rules. */
 public final class EtbReplacementProbe {
     static void require(boolean b, String message) { if (!b) throw new AssertionError(message); }
     static Game game() {
