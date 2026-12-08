@@ -89,6 +89,7 @@ pub struct ServerState {
     session_gate_hash: RandomState,
     pub players: DashMap<String, ConnectedPlayer>,
     pub rooms: DashMap<String, Room>,
+    pub(crate) recovery: Option<crate::recovery::Store>,
     pub server_key: String,
     pub max_rooms: usize,
     pub official_key: Option<String>,
@@ -120,6 +121,7 @@ impl ServerState {
             session_gate_hash: RandomState::new(),
             players: DashMap::new(),
             rooms: DashMap::new(),
+            recovery: None,
             server_key,
             max_rooms,
             official_key,
@@ -133,6 +135,15 @@ impl ServerState {
             queue: Mutex::new(MatchQueue::default()),
             directory: Mutex::new(Directory::default()),
         }
+    }
+
+    /// Opt in before opening any network listener. A corrupt or concurrently
+    /// owned authority directory must not silently become an empty relay.
+    pub fn with_recovery_store(mut self, root: std::path::PathBuf) -> std::io::Result<Self> {
+        let store = crate::recovery::Store::open(root)?;
+        store.restore_all(&self)?;
+        self.recovery = Some(store);
+        Ok(self)
     }
 
     pub fn with_direct_transport(

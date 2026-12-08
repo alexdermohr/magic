@@ -667,6 +667,16 @@ pub(crate) struct RetainedJournal {
     store: hosted_recovery::Store,
 }
 
+impl RetainedJournal {
+    /// Preserve evidence after a definitive durable relay absence.
+    pub(crate) fn retire_obsolete(mut self) -> Result<(), String> {
+        #[cfg(forge_backend)]
+        { self.store.retire() }
+        #[cfg(not(forge_backend))]
+        { Err("retained Forge recovery is unavailable".into()) }
+    }
+}
+
 pub(crate) struct RetainedStartup {
     pub username: String,
     pub device: String,

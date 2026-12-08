@@ -21,7 +21,7 @@ const JWKS_TIMEOUT: Duration = Duration::from_secs(5);
 const DEVICE_SECRET_MIN_LEN: usize = 16;
 const DEVICE_SECRET_MAX_LEN: usize = 512;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SessionIdentity {
     Account(String),
     Device(String),

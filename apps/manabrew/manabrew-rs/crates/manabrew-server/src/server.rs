@@ -50,6 +50,18 @@ pub async fn serve(
     info!("[server] Server key: {}", mask_key(&state.server_key));
     info!("[server] Max rooms: {}", state.max_rooms);
 
+    // Restored sessions are disconnected placeholders. Reuse the existing
+    // reconnect/forfeit timers, retaining the elapsed portion of their grace.
+    let retained = state.rooms.iter().filter(|room| room.recovery_until.is_some())
+        .map(|room| (room.room_id.clone(), room.host_player_id.clone(),
+            room.players.iter().map(|seat| seat.player_id.clone()).collect::<Vec<_>>()))
+        .collect::<Vec<_>>();
+    for (room_id, host, seats) in retained {
+        crate::cleanup::schedule_host_resume_abort(state.clone(), room_id.clone(), host);
+        for seat in seats {
+            crate::cleanup::schedule_seat_forfeit(state.clone(), room_id.clone(), seat);
+        }
+    }
     tokio::spawn(cleanup_loop(state.clone()));
     tokio::spawn(matchmaking_loop(state.clone()));
     tokio::spawn(run_health_listener(

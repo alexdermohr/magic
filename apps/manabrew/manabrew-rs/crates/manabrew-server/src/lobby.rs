@@ -201,16 +201,35 @@ pub fn resume_retained_room_sync(
     player_id: &str,
     spec: ResumeRoomRequest,
 ) -> Result<ResumedRoom, ServerError> {
-    let username = {
+    let (username, attached_room, device_bound) = {
         let player = state.players.get(player_id).ok_or(ServerError::InvalidResumeToken)?;
-        if !player.connected || !player.is_service
-            || player.room_id.as_deref() != Some(spec.room_id.as_str())
-        {
+        if !player.connected || !player.is_service {
             return Err(ServerError::InvalidResumeToken);
         }
-        player.username.clone()
+        (player.username.clone(), player.room_id.clone(),
+            player.identity.iter().any(|id| matches!(id, crate::identity::SessionIdentity::Device(_))))
     };
-    let room = state.rooms.get(&spec.room_id).ok_or(ServerError::InvalidResumeToken)?;
+    // Only an explicitly durable relay can distinguish authoritative absence
+    // from an old in-memory relay that forgot its sessions on restart.
+    let durable_claim = state.recovery.is_some() && device_bound && spec.hosted
+        && spec.engine == EngineKind::Forge && spec.draft_config.is_none()
+        && spec.sealed_config.is_none();
+    let Some(room) = state.rooms.get(&spec.room_id) else {
+        return Err(if durable_claim && attached_room.is_none() {
+            ServerError::RetainedGameGone
+        } else { ServerError::InvalidResumeToken });
+    };
+    if attached_room.as_deref() != Some(spec.room_id.as_str()) {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    if durable_claim && room.is_host(player_id) && room.host_username == username
+        && room.resume_token == spec.resume_token && crate::recovery::ordinary_hosted_forge(&room)
+        && ((room.status == RoomStatus::Lobby && room.replay.is_none())
+            || (room.replay.as_ref().is_some_and(|r| r.game_id == spec.game_id
+                && (room.status == RoomStatus::Finished || r.outcome.reported || r.outcome.game_over))))
+    {
+        return Err(ServerError::RetainedGameGone);
+    }
     if room.host_player_id != player_id || room.host_username != username
         || room.resume_token != spec.resume_token
         || !room.hosted || !spec.hosted
@@ -227,24 +246,27 @@ pub fn resume_retained_room_sync(
         || replay.game_id != spec.game_id
         || replay.player_order != spec.player_order
         || replay.starting_life != spec.starting_life
-        || room.players.len() != replay.player_order.len()
     {
         return Err(ServerError::InvalidResumeToken);
     }
     let indices = spec.seat_indices.as_ref().ok_or(ServerError::InvalidResumeToken)?;
     if indices.len() != replay.player_order.len()
-        || !replay.player_order.iter().zip(indices).all(|(name, index)| {
-            room.players.iter().any(|slot| slot.username == *name && slot.seat_index == *index)
-        })
+        || indices.iter().enumerate().any(|(i, seat)| *seat >= room.max_players || indices[..i].contains(seat))
+        || !room.players.iter().all(|slot| replay.player_order.iter().zip(indices).any(|(name, index)| {
+            slot.username == *name && slot.seat_index == *index
+        }))
     {
         return Err(ServerError::InvalidResumeToken);
     }
-    let mut bots: Vec<_> = room.players.iter().filter(|slot| slot.is_bot)
-        .map(|slot| slot.username.as_str()).collect();
+    let mut bots: Vec<_> = replay.player_order.iter()
+        .filter(|name| !replay.human_player_order.contains(*name))
+        .map(String::as_str).collect();
     let mut claimed_bots: Vec<_> = spec.bot_players.iter().map(String::as_str).collect();
     bots.sort_unstable();
     claimed_bots.sort_unstable();
-    if bots != claimed_bots {
+    if bots != claimed_bots || room.players.iter().any(|slot|
+        slot.is_bot != claimed_bots.contains(&slot.username.as_str()))
+    {
         return Err(ServerError::InvalidResumeToken);
     }
     // The frozen replay deck list, not the current lobby selection, is the
@@ -254,6 +276,19 @@ pub fn resume_retained_room_sync(
     let claimed_decks = serde_json::to_value(&spec.player_decks)
         .map_err(|_| ServerError::InvalidResumeToken)?;
     if actual_decks != claimed_decks {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    if room.players.len() != replay.player_order.len() {
+        // A departure invalidated the frozen cold authority, but the live
+        // engine may continue with the remaining seats. Only the exact
+        // authenticated host, original token, game and frozen start metadata
+        // may receive a definitive rejection permitting journal retirement.
+        if durable_claim && room.recovery_until.is_none()
+            && crate::recovery::ordinary_hosted_forge(&room)
+            && room.players.len() < replay.player_order.len()
+        {
+            return Err(ServerError::RetainedGameGone);
+        }
         return Err(ServerError::InvalidResumeToken);
     }
     Ok(ResumedRoom {
@@ -321,6 +356,15 @@ pub fn resume_room_sync(
     }
 
     if let Some(mut room) = state.rooms.get_mut(&spec.room_id) {
+        // A persisted room never rotates host authority through the permissive
+        // legacy ResumeRoom path. Check while holding the room guard.
+        if state.recovery.is_some() && crate::recovery::ordinary_hosted_forge(&room) {
+            if room.recovery_until.is_some() {
+                drop(room);
+                return resume_retained_room_sync(state, player_id, spec);
+            }
+            if !room.is_host(player_id) { return Err(ServerError::InvalidResumeToken); }
+        }
         if room.parent_limited_room.is_some() || room.resume_token != spec.resume_token {
             return Err(ServerError::InvalidResumeToken);
         }
@@ -395,6 +439,11 @@ pub fn resume_room_sync(
         return Ok(resumed);
     }
 
+    if state.recovery.is_some() && spec.hosted && spec.engine == EngineKind::Forge
+        && spec.draft_config.is_none() && spec.sealed_config.is_none()
+    {
+        return Err(ServerError::InvalidResumeToken);
+    }
     // Unknown room: the relay restarted and forgot it. The claim is taken on
     // trust — the presented token is stored so later duplicate claims must
     // match, but there is nothing left server-side to verify the first one
@@ -631,6 +680,14 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
             .and_then(|p| p.room_id.clone())
             .ok_or(ServerError::NotInRoom)?
     };
+    // A non-playing hosted engine cannot transfer authority to its seats.
+    // In durable mode a cold host without a journal explicitly leaves its
+    // orphan room; remove it rather than retaining a table with no engine.
+    if state.recovery.is_some()
+        && crate::cleanup::remove_owned_hosted_room(state, &room_id, player_id)?
+    {
+        return Ok(());
+    }
     let parent_id = state
         .rooms
         .get(&room_id)
@@ -685,6 +742,9 @@ pub fn leave_room_sync(state: &Arc<ServerState>, player_id: &str) -> Result<(), 
                 .players
                 .iter()
                 .any(|p| p.player_id == player_id && !p.is_bot);
+        if room.is_host(player_id) || room.players.iter().any(|slot| slot.player_id == player_id) {
+            crate::recovery::invalidate(state, &mut room)?;
+        }
         room.remove_participant(player_id);
         let abandoned_game = if leaving_hosted_human && room.players.iter().all(|p| p.is_bot) {
             Some(room.replay.as_ref().map(|r| r.game_id.clone()))
@@ -1011,13 +1071,13 @@ pub fn start_game_sync(
             return Err(ServerError::DeckNotSelected);
         }
 
-        launch_game(&mut room)
+        launch_game(state, &mut room)?
     };
 
     Ok(started)
 }
 
-fn launch_game(room: &mut Room) -> StartedGame {
+fn launch_game(state: &ServerState, room: &mut Room) -> Result<StartedGame, ServerError> {
     let starting_life = match room.format {
         GameFormat::Commander => 40,
         GameFormat::Brawl => 25,
@@ -1038,26 +1098,26 @@ fn launch_game(room: &mut Room) -> StartedGame {
     let player_order = room.player_usernames();
     let player_decks = room.player_decks();
     let game_id = uuid::Uuid::new_v4().to_string();
+    let replay = GameReplayCache::new(
+        game_id.clone(), player_order.clone(), player_decks.clone(),
+        room.human_player_usernames(), starting_life,
+    );
+    // Commit relay authority before publishing GameStarted to any client.
+    crate::recovery::retain_start(state, room, &replay)?;
     room.status = RoomStatus::InGame;
     room.game_started = true;
     room.table_bracket = None;
     room.rematch = None;
     room.humanless_since = None;
-    room.replay = Some(GameReplayCache::new(
-        game_id.clone(),
-        player_order.clone(),
-        player_decks.clone(),
-        room.human_player_usernames(),
-        starting_life,
-    ));
-    StartedGame {
+    room.replay = Some(replay);
+    Ok(StartedGame {
         game_id,
         room_id: room.room_id.clone(),
         player_order,
         player_decks,
         starting_life,
         room_info: room.to_room_info(),
-    }
+    })
 }
 
 pub fn finish_game_sync(
@@ -1107,6 +1167,9 @@ pub fn finish_game_sync(
         .player_order
         .iter()
         .any(|username| !room.players.iter().any(|seat| seat.username == *username));
+    // The outcome is already terminal; never retain an old start record.
+    crate::recovery::invalidate(state, &mut room)?;
+    let replay = room.replay.as_ref().ok_or(ServerError::GameNotInProgress)?;
     analytics::emit_game_ended(&state.analytics, &room, replay, GameEndReason::GameOver);
     room.rematch = Some(RematchInfo {
         game_id: game_id.to_string(),
@@ -1162,15 +1225,15 @@ pub fn set_rematch_intent_sync(
         .find(|p| p.username == username)
         .ok_or(ServerError::NotInRoom)?;
     player.intent = intent;
-    let started = start_ready_rematch(&mut room);
+    let started = start_ready_rematch(state, &mut room)?;
     Ok((room_id, room.to_room_info(), started))
 }
 
-fn start_ready_rematch(room: &mut Room) -> Option<StartedGame> {
+fn start_ready_rematch(state: &ServerState, room: &mut Room) -> Result<Option<StartedGame>, ServerError> {
     if room.status != RoomStatus::Finished || !room.host_connected() {
-        return None;
+        return Ok(None);
     }
-    let rematch = room.rematch.as_ref()?;
+    let Some(rematch) = room.rematch.as_ref() else { return Ok(None); };
     if rematch.cancelled
         || rematch.players.is_empty()
         || !rematch.players.iter().all(|player| {
@@ -1184,14 +1247,14 @@ fn start_ready_rematch(room: &mut Room) -> Option<StartedGame> {
             !seat.connected || seat.selected_deck.is_none() || seat.selected_deck_name.is_none()
         })
     {
-        return None;
+        return Ok(None);
     }
-    Some(launch_game(room))
+    launch_game(state, room).map(Some)
 }
 
 pub fn resume_ready_rematch(state: &Arc<ServerState>, room_id: &str) -> Option<StartedGame> {
     let mut room = state.rooms.get_mut(room_id)?;
-    start_ready_rematch(&mut room)
+    start_ready_rematch(state, &mut room).ok().flatten()
 }
 
 pub fn return_to_lobby_sync(
@@ -1223,6 +1286,7 @@ pub fn return_to_lobby_sync(
     {
         return Err(ServerError::NotInRoom);
     }
+    crate::recovery::invalidate(state, &mut room)?;
     room.status = RoomStatus::Lobby;
     room.rematch = None;
     room.replay = None;
@@ -1283,7 +1347,7 @@ pub fn reset_room_to_lobby(
     reset_room_to_lobby_if(state, room_id, reason, |_| true)
 }
 
-fn reset_room_to_lobby_if(
+pub(crate) fn reset_room_to_lobby_if(
     state: &Arc<ServerState>,
     room_id: &str,
     reason: GameEndReason,
@@ -1294,6 +1358,7 @@ fn reset_room_to_lobby_if(
         if !predicate(&room) {
             return None;
         }
+        crate::recovery::invalidate(state, &mut room).ok()?;
         if let Some(replay) = room.replay.take() {
             if room.status != RoomStatus::Finished {
                 analytics::emit_game_ended(&state.analytics, &room, &replay, reason);
