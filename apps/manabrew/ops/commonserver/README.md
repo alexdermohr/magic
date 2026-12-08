@@ -224,16 +224,27 @@ host-derived device proof. The relay stores frozen room/start/seat authority,
 not engine state, prompts or a second game journal.
 
 This is disabled by default. It requires identity proof for every original
-seat; a legacy identity-less game is not durable. Terminal outcomes and
-explicit forfeiture/roster changes invalidate the retained start authority
-rather than resurrect a stale roster. Expired records are removed; malformed
-or insecure final records fail startup closed. Do not discard them blindly.
+seat; a legacy identity-less game is not durable. The format-2 record
+persists each owner's original disconnect deadline separately from the
+room's heartbeat retention horizon. Reclaim clears only that owner's
+deadline; a relay restart durably assigns deadlines only to previously
+connected owners. Repeated restarts or duplicate disconnects do not renew
+an existing grace period. A genuinely expired original seat, terminal
+outcomes and explicit forfeiture/roster changes invalidate the frozen start
+authority rather than resurrect a stale roster. Expired records are removed;
+malformed, unsupported-version or insecure final records fail startup
+closed. No production store has yet been enabled; start with an empty private
+directory, never silently reinterpret a format-1 test record.
 If a dedicated cold host has no journal, it explicitly leaves its own
 orphan room on a durable relay before creating a fresh one. An incomplete
 unpublished journal start file is discarded under the exclusive host lock.
 A complete stale journal is retired byte-for-byte only after the durable
-relay explicitly confirms authoritative absence or a terminal game with the
-original room token. Identity mismatches, ambiguous rejection, transport
+relay explicitly confirms authoritative absence, a terminal game, or
+revocation after a roster departure against the original frozen game and
+room token. A live host may still resume its reduced roster on the same relay;
+a cold host cannot yet reconstruct a partial original roster. In the latter
+case it archives its journal, aborts the orphan and opens a fresh table.
+Identity mismatches, ambiguous rejection, transport
 errors and malformed final records do not authorize retirement. Archived
 journals still count against the existing bounded evidence capacity.
 The host cannot recreate a missing engine journal from relay metadata; the

@@ -246,24 +246,27 @@ pub fn resume_retained_room_sync(
         || replay.game_id != spec.game_id
         || replay.player_order != spec.player_order
         || replay.starting_life != spec.starting_life
-        || room.players.len() != replay.player_order.len()
     {
         return Err(ServerError::InvalidResumeToken);
     }
     let indices = spec.seat_indices.as_ref().ok_or(ServerError::InvalidResumeToken)?;
     if indices.len() != replay.player_order.len()
-        || !replay.player_order.iter().zip(indices).all(|(name, index)| {
-            room.players.iter().any(|slot| slot.username == *name && slot.seat_index == *index)
-        })
+        || indices.iter().enumerate().any(|(i, seat)| *seat >= room.max_players || indices[..i].contains(seat))
+        || !room.players.iter().all(|slot| replay.player_order.iter().zip(indices).any(|(name, index)| {
+            slot.username == *name && slot.seat_index == *index
+        }))
     {
         return Err(ServerError::InvalidResumeToken);
     }
-    let mut bots: Vec<_> = room.players.iter().filter(|slot| slot.is_bot)
-        .map(|slot| slot.username.as_str()).collect();
+    let mut bots: Vec<_> = replay.player_order.iter()
+        .filter(|name| !replay.human_player_order.contains(*name))
+        .map(String::as_str).collect();
     let mut claimed_bots: Vec<_> = spec.bot_players.iter().map(String::as_str).collect();
     bots.sort_unstable();
     claimed_bots.sort_unstable();
-    if bots != claimed_bots {
+    if bots != claimed_bots || room.players.iter().any(|slot|
+        slot.is_bot != claimed_bots.contains(&slot.username.as_str()))
+    {
         return Err(ServerError::InvalidResumeToken);
     }
     // The frozen replay deck list, not the current lobby selection, is the
@@ -273,6 +276,19 @@ pub fn resume_retained_room_sync(
     let claimed_decks = serde_json::to_value(&spec.player_decks)
         .map_err(|_| ServerError::InvalidResumeToken)?;
     if actual_decks != claimed_decks {
+        return Err(ServerError::InvalidResumeToken);
+    }
+    if room.players.len() != replay.player_order.len() {
+        // A departure invalidated the frozen cold authority, but the live
+        // engine may continue with the remaining seats. Only the exact
+        // authenticated host, original token, game and frozen start metadata
+        // may receive a definitive rejection permitting journal retirement.
+        if durable_claim && room.recovery_until.is_none()
+            && crate::recovery::ordinary_hosted_forge(&room)
+            && room.players.len() < replay.player_order.len()
+        {
+            return Err(ServerError::RetainedGameGone);
+        }
         return Err(ServerError::InvalidResumeToken);
     }
     Ok(ResumedRoom {

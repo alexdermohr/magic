@@ -34,6 +34,9 @@ struct Owner {
     identity: Vec<SessionIdentity>,
     service: bool,
     name_verified: bool,
+    // None means connected at the last durable observation. Explicitly
+    // disconnected owners retain their own original deadline across restarts.
+    reconnect_until: Option<i64>,
 }
 
 impl Owner {
@@ -43,7 +46,8 @@ impl Owner {
             || p.identity.is_empty() || !p.connected
         { return None; }
         Some(Self { player_id: player_id.into(), username: username.into(),
-            identity: p.identity.clone(), service: p.is_service, name_verified: p.name_verified })
+            identity: p.identity.clone(), service: p.is_service, name_verified: p.name_verified,
+            reconnect_until: None })
     }
 
     fn valid(&self) -> bool {
@@ -109,7 +113,7 @@ struct Record {
 
 impl Record {
     fn validate(&self) -> io::Result<()> {
-        if self.version != 1 || self.protocol_version != PROTOCOL_VERSION
+        if self.version != 2 || self.protocol_version != PROTOCOL_VERSION
             || !is_uuid(&self.room_id) || !is_uuid(&self.game_id)
             || !is_uuid(&self.resume_token) || !self.host.valid() || !self.host.service
             || !self.host.identity.iter().any(|i| matches!(i, SessionIdentity::Device(_)))
@@ -120,6 +124,8 @@ impl Record {
             || self.seats.iter().all(|s| s.is_bot)
             || self.expires_at <= 0
             || self.expires_at > now().saturating_add(i64::from(MAX_TIMEOUT) + HEARTBEAT_MARGIN)
+            || self.owners().any(|owner| owner.reconnect_until.is_some_and(|until|
+                until <= 0 || until > self.expires_at))
         { return Err(invalid()); }
         let mut names = HashSet::from([self.host.username.as_str()]);
         let mut ids = HashSet::from([self.host.player_id.as_str()]);
@@ -140,7 +146,7 @@ impl Record {
             owner: Owner::capture(state, &room.room_id, &s.player_id, &s.username)?,
             seat_index: s.seat_index, is_bot: s.is_bot,
         })).collect::<Option<Vec<_>>>()?;
-        let record = Self { version: 1, room_id: room.room_id.clone(),
+        let record = Self { version: 2, room_id: room.room_id.clone(),
             room_name: room.room_name.clone(), protocol_version: room.protocol_version,
             resume_token: room.resume_token.clone(), host,
             max_players: room.max_players, format: room.format.clone(), official: room.official,
@@ -155,11 +161,70 @@ impl Record {
         Some(record)
     }
 
-    fn restore(self, state: &ServerState) -> io::Result<()> {
-        let remaining = self.expires_at.saturating_sub(now()).max(0) as u64;
-        let elapsed = Duration::from_secs(u64::from(self.reconnect_timeout_s) + 5)
-            .saturating_sub(Duration::from_secs(remaining));
-        let disconnected_at = Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now);
+    fn owners(&self) -> impl Iterator<Item = &Owner> {
+        std::iter::once(&self.host).chain(self.seats.iter().map(|seat| &seat.owner))
+    }
+
+    fn owner_mut(&mut self, player_id: &str) -> Option<&mut Owner> {
+        if self.host.player_id == player_id { Some(&mut self.host) }
+        else { self.seats.iter_mut().find(|seat| seat.owner.player_id == player_id)
+            .map(|seat| &mut seat.owner) }
+    }
+
+    fn disconnect_owner_at(&mut self, player_id: &str, at: i64) -> Result<bool, ServerError> {
+        let deadline = at + i64::from(self.reconnect_timeout_s) + crate::cleanup::RECONNECT_ABORT_MARGIN.as_secs() as i64;
+        let horizon = at + i64::from(self.reconnect_timeout_s) + HEARTBEAT_MARGIN;
+        let owner = self.owner_mut(player_id).ok_or(ServerError::RecoveryUnavailable)?;
+        if owner.reconnect_until.is_some() {
+            return Ok(false); // duplicate teardown cannot restart the grace period
+        }
+        owner.reconnect_until = Some(deadline);
+        self.expires_at = self.expires_at.max(horizon);
+        Ok(true)
+    }
+
+    fn reconnect_owner_at(&mut self, player_id: &str, at: i64) -> Result<bool, ServerError> {
+        let horizon = at + i64::from(self.reconnect_timeout_s) + HEARTBEAT_MARGIN;
+        let owner = self.owner_mut(player_id).ok_or(ServerError::RecoveryUnavailable)?;
+        if owner.reconnect_until.is_some_and(|until| until <= at) {
+            return Err(ServerError::InvalidResumeToken);
+        }
+        if owner.reconnect_until.take().is_none() {
+            return Ok(false);
+        }
+        self.expires_at = self.expires_at.max(horizon);
+        Ok(true)
+    }
+
+    /// The heartbeat horizon is not any participant's reconnect deadline.
+    /// Freeze implicit disconnects before publishing restored placeholders;
+    /// otherwise another relay crash could grant those owners a fresh grace.
+    /// A genuinely expired original seat remains unrecoverable in this
+    /// frozen-roster format; do not resurrect that seat or its authority.
+    fn prepare_restore_at(&mut self, at: i64) -> Option<bool> {
+        if self.expires_at <= at
+            || self.owners().any(|owner| owner.reconnect_until.is_some_and(|until| until <= at))
+        {
+            return None;
+        }
+        let deadline = (at + i64::from(self.reconnect_timeout_s) + crate::cleanup::RECONNECT_ABORT_MARGIN.as_secs() as i64)
+            .min(self.expires_at);
+        let mut changed = false;
+        for owner in std::iter::once(&mut self.host)
+            .chain(self.seats.iter_mut().map(|seat| &mut seat.owner))
+        {
+            if owner.reconnect_until.is_none() {
+                owner.reconnect_until = Some(deadline);
+                changed = true;
+            }
+        }
+        Some(changed)
+    }
+
+    fn restore(self, state: &ServerState, at: i64) -> io::Result<()> {
+        let grace = Duration::from_secs(u64::from(self.reconnect_timeout_s)
+            + crate::cleanup::RECONNECT_ABORT_MARGIN.as_secs());
+        let instant = Instant::now();
         let mut room = Room::new(self.room_id.clone(), self.room_name, self.protocol_version,
             self.host.player_id.clone(), self.host.username.clone(), self.max_players, self.format,
             EngineKind::Forge, false, None, None, self.official, self.password,
@@ -193,6 +258,10 @@ impl Record {
                 || state.session_by_username(&o.username).is_some())
         { return Err(invalid()); }
         for owner in owners {
+            let until = owner.reconnect_until.ok_or_else(invalid)?;
+            let remaining = Duration::from_secs(until.saturating_sub(at).max(0) as u64);
+            let elapsed = grace.saturating_sub(remaining);
+            let disconnected_at = instant.checked_sub(elapsed).unwrap_or(instant);
             state.players.insert(owner.player_id.clone(), owner.restore(&room.room_id, disconnected_at));
         }
         state.rooms.insert(room.room_id.clone(), room);
@@ -295,8 +364,10 @@ impl Store {
     }
 
     pub(crate) fn restore_all(&self, state: &ServerState) -> io::Result<()> {
-        for entry in fs::read_dir(&self.root)? {
-            let entry = entry?;
+        // Snapshot names before rewriting records; directory iteration must
+        // not observe this recovery pass's temporary files or renames.
+        let entries = fs::read_dir(&self.root)?.collect::<io::Result<Vec<_>>>()?;
+        for entry in entries {
             let name = entry.file_name();
             let name = name.to_str().ok_or_else(invalid)?;
             if let Some(id) = name.strip_prefix(".pending-") {
@@ -305,9 +376,15 @@ impl Store {
                 continue;
             }
             let id = name.strip_suffix(".json").ok_or_else(invalid)?;
-            let record = self.read(id)?;
-            if record.expires_at <= now() { self.remove(id)?; }
-            else { record.restore(state)?; }
+            let mut record = self.read(id)?;
+            let at = now();
+            match record.prepare_restore_at(at) {
+                None => self.remove(id)?,
+                Some(changed) => {
+                    if changed { self.write(&record)?; }
+                    record.restore(state, at)?;
+                }
+            }
         }
         self.sync_root()
     }
@@ -362,8 +439,8 @@ pub(crate) fn remove_before_room_loss(state: &ServerState, room: &Room) -> Resul
 pub(crate) fn before_reclaim(state: &ServerState, player_id: &str, room_id: Option<&str>,
     identities: &[SessionIdentity], name_verified: bool, service: bool) -> Result<(), ServerError>
 {
-    let room = room_id.and_then(|rid| state.rooms.get_mut(rid));
-    if let Some(room) = &room {
+    let mut room = room_id.and_then(|rid| state.rooms.get_mut(rid));
+    if let Some(room) = &mut room {
         if room.recovery_until.is_some() && (room.is_host(player_id)
             || room.players.iter().any(|s| s.player_id == player_id))
         {
@@ -371,16 +448,18 @@ pub(crate) fn before_reclaim(state: &ServerState, player_id: &str, room_id: Opti
             let mut record = store.read(&room.room_id).map_err(storage_error)?;
             let game = room.replay.as_ref().ok_or(ServerError::RecoveryUnavailable)?;
             if record.game_id != game.game_id || Some(record.expires_at) != room.recovery_until { return Err(ServerError::RecoveryUnavailable); }
-            let owner = if record.host.player_id == player_id { &mut record.host }
-                else { &mut record.seats.iter_mut().find(|s| s.owner.player_id == player_id)
-                    .ok_or(ServerError::RecoveryUnavailable)?.owner };
+            let owner = record.owner_mut(player_id).ok_or(ServerError::RecoveryUnavailable)?;
             if owner.service != service || !crate::identity::same_owner(&owner.identity, identities) {
                 return Err(ServerError::InvalidResumeToken);
             }
-            if owner.identity != identities || owner.name_verified != name_verified {
+            let changed = owner.identity != identities || owner.name_verified != name_verified;
+            if changed {
                 owner.identity = identities.to_vec();
                 owner.name_verified = name_verified;
+            }
+            if record.reconnect_owner_at(player_id, now())? || changed {
                 store.write(&record).map_err(storage_error)?;
+                room.recovery_until = Some(record.expires_at);
             }
         }
     }
@@ -411,12 +490,23 @@ pub(crate) fn note_disconnect(state: &ServerState, room_id: &str, player_id: &st
     if let Some(mut room) = state.rooms.get_mut(room_id) {
         if let Some(until) = room.recovery_until {
             if room.is_host(player_id) || room.players.iter().any(|s| s.player_id == player_id) {
-                let deadline = until.min(now() + i64::from(room.reconnect_timeout_s) + 5);
+                let result = (|| -> Result<(), ServerError> {
+                    let store = state.recovery.as_ref().ok_or(ServerError::RecoveryUnavailable)?;
+                    let mut record = store.read(room_id).map_err(storage_error)?;
+                    if room.replay.as_ref().map(|r| r.game_id.as_str()) != Some(record.game_id.as_str())
+                        || record.expires_at != until
+                    {
+                        return Err(ServerError::RecoveryUnavailable);
+                    }
+                    if record.disconnect_owner_at(player_id, now())? {
+                        store.write(&record).map_err(storage_error)?;
+                        room.recovery_until = Some(record.expires_at);
+                    }
+                    Ok(())
+                })();
                 // Disconnection itself cannot be refused. On a failed update
                 // prefer losing recovery to extending stale authority.
-                if set_expiry(state, &mut room, deadline).is_err() {
-                    let _ = invalidate(state, &mut room);
-                }
+                if result.is_err() { let _ = invalidate(state, &mut room); }
             }
         }
     }
@@ -424,9 +514,9 @@ pub(crate) fn note_disconnect(state: &ServerState, room_id: &str, player_id: &st
 
 pub(crate) fn refresh_connected(state: &ServerState, room: &mut Room) {
     if let Some(until) = room.recovery_until {
-        if room.status == RoomStatus::InGame && room.host_connected()
-            && room.players.iter().all(|s| s.connected)
-        {
+        // The live host can keep the heartbeat horizon current while other
+        // seats disconnect. Their own durable deadlines are never extended.
+        if room.status == RoomStatus::InGame && room.host_connected() {
             let deadline = now() + i64::from(room.reconnect_timeout_s) + HEARTBEAT_MARGIN;
             if deadline > until + 30 && set_expiry(state, room, deadline).is_err() {
                 let _ = invalidate(state, room);
@@ -457,7 +547,7 @@ mod tests {
     fn device(c: char) -> SessionIdentity { SessionIdentity::Device(c.to_string().repeat(64)) }
     fn owner(username: &str, service: bool, identity: Vec<SessionIdentity>) -> Owner {
         Owner { player_id: id(), username: username.into(), service, name_verified: !service,
-            identity }
+            identity, reconnect_until: None }
     }
     fn fixture() -> Record {
         let host = owner("host", true, vec![device('a')]);
@@ -470,7 +560,7 @@ mod tests {
             deck: Deck { name: s.owner.username.clone(), ..Default::default() },
             published_deck_id: None, commander_name: None, avatar_url: None,
         }).collect();
-        Record { version: 1, room_id: id(), room_name: "test".into(), protocol_version: PROTOCOL_VERSION,
+        Record { version: 2, room_id: id(), room_name: "test".into(), protocol_version: PROTOCOL_VERSION,
             resume_token: id(), host, max_players: 4, format: GameFormat::Commander, official: true,
             password: None, allow_spectators: true, reconnect_timeout_s: 120, table_style: None,
             auto_start: false, matchmade_bracket: Some(3), matchmade_bot_fill: true,
@@ -525,12 +615,64 @@ mod tests {
         assert!(before_reclaim(&relay, id, Some(&record.room_id), &[device('e')], false, false).is_err());
         assert!(before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, true).is_err());
         before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, false).unwrap();
+        let persisted = relay.recovery.as_ref().unwrap().read(&record.room_id).unwrap();
+        assert_eq!(persisted.seats[0].owner.reconnect_until, None);
+        assert!(persisted.host.reconnect_until.is_some());
         drop(relay);
         let relay = state().with_recovery_store(scratch.0.clone()).unwrap();
         let restored = relay.session_by_username("human").unwrap();
         assert_eq!(restored.identity, new_proof);
         assert!(!crate::identity::same_owner(&restored.identity, &[device('b')]));
         assert!(crate::identity::same_owner(&restored.identity, &new_proof));
+    }
+
+    #[test]
+    fn staggered_disconnects_and_repeated_restart_keep_distinct_deadlines() {
+        let mut record = fixture();
+        let at = now();
+        record.expires_at = at + 240;
+        let a = record.seats[0].owner.player_id.clone();
+        let b = record.seats[1].owner.player_id.clone();
+        assert!(record.disconnect_owner_at(&a, at + 100).unwrap());
+        assert!(record.disconnect_owner_at(&b, at + 170).unwrap());
+        assert!(!record.disconnect_owner_at(&b, at + 175).unwrap());
+        assert!(record.reconnect_owner_at(&a, at + 180).unwrap());
+        assert_eq!(record.seats[0].owner.reconnect_until, None);
+        assert_eq!(record.seats[1].owner.reconnect_until, Some(at + 295));
+        // A's old deadline (225) has passed, but B is still entitled to resume.
+        assert_eq!(record.prepare_restore_at(at + 226), Some(true));
+        assert_eq!(record.seats[1].owner.reconnect_until, Some(at + 295));
+        assert_eq!(record.seats[0].owner.reconnect_until, Some(at + 351));
+        assert_eq!(record.host.reconnect_until, Some(at + 351));
+        assert_eq!(record.prepare_restore_at(at + 240), Some(false));
+        assert_eq!(record.host.reconnect_until, Some(at + 351));
+        assert_eq!(record.seats[0].owner.reconnect_until, Some(at + 351));
+        assert!(record.reconnect_owner_at(&b, at + 295).is_err());
+        assert_eq!(record.prepare_restore_at(at + 295), None);
+    }
+
+
+    #[test]
+    fn restored_sessions_use_their_own_elapsed_reconnect_grace() {
+        let mut record = fixture();
+        let at = now();
+        record.expires_at = at + 240;
+        record.host.reconnect_until = Some(at + 125);
+        record.seats[0].owner.reconnect_until = Some(at + 15);
+        record.seats[1].owner.reconnect_until = Some(at + 80);
+        let host_id = record.host.player_id.clone();
+        let human_id = record.seats[0].owner.player_id.clone();
+        let bot_id = record.seats[1].owner.player_id.clone();
+        let relay = state();
+        assert_eq!(record.prepare_restore_at(at), Some(false));
+        record.restore(&relay, at).unwrap();
+        let host_elapsed = relay.players.get(&host_id).unwrap().disconnected_at.unwrap().elapsed();
+        let human_elapsed = relay.players.get(&human_id).unwrap().disconnected_at.unwrap().elapsed();
+        let bot_elapsed = relay.players.get(&bot_id).unwrap().disconnected_at.unwrap().elapsed();
+        assert!(host_elapsed < Duration::from_secs(5));
+        assert!(human_elapsed >= Duration::from_secs(110));
+        assert!(bot_elapsed >= Duration::from_secs(45));
+        assert!(human_elapsed.saturating_sub(bot_elapsed) >= Duration::from_secs(60));
     }
 
     #[test]
@@ -593,6 +735,18 @@ mod tests {
         {
             let mut room = relay.rooms.get_mut(&record.room_id).unwrap();
             invalidate(&relay, &mut room).unwrap();
+            room.remove_player(&record.seats[1].owner.player_id).unwrap();
+        }
+        // The journal still names the frozen original roster. A deliberate
+        // departure revoked its cold authority, not the live host's session.
+        assert!(matches!(resume_retained_room_sync(&relay, host_id, wrong.clone()), Err(ServerError::InvalidResumeToken)));
+        let mut wrong_deck = spec.clone();
+        wrong_deck.player_decks[0].deck_name = "wrong deck".into();
+        assert!(matches!(resume_retained_room_sync(&relay, host_id, wrong_deck), Err(ServerError::InvalidResumeToken)));
+        assert!(matches!(resume_retained_room_sync(&relay, host_id, spec.clone()), Err(ServerError::RetainedGameGone)));
+        assert!(crate::lobby::resume_room_sync(&relay, host_id, spec.clone()).is_ok());
+        {
+            let mut room = relay.rooms.get_mut(&record.room_id).unwrap();
             room.status = RoomStatus::Lobby;
             room.replay = None;
         }

@@ -13,7 +13,7 @@ use crate::state::ServerState;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 const STALE_CONNECTED_TIMEOUT: Duration = Duration::from_secs(180);
 const IN_GAME_DISCONNECTED_GRACE: Duration = Duration::from_secs(3600);
-const RECONNECT_ABORT_MARGIN: Duration = Duration::from_secs(5);
+pub(crate) const RECONNECT_ABORT_MARGIN: Duration = Duration::from_secs(5);
 
 pub async fn cleanup_loop(state: Arc<ServerState>) {
     let mut ticker = tokio::time::interval(CLEANUP_INTERVAL);
@@ -408,6 +408,7 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                 );
                 return;
             }
+            if !player.connected { return; } // duplicate teardown must not reset the deadline
             player.connected = false;
             player.disconnected_at = Some(Instant::now());
             (player.username.clone(), player.room_id.clone())
