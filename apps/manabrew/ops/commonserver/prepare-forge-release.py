@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
@@ -103,6 +104,128 @@ def source_plan(source, baseline, revision, native_baseline=None):
             "webImageSourceChanged": "webimage" in web_impact,
             "relayCompatibilityReview": bool(components and
                 "relay-review" in (web_impact | native_impact))}
+
+
+HOSTED_NODES = tuple("manabrew-commonserver-forge-" + suffix for suffix in
+                     ("reserve", "duel", "stack-overflow", "war-of-the-spark"))
+WEB_URL = "http://127.0.0.1:18087"
+
+
+def live_snapshot(remote):
+    def fetch(name):
+        return remote("curl", "--fail", "--silent", "--show-error", "--max-time",
+                      "30", WEB_URL + "/" + name, timeout=45)
+
+    manifest_bytes = fetch("offline-assets.json")
+    manifest = json.loads(manifest_bytes)
+    version = manifest["version"]
+    if not re.fullmatch(r"[a-f0-9]{20}", version):
+        raise ValueError("Invalid live web version")
+    info_entries = [entry for entry in manifest["files"]
+                    if entry["url"] == "/forge-build-info.json"]
+    if len(info_entries) > 1:
+        raise ValueError("Ambiguous live Forge build identity")
+    info = None
+    info_sha = None
+    if info_entries:
+        data = fetch("forge-build-info.json")
+        info_sha = hashlib.sha256(data).hexdigest()
+        if info_sha != info_entries[0]["sha256"] or len(data) != info_entries[0]["bytes"]:
+            raise ValueError("Live Forge build identity differs from manifest")
+        info = json.loads(data)
+        wasm_entries = [entry for entry in manifest["files"]
+                        if entry["sha256"] == info["forgeWebImageSha256"]
+                        and entry["url"].endswith(".wasm")]
+        if not wasm_entries:
+            raise ValueError("Live Forge WebImage is absent from manifest")
+    def inspect_nodes():
+        return remote("sudo", "-n", "docker", "inspect", "--format",
+                      "{{.Name}} {{.Id}} {{.Image}} {{.State.Running}}",
+                      *HOSTED_NODES, timeout=60)
+
+    raw = inspect_nodes()
+    nodes = {}
+    labels = {}
+    for line in raw.decode().splitlines():
+        name, cid, iid, running = line.split()
+        name = name.removeprefix("/")
+        if (name not in HOSTED_NODES or name in nodes or running != "true"
+                or not re.fullmatch(r"[a-f0-9]{64}", cid)):
+            raise ValueError("Unexpected or non-running hosted Forge node")
+        iid = image_id(iid)
+        if iid not in labels:
+            value = remote("sudo", "-n", "docker", "image", "inspect", "--format",
+                           '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}',
+                           iid, timeout=45).decode().strip().split(maxsplit=1)
+            if not value or image_id(value[0]) != iid:
+                raise ValueError("Native image identity drift")
+            label = value[1] if len(value) == 2 else ""
+            labels[iid] = label if HEX.fullmatch(label) else None
+        nodes[name] = {"containerId": cid, "imageId": iid, "sourceCommit": labels[iid]}
+    if set(nodes) != set(HOSTED_NODES):
+        raise ValueError("Incomplete hosted Forge node inventory")
+    # Refuse a mixed observation if a web release changed during inspection.
+    if fetch("offline-assets.json") != manifest_bytes or inspect_nodes() != raw:
+        raise ValueError("Live deployment changed during source inspection")
+    return {"webVersion": version,
+            "webManifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "webBuildInfoSha256": info_sha, "webBuildInfo": info, "nativeNodes": nodes}
+
+
+def plan_live(source, revision, snapshot):
+    target, tree = identity(source, revision)
+    info = snapshot["webBuildInfo"]
+    components = set()
+    changed = set()
+    relay_review = False
+    if info is None:
+        # Legacy deployments lack a manifest-bound source identity.
+        components.add("web")
+        engine_changed = True
+        deck_changes = False
+        relay_review = True
+    else:
+        web = info["sourceCommit"]
+        engine = info["forgeWebImageSourceCommit"]
+        if (identity(source, web) != (web, info["sourceTree"]) or
+                identity(source, engine) != (engine, info["forgeWebImageSourceTree"])):
+            raise ValueError("Live web source identity does not match Git")
+        paths = changes_since(source, web, target)
+        effects = set().union(*(impact(path) for path in paths))
+        changed.update(paths)
+        engine_paths = changes_since(source, engine, target)
+        engine_changed = any("webimage" in impact(path) for path in engine_paths)
+        deck_changes = "decks" in effects
+        if "web" in effects or engine_changed:
+            components.add("web")
+            relay_review |= "relay-review" in effects or any(
+                "relay-review" in impact(path) for path in engine_paths)
+    needs_native = []
+    compared = {}
+    for name, node in snapshot["nativeNodes"].items():
+        baseline = node["sourceCommit"]
+        if baseline is None:
+            components.add("native")
+            needs_native.append(name)
+            relay_review = True
+            continue
+        if baseline not in compared:
+            paths = changes_since(source, baseline, target)
+            compared[baseline] = set().union(*(impact(path) for path in paths))
+            changed.update(paths)
+        effects = compared[baseline]
+        if "native" in effects:
+            components.add("native")
+            needs_native.append(name)
+            relay_review |= "relay-review" in effects
+    selection = ("both" if len(components) == 2 else
+                 next(iter(components)) if components else "none")
+    return {"sourceCommit": target, "sourceTree": tree, "changedPaths": sorted(changed),
+            "components": selection, "deckChanges": deck_changes,
+            "deckOnly": deck_changes and not components,
+            "webImageSourceChanged": engine_changed,
+            "relayCompatibilityReview": relay_review,
+            "nativeNodesNeedingUpdate": sorted(needs_native), "live": snapshot}
 
 
 def sha(path):
@@ -258,6 +381,8 @@ def main():
     parser.add_argument("--revision", default="HEAD")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--components", choices=("both", "native", "web", "auto"))
+    parser.add_argument("--live", action="store_true",
+                        help="Resolve current source identities through the existing Commonserver read path")
     parser.add_argument("--compare", help="Exact deployed web/common source commit")
     parser.add_argument("--native-from", help="Exact native source if different from web")
     parser.add_argument("--reuse-webimage-from", type=Path,
@@ -268,11 +393,25 @@ def main():
     parser.add_argument("--build", action="store_true", help="Build, but do not deploy")
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
-    if bool(args.reuse_webimage_from) != bool(args.reuse_info_sha256):
-        parser.error("WebImage reuse requires both --reuse-webimage-from and --reuse-info-sha256")
-    if args.native_from and not args.compare:
-        parser.error("--native-from requires --compare")
-    if args.compare:
+    if args.live:
+        if args.compare or args.native_from or args.components not in (None, "auto"):
+            parser.error("--live resolves baselines and components itself")
+        if not HEX.fullmatch(args.revision):
+            parser.error("--live requires an exact target revision")
+        remote = runpy.run_path(str(Path(__file__).with_name("reconcile-deck-release.py")))["remote"]
+        plan = plan_live(source, args.revision, live_snapshot(remote))
+        if args.reuse_webimage_from and not args.reuse_info_sha256:
+            args.reuse_info_sha256 = plan["live"]["webBuildInfoSha256"]
+            if args.reuse_info_sha256 is None:
+                # The initial legacy deployment has no verified cache identity.
+                args.reuse_webimage_from = None
+        if not args.build or plan["components"] == "none":
+            print(json.dumps({"status": "no-engine-build" if args.build else "planned",
+                              **plan}, sort_keys=True))
+            return
+        components = plan["components"]
+        revision = plan["sourceCommit"]
+    elif args.compare:
         if args.components not in (None, "auto"):
             parser.error("--compare selects components automatically")
         plan = source_plan(source, args.compare, args.revision, args.native_from)
@@ -283,11 +422,15 @@ def main():
         components = plan["components"]
         revision = plan["sourceCommit"]
     else:
+        if args.native_from:
+            parser.error("--native-from requires --compare")
         if args.components == "auto":
-            parser.error("automatic selection requires --compare")
+            parser.error("automatic selection requires --compare or --live")
         plan = None
         components = args.components or "both"
         revision = args.revision
+    if bool(args.reuse_webimage_from) != bool(args.reuse_info_sha256):
+        parser.error("WebImage reuse requires both a candidate and verified metadata hash")
     if args.build:
         if args.output is None:
             parser.error("--build requires a new --output directory")

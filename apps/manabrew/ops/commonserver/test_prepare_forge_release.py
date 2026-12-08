@@ -281,6 +281,77 @@ else:
             self.prepare("new", "web", target, self.root / "old",
                          first["webBuildInfoSha256"])
 
+    def live_fixture(self, web_info=None, native=None, changed_manifest=False,
+                     wrong_info=False, changed_nodes=False):
+        native = native or [self.commit] * 4
+        raw_info = json.dumps(web_info).encode() if web_info is not None else None
+        entries = []
+        if raw_info is not None:
+            entries.append({"url": "/forge-build-info.json", "bytes": len(raw_info),
+                            "sha256": module.hashlib.sha256(raw_info).hexdigest()})
+            entries.append({"url": "/forge.wasm", "bytes": 40,
+                            "sha256": web_info["forgeWebImageSha256"]})
+        manifest = json.dumps({"version": "a" * 20, "files": entries}).encode()
+        manifest_calls = 0
+        node_calls = 0
+
+        def remote(*args, **kwargs):
+            nonlocal manifest_calls, node_calls
+            if args[0] == "curl":
+                if args[-1].endswith("offline-assets.json"):
+                    manifest_calls += 1
+                    return manifest + (b" " if changed_manifest and manifest_calls > 1 else b"")
+                if args[-1].endswith("forge-build-info.json"):
+                    return raw_info + (b" " if wrong_info else b"")
+            if args[3] == "inspect":
+                node_calls += 1
+                offset = 1 if changed_nodes and node_calls > 1 else 0
+                return ("\n".join(f"/{name} {i + 16 + offset:064x} sha256:{i + 1:064x} true"
+                                  for i, name in enumerate(module.HOSTED_NODES))).encode()
+            if args[3:5] == ("image", "inspect"):
+                iid = args[-1]
+                label = native[int(iid.split(":")[1], 16) - 1]
+                return f"{iid} {label or '<no value>'}".encode()
+            raise AssertionError(args)
+
+        return remote
+
+    def test_live_legacy_web_is_conservatively_rebuilt(self):
+        snapshot = module.live_snapshot(self.live_fixture())
+        plan = module.plan_live(self.source, self.commit, snapshot)
+        self.assertEqual(plan["components"], "web")
+        self.assertTrue(plan["webImageSourceChanged"])
+        self.assertEqual(plan["nativeNodesNeedingUpdate"], [])
+
+    def test_live_exact_web_and_mixed_native_versions(self):
+        web = self.prepare("web", "web")
+        info = json.loads((Path(web["webDist"]) / "forge-build-info.json").read_text())
+        target = self.commit_path("apps/manabrew/manabrew-rs/crates/self-hosted-node/src/host.rs")
+        snapshot = module.live_snapshot(self.live_fixture(info, [target, self.commit, target, None]))
+        plan = module.plan_live(self.source, target, snapshot)
+        self.assertEqual(plan["components"], "native")
+        self.assertEqual(plan["nativeNodesNeedingUpdate"],
+                         sorted([module.HOSTED_NODES[1], module.HOSTED_NODES[3]]))
+
+    def test_live_web_app_revision_does_not_hide_stale_engine(self):
+        old = self.prepare("old", "web")
+        info = json.loads((Path(old["webDist"]) / "forge-build-info.json").read_text())
+        target = self.commit_path("apps/manabrew/patches/forge-ai-test.patch")
+        info.update(sourceCommit=target, sourceTree=self.git("rev-parse", "HEAD^{tree}"))
+        snapshot = module.live_snapshot(self.live_fixture(info, [target] * 4))
+        plan = module.plan_live(self.source, target, snapshot)
+        self.assertEqual(plan["components"], "web")
+        self.assertTrue(plan["webImageSourceChanged"])
+
+    def test_live_refuses_manifest_drift_and_bad_metadata(self):
+        web = self.prepare("web", "web")
+        info = json.loads((Path(web["webDist"]) / "forge-build-info.json").read_text())
+        for remote in (self.live_fixture(info, changed_manifest=True),
+                       self.live_fixture(info, wrong_info=True),
+                       self.live_fixture(info, changed_nodes=True)):
+            with self.assertRaises(ValueError):
+                module.live_snapshot(remote)
+
     def test_refuses_unpinned_revision_and_inside_source_output(self):
         with self.assertRaises(ValueError):
             self.prepare("wrong", revision="main")
