@@ -121,6 +121,92 @@ class ReconcileTests(unittest.TestCase):
             sync.reconcile(self.root, apply=True)
 
 
+class ForgePreparationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.source = self.root / "release-source"
+        self.plan = {"components": "native", "sourceCommit": REV, "sourceTree": "a" * 40,
+                     "relayCompatibilityReview": False}
+        self.calls = []
+        self.tool = {"plan_live": lambda *args: self.plan, "live_snapshot": lambda _: {},
+                     "prepare": self.build, "verify_native_image": self.verify_image}
+        ctx = patch.object(sync, "forge_tool", return_value=self.tool)
+        ctx.start()
+        self.addCleanup(ctx.stop)
+
+    def verify_image(self, container, iid, commit, tree):
+        self.assertEqual((container, commit, tree), ("podman", REV, "a" * 40))
+        return iid
+
+    def build(self, source, candidate, revision, components, container):
+        self.calls.append((source, revision, components, container))
+        candidate.mkdir()
+        return {"status": "built", "candidate": str(candidate), "sourceCommit": REV,
+                "sourceTree": "a" * 40, "nativeImageId": "sha256:" + "b" * 64}
+
+    def prepare(self, apply=True):
+        return sync.prepare_forge_candidate(self.root, self.source, REV, apply)
+
+    def test_noop_does_not_build_or_create_candidate_directory(self):
+        self.plan["components"] = "none"
+        self.assertEqual(self.prepare()["status"], "unchanged")
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.root / "forge-candidates").exists())
+
+    def test_dry_run_never_builds(self):
+        self.assertEqual(self.prepare(False)["status"], "planned")
+        self.assertEqual(self.calls, [])
+
+    def test_timer_reuses_exact_prepared_candidate_without_second_build(self):
+        first = self.prepare()
+        second = self.prepare()
+        self.assertEqual(first["status"], "prepared")
+        self.assertEqual(first["activation"], "not-attempted")
+        self.assertFalse(first["reused"])
+        self.assertTrue(second["reused"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(first["candidate"], second["candidate"])
+
+    def test_incomplete_candidate_is_not_overwritten_or_rebuilt(self):
+        candidate = self.root / "forge-candidates" / (REV + "-native")
+        candidate.mkdir(parents=True)
+        (candidate / "partial").write_text("evidence")
+        with self.assertRaisesRegex(RuntimeError, "Incomplete Forge candidate"):
+            self.prepare()
+        self.assertEqual(self.calls, [])
+        self.assertTrue((candidate / "partial").exists())
+
+    def test_candidate_metadata_cannot_claim_a_different_source(self):
+        result = self.prepare()
+        record = Path(result["candidate"]) / "prepared.json"
+        data = json.loads(record.read_text())
+        data["sourceTree"] = "d" * 40
+        record.write_text(json.dumps(data))
+        with self.assertRaisesRegex(RuntimeError, "source identity"):
+            self.prepare()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_native_image_drift_is_not_success(self):
+        self.prepare()
+        self.tool["verify_native_image"] = lambda *args: "wrong"
+        with self.assertRaisesRegex(RuntimeError, "image is unavailable"):
+            self.prepare()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_release_mode_keeps_existing_deck_reconcile_in_same_run(self):
+        with patch.object(sync, "reconcile", return_value={"status": "unchanged"}) as decks, \
+                patch.object(sync, "command", return_value=REV.encode()), \
+                patch.object(sync, "prepare_forge_candidate", return_value={"status": "prepared"}) as forge:
+            result = sync.reconcile_release(self.root, apply=True)
+        self.assertEqual(result["decks"]["status"], "unchanged")
+        self.assertEqual(result["forge"]["status"], "prepared")
+        decks.assert_called_once_with(self.root, True, source=self.source,
+                                      refresh=sync.refresh_release_source)
+        forge.assert_called_once_with(self.root, self.source, REV, True)
+
+
 class LiveStateTests(unittest.TestCase):
     def test_payload_is_hash_bound_to_manifest(self):
         payload = json.dumps({"decks": [{"slug": "deck", "sourceHash": "4" * 64}]}).encode()
