@@ -570,7 +570,7 @@ fn broadcast_to_lobby(state: &Arc<ServerState>, msg: &ServerMessage) {
 }
 
 fn advertised_features(state: &Arc<ServerState>) -> Vec<String> {
-    crate::protocol::FEATURES
+    let mut features: Vec<String> = crate::protocol::FEATURES
         .iter()
         .filter(|f| {
             state.direct_transport
@@ -578,7 +578,11 @@ fn advertised_features(state: &Arc<ServerState>) -> Vec<String> {
                     && **f != crate::protocol::FEATURE_PEER_SIGNAL)
         })
         .map(|f| f.to_string())
-        .collect()
+        .collect();
+    if state.recovery.is_some() {
+        features.push(crate::protocol::FEATURE_DURABLE_HOSTED_RELAY.into());
+    }
+    features
 }
 
 /// Pushes the room's data-plane roster to its members only.
@@ -1417,6 +1421,18 @@ async fn authenticate(
                     return Err(ServerError::DuplicateUsername(username));
                 }
 
+                if state.recovery.is_some() {
+                    if let Err(error) = crate::recovery::before_reclaim(state, &session.player_id,
+                        session.room_id.as_deref(), &identities, name_verified, service)
+                    {
+                        send_msg(sender, &ServerMessage::AuthResult {
+                            success: false, player_id: None, reconnected: None,
+                            error: Some(error.to_string()), features: advertised_features(state),
+                            art_base_url: state.art_base_url.clone(),
+                        });
+                        return Err(error);
+                    }
+                }
                 if session.connected {
                     if session.sender_closed {
                         warn!(
@@ -1582,6 +1598,7 @@ fn reclaim_session(
     if let Some(rid) = &room_id {
         if let Some(mut room) = state.rooms.get_mut(rid) {
             room.set_connected(existing_pid, true);
+            crate::recovery::refresh_connected(state, &mut room);
         }
         let parent_id = state
             .rooms
@@ -2193,10 +2210,13 @@ fn handle_client_message(
                 .and_then(|room_id| state.rooms.get_mut(&room_id))
                 .filter(|room| room.is_host(player_id) && room.status == RoomStatus::InGame)
                 .and_then(|mut room| {
-                    room.replay
-                        .as_mut()
-                        .filter(|replay| replay.game_id == game_id)
-                        .map(|replay| replay.record_outcome(outcome))
+                    if !room.replay.as_ref().is_some_and(|replay| replay.game_id == game_id) {
+                        return None;
+                    }
+                    // A reported outcome closes the retained recovery boundary.
+                    // Commit its invalidation before accepting terminal evidence.
+                    crate::recovery::invalidate(state, &mut room).ok()?;
+                    room.replay.as_mut().map(|replay| replay.record_outcome(outcome))
                 })
                 .is_some();
             metrics::record_game_outcome_report(if recorded {

@@ -13,6 +13,7 @@ const MAX_ENTRIES: usize = 50_000;
 const MAX_JOURNALS_PER_NODE: usize = 4;
 const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
 const RETAINED_NAME: &str = "retained.journal";
+const RETAINED_PENDING: &str = ".retained.journal.new";
 const PROMPT_RESERVATION: u32 = 65_536;
 
 // The release Dockerfile pins Rust 1.88. File::try_lock is unstable there;
@@ -62,6 +63,19 @@ pub(super) fn prepare_retained_startup(config: &crate::config::Config) -> Result
     private_root(&root)?;
     let root_lock = File::open(&root).map_err(|_| "cannot open recovery directory")?;
     try_exclusive_lock(&root_lock, "recovery directory already owned or locking unavailable")?;
+    // The start record is committed to its private temporary file before
+    // publication. Under the exclusive root lock, an interrupted temporary
+    // file cannot have been acknowledged to the worker or any client.
+    let pending = root.join(RETAINED_PENDING);
+    match fs::symlink_metadata(&pending) {
+        Ok(_) => {
+            drop(private_open(&pending, false)?);
+            fs::remove_file(&pending).and_then(|_| root_lock.sync_all())
+                .map_err(|_| "cannot clear interrupted retained journal creation")?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("cannot inspect interrupted retained journal".into()),
+    }
     let path = root.join(RETAINED_NAME);
     let journal = match fs::symlink_metadata(&path) {
         Ok(_) => {
@@ -319,8 +333,15 @@ impl Store {
                 }
             }
         }
-        let path = if binding.is_some() {
-            root.join(RETAINED_NAME)
+        let final_path = binding.as_ref().map(|_| root.join(RETAINED_NAME));
+        if let Some(path) = &final_path {
+            match fs::symlink_metadata(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err("retained recovery journal already exists or is inaccessible".into()),
+            }
+        }
+        let path = if final_path.is_some() {
+            root.join(RETAINED_PENDING)
         } else {
             root.join(format!("{}.journal", uuid::Uuid::new_v4()))
         };
@@ -335,7 +356,15 @@ impl Store {
         if let Some(binding) = &store.history.binding {
             record["retainedBinding"] = binding.clone();
         }
-        let result = store.append(&record).map_err(String::from).and_then(|_| store.sync_directory());
+        let result = store.append(&record).map_err(String::from).and_then(|_| {
+            if let Some(path) = final_path {
+                // A retained host holds the exclusive directory lock for
+                // its lifetime. No other retained writer may replace this.
+                fs::rename(&store.path, &path).map_err(|_| "cannot publish retained journal")?;
+                store.path = path;
+            }
+            store.sync_directory()
+        });
         if let Err(error) = result {
             let _ = store.invalidate();
             return Err(error);
@@ -551,7 +580,7 @@ impl Store {
         Ok(())
     }
 
-    fn retire(&mut self) -> Result<(), String> {
+    pub(super) fn retire(&mut self) -> Result<(), String> {
         if self.invalidated || self.history.binding.is_none() {
             return Ok(());
         }

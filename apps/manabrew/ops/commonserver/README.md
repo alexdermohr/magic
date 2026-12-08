@@ -210,3 +210,58 @@ bots and a real two-browser game continuation require separate tests before
 claiming complete recovery. Apply the relay configuration only through the
 coordinated release with an empty lobby, retained rollback and post-switch
 functional checks.
+
+## Durable hosted Forge relay authority (opt-in)
+
+The relay can restore the original hosted Forge room and seat identities after
+a process restart. Set `MANABREW_RELAY_RECOVERY_DIR` to an absolute, private
+(mode 0700), persistent directory owned by the relay user. Mount it outside the
+container's disposable writable layer. Only one relay process may own this
+directory. Do not copy records or identity material into logs or share the
+directory with a second active relay. The host must use its existing durable
+Forge journal and stable cold-recovery device identity; native bots need the
+host-derived device proof. The relay stores frozen room/start/seat authority,
+not engine state, prompts or a second game journal.
+
+This is disabled by default. It requires identity proof for every original
+seat; a legacy identity-less game is not durable. The format-2 record
+persists each owner's original disconnect deadline separately from the
+room's heartbeat retention horizon. Reclaim clears only that owner's
+deadline; a relay restart durably assigns deadlines only to previously
+connected owners. Repeated restarts or duplicate disconnects do not renew
+an existing grace period. A genuinely expired original seat, terminal
+outcomes and explicit forfeiture/roster changes invalidate the frozen start
+authority rather than resurrect a stale roster. Expired records are removed;
+malformed, unsupported-version or insecure final records fail startup
+closed. No production store has yet been enabled; start with an empty private
+directory, never silently reinterpret a format-1 test record.
+If a dedicated cold host has no journal, it explicitly leaves its own
+orphan room on a durable relay before creating a fresh one. An incomplete
+unpublished journal start file is discarded under the exclusive host lock.
+A complete stale journal is retired byte-for-byte only after the durable
+relay explicitly confirms authoritative absence, a terminal game, or
+revocation after a roster departure against the original frozen game and
+room token. A live host may still resume its reduced roster on the same relay;
+a cold host cannot yet reconstruct a partial original roster. In the latter
+case it archives its journal, aborts the orphan and opens a fresh table.
+Identity mismatches, ambiguous rejection, transport
+errors and malformed final records do not authorize retirement. Archived
+journals still count against the existing bounded evidence capacity.
+The host cannot recreate a missing engine journal from relay metadata; the
+interrupted game is aborted, not falsely resumed.
+
+For isolated qualification run `scripts/forge-tests/hosted-relay-worker-loss.mjs`
+with `MANABREW_ISOLATED_HOSTED_TEST=1`,
+`MANABREW_TEST_NATIVE_NODE`, `MANABREW_TEST_NATIVE_RELAY` and
+`MANABREW_TEST_NATIVE_ASSETS` pointing to matching qualified local artifacts,
+`MANABREW_TEST_DURABLE_RELAY=1` and `MANABREW_TEST_HOST_OWNED_BOTS=1`.
+Run separately with `MANABREW_TEST_WORKER_FAULT=relay-restart`,
+`both-loss`, `before-journal`, and `after-authority`. The combined-loss test requires original game,
+human and native bot identities, rejects foreign device proofs, checks
+continuation of an actual Forge decision and verifies that a terminal game
+cannot be resurrected after another relay restart. The two boundary tests
+suspend the actual host before journal publication or after terminal relay
+invalidation, kill both processes and require a fresh playable Commander
+game, not merely a healthy listener. The before-journal test also injects
+a synthetic torn unpublished start file. Keep the production deployment
+unchanged until the reviewed release and rollback are qualified.

@@ -91,8 +91,7 @@ async fn main() {
         .official_key
         .as_deref()
         .and_then(seal::MessageSealer::from_secret);
-    let state = Arc::new(
-        state::ServerState::new(
+    let mut relay_state = state::ServerState::new(
             config.server_key.clone(),
             config.max_rooms,
             config.official_key.clone(),
@@ -101,8 +100,13 @@ async fn main() {
             seal,
         )
         .with_art_base_url(config.art_base_url.clone())
-        .with_direct_transport(config.direct_transport, config.ice_servers.clone()),
-    );
+        .with_direct_transport(config.direct_transport, config.ice_servers.clone());
+    if let Some(root) = std::env::var_os("MANABREW_RELAY_RECOVERY_DIR") {
+        relay_state = relay_state.with_recovery_store(root.into())
+            .expect("Cannot establish durable relay authority");
+        tracing::info!(rooms=relay_state.rooms.len(), "Durable relay authority enabled");
+    }
+    let state = Arc::new(relay_state);
 
     // Serving art is the reason to run a relay of your own: one machine holds
     // the images so nobody else downloads 8GB of them.
