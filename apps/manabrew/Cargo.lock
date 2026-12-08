@@ -4592,6 +4592,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dashmap 6.1.0",
+ "fs4",
  "futures-util",
  "manabrew-art-cache",
  "manabrew-lan-discovery",
