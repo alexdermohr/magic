@@ -684,6 +684,22 @@ def activate_forge(root, version, manifest_sha, image_id, commit, tree, relay_im
     activate(root, version, manifest_sha, apply)
 
 
+def activate_web_from(root, version, manifest_sha, base_version, base_manifest_sha, apply=False):
+    # A web-only engine update also needs a fresh exact base; it does not
+    # require a native rotation or a different deployment lock.
+    require(re.fullmatch(r"[a-f0-9]{20}", base_version) and
+            re.fullmatch(r"[a-f0-9]{64}", base_manifest_sha), "Invalid expected web base")
+    current = live_version()
+    require(current in (base_version, version), "Web base version changed; no activation")
+    old_sha = digest(regular(root / "releases" / current / "dist/offline-assets.json"))
+    require(old_sha == (manifest_sha if current == version else base_manifest_sha),
+            "Web base manifest changed; no activation")
+    if current != version:
+        empty_games(4)
+        empty_authority()
+    activate(root, version, manifest_sha, apply)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="staged 20-character asset release version")
@@ -701,10 +717,12 @@ def main():
     parser.add_argument("--web-from-manifest-sha256")
     args = parser.parse_args()
     native = (args.native_image_id, args.native_source_commit,
-              args.native_source_tree, args.qualified_relay_image_id,
-              args.native_from_image_id, args.web_from_version, args.web_from_manifest_sha256)
-    if any(native) and (not all(native) or args.deck_only_from):
+              args.native_source_tree, args.qualified_relay_image_id, args.native_from_image_id)
+    web_base = (args.web_from_version, args.web_from_manifest_sha256)
+    if any(native) and (not all(native) or not all(web_base) or args.deck_only_from):
         parser.error("Native rotation requires candidate and exact live-base identities, no deck-only mode")
+    if any(web_base) and (not all(web_base) or args.deck_only_from):
+        parser.error("Exact web-base activation requires both base identities, no deck-only mode")
     def interrupted(signum, frame):
         raise KeyboardInterrupt("Activation interrupted")
 
@@ -712,7 +730,9 @@ def main():
     with (ROOT / "relay-reconnect-rollout.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.native_image_id:
-            activate_forge(ROOT, args.version, args.manifest_sha256, *native, args.apply)
+            activate_forge(ROOT, args.version, args.manifest_sha256, *native, *web_base, args.apply)
+        elif args.web_from_version:
+            activate_web_from(ROOT, args.version, args.manifest_sha256, *web_base, args.apply)
         else:
             activate(ROOT, args.version, args.manifest_sha256, args.apply, args.deck_only_from)
 
