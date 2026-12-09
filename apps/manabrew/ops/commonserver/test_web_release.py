@@ -43,6 +43,65 @@ class ReleaseTest(unittest.TestCase):
         self.old, self.old_sha = make_release(self.root, OLD)
         self.new, self.sha = make_release(self.root, NEW)
 
+    def pending_web(self):
+        release.begin_recovery(self.root, {"kind": "web", "oldId": "old",
+            "oldVersion": OLD, "oldManifest": self.old_sha, "targetVersion": NEW,
+            "targetManifest": self.sha, "image": "sha256:image"})
+
+    def test_hard_interruption_after_web_rename_restores_old_release(self):
+        containers, _, candidate, backup = self.fixture()
+        self.pending_web()
+        release.docker("create", "--name", candidate)
+        release.docker("stop", "old")
+        release.docker("rename", "old", backup)
+        release.docker("rename", "new", release.WEB)
+        # Re-enter as a new invocation: no in-memory exception or finally path.
+        self.assertEqual(release.recover_release(self.root), "rolled-back-web")
+        self.assertEqual(containers["old"]["Name"], "/" + release.WEB)
+        self.assertTrue(containers["old"]["State"]["Running"])
+        self.assertEqual(containers["new"]["Name"], "/" + candidate)
+        self.assertFalse(containers["new"]["State"]["Running"])
+        self.assertEqual(release.recover_release(self.root), "none")
+
+    def test_hard_interruption_after_healthy_web_start_keeps_target(self):
+        containers, events, candidate, backup = self.fixture()
+        self.pending_web()
+        release.docker("create", "--name", candidate)
+        release.docker("stop", "old")
+        release.docker("rename", "old", backup)
+        release.docker("rename", "new", release.WEB)
+        release.docker("start", "new")
+        before = list(events)
+        self.assertEqual(release.recover_release(self.root), "completed-web")
+        self.assertEqual(events, before)
+        self.assertEqual(containers["new"]["Name"], "/" + release.WEB)
+        self.assertTrue(containers["new"]["State"]["Running"])
+        self.assertEqual(release.recover_release(self.root), "none")
+
+    def test_corrupt_target_web_can_still_roll_back(self):
+        containers, _, candidate, backup = self.fixture()
+        self.pending_web()
+        release.docker("create", "--name", candidate)
+        release.docker("stop", "old")
+        release.docker("rename", "old", backup)
+        release.docker("rename", "new", release.WEB)
+        release.docker("start", "new")
+        (self.new / "dist/index.html").write_bytes(b"corrupt")
+        self.assertEqual(release.recover_release(self.root), "rolled-back-web")
+        self.assertTrue(containers["old"]["State"]["Running"])
+        self.assertFalse(containers["new"]["State"]["Running"])
+
+    def test_web_recovery_never_touches_unrelated_container(self):
+        containers, events, candidate, _ = self.fixture()
+        self.pending_web()
+        release.docker("create", "--name", candidate)
+        containers["new"]["Image"] = "sha256:unrelated"
+        before = list(events)
+        with self.assertRaisesRegex(RuntimeError, "Web image changed"):
+            release.recover_release(self.root)
+        self.assertEqual(events, before)
+        self.assertIsNotNone(release.read_recovery(self.root))
+
     def test_hash_and_complete_manifest(self):
         self.assertEqual(release.verify_release(self.root, NEW, self.sha), self.new)
         (self.new / "dist/index.html").write_bytes(b"corrupt")
@@ -350,7 +409,8 @@ class NativeReleaseTest(unittest.TestCase):
     def empty_games(self, count=None):
         if self.busy_after_close and not self.containers[release.FRONTDOOR]["State"]["Running"]:
             raise RuntimeError("Connected human or bot; no activation")
-        running = sum(self.containers[n]["State"]["Running"] for n in release.FORGE_NODES)
+        running = sum(self.containers[n]["State"]["Running"] for n in release.FORGE_NODES
+                      if n in self.containers)
         if count is not None:
             self.assertEqual(running, count)
 
@@ -469,6 +529,72 @@ class NativeReleaseTest(unittest.TestCase):
                 self.rotate()
         self.assert_original_live()
         self.assertEqual(self.events[-1], ("start", release.FRONTDOOR))
+
+    def pending_native(self):
+        # Persist only actual preimages; construct the cut by performing the
+        # exact individual Docker operations, then discard in-memory state.
+        nodes, files = release.native_plan(self.root, self.NEW, self.NEW_REF)
+        staged = release.prepare_compose_files(files, self.COMMIT)
+        release.begin_recovery(self.root, release.native_recovery_record(
+            self.root, nodes, files, release.inspect(release.FRONTDOOR),
+            ("same-relay", "same-start"), self.NEW, self.COMMIT, self.TREE,
+            self.RELAY_IMAGE))
+        for path in staged.values():
+            path.unlink()
+        self.assertIsNotNone(release.read_recovery(self.root))
+
+    def test_hard_cut_mid_native_rotation_replays_durable_preimages(self):
+        self.pending_native()
+        release.docker("stop", "front")
+        for i in range(4):
+            release.docker("stop", self.containers[release.FORGE_NODES[i]]["Id"])
+        release.write_file(self.path, self.replacement, self.path.stat().st_mode & 0o777)
+        release.compose_up(self.path, "forge-test", "node0")
+        # A missing container is also a valid crash cut of Compose recreate.
+        del self.containers[release.FORGE_NODES[1]]
+        self.bind("fetch", lambda *_: (b"", {}))
+        self.bind("relay_health", lambda: {"status": "ok", "rooms": 4})
+        self.assertEqual(release.recover_release(self.root), "rolled-back-native")
+        self.assert_original_live()
+        self.assertEqual(release.recover_release(self.root), "none")
+
+    def test_hard_cut_after_all_native_hosts_started_keeps_qualified_target(self):
+        self.pending_native()
+        release.docker("stop", "front")
+        for name in release.FORGE_NODES:
+            release.docker("stop", self.containers[name]["Id"])
+        release.write_file(self.path, self.replacement, self.path.stat().st_mode & 0o777)
+        for i in range(4):
+            release.compose_up(self.path, "forge-test", f"node{i}")
+        self.bind("fetch", lambda *_: (b"", {}))
+        self.bind("relay_health", lambda: {"status": "ok", "rooms": 4})
+        before = len(self.events)
+        self.assertEqual(release.recover_release(self.root), "completed-native")
+        self.assertEqual(self.events[before:], [("start", release.FRONTDOOR)])
+        self.assertEqual(self.path.read_bytes(), self.replacement)
+        self.assertEqual(release.recover_release(self.root), "none")
+
+    def test_hard_cut_retained_game_restores_ingress_but_preserves_hosts(self):
+        self.pending_native()
+        release.docker("stop", "front")
+        before = len(self.events)
+        with patch.object(release, "empty_games", side_effect=RuntimeError("Retained game")):
+            with self.assertRaisesRegex(RuntimeError, "Retained game"):
+                release.recover_release(self.root)
+        self.assertEqual(self.events[before:], [("start", release.FRONTDOOR)])
+        self.assert_original_live()
+        self.assertIsNotNone(release.read_recovery(self.root))
+
+    def test_hard_cut_changed_compose_preimage_does_not_overwrite(self):
+        self.pending_native()
+        release.docker("stop", "front")
+        self.path.write_bytes(b"foreign change")
+        before = len(self.events)
+        with self.assertRaisesRegex(RuntimeError, "preimage drift"):
+            release.recover_release(self.root)
+        self.assertEqual(self.events[before:], [("start", release.FRONTDOOR)])
+        self.assertEqual(self.path.read_bytes(), b"foreign change")
+        self.assertIsNotNone(release.read_recovery(self.root))
 
     def test_resource_constraint_drift_triggers_rollback(self):
         def drift(path, project, service):

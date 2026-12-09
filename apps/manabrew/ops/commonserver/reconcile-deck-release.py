@@ -691,6 +691,73 @@ def activate_prepared(components, result, live, relay, version, digest):
     return True
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def recover_forge(root):
+    # The remote journal is the authoritative recovery preimage. Call its
+    # recovery mode before requiring a healthy web or complete native inventory.
+    output = remote("python3", "-B", "-", "--recover",
+                    input=ACTIVATOR.read_bytes(), timeout=1200).decode().strip()
+    require(output in {"RELEASE_RECOVERY none", "RELEASE_RECOVERY completed-native",
+                       "RELEASE_RECOVERY rolled-back-native", "RELEASE_RECOVERY completed-web",
+                       "RELEASE_RECOVERY rolled-back-web"}, "Unknown remote recovery outcome")
+    outcome = output.split()[-1]
+    attempts = sorted((root / "forge-candidates").glob("*/activation-attempt.json"))
+    require(len(attempts) <= 1, "Multiple unresolved local activation attempts")
+    if attempts:
+        attempt = attempts[0]
+        require(attempt.is_file() and not attempt.is_symlink() and
+                attempt.parent.resolve() == attempt.parent,
+                "Invalid pending activation record")
+        record = json.loads(attempt.read_bytes())
+        tool = forge_tool()
+        live = tool["live_snapshot"](remote)
+        relay = relay_identity(root / "release-source", tool)
+        require(relay["imageId"] == record["relayImage"], "Recovery relay changed")
+        require(remote("sudo", "-n", "docker", "inspect", "--format", "{{.State.Running}}",
+                       "manabrew-commonserver-frontdoor").strip() == b"true",
+                "Recovery ingress is not running")
+        health = json.loads(remote("curl", "--fail", "--silent", "--show-error",
+                                  "http://127.0.0.1:19444/health"))
+        require(health["status"] == "ok" and health["rooms"] == 4,
+                "Recovery lobby not healthy")
+        current_web = (live["webVersion"], live["webManifestSha256"])
+        target_web = (record["targetWebVersion"], record["targetWebManifest"])
+        base_web = (record["baseWebVersion"], record["baseWebManifest"])
+        current_native = {name: n["imageId"] for name, n in live["nativeNodes"].items()}
+        base_native = record.get("baseNativeNodes")
+        if base_native is not None:
+            base_ok = current_native == base_native
+        else:
+            base_ok = set(current_native.values()) == set(record["baseNativeImages"])
+        if record["components"] in ("native", "both"):
+            native_ok = set(current_native.values()) == {record["targetNativeImage"]}
+        else:
+            native_ok = base_ok
+        require(current_web in (base_web, target_web) and (base_ok or native_ok),
+                "Recovery live state matches neither admitted base nor target")
+        complete = current_web == target_web and native_ok
+        # A failed target remains blocked on the same immutable candidate.
+        # A different relevant build is eligible on a later tick; never repeat
+        # an unchanged failed deployment automatically.
+        name = "activation-recovered.json" if complete else "activation-failed.json"
+        destination = attempt.with_name(name)
+        require(not destination.exists() and not destination.is_symlink(),
+                "Previous terminal activation evidence already exists")
+        attempt.rename(destination)
+        sync_directory(attempt.parent)
+        return {"status": "recovered", "remote": outcome,
+                "activation": "verified" if complete else "rolled-back-or-partial",
+                "candidate": str(attempt.parent)}
+    return {"status": "recovered", "remote": outcome} if outcome != "none" else None
+
+
 def require_resolved_activations(root):
     # A newer candidate must not bypass an unresolved older remote switch.
     for attempt in (root / "forge-candidates").glob("*/activation-attempt.json"):
@@ -714,6 +781,10 @@ def deliver_forge(root, source, revision, prepared):
     require(candidate.parent == root / "forge-candidates" and candidate.is_dir()
             and not candidate.is_symlink(), "Invalid prepared candidate path")
     attempt = candidate / "activation-attempt.json"
+    failure = candidate / "activation-failed.json"
+    if failure.exists() or failure.is_symlink():
+        return {**prepared, "status": "deferred",
+                "reason": "previous activation failed; inspect cause before retry"}
     result = json.loads((candidate / "prepared.json").read_bytes())
     binding = {**plan, "sourceCommit": prepared["candidateSourceCommit"],
                "sourceTree": prepared["candidateSourceTree"]}
@@ -747,12 +818,14 @@ def deliver_forge(root, source, revision, prepared):
         json.dump({"sourceCommit": result["sourceCommit"], "components": components,
                    "baseWebVersion": live["webVersion"], "baseWebManifest": live["webManifestSha256"],
                    "baseNativeImages": sorted({n["imageId"] for n in live["nativeNodes"].values()}),
+                   "baseNativeNodes": {name: n["imageId"] for name, n in live["nativeNodes"].items()},
                    "relayImage": relay["imageId"], "targetWebVersion": version,
                    "targetWebManifest": digest, "targetNativeImage": result.get("nativeImageId")},
                   stream, sort_keys=True)
         stream.write(chr(10))
         stream.flush()
         os.fsync(stream.fileno())
+    sync_directory(attempt.parent)
     if not activate_prepared(components, result, live, relay, version, digest):
         # Only the activator's explicit idle/base refusals are deferrals.
         observed = tool["live_snapshot"](remote)
@@ -765,6 +838,7 @@ def deliver_forge(root, source, revision, prepared):
         require(observed["webVersion"] in (live["webVersion"], version),
                 "Unexpected web state after activation refusal")
         attempt.unlink()
+        sync_directory(attempt.parent)
         return {**prepared, "status": "deferred", "reason": "remote activation refused"}
     published = tool["live_snapshot"](remote)
     require(published["webVersion"] == version and published["webManifestSha256"] == digest,
@@ -777,6 +851,7 @@ def deliver_forge(root, source, revision, prepared):
                 "Unrelated native nodes changed")
     require(relay_identity(source, tool) == relay, "Relay changed during activation")
     attempt.unlink()
+    sync_directory(attempt.parent)
     return {**prepared, "status": "activated", "activation": "verified",
             "webVersion": version, "webManifestSha256": digest,
             "nativeImageIds": sorted({n["imageId"] for n in published["nativeNodes"].values()})}
@@ -818,6 +893,10 @@ def main():
     # Commonserver release serialization remains in activate-web-release.py.
     with (root / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        recovered = recover_forge(root) if args.apply else None
+        if recovered is not None:
+            print(json.dumps({"forge": recovered}), flush=True)
+            return
         result = (reconcile_release(root, args.apply, activate_forge=args.activate_forge)
                   if args.prepare_forge
                   else reconcile(root, args.apply))

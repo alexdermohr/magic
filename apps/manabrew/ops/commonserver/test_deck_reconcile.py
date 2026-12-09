@@ -538,6 +538,53 @@ class ForgeDeliveryTests(unittest.TestCase):
         self.native_qualification.assert_not_called()
         self.stage_native.assert_not_called()
 
+    def pending_activation(self):
+        attempt = self.candidate / "activation-attempt.json"
+        attempt.write_text(json.dumps({
+            "sourceCommit": REV, "components": "both",
+            "baseWebVersion": OLD, "baseWebManifest": OLD_STATE[1],
+            "baseNativeImages": [self.old_image], "baseNativeNodes": {"host": self.old_image},
+            "relayImage": self.relay["imageId"], "targetWebVersion": NEW,
+            "targetWebManifest": NEW_STATE[1], "targetNativeImage": self.new_image}))
+        return attempt
+
+    def test_recovery_checks_remote_before_requiring_live_inventory(self):
+        self.live_snapshot.side_effect = AssertionError("Premature live snapshot")
+        with patch.object(sync, "remote", return_value=b"RELEASE_RECOVERY rolled-back-native") as call:
+            self.assertEqual(sync.recover_forge(self.root),
+                             {"status": "recovered", "remote": "rolled-back-native"})
+            self.assertEqual(call.call_args.args[-1], "--recover")
+            self.live_snapshot.assert_not_called()
+
+    def test_recovered_target_is_verified_and_original_attempt_retained(self):
+        attempt = self.pending_activation()
+        self.live_snapshot.side_effect = [self.published]
+        with patch.object(sync, "remote", side_effect=[
+                b"RELEASE_RECOVERY completed-web", b"true", b'{"status":"ok","rooms":4}']):
+            self.assertEqual(sync.recover_forge(self.root)["activation"], "verified")
+        self.assertFalse(attempt.exists())
+        self.assertTrue(attempt.with_name("activation-recovered.json").is_file())
+
+    def test_rolled_back_target_is_not_retried_on_unchanged_input(self):
+        attempt = self.pending_activation()
+        self.live_snapshot.side_effect = [self.live, self.live]
+        with patch.object(sync, "remote", side_effect=[
+                b"RELEASE_RECOVERY rolled-back-native", b"true", b'{"status":"ok","rooms":4}']):
+            self.assertEqual(sync.recover_forge(self.root)["activation"], "rolled-back-or-partial")
+        self.assertFalse(attempt.exists())
+        self.assertTrue(attempt.with_name("activation-failed.json").is_file())
+        self.assertEqual(self.deliver()["reason"], "previous activation failed; inspect cause before retry")
+        self.activate_prepared.assert_not_called()
+
+    def test_recovery_unrelated_live_identity_preserves_unresolved_attempt(self):
+        attempt = self.pending_activation()
+        self.live_snapshot.side_effect = [{**self.live, "webManifestSha256": "0" * 64}]
+        with patch.object(sync, "remote", side_effect=[
+                b"RELEASE_RECOVERY none", b"true", b'{"status":"ok","rooms":4}']):
+            with self.assertRaisesRegex(RuntimeError, "matches neither"):
+                sync.recover_forge(self.root)
+        self.assertTrue(attempt.exists())
+
     def test_candidate_qualification_is_cached_only_for_same_exact_inputs(self):
         count = []
         def check():

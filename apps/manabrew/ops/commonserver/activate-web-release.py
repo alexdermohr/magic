@@ -19,7 +19,14 @@ import urllib.request
 ROOT = Path.home() / ".local/share/manabrew-commonserver"
 WEB = "manabrew-commonserver-public-web"
 WEB_URL = "http://127.0.0.1:18087"
+WEB_BIND = "127.0.0.1:18087:80"
 RELAY_URL = "http://127.0.0.1:19444"
+RELAY_BINDINGS = {
+    "9443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19443"}],
+    "9444/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19444"}],
+}
+RELAY_AUTHORITY_VOLUME = "manabrew-commonserver-relay-authority"
+FORGE_NODE_PREFIX = "manabrew-commonserver-forge-"
 PUBLIC_URL = "https://magic.commonthing.net/lobby"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -134,7 +141,7 @@ def idle():
 
 def protected_snapshot():
     nodes = sorted(n for n in docker("ps", "--format", "{{.Names}}").splitlines()
-                   if n.startswith("manabrew-commonserver-forge-")
+                   if n.startswith(FORGE_NODE_PREFIX)
                    and "-rollback-" not in n and "-candidate-" not in n)
     require(len(nodes) == 4, "Unexpected Forge node count")
     result = []
@@ -195,6 +202,42 @@ def static_assets(release):
             if url != "/personal-decks.json" and not url.startswith("/a/")}
 
 
+RECOVERY_NAME = "release-recovery.json"
+
+
+def begin_recovery(root, record):
+    path = root / RECOVERY_NAME
+    require(not path.exists() and not path.is_symlink(),
+            "Unresolved release recovery; no activation")
+    write_file(path, json.dumps({"schema": 1, **record}, sort_keys=True).encode(), 0o600)
+
+
+def read_recovery(root):
+    path = root / RECOVERY_NAME
+    if not path.exists() and not path.is_symlink():
+        return None
+    require(regular(path).stat().st_uid == os.getuid() and
+            stat.S_IMODE(path.stat().st_mode) == 0o600 and path.stat().st_size <= 262144,
+            "Invalid private release recovery record")
+    record = json.loads(path.read_bytes())
+    require(record.get("schema") == 1 and record.get("kind") in ("native", "web"),
+            "Unsupported release recovery record")
+    return record
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def end_recovery(root):
+    (root / RECOVERY_NAME).unlink()
+    sync_directory(root)
+
+
 def activate(root, version, expected_sha, apply=False, deck_only_from=None):
     if deck_only_from is not None:
         require(re.fullmatch(r"[a-f0-9]{20}", deck_only_from), "Invalid deck-only base version")
@@ -226,8 +269,11 @@ def activate(root, version, expected_sha, apply=False, deck_only_from=None):
     print(f"WEB_RELEASE_PREFLIGHT_PASS {current} -> {version} {expected_sha}", flush=True)
     if not apply:
         return
+    begin_recovery(root, {"kind": "web", "oldId": old["Id"], "oldVersion": current,
+                          "oldManifest": old_sha, "targetVersion": version,
+                          "targetManifest": expected_sha, "image": old["Image"]})
     new_id = docker("create", "--name", candidate, "--restart", "unless-stopped",
-                    "--network", "bridge", "-p", "127.0.0.1:18087:80",
+                    "--network", "bridge", "-p", WEB_BIND,
                     "--workdir", "/srv", "-v", binds(release)[0], "-v", binds(release)[1],
                     "--entrypoint", "caddy", old["Image"], "run", "--config",
                     "/etc/caddy/Caddyfile")
@@ -265,17 +311,20 @@ def activate(root, version, expected_sha, apply=False, deck_only_from=None):
                 wait_live(current, old_sha)
                 require(protected_snapshot() == before, "Protected service identity changed")
                 print(f"WEB_ROLLBACK_VERIFIED {current}", file=sys.stderr)
+                end_recovery(root)
             except Exception:
                 print("WEB_ROLLBACK_NOT_VERIFIED: reconcile the two exact containers", file=sys.stderr)
                 raise
         else:
             require(inspect(new_id)["Name"] == "/" + candidate, "Unexpected candidate identity")
             docker("rm", new_id)
+            end_recovery(root)
         raise
+    end_recovery(root)
     print(f"WEB_ONLY_ROLLOUT_PASS version={version} container={new_id} rollback={backup}")
 
 
-FORGE_NODES = tuple("manabrew-commonserver-forge-" + suffix for suffix in
+FORGE_NODES = tuple(FORGE_NODE_PREFIX + suffix for suffix in
                     ("reserve", "duel", "stack-overflow", "war-of-the-spark"))
 RELAY = "manabrew-commonserver-relay"
 FRONTDOOR = "manabrew-commonserver-frontdoor"
@@ -339,7 +388,7 @@ def wait_empty(count):
 
 def host_identity(root, name, running):
     require(name in FORGE_NODES, "Unknown Forge host")
-    folder = root / ("recovery-" + name.removeprefix("manabrew-commonserver-forge-"))
+    folder = root / ("recovery-" + name.removeprefix(FORGE_NODE_PREFIX))
     require(folder.is_dir() and folder.resolve() == folder and
             stat.S_IMODE(folder.stat().st_mode) == 0o700 and
             (folder.stat().st_uid, folder.stat().st_gid) == (1000, 1000),
@@ -361,13 +410,11 @@ def verify_relay_boundary(expected):
     require(relay["State"]["Running"] and relay["Image"] == expected,
             "Qualified relay image is no longer active")
     require(relay["HostConfig"]["NetworkMode"] == "bridge" and
-            relay["HostConfig"]["PortBindings"] ==
-            {"9443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19443"}],
-             "9444/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19444"}]},
+            relay["HostConfig"]["PortBindings"] == RELAY_BINDINGS,
             "Relay must be loopback-only for routine maintenance")
     require("MANABREW_RELAY_RECOVERY_DIR=/var/manabrew/authority/private"
             in relay["Config"]["Env"] and any(
-                m["Type"] == "volume" and m["Name"] == "manabrew-commonserver-relay-authority"
+                m["Type"] == "volume" and m["Name"] == RELAY_AUTHORITY_VOLUME
                 and m["Destination"] == "/var/manabrew/authority" and m["RW"]
                 for m in relay["Mounts"]), "Durable relay authority storage missing")
     return relay["Id"], relay["State"]["StartedAt"]
@@ -449,20 +496,24 @@ def verify_native_runtime(root, name, current, expected_image, identity):
             "SELF_HOSTED_NODE_FORGE_RECOVERY_DIR=/recovery" in config["Env"],
             "Native runtime contract changed")
     mounts = current["Mounts"]
-    expected = root / ("recovery-" + name.removeprefix("manabrew-commonserver-forge-"))
+    expected = root / ("recovery-" + name.removeprefix(FORGE_NODE_PREFIX))
     require(len(mounts) == 1 and mounts[0]["Type"] == "bind" and mounts[0]["RW"]
             and mounts[0]["Source"] == str(expected) and mounts[0]["Destination"] == "/recovery",
             "Native recovery mount changed")
     require(host_identity(root, name, True) == identity, "Native host identity changed")
 
 
+NATIVE_CONSTRAINT_KEYS = ("Memory", "MemorySwap", "NanoCpus", "CpuShares", "CpuQuota",
+                          "CpuPeriod", "CpusetCpus", "PidsLimit", "RestartPolicy",
+                          "ReadonlyRootfs", "SecurityOpt", "CapAdd", "CapDrop", "Privileged",
+                          "NetworkMode", "PortBindings", "Devices", "Ulimits", "Tmpfs",
+                          "OomKillDisable")
+
+
 def verify_unchanged_constraints(old, new):
     # Compose's complete parsed configuration is checked before activation.
     # Also verify the actual process/container resource and protection settings.
-    keys = ("Memory", "MemorySwap", "NanoCpus", "CpuShares", "CpuQuota",
-            "CpuPeriod", "CpusetCpus", "PidsLimit", "RestartPolicy",
-            "ReadonlyRootfs", "SecurityOpt", "CapAdd", "CapDrop", "Privileged",
-            "NetworkMode", "PortBindings", "Devices", "Ulimits", "Tmpfs")
+    keys = tuple(k for k in NATIVE_CONSTRAINT_KEYS if k != "OomKillDisable")
     require(all(old["HostConfig"].get(key) == new["HostConfig"].get(key)
                 for key in keys), "Native runtime constraints changed")
     require(all(x["HostConfig"].get("OomKillDisable") in (False, None)
@@ -480,11 +531,7 @@ def write_file(path, content, mode):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, path)
-        fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        sync_directory(path.parent)
     finally:
         if temp.exists():
             temp.unlink()
@@ -502,6 +549,7 @@ def retain_compose_backup(path, content, mode, commit):
         require(regular(backup).read_bytes() == content and
                 stat.S_IMODE(backup.stat().st_mode) == mode,
                 "Existing Compose rollback differs; no activation")
+    sync_directory(backup.parent)
     return backup
 
 
@@ -526,6 +574,199 @@ def prepare_compose_files(files, commit):
         for temp in staged.values():
             temp.unlink(missing_ok=True)
         raise
+
+
+def native_recovery_record(root, nodes, files, front, relay_before, image_id,
+                           commit, tree, relay_image_id):
+    return {"kind": "native", "frontdoorId": front["Id"], "relayId": relay_before[0],
+            "relayImage": relay_image_id, "targetImage": image_id,
+            "commit": commit, "tree": tree,
+            "files": [{"path": str(path.relative_to(root)), "mode": f["mode"],
+                       "original": hashlib.sha256(f["original"]).hexdigest(),
+                       "replacement": hashlib.sha256(f["replacement"]).hexdigest()}
+                      for path, f in files.items()],
+            "nodes": [{"name": n["name"], "path": str(n["path"].relative_to(root)),
+                       "project": n["project"], "service": n["service"],
+                       "identity": n["identity"], "oldImage": n["old"]["Image"],
+                       "oldRef": n["old_ref"], "constraints":
+                       {k: n["old"]["HostConfig"].get(k) for k in NATIVE_CONSTRAINT_KEYS}}
+                      for n in nodes]}
+
+
+def recover_native(root, record):
+    """Recover an interrupted, already admitted rotation using its durable preimages."""
+    immutable_image(record["targetImage"])
+    require(re.fullmatch(r"[a-f0-9]{40}", record["commit"]) and
+            re.fullmatch(r"[a-f0-9]{40}", record["tree"]), "Invalid recovery source identity")
+    relay = verify_relay_boundary(record["relayImage"])
+    require(relay[0] == record["relayId"], "Recovery relay identity changed")
+    front = inspect(FRONTDOOR)
+    require(front["Id"] == record["frontdoorId"], "Recovery ingress identity changed")
+    nodes = record["nodes"]
+    require(nodes and len(nodes) == len({n["name"] for n in nodes}) <= len(FORGE_NODES)
+            and all(n["name"] in FORGE_NODES for n in nodes), "Invalid recovery node scope")
+    files = {}
+    for f in record["files"]:
+        path = root / f["path"]
+        require(path.is_relative_to(root) and path.resolve() == path and path.is_file()
+                and f["path"] not in files, "Invalid recovery Compose path")
+        backup = regular(path.with_name(path.name + ".before-forge-" + record["commit"]))
+        require(digest(backup) == f["original"] and digest(path) in
+                (f["original"], f["replacement"]) and
+                stat.S_IMODE(backup.stat().st_mode) == f["mode"],
+                "Recovery Compose preimage drift")
+        files[f["path"]] = (path, backup, f)
+    require(set(files) == {n["path"] for n in nodes}, "Recovery Compose scope mismatch")
+
+    def guard(closed=False):
+        require(verify_relay_boundary(record["relayImage"]) == relay and
+                inspect(FRONTDOOR)["Id"] == front["Id"], "Recovery topology drift")
+        if closed:
+            require(not inspect(front["Id"])["State"]["Running"],
+                    "Recovery ingress must stay closed")
+        empty_games()
+        empty_authority()
+
+    def node_state(n):
+        name = n["name"]
+        current = inspect(name) if name in names() else None
+        if current is not None:
+            labels = current["Config"]["Labels"]
+            path = files[n["path"]][0]
+            require(current["Image"] in (n["oldImage"], record["targetImage"]) and
+                    labels["com.docker.compose.project.config_files"] == str(path) and
+                    labels["com.docker.compose.project"] == n["project"] and
+                    labels["com.docker.compose.service"] == n["service"],
+                    "Recovery node ownership or image drift")
+        require(host_identity(root, name, bool(current and current["State"]["Running"]))
+                == n["identity"], "Recovery host identity changed")
+        return current
+
+    def verify_node(n, current, expected):
+        verify_native_runtime(root, n["name"], current, expected, n["identity"])
+        verify_unchanged_constraints({"HostConfig": n["constraints"]}, current)
+
+    guard()
+    states = [node_state(n) for n in nodes]
+    complete_new = all(c and c["State"]["Running"] and c["Image"] == record["targetImage"]
+                       for c in states) and all(digest(p) == f["replacement"]
+                                               for p, _, f in files.values())
+    complete_old = all(c and c["State"]["Running"] and c["Image"] == n["oldImage"]
+                       for n, c in zip(nodes, states)) and all(digest(p) == f["original"]
+                                                            for p, _, f in files.values())
+    if not complete_new:
+        for n in nodes:
+            immutable_image(n["oldImage"])
+            require(image_inspect(n["oldRef"])["Id"] == n["oldImage"],
+                    "Recovery rollback image drift")
+    if not complete_new and not complete_old:
+        try:
+            if front["State"]["Running"]:
+                guard()
+                docker("stop", "-t", "10", front["Id"])
+            guard(True)
+            for path, backup, f in files.values():
+                guard(True)
+                require(digest(path) in (f["original"], f["replacement"]),
+                        "Recovery Compose changed during rollback")
+                if digest(path) != f["original"]:
+                    write_file(path, backup.read_bytes(), f["mode"])
+            for n in nodes:
+                guard(True)
+                current = node_state(n)
+                if not current or not current["State"]["Running"] or current["Image"] != n["oldImage"]:
+                    path = files[n["path"]][0]
+                    require(image_inspect(n["oldRef"])["Id"] == n["oldImage"],
+                            "Recovery rollback image changed")
+                    row = compose_config(path, n["project"])["services"][n["service"]]
+                    require(row.get("container_name") == n["name"] and
+                            row["image"] == n["oldRef"], "Recovery Compose service drift")
+                    compose_up(path, n["project"], n["service"])
+                verify_node(n, inspect(n["name"]), n["oldImage"])
+            wait_empty(4)
+        finally:
+            # Even a failed recovery must try to restore the known ingress;
+            # keep the journal if any check or rollback failed.
+            require(inspect(FRONTDOOR)["Id"] == front["Id"], "Recovery ingress changed")
+            if not inspect(front["Id"])["State"]["Running"]:
+                docker("start", front["Id"])
+    else:
+        if complete_new:
+            verify_forge_image(record["targetImage"], record["commit"], record["tree"])
+        for n, current in zip(nodes, states):
+            verify_node(n, current, record["targetImage"] if complete_new else n["oldImage"])
+        wait_empty(4)
+        if not inspect(front["Id"])["State"]["Running"]:
+            docker("start", front["Id"])
+    require(inspect(front["Id"])["State"]["Running"], "Recovery ingress restoration failed")
+    require(verify_relay_boundary(record["relayImage"]) == relay, "Recovery relay changed")
+    relay_health()
+    fetch(PUBLIC_URL, 401)
+    end_recovery(root)
+    return "completed-native" if complete_new else "rolled-back-native"
+
+
+def recover_web(root, record):
+    old_version, target_version = record["oldVersion"], record["targetVersion"]
+    old_release = verify_release(root, old_version, record["oldManifest"])
+    require(re.fullmatch(r"[a-f0-9]{20}", target_version), "Invalid recovery web version")
+    target_release = root / "releases" / target_version
+    old = inspect(record["oldId"])
+    candidate = f"{WEB}-candidate-{target_version}"
+    backup = f"{WEB}-rollback-{old_version}"
+    require(old["Image"] == record["image"] and old["Name"] in ("/" + WEB, "/" + backup),
+            "Recovery previous web identity changed")
+    verify_mounts(old, old_release)
+    present = names()
+    new = None
+    if WEB in present and inspect(WEB)["Id"] != old["Id"]:
+        require(candidate not in present, "Ambiguous web recovery candidate")
+        new = inspect(WEB)
+    elif candidate in present:
+        new = inspect(candidate)
+    if new:
+        verify_mounts(new, target_release)
+        same_config(old, new)
+        if new["Name"] == "/" + WEB and new["State"]["Running"]:
+            try:
+                verify_release(root, target_version, record["targetManifest"])
+                verify_live(target_version, record["targetManifest"])
+                relay_health()
+            except (OSError, RuntimeError, ValueError):
+                pass
+            else:
+                require(not old["State"]["Running"] and old["Name"] == "/" + backup,
+                        "Previous web rollback identity changed")
+                end_recovery(root)
+                return "completed-web"
+        if new["State"]["Running"]:
+            docker("stop", "-t", "10", new["Id"])
+        if new["Name"] == "/" + WEB:
+            docker("rename", new["Id"], candidate)
+    if old["Name"] != "/" + WEB:
+        require(WEB not in names(), "Web name occupied during recovery")
+        docker("rename", old["Id"], WEB)
+    if not inspect(old["Id"])["State"]["Running"]:
+        docker("start", old["Id"])
+    wait_live(old_version, record["oldManifest"])
+    relay_health()
+    end_recovery(root)
+    return "rolled-back-web"
+
+
+def recover_release(root):
+    record = read_recovery(root)
+    if record is None:
+        return "none"
+    if record["kind"] == "web":
+        return recover_web(root, record)
+    try:
+        return recover_native(root, record)
+    finally:
+        front = inspect(FRONTDOOR)
+        require(front["Id"] == record["frontdoorId"], "Recovery ingress identity changed")
+        if not front["State"]["Running"]:
+            docker("start", front["Id"])
 
 
 def rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, apply=False):
@@ -554,7 +795,9 @@ def rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, a
     if not apply:
         return
     staged = prepare_compose_files(files, commit)
-    ingress_closed, touched, swapped = False, [], []
+    begin_recovery(root, native_recovery_record(root, nodes, files, front, relay_before,
+                                               image_id, commit, tree, relay_image_id))
+    ingress_closed, touched, swapped, settled = False, [], [], False
 
     def maintenance_guard(count=None):
         require(inspect(FRONTDOOR)["Id"] == front["Id"] and
@@ -604,6 +847,7 @@ def rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, a
         require(all(inspect(name)["Image"] == image_id for name in FORGE_NODES),
                 "Native rollout did not converge to the qualified image")
         print("NATIVE_FORGE_ROLLOUT_PASS", image_id, flush=True)
+        settled = True
     except BaseException:
         if touched or swapped:
             try:
@@ -634,9 +878,12 @@ def rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, a
                 require(verify_relay_boundary(relay_image_id) == relay_before,
                         "Relay changed during rollback")
                 print("NATIVE_FORGE_ROLLBACK_VERIFIED", file=sys.stderr)
+                settled = True
             except Exception:
                 print("NATIVE_FORGE_ROLLBACK_NOT_VERIFIED", file=sys.stderr)
                 raise
+        else:
+            settled = True
         raise
     finally:
         try:
@@ -645,6 +892,8 @@ def rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, a
                 if not inspect(front["Id"])["State"]["Running"]:
                     docker("start", front["Id"])
                 require(inspect(front["Id"])["State"]["Running"], "Ingress restoration failed")
+            if settled:
+                end_recovery(root)
         finally:
             for temp in staged.values():
                 temp.unlink(missing_ok=True)
@@ -701,6 +950,13 @@ def activate_web_from(root, version, manifest_sha, base_version, base_manifest_s
 
 
 def main():
+    # Recovery must work even when the public web or native inventory is down.
+    # This is the same remote lock and authority as activation, not a new daemon.
+    if sys.argv[1:] == ["--recover"]:
+        with (ROOT / "relay-reconnect-rollout.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            print("RELEASE_RECOVERY", recover_release(ROOT), flush=True)
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="staged 20-character asset release version")
     parser.add_argument("manifest_sha256", help="SHA-256 of the staged offline-assets.json")
@@ -731,6 +987,7 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     with (ROOT / "relay-reconnect-rollout.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(read_recovery(ROOT) is None, "Unresolved release recovery; no activation")
         if args.native_image_id:
             activate_forge(ROOT, args.version, args.manifest_sha256, *native, *web_base, args.apply)
         elif args.web_from_version:
