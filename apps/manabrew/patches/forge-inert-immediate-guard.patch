@@ -1,7 +1,8 @@
 diff --git a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
 --- a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
 +++ b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
-@@ -297,13 +297,39 @@
+@@ -296,11 +296,14 @@
+
          boolean haveWaiting = false;
          for (final TriggerWaiting wt : waiting) {
 -            // Endstep patch 24: count waiting-trigger fires toward the
@@ -9,11 +10,6 @@ diff --git a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java b/f
 -            // cascade never returns to the priority loop patch 21 bounds.
 -            // Throws Game.RunawayGameException past the cap (game already
 -            // force-ended as a Draw). See Game.recordTriggerFired().
--            game.recordTriggerFired();
--            haveWaiting |= runWaitingTrigger(wt);
--        }
--
--        return haveWaiting;
 +            // Static checks enqueue empty Immediate notifications even when
 +            // no reflexive/delayed ability can consume them. Discard only at
 +            // dispatch, not enqueue: a trigger may have registered meanwhile.
@@ -22,13 +18,13 @@ diff --git a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java b/f
 +            }
 +            // Keep the existing safety budget for every other queued event,
 +            // including Immediate events with any possible trigger candidate.
-+            game.recordTriggerFired();
-+            haveWaiting |= runWaitingTrigger(wt);
-+        }
-+
-+        return haveWaiting;
-+    }
-+
+             game.recordTriggerFired();
+             haveWaiting |= runWaitingTrigger(wt);
+         }
+@@ -308,6 +311,29 @@
+         return haveWaiting;
+     }
+
 +    private boolean isInertImmediate(final TriggerWaiting wt) {
 +        if (wt.getMode() != TriggerType.Immediate || !wt.getParams().isEmpty()) {
 +            return false;
@@ -50,7 +46,346 @@ diff --git a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java b/f
 +            }
 +        }
 +        return true;
++    }
++
+     private boolean runWaitingTrigger(final TriggerWaiting wt) {
+         final Player playerAP = game.getPhaseHandler().getPlayerTurn();
+         if (playerAP == null) {
+@@ -370,6 +396,16 @@
+         return checkStatics;
      }
+
++    // A real static pass can run state triggers synchronously. An empty
++    // hypothetical-layer shortcut is permitted only while these cannot run
++    // and Immediate events remain queued (all real passes are still executed).
++    public boolean canRepeatFrozenStaticPass() {
++        if (!game.getStack().isFrozen() || waitingTriggers.size() >= 9998) return false;
++        for (Trigger t : activeTriggers)
++            if (t.getMode() == TriggerType.Always) return false;
++        return true;
++    }
++
+     public int getWaitingTriggerCount() {
+         return waitingTriggers.size();
+     }
+diff --git a/forge-game/src/main/java/forge/game/GameAction.java b/forge-game/src/main/java/forge/game/GameAction.java
+--- a/forge-game/src/main/java/forge/game/GameAction.java
++++ b/forge-game/src/main/java/forge/game/GameAction.java
+@@ -1127,12 +1127,25 @@
+         checkStaticAbilities(runEvents, affectedCards, preList, null);
+     }
+     public final void checkStaticAbilities(final boolean runEvents, final Set<Card> affectedCards, final CardCollectionView preList, final Set<Card> enteringWith) {
+-        if (isCheckingStaticAbilitiesOnHold()) {
+-            return;
+-        }
+-        if (game.isGameOver()) {
+-            return;
+-        }
++        checkStaticAbilitiesImpl(runEvents, affectedCards, preList, enteringWith, false);
++    }
++
++    // Local conservative proof, not a persisted game-state cache. Unknown
++    // continuous script shapes, commands, control/pair changes or synchronous
++    // state-trigger opportunities invalidate the proof.
++    public final boolean checkStaticAbilitiesForEtb(final CardCollectionView preList, final Set<Card> enteringWith) {
++        return checkStaticAbilitiesImpl(false, Sets.newHashSet(), preList, enteringWith, true);
++    }
++
++    private boolean checkStaticAbilitiesImpl(final boolean runEvents, final Set<Card> affectedCards,
++            final CardCollectionView preList, final Set<Card> enteringWith, final boolean proveEtb) {
++        if (isCheckingStaticAbilitiesOnHold() || game.isGameOver()) {
++            return false;
++        }
++        boolean repeatable = proveEtb && game.getCombat() == null
++                && game.getTriggerHandler().canRepeatFrozenStaticPass();
++        final long proofVersion = repeatable ? game.getStateVersion() : -1;
++        final int proofWaiting = repeatable ? game.getTriggerHandler().getWaitingTriggerCount() : -1;
+         game.getTracker().freeze(); //prevent views flickering during while updating for state-based effects
+         game.getTracker().holdChangeVersion();
+
+@@ -1160,10 +1173,12 @@
+         }
+         current.dependencies = dependencies;
+
++        final boolean[] devotionProofUnsafe = repeatable ? new boolean[1] : null;
+         game.forEachCardInGame(c -> {
+             // need to get Card from preList if able
+             final Card co = preList.get(c);
+             for (StaticAbility stAb : co.getStaticAbilities()) {
++                if (devotionProofUnsafe != null && stAb.checkMode(StaticAbilityMode.Devotion)) devotionProofUnsafe[0] = true;
+                 if (stAb.checkMode(StaticAbilityMode.Continuous) && stAb.zonesCheck()) {
+                     staticAbilities.add(stAb);
+                 }
+@@ -1172,6 +1187,7 @@
+                 staticList.add(co);
+             }
+             for (StaticAbility stAb : co.getHiddenStaticAbilities()) {
++                if (devotionProofUnsafe != null && stAb.checkMode(StaticAbilityMode.Devotion)) devotionProofUnsafe[0] = true;
+                 if (stAb.checkMode(StaticAbilityMode.Continuous) && stAb.zonesCheck()) {
+                     staticAbilities.add(stAb);
+                 }
+@@ -1180,6 +1196,7 @@
+         }, true);
+
+         staticAbilities.sort(effectOrder);
++        if (repeatable && (!staticList.isEmpty() || devotionProofUnsafe[0])) repeatable = false;
+
+         final Map<StaticAbility, CardCollectionView> affectedPerAbility = Maps.newHashMap();
+         for (final StaticAbilityLayer layer : StaticAbilityLayer.CONTINUOUS_LAYERS) {
+@@ -1253,6 +1270,11 @@
+             }
+         }
+         orderCache.put(preListSignature, current);
++        if (repeatable) {
++            for (StaticAbility st : staticAbilities) {
++                if (!repeatableEtbStatic(st)) { repeatable = false; break; }
++            }
++        }
+
+         for (final CardCollectionView affected : affectedPerAbility.values()) {
+             if (affected != null) {
+@@ -1287,12 +1309,14 @@
+             for (Player p : game.getPlayers()) {
+                 for (Card c : p.getCardsIn(ZoneType.Battlefield).threadSafeIterable()) {
+                     if (!c.getController().equals(p)) {
++                        repeatable = false;
+                         controllerChangeZoneCorrection(c);
+                         affectedCards.add(c);
+                     }
+                     if (c.isCreature() && c.isPaired()) {
+                         Card partner = c.getPairedWith();
+                         if (!partner.isCreature() || c.getController() != partner.getController() || !c.isInPlay()) {
++                            repeatable = false;
+                             c.setPairedWith(null);
+                             partner.setPairedWith(null);
+                             affectedCards.add(c);
+@@ -1353,6 +1377,89 @@
+         }
+         game.getTracker().unfreeze();
+         game.getTracker().releaseChangeVersion();
++        return repeatable && game.getStateVersion() == proofVersion && !game.isGameOver()
++                && game.getTriggerHandler().canRepeatFrozenStaticPass()
++                && game.getTriggerHandler().getWaitingTriggerCount() - proofWaiting >= 0
++                && game.getTriggerHandler().getWaitingTriggerCount() - proofWaiting <= (preList.isEmpty() ? 1 : 0);
++    }
++
++    // Experimental narrow grammar of deterministic, derived-only effects.
++    // Unknown parameters and selectors always retain the original ETB path.
++    private static boolean repeatableEtbStatic(final StaticAbility st) {
++        try {
++            return repeatableEtbStaticShape(st);
++        } catch (RuntimeException unclassifiedScript) {
++            // The original evaluation already ran. An optional proof may
++            // fail closed; never turn an unclassified shape into a game error.
++            return false;
++        }
++    }
++
++    private static boolean repeatableEtbStaticShape(final StaticAbility st) {
++        final Map<String, String> p = st.getMapParams();
++        if (!"Continuous".equals(p.get("Mode"))) return false;
++        for (String key : p.keySet()) {
++            switch (key) {
++                case "Mode": case "Description": case "Secondary":
++                case "CharacteristicDefining": case "EffectZone": case "AffectedZone":
++                case "Affected": case "AffectedDefined": case "SetColor":
++                case "AddAbility": case "AddKeyword": case "AddTrigger":
++                case "AddSVar": case "AddPower": case "AddToughness":
++                case "SetPower": case "SetToughness": case "MayPlay": break;
++                default: return false;
++            }
++        }
++        for (StaticAbilityLayer l : st.getLayers())
++            if (l == StaticAbilityLayer.COPY || l == StaticAbilityLayer.CONTROL
++                    || l == StaticAbilityLayer.TEXT || l == StaticAbilityLayer.TYPE) return false;
++        final String affected = p.get("Affected");
++        if (affected == null) {
++            if (!"True".equals(p.get("CharacteristicDefining"))) return false;
++        } else if (!Set.of("Card.Self", "Creature", "Creature.YouCtrl", "Creature.Other+YouCtrl",
++                "Card.token+YouCtrl", "Card.IsCommander+YouOwn").contains(affected)) return false;
++        if (p.containsKey("AffectedDefined") && !"Equipped".equals(p.get("AffectedDefined"))) return false;
++        if (p.containsKey("AffectedZone") && !Set.of("Battlefield", "Command").contains(p.get("AffectedZone"))) return false;
++        if (p.containsKey("EffectZone") && !Set.of("All", "Battlefield", "Command").contains(p.get("EffectZone"))) return false;
++        if (p.containsKey("SetColor") && !"Colorless".equals(p.get("SetColor"))) return false;
++        for (String k : List.of("AddPower", "AddToughness", "SetPower", "SetToughness"))
++            if (p.containsKey(k) && !p.get(k).matches("-?[0-9]+")) return false;
++        if (p.containsKey("MayPlay") && !"True".equals(p.get("MayPlay"))) return false;
++        if (p.containsKey("AddKeyword")) {
++            for (String keyword : p.get("AddKeyword").split(" & "))
++                if (!Set.of("Dethrone", "Indestructible", "Trample", "Lifelink", "Flying",
++                        "Haste", "Vigilance", "Reach", "Hexproof", "Shroud", "Deathtouch",
++                        "First Strike", "Double Strike", "Menace").contains(keyword)) return false;
++        }
++        if (p.containsKey("AddAbility")) {
++            final Map<String,String> a = AbilityFactory.getMapParams(AbilityUtils.getSVar(st, p.get("AddAbility")));
++            if (a.size() != 5 || !"Mana".equals(a.get("AB")) || !"T".equals(a.get("Cost"))
++                    || !"1".equals(a.get("Amount")) || !a.containsKey("SpellDescription")
++                    || !a.containsKey("Produced")
++                    || !Set.of("Any", "W", "U", "B", "R", "G", "C").contains(a.get("Produced"))) return false;
++        }
++        // Only constant, AI-only metadata assignments from the audited script
++        // forms are proven here. Arbitrary SVars can change script resolution.
++        if (p.containsKey("AddSVar")) {
++            for (String name : p.get("AddSVar").split(" & ")) {
++                final String value = AbilityUtils.getSVar(st, name);
++                if (!Set.of("SVar:MustBeBlocked:AttackingPlayerConservative",
++                        "SVar:HasAttackEffect:TRUE", "SVar:EquipMe:Multiple",
++                        "SVar:DestroyWhenDamaged:True").contains(value)) return false;
++            }
++        }
++        // The permitted non-static counter trigger has no event during the
++        // empty hypothetical pass. All real trigger processing is retained.
++        if (p.containsKey("AddTrigger")) {
++            final Map<String,String> a = AbilityFactory.getMapParams(AbilityUtils.getSVar(st, p.get("AddTrigger")));
++            if (!a.keySet().equals(Set.of("Mode", "ValidObject", "FirstTime",
++                    "TriggerZones", "Execute", "TriggerDescription"))
++                    || !"CounterTypeAddedAll".equals(a.get("Mode"))
++                    || !"Card.Self".equals(a.get("ValidObject"))
++                    || !"True".equals(a.get("FirstTime"))
++                    || !"Battlefield".equals(a.get("TriggerZones"))
++                    || !"DB$ Draw".equals(AbilityUtils.getSVar(st, a.get("Execute")))) return false;
++        }
++        return true;
+     }
+
+     private StaticAbility findStaticAbilityToApply(StaticAbilityLayer layer, List<StaticAbility> staticsForLayer, CardCollectionView preList, Map<StaticAbility, CardCollectionView> affectedPerAbility,
+diff --git a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java b/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
+--- a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
++++ b/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
+@@ -69,6 +69,11 @@
+     }
+
+     public List<ReplacementEffect> getReplacementList(final ReplacementType event, final Map<AbilityKey, Object> runParams, final ReplacementLayer layer) {
++        return getReplacementList(event, runParams, layer, null);
++    }
++
++    private List<ReplacementEffect> getReplacementList(final ReplacementType event, final Map<AbilityKey, Object> runParams,
++            final ReplacementLayer layer, final boolean[] emptyLaterLayers) {
+         // only the ETB (Moved to battlefield) path needs a prelist; avoid allocating one for every check
+         final boolean etbCheck = ReplacementType.Moved.equals(event) && ZoneType.Battlefield.equals(runParams.get(AbilityKey.Destination));
+         final CardCollection preList = etbCheck ? new CardCollection() : null;
+@@ -103,7 +108,9 @@
+             if (table != null && table.containsColumn(ZoneType.Battlefield)) {
+                 entering = Sets.newHashSet(Iterables.concat(table.column(ZoneType.Battlefield).values()));
+             }
+-            game.getAction().checkStaticAbilities(false, Sets.newHashSet(), preList, entering);
++            if (emptyLaterLayers != null && emptyLaterLayers[0])
++                emptyLaterLayers[0] = game.getAction().checkStaticAbilitiesForEtb(preList, entering);
++            else game.getAction().checkStaticAbilities(false, Sets.newHashSet(), preList, entering);
+
+             runParams.put(AbilityKey.Affected, affectedLKI);
+         }
+@@ -159,14 +166,14 @@
+                 @SuppressWarnings("unchecked")
+                 final List<ReplacementEffect> list = (List<ReplacementEffect>) effects;
+                 for (int i = 0; i < list.size(); i++) {
+-                    if (!collectReplacer(list.get(i), event, runParams, layer, cardZone, possibleReplacers)) {
++                    if (!collectReplacer(list.get(i), event, runParams, layer, cardZone, possibleReplacers, emptyLaterLayers)) {
+                         return false;
+                     }
+                 }
+                 return true;
+             }
+             for (final ReplacementEffect replacementEffect : effects) {
+-                if (!collectReplacer(replacementEffect, event, runParams, layer, cardZone, possibleReplacers)) {
++                if (!collectReplacer(replacementEffect, event, runParams, layer, cardZone, possibleReplacers, emptyLaterLayers)) {
+                     return false;
+                 }
+             }
+@@ -189,7 +196,9 @@
+             runParams.put(AbilityKey.Affected, affectedCard);
+             runParams.put(AbilityKey.NewCard, CardCopyService.getLKICopy(affectedLKI));
+
+-            game.getAction().checkStaticAbilities(false);
++            if (emptyLaterLayers != null && emptyLaterLayers[0])
++                emptyLaterLayers[0] = game.getAction().checkStaticAbilitiesForEtb(CardCollection.EMPTY, null);
++            else game.getAction().checkStaticAbilities(false);
+         }
+
+         return possibleReplacers;
+@@ -201,7 +210,13 @@
+      */
+     private boolean collectReplacer(final ReplacementEffect replacementEffect, final ReplacementType event,
+         final Map<AbilityKey, Object> runParams, final ReplacementLayer layer, final Zone cardZone,
+-        final List<ReplacementEffect> possibleReplacers) {
++        final List<ReplacementEffect> possibleReplacers, final boolean[] emptyLaterLayers) {
++        if (emptyLaterLayers != null && emptyLaterLayers[0]
++                && replacementEffect.getLayer() != ReplacementLayer.CantHappen
++                && replacementEffect.modeCheck(event, runParams) && replacementEffect.zonesCheck(cardZone)
++                && couldReplaceLaterEtb(replacementEffect, runParams)) {
++            emptyLaterLayers[0] = false;
++        }
+         if (!replacementEffect.hasRun()
+                 && (layer == null || replacementEffect.getLayer() == layer)
+                 && replacementEffect.modeCheck(event, runParams)
+@@ -218,6 +233,26 @@
+         return true;
+     }
+
++    private static boolean couldReplaceLaterEtb(final ReplacementEffect re, final Map<AbilityKey,Object> params) {
++        // Only reject a candidate using necessary conditions of ReplaceMoved.
++        // AddCounter and every unknown mode retain the original path.
++        if (re.getMode() != ReplacementType.Moved) return true;
++        if ("Card.Self".equals(re.getParam("ValidCard"))
++                && re.getHostCard().getId() != ((Card) params.get(AbilityKey.Affected)).getId()) return false;
++        if (re.hasParam("Destination")
++                && !ZoneType.listValueOf(re.getParam("Destination")).contains(ZoneType.Battlefield)) return false;
++        return true;
++    }
++
++    private boolean eligibleEmptyEtb(final ReplacementType event, final Map<AbilityKey,Object> params) {
++        return event == ReplacementType.Moved && params.get(AbilityKey.Destination) == ZoneType.Battlefield
++                && (params.get(AbilityKey.Origin) == null || params.get(AbilityKey.Origin) == ZoneType.None)
++                && params.get(AbilityKey.Affected) instanceof Card card && card.isToken()
++                && params.get(AbilityKey.ReplacementEffect) == null && hasRun.isEmpty()
++                && params.get(AbilityKey.CounterMap) instanceof Map<?,?> marks && marks.isEmpty()
++                && game.getCombat() == null && game.getTriggerHandler().canRepeatFrozenStaticPass();
++    }
++
+     public boolean cantHappenCheck(final ReplacementType event, final Map<AbilityKey, Object> runParams) {
+         return !getReplacementList(event, runParams, ReplacementLayer.CantHappen).isEmpty();
+     }
+@@ -242,9 +277,20 @@
+             decider = ((Card) affected).getController();
+         }
+
+-        // try out all layer
++        // Keep the actual real-state restoration for every layer, including
++        // all native Always/Immediate events. Only an empty, proven stable
++        // hypothetical layer is skipped; a real pass can invalidate the proof.
++        final boolean[] emptyLaterLayers = eligibleEmptyEtb(event, runParams) ? new boolean[]{true} : null;
++        final long firstLayerVersion = emptyLaterLayers == null ? -1 : game.getStateVersion();
+         for (ReplacementLayer layer : ReplacementLayer.values()) {
+-            ReplacementResult res = run(event, runParams, layer, decider);
++            if (layer != ReplacementLayer.CantHappen && emptyLaterLayers != null && emptyLaterLayers[0]) {
++                emptyLaterLayers[0] = game.getAction().checkStaticAbilitiesForEtb(CardCollection.EMPTY, null);
++                continue;
++            }
++            ReplacementResult res = run(event, runParams, layer, decider,
++                    layer == ReplacementLayer.CantHappen ? emptyLaterLayers : null);
++            if (layer == ReplacementLayer.CantHappen && emptyLaterLayers != null
++                    && game.getStateVersion() != firstLayerVersion) emptyLaterLayers[0] = false;
+             if (res != ReplacementResult.NotReplaced) {
+                 return res;
+             }
+@@ -253,13 +299,15 @@
+         return ReplacementResult.NotReplaced;
+     }
+
+-    private ReplacementResult run(final ReplacementType event, final Map<AbilityKey, Object> runParams, final ReplacementLayer layer, final Player decider) {
+-        final List<ReplacementEffect> possibleReplacers = getReplacementList(event, runParams, layer);
++    private ReplacementResult run(final ReplacementType event, final Map<AbilityKey, Object> runParams,
++            final ReplacementLayer layer, final Player decider, final boolean[] emptyLaterLayers) {
++        final List<ReplacementEffect> possibleReplacers = getReplacementList(event, runParams, layer, emptyLaterLayers);
+
+         if (possibleReplacers.isEmpty()) {
+             return ReplacementResult.NotReplaced;
+         }
+
++        if (emptyLaterLayers != null) emptyLaterLayers[0] = false;
+         ReplacementEffect chosenRE;
+         // "can't" is never a choice
+         if (layer == ReplacementLayer.CantHappen) {
 diff --git a/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java b/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java
 --- a/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java
 +++ b/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java

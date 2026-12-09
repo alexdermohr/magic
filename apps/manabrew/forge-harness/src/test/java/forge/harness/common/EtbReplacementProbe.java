@@ -7,6 +7,7 @@ import forge.game.*;
 import forge.game.ability.AbilityKey;
 import forge.game.ability.ApiType;
 import forge.game.ability.effects.EffectEffect;
+import forge.game.ability.effects.TokenEffect;
 import forge.game.card.Card;
 import forge.game.card.CardZoneTable;
 import forge.game.card.CounterEnumType;
@@ -137,6 +138,42 @@ public final class EtbReplacementProbe {
         require(c.isInPlay()&&c.getOwner()==q&&c.getController()==p&&c.getName().equals("Essence of the Wild"),"control then copy actual "+c.getName()+" owner="+c.getOwner()+" controller="+c.getController());
         System.out.println("ETB_WITNESS control-copy name="+c.getName()+" owner="+c.getOwner().getId()+" controller="+c.getController().getId());
     }
+    static void tokenEntry(String label,String effect,int owner,boolean freeze,boolean tapped,int counters,String name,int expectedQueue){
+        Game g=EtbReplacementProbe.game();
+        Player p=g.getPlayers().get(0);
+        Card girl=EtbReplacementProbe.load(g,0,"The Unbeatable Squirrel Girl",ZoneType.Battlefield);
+        SpellAbility sa=girl.getSpellAbilities().stream().filter(x->x.getApi()==ApiType.Token&&x.hasParam("TokenAmount")).findFirst().orElseThrow();
+        sa.setActivatingPlayer(p);
+        if(effect!=null)EtbReplacementProbe.load(g,owner,effect,ZoneType.Battlefield);
+        if(label.equals("svar-unknown")) {
+            girl.setSVar("ProofUnknown","SVar:ProofRuleHint:1");
+            girl.addStaticAbility("Mode$ Continuous | Affected$ Creature.YouCtrl | AddSVar$ ProofUnknown | Description$ Unknown SVar");
+        }
+        if(label.equals("trigger-unknown")) {
+            girl.setSVar("ProofTrigger","Mode$ CounterTypeAddedAll | ValidObject$ Card.Self | TriggerZones$ Battlefield | Execute$ ProofDraw | TriggerDescription$ Counter draw");
+            girl.setSVar("ProofDraw","DB$ Draw");
+            girl.addStaticAbility("Mode$ Continuous | Affected$ Creature.YouCtrl | AddTrigger$ ProofTrigger | Description$ Counter trigger");
+        }
+        g.getTriggerHandler().resetActiveTriggers();
+        g.getAction().checkStaticAbilities();
+        g.copyLastState();
+        g.getTriggerHandler().clearWaitingTriggers();
+        if(label.equals("command")) girl.getStaticCommandList().add(new Object[]{
+                "1", "EQ2", girl, (forge.GameCommand) () -> { throw new AssertionError("nonmatching static command"); }});
+        if(freeze)g.getStack().freezeStack(null);
+        new TokenEffect().resolve(sa);
+        int queued=g.getTriggerHandler().getWaitingTriggerCount();
+        List<Card> tokens=p.getCardsIn(ZoneType.Battlefield).stream().filter(Card::isToken).toList();
+        require(tokens.size()==1,"token count "+label+" "+tokens.size());
+        Card t=tokens.get(0);
+        require(t.isTapped()==tapped,label+" tapped");
+        require(t.getCounters(CounterEnumType.P1P1)==counters,label+" counters");
+        require(t.getName().equals(name),label+" name "+t.getName());
+        require(queued==expectedQueue,label+" queued "+queued);
+        System.out.println("TOKEN_ETB_WITNESS "+label+" "+t.getName()+" tapped="+t.isTapped()+" counters="+t.getCounters(CounterEnumType.P1P1)+" queued="+queued+" pt="+t.getNetPower()+"/"+t.getNetToughness());
+        if(freeze)g.getStack().unfreezeStack();
+        require(!g.isGameOver(),"game over "+label);
+    }
     public static void main(String[] args) {
         GuiBase.setInterface(new HeadlessGuiBase(args[0]));
         FModel.initialize(null,prefs->{prefs.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY,true);prefs.setPref(FPref.UI_LANGUAGE,"en-US");return null;});
@@ -150,6 +187,19 @@ public final class EtbReplacementProbe {
         tests.put("simultaneous-last",()->simultaneous(false));
         tests.put("riot",EtbReplacementProbe::riot);
         tests.put("control-copy",EtbReplacementProbe::controlThenCopy);
+        tests.put("token-plain",()->tokenEntry("plain",null,0,true,false,0,"Squirrel Token",11));
+        tests.put("token-unfrozen",()->tokenEntry("unfrozen",null,0,false,false,0,"Squirrel Token",1));
+        tests.put("token-authority",()->tokenEntry("authority","Authority of the Consuls",1,true,true,0,"Squirrel Token",16));
+        tests.put("token-renata",()->tokenEntry("renata","Renata, Called to the Hunt",0,true,false,1,"Squirrel Token",21));
+        tests.put("token-essence",()->tokenEntry("essence","Essence of the Wild",0,true,false,0,"Essence of the Wild",14));
+        tests.put("token-always",()->tokenEntry("always","Darksteel Reactor",1,true,false,0,"Squirrel Token",11));
+        tests.put("token-devotion",()->tokenEntry("devotion","Altar of the Pantheon",1,true,false,0,"Squirrel Token",11));
+        tests.put("token-dynamic",()->tokenEntry("dynamic","Coat of Arms",1,true,false,0,"Squirrel Token",11));
+        tests.put("token-command",()->tokenEntry("command",null,0,true,false,0,"Squirrel Token",11));
+        tests.put("token-svar-known",()->tokenEntry("svar-known","Buster Sword",0,true,false,0,"Squirrel Token",11));
+        tests.put("token-svar-unknown",()->tokenEntry("svar-unknown",null,0,true,false,0,"Squirrel Token",11));
+        tests.put("token-trigger-known",()->tokenEntry("trigger-known","Danny Pink",0,true,false,0,"Squirrel Token",11));
+        tests.put("token-trigger-unknown",()->tokenEntry("trigger-unknown",null,0,true,false,0,"Squirrel Token",11));
         int pass=0;
         for(var test:tests.entrySet()) {
             try {test.getValue().run();pass++;System.out.println("ETB_CASE_PASS "+test.getKey());}

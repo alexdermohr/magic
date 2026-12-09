@@ -65,7 +65,7 @@ for kind in "${patch_kinds[@]}"; do
       patch="$REPO_ROOT/patches/forge-card-property-fastpath.patch"
       ;;
     inert-immediate-guard)
-      source_paths=(forge-game/src/main/java/forge/game/trigger/TriggerHandler.java forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java)
+      source_paths=(forge-game/src/main/java/forge/game/trigger/TriggerHandler.java forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java forge-game/src/main/java/forge/game/GameAction.java forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java)
       patch="$REPO_ROOT/patches/forge-inert-immediate-guard.patch"
       ;;
     x-eligibility)
