@@ -117,6 +117,7 @@ RUN set -eu; \
         forge-harness/src/test/java/forge/harness/common/InertImmediateGuardProbe.java \
         forge-harness/src/test/java/forge/harness/common/EtbReplacementProbe.java \
         forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
+        forge-harness/src/test/java/forge/harness/common/FixedManaXProbe.java \
         forge-harness/src/test/java/forge/harness/common/TargetExceptionOrderProbe.java \
         forge-harness/src/test/java/forge/harness/common/PumpAllTargetabilityProbe.java; \
     cd "$probe"; \
@@ -131,11 +132,15 @@ RUN set -eu; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.CardPropertyFastpathProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.CardPropertyFastpathProbe /build/forge/forge-gui batch; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.InertImmediateGuardProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.EtbReplacementProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.XEligibilityProbe /build/forge/forge-gui; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.FixedManaXProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.TargetExceptionOrderProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
