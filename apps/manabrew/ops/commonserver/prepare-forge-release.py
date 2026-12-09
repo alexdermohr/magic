@@ -44,6 +44,12 @@ NATIVE_NODE = "manabrew-rs/crates/self-hosted-node/"
 TOOL_FILES = {
     "ops/commonserver/prepare-forge-release.py",
     "ops/commonserver/test_prepare_forge_release.py",
+    "ops/commonserver/reconcile-deck-release.py",
+    "ops/commonserver/test_deck_reconcile.py",
+    "ops/commonserver/activate-web-release.py",
+    "ops/commonserver/test_web_release.py",
+    "ops/commonserver/manabrew-deck-reconcile.service",
+    "ops/commonserver/manabrew-deck-reconcile.timer",
 }
 
 

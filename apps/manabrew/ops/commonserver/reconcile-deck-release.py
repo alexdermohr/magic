@@ -140,6 +140,33 @@ def verify_prepared_forge(candidate, result, plan, tool):
                 "Prepared WebImage source or payload cannot be verified")
 
 
+def compatible_candidate(candidates, source, plan, tool):
+    components = plan["components"]
+    exact = candidates / (plan["sourceCommit"] + "-" + components)
+    if exact.exists() or exact.is_symlink():
+        return exact, plan
+    # Keep the existing artifact directory/record as the only local index.
+    # An equivalent candidate keeps its original exact build identity.
+    relevant = {"native"} if components == "native" else {"web", "decks", "webimage"}
+    if components == "both":
+        relevant.add("native")
+    for candidate in sorted(candidates.glob("*-" + components)):
+        match = re.fullmatch(r"([a-f0-9]{40})-" + components, candidate.name)
+        if not match:
+            continue
+        commit = match[1]
+        try:
+            paths = tool["changes_since"](source, commit, plan["sourceCommit"])
+            _, tree = tool["identity"](source, commit)
+        except (ValueError, subprocess.CalledProcessError):
+            # Unknown or non-ancestor provenance never authorizes reuse.
+            continue
+        if any(relevant & tool["impact"](path) for path in paths):
+            continue
+        return candidate, {**plan, "sourceCommit": commit, "sourceTree": tree}
+    return exact, plan
+
+
 def prepare_forge_candidate(root, source, revision, apply=False):
     tool = forge_tool()
     plan = tool["plan_live"](source, revision, tool["live_snapshot"](remote))
@@ -154,16 +181,21 @@ def prepare_forge_candidate(root, source, revision, apply=False):
     candidates.mkdir(mode=0o700, exist_ok=True)
     require(candidates.is_dir() and not candidates.is_symlink(),
             "Invalid Forge candidate root")
-    candidate = candidates / (plan["sourceCommit"] + "-" + components)
+    candidate, candidate_plan = compatible_candidate(candidates, source, plan, tool)
     record = candidate / "prepared.json"
-    if candidate.exists() or candidate.is_symlink():
+    if (candidate_plan["sourceCommit"] != plan["sourceCommit"]
+            or candidate.exists() or candidate.is_symlink()):
+        require(candidate.is_dir() and not candidate.is_symlink(),
+                "Invalid Forge candidate directory")
         # A previous interrupted or failed build is not permission to overwrite
         # its output or repeat an expensive compiler invocation blindly.
         require(record.is_file() and not record.is_symlink(),
                 "Incomplete Forge candidate; retain existing build evidence")
         result = json.loads(record.read_bytes())
-        verify_prepared_forge(candidate, result, plan, tool)
+        verify_prepared_forge(candidate, result, candidate_plan, tool)
         return {**summary, "status": "prepared", "reused": True,
+                "candidateSourceCommit": candidate_plan["sourceCommit"],
+                "candidateSourceTree": candidate_plan["sourceTree"],
                 "candidate": str(candidate), "activation": "not-attempted"}
     result = tool["prepare"](source, candidate, revision, components, "podman")
     verify_prepared_forge(candidate, result, plan, tool)
@@ -175,6 +207,8 @@ def prepare_forge_candidate(root, source, revision, apply=False):
         os.fsync(stream.fileno())
     os.replace(pending, record)
     return {**summary, "status": "prepared", "reused": False,
+            "candidateSourceCommit": plan["sourceCommit"],
+            "candidateSourceTree": plan["sourceTree"],
             "candidate": str(candidate), "activation": "not-attempted"}
 
 

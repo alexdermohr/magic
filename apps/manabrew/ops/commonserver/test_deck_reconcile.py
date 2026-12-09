@@ -207,6 +207,138 @@ class ForgePreparationTests(unittest.TestCase):
         forge.assert_called_once_with(self.root, self.source, REV, True)
 
 
+class ForgeCandidateEquivalenceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.source = self.root / "release-source"
+        self.source.mkdir()
+        self.git("init", "-q")
+        self.base = self.commit_path("apps/manabrew/forge-harness/base.txt")
+        self.candidates = self.root / "forge-candidates"
+        self.candidates.mkdir()
+        self.tool = sync.forge_tool()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.source), *args],
+                                       text=True).strip()
+
+    def commit_path(self, path):
+        p = self.source / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("changed")
+        self.git("add", "--", path)
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def plan(self, components, commit):
+        return {"sourceCommit": commit, "sourceTree": self.git("rev-parse", commit + "^{tree}"),
+                "components": components, "relayCompatibilityReview": False}
+
+    def prior(self, components):
+        candidate = self.candidates / (self.base + "-" + components)
+        candidate.mkdir()
+        return candidate
+
+    def choose(self, plan):
+        return sync.compatible_candidate(self.candidates, self.source, plan, self.tool)
+
+    def test_only_release_tool_changes_reuse_original_candidate_identity(self):
+        candidate = self.prior("both")
+        for name in ("prepare-forge-release.py", "reconcile-deck-release.py",
+                     "activate-web-release.py", "test_deck_reconcile.py",
+                     "test_prepare_forge_release.py", "manabrew-deck-reconcile.service"):
+            target = self.commit_path("apps/manabrew/ops/commonserver/" + name)
+        selected, binding = self.choose(self.plan("both", target))
+        self.assertEqual(selected, candidate)
+        self.assertEqual(binding["sourceCommit"], self.base)
+        self.assertEqual(binding["sourceTree"], self.git("rev-parse", self.base + "^{tree}"))
+
+    def test_engine_change_never_reuses_previous_candidate(self):
+        self.prior("both")
+        target = self.commit_path("apps/manabrew/patches/forge-changed.patch")
+        plan = self.plan("both", target)
+        self.assertEqual(self.choose(plan), (self.candidates / (target + "-both"), plan))
+
+    def test_web_candidate_includes_deck_inputs_but_native_does_not(self):
+        self.prior("web")
+        native = self.prior("native")
+        target = self.commit_path("decks/test/current.txt")
+        plan = self.plan("web", target)
+        self.assertEqual(self.choose(plan), (self.candidates / (target + "-web"), plan))
+        self.assertEqual(self.choose(self.plan("native", target))[0], native)
+
+    def test_unknown_shared_input_and_exact_candidate_priority(self):
+        self.prior("native")
+        target = self.commit_path("apps/manabrew/new-shared-input")
+        plan = self.plan("native", target)
+        exact = self.candidates / (target + "-native")
+        self.assertEqual(self.choose(plan), (exact, plan))
+        exact.mkdir()
+        self.assertEqual(self.choose(plan), (exact, plan))
+
+    def test_nonancestor_cannot_authorize_reuse(self):
+        branch = self.git("branch", "--show-current")
+        self.git("checkout", "-qb", "unrelated")
+        other = self.commit_path("docs/other.txt")
+        self.git("checkout", "-q", branch)
+        target = self.commit_path("docs/target.txt")
+        (self.candidates / (other + "-native")).mkdir()
+        plan = self.plan("native", target)
+        self.assertEqual(self.choose(plan), (self.candidates / (target + "-native"), plan))
+
+    def test_equivalent_incomplete_candidate_is_retained_without_rebuild(self):
+        candidate = self.prior("native")
+        (candidate / "partial").write_text("evidence")
+        target = self.commit_path("docs/ops.txt")
+        plan = self.plan("native", target)
+        self.tool.update(plan_live=lambda *args: plan, live_snapshot=lambda _: {},
+                         prepare=lambda *args: self.fail("Incomplete candidate must not rebuild"))
+        with patch.object(sync, "forge_tool", return_value=self.tool):
+            with self.assertRaisesRegex(RuntimeError, "Incomplete Forge candidate"):
+                sync.prepare_forge_candidate(self.root, self.source, target, True)
+        self.assertEqual((candidate / "partial").read_text(), "evidence")
+
+    def test_disappearing_equivalent_candidate_does_not_build_under_old_identity(self):
+        candidate = self.prior("native")
+        target = self.commit_path("docs/ops.txt")
+        plan = self.plan("native", target)
+        selected, binding = self.choose(plan)
+        candidate.rmdir()
+        self.tool.update(plan_live=lambda *args: plan, live_snapshot=lambda _: {},
+                         prepare=lambda *args: self.fail("Disappearing candidate must not rebuild"))
+        with patch.object(sync, "forge_tool", return_value=self.tool), \
+                patch.object(sync, "compatible_candidate", return_value=(selected, binding)):
+            with self.assertRaisesRegex(RuntimeError, "Invalid Forge candidate"):
+                sync.prepare_forge_candidate(self.root, self.source, target, True)
+
+    def test_timer_reuses_verified_equivalent_record_without_relabeling(self):
+        candidate = self.prior("native")
+        prior = self.plan("native", self.base)
+        result = {"status": "built", "candidate": str(candidate),
+                  "sourceCommit": self.base, "sourceTree": prior["sourceTree"],
+                  "nativeImageId": "sha256:" + "b" * 64}
+        (candidate / "prepared.json").write_text(json.dumps(result))
+        target = self.commit_path("apps/manabrew/ops/commonserver/reconcile-deck-release.py")
+        plan = self.plan("native", target)
+        checked = []
+        def verify(container, iid, commit, tree):
+            checked.append((container, iid, commit, tree))
+            return iid
+        self.tool.update(plan_live=lambda *args: plan, live_snapshot=lambda _: {},
+                         verify_native_image=verify,
+                         prepare=lambda *args: self.fail("Equivalent candidate must not rebuild"))
+        with patch.object(sync, "forge_tool", return_value=self.tool):
+            observed = sync.prepare_forge_candidate(self.root, self.source, target, True)
+        self.assertTrue(observed["reused"])
+        self.assertEqual(observed["sourceCommit"], target)
+        self.assertEqual(observed["candidateSourceCommit"], self.base)
+        self.assertEqual(checked, [("podman", result["nativeImageId"], self.base, prior["sourceTree"])])
+        self.assertEqual(json.loads((candidate / "prepared.json").read_text()), result)
+
+
 class ForgeWebInventoryTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
