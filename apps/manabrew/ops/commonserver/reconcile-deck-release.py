@@ -713,6 +713,11 @@ def activate_prepared(components, result, live, relay, version, digest):
         args += ["--native-image-id", result["nativeImageId"], "--native-source-commit",
                  native_commit, "--native-source-tree", native_tree,
                  "--qualified-relay-image-id", relay["imageId"], "--native-from-image-id", base]
+        if components == "both":
+            # The verified prepared result binds the actual Web build. Native
+            # may retain an earlier, input-equivalent OCI source identity.
+            args += ["--web-source-commit", result["sourceCommit"],
+                     "--web-source-tree", result["sourceTree"]]
     try:
         output = remote(*args, input=ACTIVATOR.read_bytes(), timeout=1200)
     except subprocess.CalledProcessError as error:
