@@ -510,6 +510,19 @@ class ForgeDeliveryTests(unittest.TestCase):
             self.deliver()
         self.activate_prepared.assert_called_once()
 
+    def test_older_unresolved_activation_blocks_new_candidate_and_deck_changes(self):
+        older = self.candidate.parent / ("e" * 40 + "-both")
+        older.mkdir()
+        (older / "activation-attempt.json").write_text("{}")
+        with self.assertRaisesRegex(RuntimeError, "Previous activation unresolved"):
+            self.deliver()
+        with patch.object(sync, "reconcile") as decks:
+            with self.assertRaisesRegex(RuntimeError, "Previous activation unresolved"):
+                sync.reconcile_release(self.root, True, activate_forge=True)
+            decks.assert_not_called()
+        self.activate_prepared.assert_not_called()
+        self.stage_native.assert_not_called()
+
     def test_success_without_exact_native_readback_is_not_success(self):
         self.live_snapshot.side_effect = [
             self.live, self.live, {**self.published, "nativeNodes": self.live["nativeNodes"]}]

@@ -691,7 +691,16 @@ def activate_prepared(components, result, live, relay, version, digest):
     return True
 
 
+def require_resolved_activations(root):
+    # A newer candidate must not bypass an unresolved older remote switch.
+    for attempt in (root / "forge-candidates").glob("*/activation-attempt.json"):
+        if attempt.exists() or attempt.is_symlink():
+            raise RuntimeError("Previous activation unresolved; inspect actual live state before retry: "
+                               + attempt.parent.name)
+
+
 def deliver_forge(root, source, revision, prepared):
+    require_resolved_activations(root)
     tool = forge_tool()
     live = tool["live_snapshot"](remote)
     plan = tool["plan_live"](source, revision, live)
@@ -705,8 +714,6 @@ def deliver_forge(root, source, revision, prepared):
     require(candidate.parent == root / "forge-candidates" and candidate.is_dir()
             and not candidate.is_symlink(), "Invalid prepared candidate path")
     attempt = candidate / "activation-attempt.json"
-    require(not attempt.exists() and not attempt.is_symlink(),
-            "Previous activation unresolved; inspect actual live state before retry")
     result = json.loads((candidate / "prepared.json").read_bytes())
     binding = {**plan, "sourceCommit": prepared["candidateSourceCommit"],
                "sourceTree": prepared["candidateSourceTree"]}
@@ -778,6 +785,8 @@ def deliver_forge(root, source, revision, prepared):
 def reconcile_release(root, apply=False, *, activate_forge=False):
     # One timer, one source checkout and one serial run. The old deck-only
     # path remains supported while the reviewed full-source mode is installed.
+    if apply and activate_forge:
+        require_resolved_activations(root)
     source = root / "release-source"
     decks = reconcile(root, apply, source=source, refresh=refresh_release_source)
     revision = command(["git", "-C", str(source), "rev-parse", "HEAD"]).decode().strip()
