@@ -131,10 +131,10 @@ def verify_prepared_forge(candidate, result, plan, tool):
     if components in ("web", "both"):
         dist = candidate / "source/apps/manabrew/dist"
         require(result["webDist"] == str(dist), "Unexpected candidate web directory")
-        manifest = (dist / "offline-assets.json").read_bytes()
-        require(sha(manifest) == result["webManifestSha256"] and
-                json.loads(manifest)["version"] == result["webVersion"],
-                "Prepared web manifest differs from build output")
+        # Share the complete inventory verifier with the remote activator.
+        # The WebImage check below additionally binds the compiled engine.
+        runpy.run_path(str(ACTIVATOR))["verify_dist"](
+            dist, result["webVersion"], result["webManifestSha256"])
         require(tool["reusable_webimage"](candidate / "source", candidate,
                 plan["sourceCommit"], result["webBuildInfoSha256"]) is not None,
                 "Prepared WebImage source or payload cannot be verified")

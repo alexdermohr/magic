@@ -207,6 +207,52 @@ class ForgePreparationTests(unittest.TestCase):
         forge.assert_called_once_with(self.root, self.source, REV, True)
 
 
+class ForgeWebInventoryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.candidate = self.root / "candidate"
+        self.dist = self.candidate / "source/apps/manabrew/dist"
+        self.dist.mkdir(parents=True)
+        for name in ("index.html", "config.js", "offline-sw.js", "offline-setup.html",
+                     "manifest.webmanifest", "app.js"):
+            (self.dist / name).write_bytes(b"fixture")
+        subprocess.run(["node", str(sync.SCRIPTS / "generate-offline-assets.mjs"),
+                        str(self.dist)], check=True, stdout=subprocess.DEVNULL)
+        manifest = (self.dist / "offline-assets.json").read_bytes()
+        self.result = {"status": "built", "candidate": str(self.candidate),
+                       "sourceCommit": REV, "sourceTree": "a" * 40,
+                       "webDist": str(self.dist), "webVersion": json.loads(manifest)["version"],
+                       "webManifestSha256": sync.sha(manifest), "webBuildInfoSha256": "b" * 64}
+        self.plan = {"components": "web", "sourceCommit": REV, "sourceTree": "a" * 40}
+        self.tool = {"reusable_webimage": lambda *args: True}
+
+    def verify(self):
+        sync.verify_prepared_forge(self.candidate, self.result, self.plan, self.tool)
+
+    def test_complete_web_candidate_is_reusable(self):
+        self.verify()
+
+    def test_missing_manifest_asset_is_rejected(self):
+        (self.dist / "index.html").unlink()
+        with self.assertRaises(RuntimeError):
+            self.verify()
+
+    def test_changed_manifest_asset_is_rejected_even_with_same_size(self):
+        (self.dist / "app.js").write_bytes(b"changed")
+        with self.assertRaises(RuntimeError):
+            self.verify()
+
+    def test_symlink_asset_is_rejected_even_with_matching_bytes(self):
+        asset = self.dist / "app.js"
+        outside = self.root / "outside.js"
+        asset.rename(outside)
+        asset.symlink_to(outside)
+        with self.assertRaises(RuntimeError):
+            self.verify()
+
+
 class LiveStateTests(unittest.TestCase):
     def test_payload_is_hash_bound_to_manifest(self):
         payload = json.dumps({"decks": [{"slug": "deck", "sourceHash": "4" * 64}]}).encode()
