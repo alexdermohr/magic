@@ -159,6 +159,37 @@ class ForgePreparationTests(unittest.TestCase):
         self.assertEqual(self.prepare(False)["status"], "planned")
         self.assertEqual(self.calls, [])
 
+    def test_routine_defers_incompatible_relay_before_preparing_candidate(self):
+        with patch.object(sync, "relay_identity", return_value={"sourceCommit": REV}), \
+                patch.object(sync, "routine_compatible", return_value=False):
+            for components in ("native", "none"):
+                self.plan["components"] = components
+                result = sync.prepare_forge_candidate(self.root, self.source, REV, True,
+                                                       routine_only=True)
+                self.assertEqual(result["status"], "deferred")
+                self.assertEqual(result["reason"], "relay compatibility review required")
+                self.assertTrue(result["relayCompatibilityReview"])
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.root / "forge-candidates").exists())
+
+    def test_routine_prepares_when_relay_is_compatible(self):
+        with patch.object(sync, "relay_identity", return_value={"sourceCommit": REV}), \
+                patch.object(sync, "routine_compatible", return_value=True):
+            result = sync.prepare_forge_candidate(self.root, self.source, REV, True,
+                                                   routine_only=True)
+        self.assertEqual(result["status"], "prepared")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_release_mode_passes_routine_guard_and_does_not_deliver_deferred(self):
+        with patch.object(sync, "reconcile", return_value={"status": "unchanged"}), \
+                patch.object(sync, "command", return_value=REV.encode()), \
+                patch.object(sync, "prepare_forge_candidate", return_value={"status": "deferred"}) as forge, \
+                patch.object(sync, "deliver_forge") as deliver:
+            result = sync.reconcile_release(self.root, True, activate_forge=True)
+        self.assertEqual(result["forge"]["status"], "deferred")
+        forge.assert_called_once_with(self.root, self.source, REV, True, routine_only=True)
+        deliver.assert_not_called()
+
     def test_timer_reuses_exact_prepared_candidate_without_second_build(self):
         first = self.prepare()
         second = self.prepare()
