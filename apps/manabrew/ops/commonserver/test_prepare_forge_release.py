@@ -234,6 +234,27 @@ else:
         self.assertTrue(plan["deckOnly"])
         self.assertEqual(plan["components"], "none")
 
+    def test_relay_room_change_does_not_rebuild_either_engine(self):
+        target = self.commit_path("apps/manabrew/manabrew-rs/crates/manabrew-server/src/room.rs")
+        target = self.commit_path("apps/manabrew/manabrew-rs/crates/manabrew-server/tests/session_ownership.rs")
+        plan = module.source_plan(self.source, self.commit, target)
+        self.assertEqual(plan["components"], "none")
+        self.assertTrue(plan["relayCompatibilityReview"])
+        self.assertFalse(plan["webImageSourceChanged"])
+        web = self.prepare("relay-base", "web", self.commit)
+        info = json.loads((Path(web["webDist"]) / "forge-build-info.json").read_text())
+        target = self.commit_path("apps/manabrew/src/components/Lobby.tsx")
+        snapshot = module.live_snapshot(self.live_fixture(info))
+        plan = module.plan_live(self.source, target, snapshot)
+        self.assertEqual(plan["components"], "web")
+        self.assertTrue(plan["relayCompatibilityReview"])
+        self.assertFalse(plan["webImageSourceChanged"])
+        self.assertEqual(plan["nativeNodesNeedingUpdate"], [])
+        info.update(sourceCommit=target, sourceTree=self.git("rev-parse", "HEAD^{tree}"))
+        plan = module.plan_live(self.source, target, module.live_snapshot(self.live_fixture(info)))
+        self.assertEqual(plan["components"], "none")
+        self.assertFalse(plan["webImageSourceChanged"])
+
     def test_source_plan_web_and_native_only(self):
         web = self.commit_path("apps/manabrew/src/components/Lobby.tsx")
         self.assertEqual(module.source_plan(self.source, self.commit, web)["components"], "web")

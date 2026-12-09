@@ -133,6 +133,12 @@ def impact(path, source=None, baseline=None, target=None):
             return set()
         # These reviewed frontend modules handle printing lookup/layout/rendering.
         # The relay does not consume them. Other frontend paths remain conservative.
+        # Relay room implementation and its ownership regression tests are
+        # not inputs to either Forge engine build. Still require the separate
+        # relay compatibility gate before automatic release activation.
+        if rel in ("manabrew-rs/crates/manabrew-server/src/room.rs",
+                   "manabrew-rs/crates/manabrew-server/tests/session_ownership.rs"):
+            return {"relay-review"}
         if rel in RENDER_FILES:
             return {"web"}
         if rel in VERSION_METADATA and version_only(source, baseline, target, path):
@@ -186,8 +192,7 @@ def source_plan(source, baseline, revision, native_baseline=None):
             "components": selection,
             "deckChanges": deck_changes, "deckOnly": deck_changes and not components,
             "webImageSourceChanged": "webimage" in web_impact,
-            "relayCompatibilityReview": bool(components and
-                "relay-review" in (web_impact | native_impact))}
+            "relayCompatibilityReview": "relay-review" in (web_impact | native_impact)}
 
 
 HOSTED_NODES = tuple("manabrew-commonserver-forge-" + suffix for suffix in

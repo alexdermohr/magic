@@ -210,7 +210,7 @@ def find_reusable_native(candidates, source, target, tool):
     return None
 
 
-def prepare_forge_candidate(root, source, revision, apply=False):
+def prepare_forge_candidate(root, source, revision, apply=False, *, routine_only=False):
     tool = forge_tool()
     plan = tool["plan_live"](source, revision, tool["live_snapshot"](remote))
     components = plan["components"]
@@ -218,6 +218,11 @@ def prepare_forge_candidate(root, source, revision, apply=False):
                "components": components, "sourceCommit": plan["sourceCommit"],
                "sourceTree": plan["sourceTree"],
                "relayCompatibilityReview": plan["relayCompatibilityReview"]}
+    if apply and routine_only:
+        relay = relay_identity(source, tool)
+        if not routine_compatible(source, revision, relay, tool):
+            return {**summary, "status": "deferred", "relayCompatibilityReview": True,
+                    "reason": "relay compatibility review required"}
     if components == "none" or not apply:
         return summary
     candidates = root / "forge-candidates"
@@ -916,7 +921,9 @@ def reconcile_release(root, apply=False, *, activate_forge=False):
     decks = reconcile(root, apply, source=source, refresh=refresh_release_source)
     revision = command(["git", "-C", str(source), "rev-parse", "HEAD"]).decode().strip()
     # Do not let an unfinished Forge rollout suppress existing deck updates.
-    forge = prepare_forge_candidate(root, source, revision, apply)
+    forge = (prepare_forge_candidate(root, source, revision, apply, routine_only=True)
+             if apply and activate_forge else
+             prepare_forge_candidate(root, source, revision, apply))
     if apply and activate_forge and forge["status"] == "prepared":
         forge = deliver_forge(root, source, revision, forge)
     return {"decks": decks, "forge": forge}
