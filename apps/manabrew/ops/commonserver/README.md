@@ -266,7 +266,7 @@ an existing grace period. A genuinely expired original seat, terminal
 outcomes and explicit forfeiture/roster changes invalidate the frozen start
 authority rather than resurrect a stale roster. Expired records are removed;
 malformed, unsupported-version or insecure final records fail startup
-closed. No production store has yet been enabled; start with an empty private
+closed. The first durable-store migration must start with an empty private
 directory, never silently reinterpret a format-1 test record.
 If a dedicated cold host has no journal, it explicitly leaves its own
 orphan room on a durable relay before creating a fresh one. An incomplete
@@ -298,3 +298,33 @@ invalidation, kill both processes and require a fresh playable Commander
 game, not merely a healthy listener. The before-journal test also injects
 a synthetic torn unpublished start file. Keep the production deployment
 unchanged until the reviewed release and rollback are qualified.
+
+## Automatic routine Forge releases
+
+The existing 30-minute user timer is the single reconciliation path. The
+reviewed tool checkout uses \`--apply --prepare-forge --activate-forge\` for
+normal Forge updates. Preparation alone remains available without the last
+flag. The full-history source checkout follows Main; the installed tool
+checkout is pinned to a reviewed revision.
+
+The reconciler selects only changed components, reuses equivalent complete
+candidates with their original source identity, and qualifies actual native
+OCI gameplay (four distinct Commander decks, three Forge bots, reconnect,
+continuation and cleanup) against the exact currently deployed relay. It
+also qualifies the complete web deck matrix and real offline WebKit UI on
+the manifest-bound runtime-configured distribution. The artifact-local
+qualification record binds the tested inputs. Transfer uses immutable
+image/release identities; the existing Commonserver rollout lock and
+activator own the switch. Source or deployment drift, connected seats,
+retained rooms, journals or authority defer activation. Unknown shared or
+relay/protocol changes require separate compatibility qualification and
+must not silently replace the durable relay.
+
+An unresolved activation attempt or terminal qualification failure is
+retained with the candidate rather than automatically repeated. Inspect
+the exact live artifacts and retained failure first; only retry after a
+demonstrated cause has been resolved. The original Compose bytes, old
+images and prior web release remain available for rollback. Native and
+web phases can converge independently when protocol compatibility has
+been established; never undo a newly started game merely to finish a
+web update. Physical-device acceptance remains separate from WebKit.
