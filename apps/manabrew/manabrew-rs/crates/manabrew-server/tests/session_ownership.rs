@@ -552,7 +552,7 @@ async fn assert_explicit_last_human_departure_reopens_hosted_table(
         room.matchmade_bot_fill = true;
         room.pool_max_players = Some(4);
         room.max_players = 2;
-        room.auto_start = false;
+        room.auto_start = true;
         let mut replay = GameReplayCache::new(
             "finished-game".into(),
             vec!["human".into(), "bot".into()],
@@ -594,7 +594,7 @@ async fn assert_explicit_last_human_departure_reopens_hosted_table(
         assert!(room.pool_max_players.is_none());
         assert_eq!(room.max_players, 4);
         assert!(!room.game_started);
-        assert!(room.auto_start);
+        assert!(!room.auto_start);
     }
     assert!(state.players.get(&human_id).unwrap().room_id.is_none());
     assert!(state.players.get(&bot_id).unwrap().room_id.is_none());
