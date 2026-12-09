@@ -159,7 +159,19 @@ diff --git a/forge-game/src/main/java/forge/game/GameAction.java b/forge-game/sr
                              c.setPairedWith(null);
                              partner.setPairedWith(null);
                              affectedCards.add(c);
-@@ -1353,6 +1377,89 @@
+@@ -1301,10 +1325,7 @@
+                 }
+             }
+
+-            final Map<AbilityKey, Object> runParams = AbilityKey.newMap();
+-            game.getTriggerHandler().runTrigger(TriggerType.Always, runParams, false);
+-
+-            game.getTriggerHandler().runTrigger(TriggerType.Immediate, runParams, false);
++            runStaticAbilityTriggers();
+
+             game.getView().setDependencies(dependencies);
+         }
+@@ -1353,6 +1374,114 @@
          }
          game.getTracker().unfreeze();
          game.getTracker().releaseChangeVersion();
@@ -171,6 +183,31 @@ diff --git a/forge-game/src/main/java/forge/game/GameAction.java b/forge-game/sr
 +
 +    // Experimental narrow grammar of deterministic, derived-only effects.
 +    // Unknown parameters and selectors always retain the original ETB path.
++    private void runStaticAbilityTriggers() {
++        final Map<AbilityKey, Object> runParams = AbilityKey.newMap();
++        game.getTriggerHandler().runTrigger(TriggerType.Always, runParams, false);
++        game.getTriggerHandler().runTrigger(TriggerType.Immediate, runParams, false);
++    }
++
++    // Only the caller with a completed, proven identical real-state pass may
++    // use this. No state transition occurs between its empty ETB layers.
++    public final boolean repeatProvenEtbStaticEvents() {
++        if (isCheckingStaticAbilitiesOnHold() || game.isGameOver()
++                || game.getCombat() != null
++                || !game.getTriggerHandler().canRepeatFrozenStaticPass()) {
++            return false;
++        }
++        game.getTracker().freeze();
++        game.getTracker().holdChangeVersion();
++        try {
++            runStaticAbilityTriggers();
++        } finally {
++            game.getTracker().unfreeze();
++            game.getTracker().releaseChangeVersion();
++        }
++        return true;
++    }
++
 +    private static boolean repeatableEtbStatic(final StaticAbility st) {
 +        try {
 +            return repeatableEtbStaticShape(st);
@@ -345,21 +382,25 @@ diff --git a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.
      public boolean cantHappenCheck(final ReplacementType event, final Map<AbilityKey, Object> runParams) {
          return !getReplacementList(event, runParams, ReplacementLayer.CantHappen).isEmpty();
      }
-@@ -242,9 +277,20 @@
+@@ -242,9 +277,24 @@
              decider = ((Card) affected).getController();
          }
 
 -        // try out all layer
-+        // Keep the actual real-state restoration for every layer, including
-+        // all native Always/Immediate events. Only an empty, proven stable
-+        // hypothetical layer is skipped; a real pass can invalidate the proof.
++        // The first complete hypothetical scan and real restoration establish
++        // a local proof. Later empty layers need only their native event pulse.
++        // On any boundary change retain the original layer-by-layer path.
 +        final boolean[] emptyLaterLayers = eligibleEmptyEtb(event, runParams) ? new boolean[]{true} : null;
 +        final long firstLayerVersion = emptyLaterLayers == null ? -1 : game.getStateVersion();
          for (ReplacementLayer layer : ReplacementLayer.values()) {
 -            ReplacementResult res = run(event, runParams, layer, decider);
 +            if (layer != ReplacementLayer.CantHappen && emptyLaterLayers != null && emptyLaterLayers[0]) {
-+                emptyLaterLayers[0] = game.getAction().checkStaticAbilitiesForEtb(CardCollection.EMPTY, null);
-+                continue;
++                if (game.getStateVersion() == firstLayerVersion
++                        && game.getAction().repeatProvenEtbStaticEvents()) {
++                    emptyLaterLayers[0] = game.getStateVersion() == firstLayerVersion;
++                    continue;
++                }
++                emptyLaterLayers[0] = false;
 +            }
 +            ReplacementResult res = run(event, runParams, layer, decider,
 +                    layer == ReplacementLayer.CantHappen ? emptyLaterLayers : null);
@@ -368,7 +409,7 @@ diff --git a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.
              if (res != ReplacementResult.NotReplaced) {
                  return res;
              }
-@@ -253,13 +299,15 @@
+@@ -253,13 +303,15 @@
          return ReplacementResult.NotReplaced;
      }
 
@@ -389,23 +430,52 @@ diff --git a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.
 diff --git a/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java b/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java
 --- a/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java
 +++ b/forge-game/src/main/java/forge/game/ability/effects/TokenEffectBase.java
-@@ -108,12 +108,16 @@
+@@ -108,12 +108,19 @@
          moveParams.put(AbilityKey.LastStateBattlefield, game.copyLastStateBattlefield());
          moveParams.put(AbilityKey.LastStateGraveyard, game.copyLastStateGraveyard());
--
-+
-+        // Reject an oversized cell before creating any tokens from this table.
-+        // The replacement-adjusted counts are final; keep the existing cap unchanged.
+
++        // The replacement-adjusted counts are final. Keep explicit cell
++        // limits and reject batches exceeding the remaining allocation budget.
++        long requested = 0;
 +        for (final Table.Cell<Player, Card, Integer> c : tokenTable.cellSet()) {
 +            game.recordTokenRequest(c.getValue());
++            requested += Math.max(0, c.getValue());
 +        }
++        game.recordTokenBatchRequest(requested);
          for (final Table.Cell<Player, Card, Integer> c : tokenTable.cellSet()) {
              Card prototype = c.getColumnKey();
              Player creator = c.getRowKey();
              Player controller = prototype.getController();
              int cellAmount = c.getValue();
 -            game.recordTokenRequest(cellAmount);
--
-+
+
              for (int i = 0; i < cellAmount; i++) {
                  Card tok = new CardCopyService(prototype).copyCard(true);
+diff --git a/forge-game/src/main/java/forge/game/Game.java b/forge-game/src/main/java/forge/game/Game.java
+--- a/forge-game/src/main/java/forge/game/Game.java
++++ b/forge-game/src/main/java/forge/game/Game.java
+@@ -1262,6 +1262,15 @@
+         checkRunawayCap(count, runawayTokensPerEffectCap, "copies of one token from one effect");
+     }
+
++    // A finalized token table has a finite minimum allocation cost.
++    // Check that whole cost before creating any token. nextCardId still
++    // charges actual allocations, including any extra work during entry.
++    public void recordTokenBatchRequest(final long count) {
++        resetRunawayWindowOnTurnChange();
++        checkRunawayCap((long) cardsCreatedThisTurn + count,
++                runawayCardsPerTurnCap, "cards created or requested by token batch");
++    }
++
+     private static volatile int runawayCardsPerTurnCap = DEFAULT_RUNAWAY_CAP_PER_TURN;
+     private static volatile int runawayTriggersPerTurnCap = DEFAULT_RUNAWAY_CAP_PER_TURN;
+
+@@ -1292,7 +1301,7 @@
+         }
+     }
+
+-    private void checkRunawayCap(final int count, final int cap, final String what) {
++    private void checkRunawayCap(final long count, final int cap, final String what) {
+         if (count <= cap || runawayFinalizing) {
+             return;
+         }

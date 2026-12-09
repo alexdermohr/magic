@@ -205,7 +205,17 @@ public final class CardPropertyFastpathProbe {
 
     private static final class TokenCellGuardProbe extends TokenEffect {
         private static void run(int a, int b) {
-            Game.setRunawayTokensPerEffectCap(100);
+            run(a,b,100,1000);
+        }
+        private static int used(Game game) {
+            try {
+                var field=Game.class.getDeclaredField("cardsCreatedThisTurn");
+                field.setAccessible(true);
+                return field.getInt(game);
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        }
+        private static void run(int a, int b, int cellCap, int remaining) {
+            Game.setRunawayTokensPerEffectCap(cellCap);
             Game.setRunawayCardsPerTurnCap(1000);
             Game.setRunawayTriggersPerTurnCap(5000);
             MyRandom.setRandom(new Random(9472));
@@ -236,6 +246,17 @@ public final class CardPropertyFastpathProbe {
             game.getAction().checkStaticAbilities();
             int beforeP=p.getCardsIn(ZoneType.Battlefield).size(),beforeQ=q.getCardsIn(ZoneType.Battlefield).size();
             CardZoneTable trigger=new CardZoneTable();
+            int usedBefore=used(game);
+            Game.setRunawayCardsPerTurnCap(usedBefore+remaining);
+            long total=(long)Math.max(0,a)+Math.max(0,b);
+            // Repeated admission checks must not debit an already-accounted
+            // allocation budget. The actual table check stays in makeTokenTable.
+            if(total<=remaining && (cellCap<=0 || (a<=cellCap && b<=cellCap))) {
+                game.recordTokenBatchRequest(total);
+                game.recordTokenBatchRequest(total);
+                if(used(game)!=usedBefore)throw new AssertionError("admission double charged");
+            }
+            game.getStack().freezeStack(null);
             boolean guard=false;
             try{
                 new TokenCellGuardProbe().makeTokenTable(table,false,trigger,new MutableBoolean(false),sa);
@@ -243,12 +264,18 @@ public final class CardPropertyFastpathProbe {
             }catch(Game.RunawayGameException ex){guard=true;System.out.println("GUARD "+ex.getMessage());}
             int dp=p.getCardsIn(ZoneType.Battlefield).size()-beforeP,dq=q.getCardsIn(ZoneType.Battlefield).size()-beforeQ;
             System.out.println("CELL a="+a+" b="+b+" guard="+guard+" added="+dp+","+dq+" gameOver="+game.isGameOver()+" created="+p.getNumTokenCreatedThisTurn()+","+q.getNumTokenCreatedThisTurn());
-            boolean rejected=a>100||b>100;
+            boolean rejected=(cellCap>0&&(a>cellCap||b>cellCap))||total>remaining;
             if(guard!=rejected||game.isGameOver()!=rejected)throw new AssertionError("guard status");
             int expectedP=rejected?0:a;
             int expectedQ=rejected?0:b;
             if(dp!=expectedP||dq!=expectedQ||p.getNumTokenCreatedThisTurn()!=expectedP||q.getNumTokenCreatedThisTurn()!=expectedQ)
                 throw new AssertionError("cell state");
+            if(!rejected && used(game)-usedBefore!=total)
+                throw new AssertionError("allocation delta "+(used(game)-usedBefore)+" expected "+total);
+            System.out.println("BATCH_WITNESS a="+a+" b="+b+" cellCap="+cellCap
+                +" remaining="+remaining+" requested="+total+" guard="+guard
+                +" added="+dp+","+dq+" allocated="+(used(game)-usedBefore));
+            if(!rejected)game.getStack().unfreezeStack();
         }
     }
 
@@ -259,6 +286,18 @@ public final class CardPropertyFastpathProbe {
             prefs.setPref(FPref.UI_LANGUAGE, "en-US");
             return null;
         });
+        if (args.length > 1 && args[1].equals("batch")) {
+            TokenCellGuardProbe.run(2,3,100,5);
+            TokenCellGuardProbe.run(101,1,100,1000);
+            TokenCellGuardProbe.run(1,101,100,1000);
+            TokenCellGuardProbe.run(99,99,100,197);
+            TokenCellGuardProbe.run(132,132,0,264);
+            TokenCellGuardProbe.run(132,132,0,263);
+            TokenCellGuardProbe.run(1,132,0,132);
+            TokenCellGuardProbe.run(Integer.MAX_VALUE,Integer.MAX_VALUE,0,1000);
+            System.out.println("FINITE_BATCH_ADMISSION_PASS");
+            System.exit(0);
+        }
         if (args.length > 1) {
             // Explicit isolated performance experiment only; never change runtime caps.
             boolean heavy = args[1].equals("heavy");

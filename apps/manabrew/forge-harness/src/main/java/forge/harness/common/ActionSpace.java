@@ -280,16 +280,104 @@ public final class ActionSpace {
             return false;
         }
         try {
+            boolean classified = false;
             for (int amount = 1; amount <= max; amount++) {
                 sa.setXManaCostPaid(amount);
+                final long before = player.getGame().getStateVersion();
                 if (canPayCurrentManaCost(sa, player, true, reservedSacrifices)) {
                     return true;
+                }
+                // The native probe has already tried X=1. For the narrowly
+                // proven fixed mana component, later sacrifice quantities
+                // cannot improve the same payment. All unknown shapes fall back.
+                if (amount < max && !classified) {
+                    if (before == player.getGame().getStateVersion()) {
+                        classified = true;
+                        if (fixedManaIndependentOfSacrificeX(sa, player, reservedSacrifices)
+                                && before == player.getGame().getStateVersion()) return false;
+                    }
                 }
             }
         } finally {
             sa.setXManaCostPaid(null);
         }
         return false;
+    }
+
+    private static boolean fixedManaIndependentOfSacrificeX(
+            final SpellAbility sa, final Player payer, final Set<Card> reserved) {
+        if (!sa.isActivatedAbility() || sa.isManaAbility() || sa.getRootAbility() != sa
+                || sa.getSubAbility() != null || sa.getGrantorStatic() != null
+                || sa.getHostCard().getCastSA() == sa || !reserved.isEmpty()
+                || !Set.of("AB", "Cost", "ValidTgts", "NumAtt", "NumDef", "SpellDescription",
+                        "StackDescription").containsAll(sa.getMapParams().keySet())
+                || !"Count$xPaid".equals(sa.getSVar("X"))
+                || payer.hasKeyword("PayLifeInsteadOf:B")) return false;
+        final Cost cost = sa.getPayCosts();
+        if (cost == null || cost.getCostParts().size() != 2 || cost.getMaxWaterbend() != null) return false;
+        final CostPartMana mana = cost.getCostMana();
+        if (mana == null || mana.getAmountOfX() != 0 || mana.getMana().getCMC() != 1
+                || mana.isExiledCreatureCost() || mana.isEnchantedCreatureCost()
+                || mana.getManaCostFor(sa) != mana.getMana()) return false;
+        boolean ordinary = false;
+        for (ManaCostShard shard : List.of(ManaCostShard.WHITE, ManaCostShard.BLUE,
+                ManaCostShard.BLACK, ManaCostShard.RED, ManaCostShard.GREEN))
+            if (mana.getMana().getShardCount(shard) == 1) ordinary = true;
+        if (!ordinary) return false;
+        for (CostPart part : cost.getCostParts()) {
+            if (part == mana) continue;
+            if (!(part instanceof CostSacrifice sacrifice)
+                    || !"X".equals(sacrifice.getAmount()) || sacrifice.payCostFromSource()) return false;
+        }
+
+        final Game game = payer.getGame();
+        // Exactly the source zones used by native CostAdjustment.
+        final CardCollection costSources = new CardCollection(game.getCardsIn(ZoneType.Battlefield));
+        costSources.addAll(game.getCardsIn(ZoneType.Stack));
+        costSources.addAll(game.getCardsIn(ZoneType.Command));
+        costSources.add(sa.getHostCard());
+        for (Card card : costSources) for (StaticAbility st : card.getStaticAbilities()) {
+            if (!(st.checkMode(StaticAbilityMode.RaiseCost) || st.checkMode(StaticAbilityMode.ReduceCost)
+                    || st.checkMode(StaticAbilityMode.SetCost))) continue;
+            // Native checkRequirement rejects Type=Spell for an activated ability,
+            // regardless of the amount announced. Do not ignore other shapes.
+            if (!"Spell".equals(st.getParam("Type"))) return false;
+        }
+        // Native StaticAbilityManaConvert uses these (wider) zones. ValidPlayer=You
+        // is independent of X, and a different controller cannot match it.
+        for (Card card : game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
+            for (StaticAbility st : card.getStaticAbilities()) {
+                if (st.checkMode(StaticAbilityMode.ManaConvert)
+                        && !("You".equals(st.getParam("ValidPlayer")) && st.getHostCard().getController()!=payer))
+                    return false;
+            }
+        }
+        for (forge.game.mana.Mana unit : payer.getManaPool())
+            if (!invariantActivatedManaPart(unit.getManaAbility())) return false;
+        for (Card card : CardCollection.combine(payer.getCardsIn(ZoneType.Battlefield),
+                payer.getCardsIn(ZoneType.Hand), payer.getCardsIn(ZoneType.Command))) {
+            for (SpellAbility ability : card.getManaAbilities()) {
+                for (SpellAbility part = ability; part != null; part = part.getSubAbility()) {
+                    if (!invariantActivatedManaPart(part.getManaPart())) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean invariantActivatedManaPart(final AbilityManaPart mp) {
+        return mp == null || (invariantActivatedManaRestriction(mp.getManaRestrictions())
+                && invariantActivatedManaRestriction(mp.getExtraManaRestriction()));
+    }
+
+    private static boolean invariantActivatedManaRestriction(final String restrictions) {
+        for (String restriction : restrictions.split(",")) {
+            // SpellAbility.isValid rejects Spell (including any of its
+            // property predicates) before considering X for an activated root.
+            if (!restriction.isEmpty() && !"nonSpell".equals(restriction)
+                    && !"Spell".equals(restriction) && !restriction.startsWith("Spell.")) return false;
+        }
+        return true;
     }
 
     private static boolean targetsDependOnAnnouncedX(final SpellAbility sa) {
