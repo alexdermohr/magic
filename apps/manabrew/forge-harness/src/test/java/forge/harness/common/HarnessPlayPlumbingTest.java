@@ -57,6 +57,7 @@ public final class HarnessPlayPlumbingTest {
         exhaustedAttackStillMeetsRequirements();
         exhaustedBlockStillMeetsRequirements();
         exhaustedBlockCompletesRequiredMenaceGroup();
+        MarvoClashTest.runAll();
         System.exit(0);
     }
 
