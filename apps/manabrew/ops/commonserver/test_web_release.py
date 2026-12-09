@@ -459,6 +459,17 @@ class NativeReleaseTest(unittest.TestCase):
         self.assert_original_live()
         self.assertEqual(self.events[-1], ("start", release.FRONTDOOR))
 
+    def test_interruption_after_partial_native_switch_restores_original(self):
+        def interrupted(path, project, service):
+            if service == "node1" and self.NEW_REF in path.read_text():
+                raise KeyboardInterrupt("SSH hangup")
+            self.compose_up(path, project, service)
+        with patch.object(release, "compose_up", side_effect=interrupted):
+            with self.assertRaisesRegex(KeyboardInterrupt, "SSH hangup"):
+                self.rotate()
+        self.assert_original_live()
+        self.assertEqual(self.events[-1], ("start", release.FRONTDOOR))
+
     def test_resource_constraint_drift_triggers_rollback(self):
         def drift(path, project, service):
             self.compose_up(path, project, service)

@@ -726,6 +726,8 @@ def main():
     def interrupted(signum, frame):
         raise KeyboardInterrupt("Activation interrupted")
 
+    # An SSH hangup must enter the same rollback/finally path as termination.
+    signal.signal(signal.SIGHUP, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
     with (ROOT / "relay-reconnect-rollout.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

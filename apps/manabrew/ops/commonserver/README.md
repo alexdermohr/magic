@@ -302,10 +302,14 @@ unchanged until the reviewed release and rollback are qualified.
 ## Automatic routine Forge releases
 
 The existing 30-minute user timer is the single reconciliation path. The
-reviewed tool checkout uses \`--apply --prepare-forge --activate-forge\` for
-normal Forge updates. Preparation alone remains available without the last
-flag. The full-history source checkout follows Main; the installed tool
-checkout is pinned to a reviewed revision.
+versioned unit keeps preparation as its default until the first controlled
+end-to-end activation and interruption recovery are qualified on the real
+host. The reviewed tool checkout supports
+`--apply --prepare-forge --activate-forge` for that activation path. Enable
+the final flag in the existing unit only after the actual cutover and
+recovery checks succeed; do not create another timer or deployment service.
+The full-history source checkout follows Main; the installed tool checkout
+is pinned to a reviewed revision.
 
 The reconciler selects only changed components, reuses equivalent complete
 candidates with their original source identity, and qualifies actual native
@@ -321,9 +325,14 @@ relay/protocol changes require separate compatibility qualification and
 must not silently replace the durable relay.
 
 An unresolved activation attempt or terminal qualification failure is
-retained with the candidate rather than automatically repeated. Inspect
-the exact live artifacts and retained failure first; only retry after a
-demonstrated cause has been resolved. The original Compose bytes, old
+retained with the candidate rather than automatically repeated. An
+unresolved activation prevents any successor automatic activation, including
+a newer Main candidate, and prevents deck mutation in activation mode.
+SIGTERM and SSH hangup enter the normal rollback path; SIGKILL, power loss
+or a failed rollback can still require explicit recovery of the saved
+Compose preimages and frontdoor. Inspect the exact live artifacts and
+retained failure first; only retry after a demonstrated cause has been
+resolved. The original Compose bytes, old
 images and prior web release remain available for rollback. Native and
 web phases can converge independently when protocol compatibility has
 been established; never undo a newly started game merely to finish a
