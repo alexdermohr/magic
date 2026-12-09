@@ -36,11 +36,9 @@ def regular(path):
     return path
 
 
-def verify_release(root, version, expected_sha):
+def verify_dist(dist, version, expected_sha):
     require(re.fullmatch(r"[a-f0-9]{20}", version), "Invalid release version")
     require(re.fullmatch(r"[a-f0-9]{64}", expected_sha), "Invalid manifest SHA-256")
-    release = root / "releases" / version
-    dist = release / "dist"
     manifest = regular(dist / "offline-assets.json")
     require(digest(manifest) == expected_sha, "Manifest digest mismatch")
     data = json.loads(manifest.read_text())
@@ -62,6 +60,13 @@ def verify_release(root, version, expected_sha):
     require({"/index.html", "/config.js", "/offline-sw.js", "/offline-setup.html",
              "/manifest.webmanifest"} <= seen and
             total == data["totalBytes"], "Incomplete manifest")
+    return data
+
+
+def verify_release(root, version, expected_sha):
+    require(re.fullmatch(r"[a-f0-9]{20}", version), "Invalid release version")
+    release = root / "releases" / version
+    verify_dist(release / "dist", version, expected_sha)
     regular(release / "Caddyfile")
     return release
 
