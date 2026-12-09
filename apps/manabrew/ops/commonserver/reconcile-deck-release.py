@@ -125,9 +125,15 @@ def verify_prepared_forge(candidate, result, plan, tool):
             "Prepared Forge source identity differs from plan")
     components = plan["components"]
     if components in ("native", "both"):
-        require(tool["verify_native_image"]("podman", result["nativeImageId"],
-                plan["sourceCommit"], plan["sourceTree"]) == result["nativeImageId"],
-                "Prepared native Forge image is unavailable")
+        native_commit, native_tree = native_source(result)
+        if (native_commit, native_tree) != (plan["sourceCommit"], plan["sourceTree"]):
+            require(tool["reusable_native_image"](candidate / "source", plan["sourceCommit"],
+                    "podman", result["nativeImageId"]) == (native_commit, native_tree),
+                    "Prepared native Forge source is not equivalent")
+        else:
+            require(tool["verify_native_image"]("podman", result["nativeImageId"],
+                    native_commit, native_tree) == result["nativeImageId"],
+                    "Prepared native Forge image is unavailable")
     if components in ("web", "both"):
         dist = candidate / "source/apps/manabrew/dist"
         require(result["webDist"] == str(dist), "Unexpected candidate web directory")
@@ -173,6 +179,37 @@ def compatible_candidate(candidates, source, plan, tool):
     return exact, plan
 
 
+def native_source(result):
+    return (result.get("nativeSourceCommit", result["sourceCommit"]),
+            result.get("nativeSourceTree", result["sourceTree"]))
+
+
+def find_reusable_native(candidates, source, target, tool):
+    # An interrupted web build can leave a completed, source-bound native OCI
+    # image. Reuse its exact identity only across native-input-equivalent
+    # revisions, without changing or deleting the failed build directory.
+    for path in sorted(candidates.glob("*/native-image.id"), reverse=True):
+        prior = path.parent
+        match = re.fullmatch(r"([a-f0-9]{40})-(?:native|both)", prior.name)
+        if not match or prior.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            iid = tool["image_id"](path.read_text())
+            commit, tree = tool["reusable_native_image"](source, target, "podman", iid)
+            record = prior / "prepared.json"
+            if record.is_file() and not record.is_symlink():
+                result = json.loads(record.read_bytes())
+                if (result["sourceCommit"] != match[1] or result["nativeImageId"] != iid
+                        or native_source(result) != (commit, tree)):
+                    continue
+            elif commit != match[1]:
+                continue
+            return iid
+        except (ValueError, KeyError, OSError, subprocess.CalledProcessError):
+            continue
+    return None
+
+
 def prepare_forge_candidate(root, source, revision, apply=False):
     tool = forge_tool()
     plan = tool["plan_live"](source, revision, tool["live_snapshot"](remote))
@@ -203,7 +240,13 @@ def prepare_forge_candidate(root, source, revision, apply=False):
                 "candidateSourceCommit": candidate_plan["sourceCommit"],
                 "candidateSourceTree": candidate_plan["sourceTree"],
                 "candidate": str(candidate), "activation": "not-attempted"}
-    result = tool["prepare"](source, candidate, revision, components, "podman")
+    reuse_native = (find_reusable_native(candidates, source, plan["sourceCommit"], tool)
+                    if components in ("native", "both") else None)
+    if reuse_native:
+        result = tool["prepare"](source, candidate, revision, components, "podman",
+                                 reuse_native=reuse_native)
+    else:
+        result = tool["prepare"](source, candidate, revision, components, "podman")
     verify_prepared_forge(candidate, result, plan, tool)
     pending = candidate / "prepared.json.tmp"
     with pending.open("x") as stream:
@@ -622,7 +665,8 @@ def native_qualification(candidate, result, relay, tool, payload):
 
 
 def stage_native(result, tool):
-    commit, tree, iid = (result[k] for k in ("sourceCommit", "sourceTree", "nativeImageId"))
+    commit, tree = native_source(result)
+    iid = result["nativeImageId"]
     tool["verify_native_image"]("podman", iid, commit, tree)
     tag = "localhost/manabrew-forge-candidate:" + commit
     listed = remote("sudo", "-n", "docker", "image", "ls", "--filter", "reference="+tag,
@@ -665,8 +709,9 @@ def activate_prepared(components, result, live, relay, version, digest):
         bases = {n["imageId"] for n in live["nativeNodes"].values()} - {result["nativeImageId"]}
         require(len(bases) <= 1, "Ambiguous mixed native base; explicit recovery required")
         base = next(iter(bases), result["nativeImageId"])
+        native_commit, native_tree = native_source(result)
         args += ["--native-image-id", result["nativeImageId"], "--native-source-commit",
-                 result["sourceCommit"], "--native-source-tree", result["sourceTree"],
+                 native_commit, "--native-source-tree", native_tree,
                  "--qualified-relay-image-id", relay["imageId"], "--native-from-image-id", base]
     try:
         output = remote(*args, input=ACTIVATOR.read_bytes(), timeout=1200)
