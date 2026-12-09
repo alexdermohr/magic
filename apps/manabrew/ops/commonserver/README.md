@@ -145,6 +145,39 @@ a changed live base or new deck revision is deferred rather than overwriting
 a newer release. A final live manifest and deck-hash readback is required for
 success. No relay/node or browser storage changes are performed.
 
+### Routine Forge release activation
+
+The existing \`activate-web-release.py\` also provides an explicitly selected
+native rotation mode for a previously qualified Forge candidate with unchanged
+relay compatibility. Supply the immutable native image ID, its exact Git
+commit/tree, and the immutable relay image ID used in qualification through
+\`--native-image-id\`, \`--native-source-commit\`, \`--native-source-tree\`, and
+\`--qualified-relay-image-id\`. The candidate image must already be present
+under the matching \`localhost/manabrew-forge-candidate:<commit>\` tag. Bind
+the observed live base with \`--native-from-image-id\`, \`--web-from-version\`
+and \`--web-from-manifest-sha256\`; a stale base refuses the operation instead
+of replacing a newer release. The positional web version and manifest digest select the staged PWA release
+(or the already active web release for a native-only update).
+
+Preflight is the default. The native path retains the existing shared
+rollout lock, requires a loopback-only durable relay and idle rooms without
+retained authority or host journals, and resolves the managed Compose files
+from the actual nodes. Only image references may change. The old Compose
+bytes and images are retained. The public frontdoor is temporarily closed
+and the empty state is checked again before each host operation. The relay
+is never stopped or replaced. After the frontdoor is restored, the existing
+web activator performs its own guarded switch. If a new user arrives first,
+the web switch can defer while the compatible new native hosts remain active.
+
+This mode is for controlled maintenance on the verified single-ingress
+topology. It is not yet a claim of unattended activation: private loopback
+operators must honor the same maintenance boundary, and abrupt process/host
+loss during an ingress closure requires explicit recovery qualification.
+The installed timer continues to prepare candidates only; it must not invoke
+this mode until actual isolated gameplay, real cutover/rollback and
+interruption recovery are qualified. Relay migration remains outside routine
+native rotation. A prepared candidate alone is not activation approval.
+
 For the automatic 30-minute reconciliation, install the **reviewed immutable
 tool checkout** (with its Yarn dependencies) at
 `~/.local/share/manabrew-deck-reconcile/tools`. Keep a Nix GC-rooted Python

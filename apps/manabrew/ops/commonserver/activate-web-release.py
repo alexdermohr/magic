@@ -4,11 +4,14 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -272,20 +275,446 @@ def activate(root, version, expected_sha, apply=False, deck_only_from=None):
     print(f"WEB_ONLY_ROLLOUT_PASS version={version} container={new_id} rollback={backup}")
 
 
+FORGE_NODES = tuple("manabrew-commonserver-forge-" + suffix for suffix in
+                    ("reserve", "duel", "stack-overflow", "war-of-the-spark"))
+RELAY = "manabrew-commonserver-relay"
+FRONTDOOR = "manabrew-commonserver-frontdoor"
+
+
+def immutable_image(value):
+    require(isinstance(value, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", value),
+            "Invalid immutable image ID")
+    return value
+
+
+def image_inspect(ref):
+    rows = json.loads(docker("image", "inspect", ref))
+    require(len(rows) == 1, "Ambiguous image identity")
+    return rows[0]
+
+
+def verify_forge_image(iid, commit, tree):
+    immutable_image(iid)
+    require(re.fullmatch(r"[a-f0-9]{40}", commit) and re.fullmatch(r"[a-f0-9]{40}", tree),
+            "Invalid Forge source identity")
+    tag = "localhost/manabrew-forge-candidate:" + commit
+    image = image_inspect(tag)
+    config = image["Config"]
+    labels = config.get("Labels") or {}
+    require(image["Id"] == iid and labels.get("org.opencontainers.image.revision") == commit
+            and labels.get("net.commonthing.magic.source-tree") == tree
+            and config.get("Entrypoint") and
+            Path(config["Entrypoint"][0]).name == "self-hosted-node"
+            and "SELF_HOSTED_NODE_ENGINE_BACKEND=forge" in (config.get("Env") or []),
+            "Forge candidate image identity or role mismatch")
+    return tag
+
+
+def empty_games(count=None):
+    metrics = set(fetch(RELAY_URL + "/metrics")[0].decode().splitlines())
+    require(all(f'manabrew_relay_connections{{kind="{kind}"}} 0' in metrics
+                for kind in ("human", "bot")), "Connected human or bot; no activation")
+    require(all(f'manabrew_relay_rooms{{status="{status}",hosted="{hosted}"}} 0' in metrics
+                for status in ("in_game", "finished") for hosted in ("true", "false")),
+            "Retained game or missing room metrics; no activation")
+    h = json.loads(fetch(RELAY_URL + "/health")[0])
+    require(h["status"] == "ok", "Relay unhealthy")
+    if count is not None:
+        require(h["rooms"] == h["connected_players"] == count and
+                f'manabrew_relay_rooms{{status="lobby",hosted="true"}} {count}' in metrics,
+                "Unexpected empty lobby/service count")
+
+
+def wait_empty(count):
+    deadline = time.monotonic() + 75
+    while True:
+        try:
+            empty_games(count)
+            return
+        except (RuntimeError, OSError, ValueError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
+def host_identity(root, name, running):
+    require(name in FORGE_NODES, "Unknown Forge host")
+    folder = root / ("recovery-" + name.removeprefix("manabrew-commonserver-forge-"))
+    require(folder.is_dir() and folder.resolve() == folder and
+            stat.S_IMODE(folder.stat().st_mode) == 0o700 and
+            (folder.stat().st_uid, folder.stat().st_gid) == (1000, 1000),
+            "Host recovery directory drift")
+    identity = regular(folder / "host.identity")
+    require(stat.S_IMODE(identity.stat().st_mode) == 0o600 and identity.stat().st_uid == 1000,
+            "Host identity permission drift")
+    require(sorted(x.name for x in folder.iterdir()) == ["host.identity"],
+            "Retained host journal or other state; no activation")
+    if running:
+        require(len(docker("top", name, "-eo", "pid,comm").splitlines()) == 2,
+                "Host still owns an engine worker; no activation")
+    return digest(identity)
+
+
+def verify_relay_boundary(expected):
+    immutable_image(expected)
+    relay = inspect(RELAY)
+    require(relay["State"]["Running"] and relay["Image"] == expected,
+            "Qualified relay image is no longer active")
+    require(relay["HostConfig"]["NetworkMode"] == "bridge" and
+            relay["HostConfig"]["PortBindings"] ==
+            {"9443/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19443"}],
+             "9444/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19444"}]},
+            "Relay must be loopback-only for routine maintenance")
+    require("MANABREW_RELAY_RECOVERY_DIR=/var/manabrew/authority/private"
+            in relay["Config"]["Env"] and any(
+                m["Type"] == "volume" and m["Name"] == "manabrew-commonserver-relay-authority"
+                and m["Destination"] == "/var/manabrew/authority" and m["RW"]
+                for m in relay["Mounts"]), "Durable relay authority storage missing")
+    return relay["Id"], relay["State"]["StartedAt"]
+
+
+def empty_authority():
+    require(docker("exec", RELAY, "stat", "-c", "%u:%a",
+                   "/var/manabrew/authority/private") == "0:700" and
+            docker("exec", RELAY, "ls", "-A", "/var/manabrew/authority/private") == "",
+            "Retained or invalid relay authority; no activation")
+
+
+def compose_config(path, project):
+    return json.loads(docker("compose", "-f", str(path), "-p", project,
+                             "config", "--format", "json"))
+
+
+def compose_up(path, project, service):
+    docker("compose", "-f", str(path), "-p", project,
+           "up", "-d", "--no-deps", "--pull", "never", service)
+
+
+def replace_compose_images(original, refs, target):
+    text = original.decode()
+    for ref, count in refs.items():
+        pattern = r"(?m)^([ \t]*image:[ \t]*)" + re.escape(ref) + r"([ \t]*)(?=\r?$)"
+        text, replaced = re.subn(pattern, lambda m: m[1] + target + m[2], text)
+        require(replaced == count, "Unexpected Compose image reference count")
+    return text.encode()
+
+
+def native_plan(root, target, tag):
+    nodes, files = [], {}
+    for name in FORGE_NODES:
+        current = inspect(name)
+        require(current["State"]["Running"] and not current["State"]["OOMKilled"],
+                "Forge host not running normally")
+        if current["Image"] == target:
+            continue
+        labels = current["Config"]["Labels"]
+        path = Path(labels["com.docker.compose.project.config_files"])
+        require(path.is_absolute() and path.is_relative_to(root) and path.resolve() == path
+                and path.is_file(), "Unexpected managed Compose source")
+        project, service = (labels["com.docker.compose." + key] for key in ("project", "service"))
+        require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project) and
+                re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", service),
+                "Invalid Compose project or service")
+        if path not in files:
+            files[path] = {"project": project, "original": path.read_bytes(),
+                           "mode": stat.S_IMODE(path.stat().st_mode),
+                           "config": compose_config(path, project), "refs": {}}
+        file = files[path]
+        require(file["project"] == project, "Conflicting Compose ownership")
+        row = file["config"]["services"][service]
+        old_ref = row["image"]
+        require(row.get("container_name") == name and row.get("user") == "1000:1000"
+                and row.get("read_only") is True and current["Config"]["Image"] == old_ref
+                and image_inspect(old_ref)["Id"] == current["Image"],
+                "Running node or rollback image differs from Compose")
+        identity = host_identity(root, name, True)
+        verify_native_runtime(root, name, current, current["Image"], identity)
+        nodes.append({"name": name, "old": current, "path": path, "project": project,
+                      "service": service, "identity": identity, "old_ref": old_ref})
+        file["refs"][old_ref] = file["refs"].get(old_ref, 0) + 1
+        row["image"] = tag
+    for path, file in files.items():
+        file["replacement"] = replace_compose_images(file["original"], file["refs"], tag)
+    return nodes, files
+
+
+def verify_native_runtime(root, name, current, expected_image, identity):
+    require(current["State"]["Running"] and current["Image"] == expected_image
+            and current["RestartCount"] == 0 and not current["State"]["OOMKilled"],
+            "Unexpected native runtime state")
+    config, host = current["Config"], current["HostConfig"]
+    require(config["User"] == "1000:1000" and host["ReadonlyRootfs"] and
+            host["NetworkMode"] == "host" and not host["PortBindings"] and
+            "SELF_HOSTED_NODE_FORGE_COLD_RECOVERY=1" in config["Env"] and
+            "SELF_HOSTED_NODE_FORGE_RECOVERY_DIR=/recovery" in config["Env"],
+            "Native runtime contract changed")
+    mounts = current["Mounts"]
+    expected = root / ("recovery-" + name.removeprefix("manabrew-commonserver-forge-"))
+    require(len(mounts) == 1 and mounts[0]["Type"] == "bind" and mounts[0]["RW"]
+            and mounts[0]["Source"] == str(expected) and mounts[0]["Destination"] == "/recovery",
+            "Native recovery mount changed")
+    require(host_identity(root, name, True) == identity, "Native host identity changed")
+
+
+def verify_unchanged_constraints(old, new):
+    # Compose's complete parsed configuration is checked before activation.
+    # Also verify the actual process/container resource and protection settings.
+    keys = ("Memory", "MemorySwap", "NanoCpus", "CpuShares", "CpuQuota",
+            "CpuPeriod", "CpusetCpus", "PidsLimit", "RestartPolicy",
+            "ReadonlyRootfs", "SecurityOpt", "CapAdd", "CapDrop", "Privileged",
+            "NetworkMode", "PortBindings", "Devices", "Ulimits", "Tmpfs")
+    require(all(old["HostConfig"].get(key) == new["HostConfig"].get(key)
+                for key in keys), "Native runtime constraints changed")
+    require(all(x["HostConfig"].get("OomKillDisable") in (False, None)
+                for x in (old, new)), "Unexpected native OOM-kill policy")
+
+
+def write_file(path, content, mode):
+    # Same-directory replacement, with old bytes retained in a separate backup.
+    fd, temp = tempfile.mkstemp(prefix=".forge-compose-", suffix=".yml", dir=path.parent)
+    temp = Path(temp)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if temp.exists():
+            temp.unlink()
+
+
+def retain_compose_backup(path, content, mode, commit):
+    backup = path.with_name(path.name + ".before-forge-" + commit)
+    try:
+        with backup.open("xb") as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except FileExistsError:
+        require(regular(backup).read_bytes() == content and
+                stat.S_IMODE(backup.stat().st_mode) == mode,
+                "Existing Compose rollback differs; no activation")
+    return backup
+
+
+def prepare_compose_files(files, commit):
+    staged = {}
+    try:
+        for path, file in files.items():
+            require(regular(path).read_bytes() == file["original"], "Compose preimage drift")
+            retain_compose_backup(path, file["original"], file["mode"], commit)
+            fd, temp = tempfile.mkstemp(prefix=".forge-candidate-", suffix=".yml", dir=path.parent)
+            temp = Path(temp)
+            staged[path] = temp
+            with os.fdopen(fd, "wb") as stream:
+                os.fchmod(stream.fileno(), file["mode"])
+                stream.write(file["replacement"])
+                stream.flush()
+                os.fsync(stream.fileno())
+            require(compose_config(temp, file["project"]) == file["config"],
+                    "Compose candidate changes more than selected images")
+        return staged
+    except BaseException:
+        for temp in staged.values():
+            temp.unlink(missing_ok=True)
+        raise
+
+
+def rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, apply=False):
+    # Called inside the same rollout lock as the web activator. Never change relay.
+    root = root.resolve(strict=True)
+    tag = verify_forge_image(image_id, commit, tree)
+    immutable_image(base_image_id)
+    relay_before = verify_relay_boundary(relay_image_id)
+    front = inspect(FRONTDOOR)
+    require(front["State"]["Running"] and front["HostConfig"]["NetworkMode"] == "host",
+            "Expected public ingress is not running")
+    current_nodes = [inspect(name) for name in FORGE_NODES]
+    require(all(node["State"]["Running"] and not node["State"]["OOMKilled"]
+                for node in current_nodes), "Forge host not running normally")
+    require(all(node["Image"] in (base_image_id, image_id) for node in current_nodes),
+            "Native base image changed; no activation")
+    if all(node["Image"] == image_id for node in current_nodes):
+        print("NATIVE_FORGE_ALREADY_ACTIVE", image_id, flush=True)
+        return
+    empty_games(4)
+    empty_authority()
+    nodes, files = native_plan(root, image_id, tag)
+    require(nodes and all(node["old"]["Image"] == base_image_id for node in nodes),
+            "Native runtime changed during preparation")
+    print("NATIVE_FORGE_PREFLIGHT_PASS", commit, len(nodes), flush=True)
+    if not apply:
+        return
+    staged = prepare_compose_files(files, commit)
+    ingress_closed, touched, swapped = False, [], []
+
+    def maintenance_guard(count=None):
+        require(inspect(FRONTDOOR)["Id"] == front["Id"] and
+                not inspect(front["Id"])["State"]["Running"],
+                "Public ingress is no longer closed")
+        require(verify_relay_boundary(relay_image_id) == relay_before,
+                "Relay changed during native activation")
+        empty_games(count)
+        empty_authority()
+
+    try:
+        require(inspect(FRONTDOOR)["Id"] == front["Id"] and
+                verify_relay_boundary(relay_image_id) == relay_before,
+                "Ingress or relay changed before activation")
+        empty_games(4)
+        empty_authority()
+        ingress_closed = True
+        docker("stop", "-t", "10", front["Id"])
+        maintenance_guard(4)
+        for node in nodes:
+            name, old = node["name"], node["old"]
+            maintenance_guard()
+            require(inspect(name)["Id"] == old["Id"] and
+                    host_identity(root, name, True) == node["identity"],
+                    "Native host changed before stop")
+            touched.append(node)
+            docker("stop", "-t", "20", old["Id"])
+            require(not inspect(old["Id"])["State"]["Running"] and
+                    host_identity(root, name, False) == node["identity"],
+                    "Native host not safely stopped")
+        for path, file in files.items():
+            maintenance_guard()
+            require(regular(path).read_bytes() == file["original"], "Compose preimage drift")
+            swapped.append(path)
+            write_file(path, staged[path].read_bytes(), file["mode"])
+        count = len(FORGE_NODES) - len(nodes)
+        for node in nodes:
+            maintenance_guard()
+            require(image_inspect(tag)["Id"] == image_id, "Candidate image tag drift")
+            compose_up(node["path"], node["project"], node["service"])
+            count += 1
+            wait_empty(count)
+            current = inspect(node["name"])
+            verify_native_runtime(root, node["name"], current, image_id, node["identity"])
+            verify_unchanged_constraints(node["old"], current)
+        maintenance_guard(4)
+        require(all(inspect(name)["Image"] == image_id for name in FORGE_NODES),
+                "Native rollout did not converge to the qualified image")
+        print("NATIVE_FORGE_ROLLOUT_PASS", image_id, flush=True)
+    except BaseException:
+        if touched or swapped:
+            try:
+                # Do not destroy a game that appeared through a private local path.
+                maintenance_guard()
+                for node in touched:
+                    name = node["name"]
+                    running = name in names() and inspect(name)["State"]["Running"]
+                    require(host_identity(root, name, running) == node["identity"],
+                            "Rollback host identity drift")
+                for path in swapped:
+                    maintenance_guard()
+                    file = files[path]
+                    require(regular(path).read_bytes() in (file["original"], file["replacement"]),
+                            "Compose changed outside the activation")
+                    write_file(path, file["original"], file["mode"])
+                for node in touched:
+                    maintenance_guard()
+                    require(image_inspect(node["old_ref"])["Id"] == node["old"]["Image"],
+                            "Rollback image tag drift")
+                    compose_up(node["path"], node["project"], node["service"])
+                wait_empty(4)
+                for node in touched:
+                    current = inspect(node["name"])
+                    verify_native_runtime(root, node["name"], current,
+                                          node["old"]["Image"], node["identity"])
+                    verify_unchanged_constraints(node["old"], current)
+                require(verify_relay_boundary(relay_image_id) == relay_before,
+                        "Relay changed during rollback")
+                print("NATIVE_FORGE_ROLLBACK_VERIFIED", file=sys.stderr)
+            except Exception:
+                print("NATIVE_FORGE_ROLLBACK_NOT_VERIFIED", file=sys.stderr)
+                raise
+        raise
+    finally:
+        try:
+            if ingress_closed:
+                require(inspect(FRONTDOOR)["Id"] == front["Id"], "Ingress identity changed")
+                if not inspect(front["Id"])["State"]["Running"]:
+                    docker("start", front["Id"])
+                require(inspect(front["Id"])["State"]["Running"], "Ingress restoration failed")
+        finally:
+            for temp in staged.values():
+                temp.unlink(missing_ok=True)
+
+
+def activate_forge(root, version, manifest_sha, image_id, commit, tree, relay_image_id,
+                   base_image_id, base_version, base_manifest_sha, apply=False):
+    # Verify both staged artifacts and the live configuration before touching hosts.
+    target = verify_release(root, version, manifest_sha)
+    current = live_version()
+    require(re.fullmatch(r"[a-f0-9]{20}", base_version) and
+            re.fullmatch(r"[a-f0-9]{64}", base_manifest_sha), "Invalid expected web base")
+    require(current in (base_version, version), "Web base version changed; no activation")
+    old = root / "releases" / current
+    old_sha = digest(regular(old / "dist/offline-assets.json"))
+    require(old_sha == (manifest_sha if current == version else base_manifest_sha),
+            "Web base manifest changed; no activation")
+    verify_live(current, old_sha)
+    for path in ("Caddyfile", "dist/config.js"):
+        require(regular(old / path).read_bytes() == regular(target / path).read_bytes(),
+                "Runtime configuration changed")
+    if current != version:
+        manifest = json.loads((target / "dist/offline-assets.json").read_bytes())
+        require(any(e["url"] == "/forge-build-info.json" for e in manifest["files"]),
+                "Web release lacks manifest-bound Forge identity")
+        info = json.loads(regular(target / "dist/forge-build-info.json").read_bytes())
+        require(info["sourceCommit"] == commit and info["sourceTree"] == tree,
+                "Web candidate differs from the native source")
+    rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, apply)
+    # The existing web switch rechecks idle and can defer if a user joins after
+    # ingress reopens. Do not roll back a new native game just to switch the web.
+    if current != version:
+        empty_games(4)
+        empty_authority()
+    require(live_version() == current and digest(regular(old / "dist/offline-assets.json")) == old_sha,
+            "Web base changed during native activation")
+    activate(root, version, manifest_sha, apply)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="staged 20-character asset release version")
     parser.add_argument("manifest_sha256", help="SHA-256 of the staged offline-assets.json")
     parser.add_argument("--apply", action="store_true", help="activate; default is read-only preflight")
     parser.add_argument("--deck-only-from", help="require this live base and identical non-deck assets")
+    parser.add_argument("--native-image-id", help="Qualified immutable native Forge image")
+    parser.add_argument("--native-source-commit")
+    parser.add_argument("--native-source-tree")
+    parser.add_argument("--qualified-relay-image-id",
+                        help="Immutable running relay image used to qualify the candidate")
+    parser.add_argument("--native-from-image-id",
+                        help="Expected current native image before the rotation")
+    parser.add_argument("--web-from-version")
+    parser.add_argument("--web-from-manifest-sha256")
     args = parser.parse_args()
+    native = (args.native_image_id, args.native_source_commit,
+              args.native_source_tree, args.qualified_relay_image_id,
+              args.native_from_image_id, args.web_from_version, args.web_from_manifest_sha256)
+    if any(native) and (not all(native) or args.deck_only_from):
+        parser.error("Native rotation requires candidate and exact live-base identities, no deck-only mode")
     def interrupted(signum, frame):
         raise KeyboardInterrupt("Activation interrupted")
 
     signal.signal(signal.SIGTERM, interrupted)
     with (ROOT / "relay-reconnect-rollout.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        activate(ROOT, args.version, args.manifest_sha256, args.apply, args.deck_only_from)
+        if args.native_image_id:
+            activate_forge(ROOT, args.version, args.manifest_sha256, *native, args.apply)
+        else:
+            activate(ROOT, args.version, args.manifest_sha256, args.apply, args.deck_only_from)
 
 
 if __name__ == "__main__":
