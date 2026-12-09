@@ -150,6 +150,11 @@ def impact(path, source=None, baseline=None, target=None):
             return {"native"}
         if rel == "scripts/build-forge-wasm.sh":
             return {"web", "webimage"}
+        # This shared probe is explicitly run in BOTH build paths. A probe-only
+        # change must rerun the web overlay tests, but does not change the
+        # native runtime jar or OCI contents. Preserve its tested native image.
+        if rel == "forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java":
+            return {"web", "webimage"}
         if (rel.startswith("forge-harness/src/test/") or
                 rel == "forge-harness/src/main/java/forge/harness/common/ActionSpace.java"):
             # ActionSpace is internal engine legality/choice enumeration, not
@@ -323,7 +328,7 @@ NATIVE_REVISION_LABEL = "org.opencontainers.image.revision"
 NATIVE_TREE_LABEL = "net.commonthing.magic.source-tree"
 
 
-def verify_native_image(container, iid, commit, tree, *, cwd=None, env=None):
+def native_image_source(container, iid, *, cwd=None, env=None):
     iid = image_id(iid)
     images = json.loads(run([container, "image", "inspect", iid],
                            cwd=cwd, env=env, capture=True))
@@ -335,9 +340,24 @@ def verify_native_image(container, iid, commit, tree, *, cwd=None, env=None):
             or "SELF_HOSTED_NODE_ENGINE_BACKEND=forge" not in (config.get("Env") or [])):
         raise ValueError("OCI image is not a native Hosted Forge node")
     labels = config.get("Labels") or {}
-    if labels.get(NATIVE_REVISION_LABEL) != commit or labels.get(NATIVE_TREE_LABEL) != tree:
+    return labels.get(NATIVE_REVISION_LABEL), labels.get(NATIVE_TREE_LABEL)
+
+
+def verify_native_image(container, iid, commit, tree, *, cwd=None, env=None):
+    if native_image_source(container, iid, cwd=cwd, env=env) != (commit, tree):
         raise ValueError("Native image does not identify the exact committed source tree")
-    return iid
+    return image_id(iid)
+
+
+def reusable_native_image(source, target, container, iid, *, cwd=None, env=None):
+    # The OCI image carries its actual build identity, never the desired revision.
+    commit, tree = native_image_source(container, iid, cwd=cwd, env=env)
+    if not isinstance(commit, str) or not HEX.fullmatch(commit) or identity(source, commit) != (commit, tree):
+        raise ValueError("Unverified native image source identity")
+    if any("native" in impact(path, source, commit, target)
+           for path in changes_since(source, commit, target)):
+        raise ValueError("Native build inputs changed")
+    return commit, tree
 
 
 def reusable_webimage(source, candidate, revision, expected_info_sha):
@@ -408,8 +428,11 @@ def prepare(source, output, revision, components, container, reuse_webimage=None
     # Build native before browser-generated files enter the Docker context.
     if components in ("both", "native"):
         iidfile = output / "native-image.id"
+        native_commit, native_tree = commit, tree
         if reuse_native:
-            iid = verify_native_image(container, reuse_native, commit, tree, cwd=app, env=env)
+            iid = image_id(reuse_native)
+            native_commit, native_tree = reusable_native_image(
+                source, commit, container, iid, cwd=app, env=env)
             iidfile.write_text(iid + chr(10))
         else:
             run([container, "build", "--iidfile", str(iidfile),
@@ -420,7 +443,8 @@ def prepare(source, output, revision, components, container, reuse_webimage=None
                  str(app)], cwd=app, env=env)
             iid = verify_native_image(container, iidfile.read_text(), commit, tree,
                                       cwd=app, env=env)
-        result.update(nativeImageId=iid, nativeImageReused=bool(reuse_native))
+        result.update(nativeImageId=iid, nativeImageReused=bool(reuse_native),
+                      nativeSourceCommit=native_commit, nativeSourceTree=native_tree)
 
     if components in ("both", "web"):
         prior = (reusable_webimage(source, reuse_webimage, commit, reuse_info_sha)
