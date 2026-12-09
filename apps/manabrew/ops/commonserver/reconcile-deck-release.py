@@ -87,6 +87,97 @@ def refresh_source(source):
     return revision, hashes
 
 
+def refresh_release_source(source):
+    # The release planner needs real ancestry and the complete committed build
+    # context. Keep the old shallow deck-only checkout untouched on migration.
+    if not source.exists():
+        command(["git", "clone", "--single-branch", "--branch", "main",
+                 "--no-recurse-submodules", SOURCE_URL, str(source)], timeout=600)
+    require(source.is_dir() and not source.is_symlink(),
+            "Invalid release source checkout")
+    git = ["git", "-C", str(source)]
+    require(command([*git, "remote", "get-url", "origin"]).decode().strip() == SOURCE_URL,
+            "Unexpected release source origin")
+    require(command([*git, "rev-parse", "--is-shallow-repository"]).strip() == b"false",
+            "Release reconciliation requires complete Git ancestry")
+    require(not command([*git, "status", "--porcelain", "--untracked-files=all"]).strip(),
+            "Release source checkout is not clean")
+    command([*git, "fetch", "origin", "main"], timeout=300)
+    revision = command([*git, "rev-parse", "FETCH_HEAD"]).decode().strip()
+    require(re.fullmatch(r"[a-f0-9]{40}", revision), "Invalid fetched Main revision")
+    command([*git, "checkout", "--detach", revision], timeout=180)
+    actual, hashes = snapshot(source)
+    require(actual == revision, "Release source revision mismatch")
+    return revision, hashes
+
+
+def forge_tool():
+    return runpy.run_path(str(Path(__file__).with_name("prepare-forge-release.py")))
+
+
+def verify_prepared_forge(candidate, result, plan, tool):
+    require(candidate.is_dir() and not candidate.is_symlink(),
+            "Invalid Forge candidate directory")
+    require(result["status"] == "built" and
+            result["sourceCommit"] == plan["sourceCommit"] and
+            result["sourceTree"] == plan["sourceTree"] and
+            result["candidate"] == str(candidate),
+            "Prepared Forge source identity differs from plan")
+    components = plan["components"]
+    if components in ("native", "both"):
+        require(tool["verify_native_image"]("podman", result["nativeImageId"],
+                plan["sourceCommit"], plan["sourceTree"]) == result["nativeImageId"],
+                "Prepared native Forge image is unavailable")
+    if components in ("web", "both"):
+        dist = candidate / "source/apps/manabrew/dist"
+        require(result["webDist"] == str(dist), "Unexpected candidate web directory")
+        # Share the complete inventory verifier with the remote activator.
+        # The WebImage check below additionally binds the compiled engine.
+        runpy.run_path(str(ACTIVATOR))["verify_dist"](
+            dist, result["webVersion"], result["webManifestSha256"])
+        require(tool["reusable_webimage"](candidate / "source", candidate,
+                plan["sourceCommit"], result["webBuildInfoSha256"]) is not None,
+                "Prepared WebImage source or payload cannot be verified")
+
+
+def prepare_forge_candidate(root, source, revision, apply=False):
+    tool = forge_tool()
+    plan = tool["plan_live"](source, revision, tool["live_snapshot"](remote))
+    components = plan["components"]
+    summary = {"status": "unchanged" if components == "none" else "planned",
+               "components": components, "sourceCommit": plan["sourceCommit"],
+               "sourceTree": plan["sourceTree"],
+               "relayCompatibilityReview": plan["relayCompatibilityReview"]}
+    if components == "none" or not apply:
+        return summary
+    candidates = root / "forge-candidates"
+    candidates.mkdir(mode=0o700, exist_ok=True)
+    require(candidates.is_dir() and not candidates.is_symlink(),
+            "Invalid Forge candidate root")
+    candidate = candidates / (plan["sourceCommit"] + "-" + components)
+    record = candidate / "prepared.json"
+    if candidate.exists() or candidate.is_symlink():
+        # A previous interrupted or failed build is not permission to overwrite
+        # its output or repeat an expensive compiler invocation blindly.
+        require(record.is_file() and not record.is_symlink(),
+                "Incomplete Forge candidate; retain existing build evidence")
+        result = json.loads(record.read_bytes())
+        verify_prepared_forge(candidate, result, plan, tool)
+        return {**summary, "status": "prepared", "reused": True,
+                "candidate": str(candidate), "activation": "not-attempted"}
+    result = tool["prepare"](source, candidate, revision, components, "podman")
+    verify_prepared_forge(candidate, result, plan, tool)
+    pending = candidate / "prepared.json.tmp"
+    with pending.open("x") as stream:
+        json.dump(result, stream, sort_keys=True)
+        stream.write(chr(10))
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(pending, record)
+    return {**summary, "status": "prepared", "reused": False,
+            "candidate": str(candidate), "activation": "not-attempted"}
+
+
 def live_state():
     def fetch(name):
         return remote("curl", "--fail", "--silent", "--show-error", "--max-time",
@@ -271,9 +362,10 @@ def activate(version, manifest_sha, base_version):
     return True
 
 
-def reconcile(root, apply=False):
-    source = root / "source"
-    revision, hashes = refresh_source(source)
+def reconcile(root, apply=False, *, source=None, refresh=None):
+    source = source if source is not None else root / "source"
+    refresh = refresh if refresh is not None else refresh_source
+    revision, hashes = refresh(source)
     live = live_state()
     if live[2] == hashes:
         return {"status": "unchanged", "version": live[0], "revision": revision,
@@ -291,7 +383,7 @@ def reconcile(root, apply=False):
                                                           revision, hashes)
         qualify(release, version, revision, len(hashes))
         # Unrelated Main commits need not invalidate an identical deck set.
-        _, current_hashes = refresh_source(source)
+        _, current_hashes = refresh(source)
         if current_hashes != hashes:
             return {**summary, "status": "deferred", "reason": "deck source changed"}
         if live_state() != live:
@@ -301,7 +393,7 @@ def reconcile(root, apply=False):
         stage_release(release, version, manifest_sha)
         # Transfer may take time. Recheck source immediately before activation;
         # the remote activation lock independently binds the live base.
-        _, current_hashes = refresh_source(source)
+        _, current_hashes = refresh(source)
         if current_hashes != hashes:
             return {**summary, "status": "deferred", "reason": "deck source changed"}
         if not activate(version, manifest_sha, live[0]):
@@ -312,12 +404,25 @@ def reconcile(root, apply=False):
                 "manifestSha256": manifest_sha}
 
 
+def reconcile_release(root, apply=False):
+    # One timer, one source checkout and one serial run. The old deck-only
+    # path remains supported while the reviewed full-source mode is installed.
+    source = root / "release-source"
+    decks = reconcile(root, apply, source=source, refresh=refresh_release_source)
+    revision = command(["git", "-C", str(source), "rev-parse", "HEAD"]).decode().strip()
+    # Do not let an unfinished Forge rollout suppress existing deck updates.
+    forge = prepare_forge_candidate(root, source, revision, apply)
+    return {"decks": decks, "forge": forge}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path,
                         default=Path.home() / ".cache/manabrew-deck-reconcile")
     parser.add_argument("--apply", action="store_true",
                         help="build, qualify and use the existing guarded web activation path")
+    parser.add_argument("--prepare-forge", action="store_true",
+                        help="also prepare changed Forge engine candidates; no engine activation")
     args = parser.parse_args()
     root = args.state_dir.expanduser()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -327,7 +432,9 @@ def main():
     # Commonserver release serialization remains in activate-web-release.py.
     with (root / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(json.dumps(reconcile(root, args.apply)), flush=True)
+        result = (reconcile_release(root, args.apply) if args.prepare_forge
+                  else reconcile(root, args.apply))
+        print(json.dumps(result), flush=True)
 
 
 if __name__ == "__main__":
