@@ -475,6 +475,47 @@ class NativeReleaseTest(unittest.TestCase):
                                        "7" * 20, old_sha, True)
             rotate.assert_not_called()
 
+    def test_joint_activation_binds_independent_web_source_before_rotation(self):
+        _, old_sha = make_release(self.root, OLD)
+        target, _ = make_release(self.root, NEW)
+        dist = target / "dist"
+        web_source = ("e" * 40, "f" * 40)
+        info = json.dumps({"sourceCommit": web_source[0], "sourceTree": web_source[1]}).encode()
+        (dist / "forge-build-info.json").write_bytes(info)
+        manifest = dist / "offline-assets.json"
+        data = json.loads(manifest.read_bytes())
+        data["files"].append({"url": "/forge-build-info.json", "bytes": len(info),
+                              "sha256": hashlib.sha256(info).hexdigest()})
+        data["totalBytes"] += len(info)
+        manifest.write_text(json.dumps(data))
+        new_sha = release.digest(manifest)
+        args = (self.root, NEW, new_sha, self.NEW, self.COMMIT, self.TREE,
+                self.RELAY_IMAGE, self.OLD, OLD, old_sha, True)
+        with patch.object(release, "live_version", return_value=OLD), \
+                patch.object(release, "verify_live"), \
+                patch.object(release, "rotate_native") as rotate, \
+                patch.object(release, "empty_games"), \
+                patch.object(release, "empty_authority"), \
+                patch.object(release, "activate") as activate:
+            for wrong in (None, (web_source[0], self.TREE), (self.COMMIT, web_source[1])):
+                with self.subTest(wrong=wrong):
+                    with self.assertRaisesRegex(RuntimeError, "qualified Web source"):
+                        release.activate_forge(*args, web_source=wrong)
+                    rotate.assert_not_called()
+                    activate.assert_not_called()
+            release.activate_forge(*args, web_source=web_source)
+            rotate.assert_called_once_with(self.root, self.NEW, self.COMMIT, self.TREE,
+                                           self.RELAY_IMAGE, self.OLD, True)
+            activate.assert_called_once_with(self.root, NEW, new_sha, True)
+        # Even when Web was already switched, an explicit joint identity must
+        # be verified before touching Native; native-only callers omit it.
+        with patch.object(release, "live_version", return_value=NEW), \
+                patch.object(release, "verify_live"), \
+                patch.object(release, "rotate_native") as rotate:
+            with self.assertRaisesRegex(RuntimeError, "qualified Web source"):
+                release.activate_forge(*args, web_source=(self.COMMIT, self.TREE))
+            rotate.assert_not_called()
+
     def test_native_busy_before_maintenance_never_mutates(self):
         with patch.object(release, "empty_games", side_effect=RuntimeError("busy")):
             with self.assertRaisesRegex(RuntimeError, "busy"):

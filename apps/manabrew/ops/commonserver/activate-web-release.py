@@ -900,7 +900,15 @@ def rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, a
 
 
 def activate_forge(root, version, manifest_sha, image_id, commit, tree, relay_image_id,
-                   base_image_id, base_version, base_manifest_sha, apply=False):
+                   base_image_id, base_version, base_manifest_sha, apply=False, *,
+                   web_source=None):
+    # The reconciler verifies input equivalence and qualifies the pair. Bind
+    # each staged artifact to its own exact build identity, never to a
+    # substituted revision. Legacy joint activation defaults to one source.
+    expected_web = web_source if web_source is not None else (commit, tree)
+    require(len(expected_web) == 2 and
+            all(re.fullmatch(r"[a-f0-9]{40}", value) for value in expected_web),
+            "Invalid expected Web source identity")
     # Verify both staged artifacts and the live configuration before touching hosts.
     target = verify_release(root, version, manifest_sha)
     current = live_version()
@@ -915,13 +923,13 @@ def activate_forge(root, version, manifest_sha, image_id, commit, tree, relay_im
     for path in ("Caddyfile", "dist/config.js"):
         require(regular(old / path).read_bytes() == regular(target / path).read_bytes(),
                 "Runtime configuration changed")
-    if current != version:
+    if web_source is not None or current != version:
         manifest = json.loads((target / "dist/offline-assets.json").read_bytes())
         require(any(e["url"] == "/forge-build-info.json" for e in manifest["files"]),
                 "Web release lacks manifest-bound Forge identity")
         info = json.loads(regular(target / "dist/forge-build-info.json").read_bytes())
-        require(info["sourceCommit"] == commit and info["sourceTree"] == tree,
-                "Web candidate differs from the native source")
+        require((info["sourceCommit"], info["sourceTree"]) == expected_web,
+                "Web candidate differs from the qualified Web source")
     rotate_native(root, image_id, commit, tree, relay_image_id, base_image_id, apply)
     # The existing web switch rechecks idle and can defer if a user joins after
     # ingress reopens. Do not roll back a new native game just to switch the web.
@@ -969,12 +977,18 @@ def main():
                         help="Immutable running relay image used to qualify the candidate")
     parser.add_argument("--native-from-image-id",
                         help="Expected current native image before the rotation")
+    parser.add_argument("--web-source-commit", help="Qualified Web build revision for joint activation")
+    parser.add_argument("--web-source-tree", help="Qualified Web build tree for joint activation")
     parser.add_argument("--web-from-version")
     parser.add_argument("--web-from-manifest-sha256")
     args = parser.parse_args()
     native = (args.native_image_id, args.native_source_commit,
               args.native_source_tree, args.qualified_relay_image_id, args.native_from_image_id)
     web_base = (args.web_from_version, args.web_from_manifest_sha256)
+    web_source = (args.web_source_commit, args.web_source_tree)
+    if any(value is not None for value in web_source) and (
+            not all(web_source) or not all(native) or not all(web_base) or args.deck_only_from):
+        parser.error("Web source requires both qualified identities in joint activation")
     if any(native) and (not all(native) or not all(web_base) or args.deck_only_from):
         parser.error("Native rotation requires candidate and exact live-base identities, no deck-only mode")
     if any(web_base) and (not all(web_base) or args.deck_only_from):
@@ -989,7 +1003,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(read_recovery(ROOT) is None, "Unresolved release recovery; no activation")
         if args.native_image_id:
-            activate_forge(ROOT, args.version, args.manifest_sha256, *native, *web_base, args.apply)
+            activate_forge(ROOT, args.version, args.manifest_sha256, *native, *web_base,
+                           args.apply, web_source=web_source if all(web_source) else None)
         elif args.web_from_version:
             activate_web_from(ROOT, args.version, args.manifest_sha256, *web_base, args.apply)
         else:

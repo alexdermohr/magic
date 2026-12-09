@@ -479,6 +479,28 @@ class ForgeDeliveryTests(unittest.TestCase):
             "both", self.result, self.live, self.relay, NEW, NEW_STATE[1])
         self.assertFalse((self.candidate / "activation-attempt.json").exists())
 
+    def test_activation_transmits_original_native_and_independent_web_identities(self):
+        result = {**self.result, "nativeSourceCommit": "e" * 40, "nativeSourceTree": "f" * 40}
+        # Test the real helper rather than the delivery fixture's mock.
+        import runpy
+        actual = runpy.run_path(str(Path(sync.__file__)))["activate_prepared"]
+        from unittest.mock import Mock
+        remote = Mock(return_value=b"NATIVE_FORGE_ROLLOUT_PASS fixture\nWEB_ONLY_ROLLOUT_PASS fixture\n")
+        actual.__globals__["remote"] = remote
+        self.assertTrue(actual("both", result, self.live, self.relay, NEW, NEW_STATE[1]))
+        args = remote.call_args.args
+        for flag, expected in {
+            "--native-source-commit": result["nativeSourceCommit"],
+            "--native-source-tree": result["nativeSourceTree"],
+            "--web-source-commit": result["sourceCommit"],
+            "--web-source-tree": result["sourceTree"],
+        }.items():
+            self.assertEqual(args[args.index(flag) + 1], expected)
+        remote.reset_mock()
+        self.assertTrue(actual("native", result, self.live, self.relay, OLD, OLD_STATE[1]))
+        self.assertNotIn("--web-source-commit", remote.call_args.args)
+        self.assertNotIn("--web-source-tree", remote.call_args.args)
+
     def test_incompatible_relay_never_qualifies_or_activates(self):
         self.routine_compatible.return_value = False
         self.assertEqual(self.deliver()["reason"], "relay compatibility review required")
