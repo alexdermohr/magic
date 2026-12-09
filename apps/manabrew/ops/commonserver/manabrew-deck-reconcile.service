@@ -1,5 +1,5 @@
 [Unit]
-Description=Reconcile Magic Commander decks and prepare Forge releases
+Description=Reconcile Magic Commander decks and deliver Forge releases
 
 [Service]
 Type=oneshot
@@ -10,7 +10,7 @@ Environment=PATH=%h/.nix-profile/bin:/run/current-system/sw/bin:/etc/profiles/pe
 Environment=PLAYWRIGHT_CHROMIUM_EXECUTABLE=%h/.nix-profile/bin/google-chrome
 Environment=GIT_TERMINAL_PROMPT=0
 Environment=PYTHONUNBUFFERED=1
-ExecStart=%h/.local/share/manabrew-deck-reconcile/python/bin/python3 -B ops/commonserver/reconcile-deck-release.py --state-dir %S/manabrew-deck-reconcile --apply --prepare-forge
+ExecStart=%h/.local/share/manabrew-deck-reconcile/python/bin/python3 -B ops/commonserver/reconcile-deck-release.py --state-dir %S/manabrew-deck-reconcile --apply --prepare-forge --activate-forge
 UMask=0077
 Nice=10
 CPUWeight=35
