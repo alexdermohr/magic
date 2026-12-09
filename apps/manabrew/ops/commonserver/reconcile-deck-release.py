@@ -150,8 +150,14 @@ def compatible_candidate(candidates, source, plan, tool):
     relevant = {"native"} if components == "native" else {"web", "decks", "webimage"}
     if components == "both":
         relevant.add("native")
-    for candidate in sorted(candidates.glob("*-" + components)):
-        match = re.fullmatch(r"([a-f0-9]{40})-" + components, candidate.name)
+    # A fully built candidate can also complete a deferred web or native
+    # phase. Do not compile the same component again after a partial rollout.
+    choices = list(candidates.glob("*-" + components))
+    if components != "both":
+        choices += list(candidates.glob("*-both"))
+    choices.sort(key=lambda p: (not p.name.startswith(plan["sourceCommit"] + "-"), p.name))
+    for candidate in choices:
+        match = re.fullmatch(r"([a-f0-9]{40})-(?:native|web|both)", candidate.name)
         if not match:
             continue
         commit = match[1]
@@ -438,7 +444,338 @@ def reconcile(root, apply=False, *, source=None, refresh=None):
                 "manifestSha256": manifest_sha}
 
 
-def reconcile_release(root, apply=False):
+def relay_identity(source, tool):
+    row = remote("sudo", "-n", "docker", "inspect", "--format",
+                 "{{.Id}} {{.Image}} {{.State.Running}}",
+                 "manabrew-commonserver-relay", timeout=60).decode().split()
+    require(len(row) == 3 and row[2] == "true" and re.fullmatch(r"[a-f0-9]{64}", row[0]),
+            "Relay identity unavailable")
+    iid = tool["image_id"](row[1])
+    labels = remote("sudo", "-n", "docker", "image", "inspect", "--format",
+                    '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} '
+                    '{{index .Config.Labels "net.commonthing.magic.source-tree"}}',
+                    iid, timeout=60).decode().split()
+    require(len(labels) == 3 and tool["image_id"](labels[0]) == iid and
+            re.fullmatch(r"[a-f0-9]{40}", labels[1]) and
+            tool["identity"](source, labels[1]) == (labels[1], labels[2]),
+            "Relay source identity unavailable")
+    return {"containerId": row[0], "imageId": iid, "sourceCommit": labels[1],
+            "sourceTree": labels[2]}
+
+
+def routine_compatible(source, target, relay, tool):
+    # Prove the existing relay is compatible with the intended source, not
+    # merely with whatever native node happens to be deployed.
+    return not any("relay-review" in tool["impact"](p) for p in
+                   tool["changes_since"](source, relay["sourceCommit"], target))
+
+
+def live_payload(live, filename):
+    raw = remote("curl", "--fail", "--silent", "--show-error", "--max-time",
+                 "30", WEB_URL + "/offline-assets.json", timeout=45)
+    require(sha(raw) == live["webManifestSha256"], "Live manifest changed")
+    entries = [e for e in json.loads(raw)["files"] if e["url"] == "/" + filename]
+    require(len(entries) == 1, "Missing or duplicate live payload")
+    data = remote("curl", "--fail", "--silent", "--show-error", "--max-time",
+                  "30", WEB_URL + "/" + filename, timeout=45)
+    require(sha(data) == entries[0]["sha256"] and len(data) == entries[0]["bytes"],
+            "Live payload differs from manifest")
+    return data
+
+
+def prepare_forge_web(candidate, result, live, deck_hashes):
+    verify = runpy.run_path(str(ACTIVATOR))["verify_dist"]
+    original = candidate / "source/apps/manabrew/dist"
+    manifest = verify(original, result["webVersion"], result["webManifestSha256"])
+    require(exported_hashes(json.loads((original / "personal-decks.json").read_bytes()))
+            == deck_hashes, "Forge candidate deck sources changed")
+    config = live_payload(live, "config.js")
+    caddy = remote("cat", f"{RELEASES}/{live['webVersion']}/Caddyfile")
+    stage = candidate / "commonserver-stage"
+    if not stage.exists() and not stage.is_symlink():
+        with tempfile.TemporaryDirectory(prefix=".web-stage-", dir=candidate) as temp:
+            path = Path(temp) / "release"
+            path.mkdir(mode=0o700)
+            command(["cp", "-a", "--reflink=auto", str(original), str(path / "dist")],
+                    timeout=300)
+            (path / "dist/config.js").write_bytes(config)
+            (path / "Caddyfile").write_bytes(caddy)
+            command(["node", str(SCRIPTS / "generate-offline-assets.mjs"), str(path / "dist")],
+                    timeout=300)
+            path.rename(stage)
+    require(stage.is_dir() and not stage.is_symlink(), "Invalid Forge web stage")
+    dist = stage / "dist"
+    raw = (dist / "offline-assets.json").read_bytes()
+    version, digest = json.loads(raw)["version"], sha(raw)
+    actual = verify(dist, version, digest)
+    require((stage / "Caddyfile").is_file() and not (stage / "Caddyfile").is_symlink()
+            and (stage / "Caddyfile").read_bytes() == caddy
+            and (dist / "config.js").read_bytes() == config, "Staged runtime configuration changed")
+    # Only the existing runtime configuration may differ from the qualified
+    # source build; all other inventory entries retain their exact bytes.
+    assets = lambda m: {e["url"]: e for e in m["files"] if e["url"] != "/config.js"}
+    require(assets(actual) == assets(manifest), "Web stage changes non-configuration assets")
+    return stage, version, digest
+
+
+def qualification(candidate, kind, binding, check):
+    # Evidence is artifact-local and binds actual inputs, including the
+    # installed qualification code. No second deployment state registry.
+    key = sha(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode())
+    record = candidate / (f"qualification-{kind}-{key}.json")
+    if record.exists() or record.is_symlink():
+        require(record.is_file() and not record.is_symlink(), "Invalid qualification evidence")
+        previous = json.loads(record.read_bytes())
+        require(previous.get("binding") == binding and previous.get("status") == "passed",
+                "Existing qualification did not pass; retain evidence, no blind retry")
+        return previous["result"]
+    def persist(status, result):
+        data = {"binding": binding, "status": status, "result": result}
+        with record.open("x") as stream:
+            json.dump(data, stream, sort_keys=True)
+            stream.write(chr(10))
+            stream.flush()
+            os.fsync(stream.fileno())
+    try:
+        result = check()
+    except Exception as error:
+        # Keep the error class only: never copy runtime credentials from a
+        # subprocess failure into candidate metadata.
+        persist("failed", {"errorType": type(error).__name__})
+        raise
+    persist("passed", result)
+    return result
+
+
+def web_qualification(stage, version, digest, candidate, result, deck_hashes):
+    binding = {"manifestSha256": digest, "sourceCommit": result["sourceCommit"],
+               "deckCount": len(deck_hashes), "tools": {
+                   name: sha((SCRIPTS / name).read_bytes()) for name in
+                   ("test-ipad-deck-start-matrix.mjs", "test-ipad-webkit-offline-series.py")},
+               "reconciler": sha(Path(__file__).read_bytes())}
+    def check():
+        qualify(stage, version, result["sourceCommit"], len(deck_hashes))
+        output = command([sys.executable, "-B", str(SCRIPTS / "test-ipad-webkit-offline-series.py"),
+                          str(stage / "dist")], cwd=APP, timeout=1500).decode()
+        prefix = "WEBKIT27_UI_ORIGIN_DOWN_RESULT "
+        summaries = [json.loads(line[len(prefix):]) for line in output.splitlines()
+                     if line.startswith(prefix)]
+        require(len(summaries) == 1, "Missing real WebKit acceptance")
+        data = summaries[0]
+        require(data["manifest"] == version and data["passed"] >= 8 and
+                not data["pageErrors"] and not data["crashes"] and not data["forgeErrors"],
+                "WebKit did not qualify the exact release")
+        return {"version": version, "passed": data["passed"],
+                "deckCount": len(deck_hashes)}
+    return qualification(candidate, "web", binding, check)
+
+
+def local_relay_image(relay, tool):
+    iid = relay["imageId"]
+    status = subprocess.run(["podman", "image", "exists", iid], capture_output=True,
+                            timeout=60)
+    if status.returncode == 1:
+        with tempfile.TemporaryDirectory(prefix="manabrew-relay-import-") as temp:
+            archive = Path(temp) / "relay.tar"
+            with archive.open("xb") as stream:
+                subprocess.run([*SSH, "--", REMOTE,
+                                shlex.join(["sudo", "-n", "docker", "save", iid])],
+                               stdout=stream, check=True, timeout=900)
+            command(["podman", "load", "-i", str(archive)], timeout=900)
+    else:
+        status.check_returncode()
+    rows = json.loads(command(["podman", "image", "inspect", iid]))
+    require(len(rows) == 1 and tool["image_id"](rows[0]["Id"]) == iid,
+            "Local relay artifact identity mismatch")
+    config = rows[0]["Config"]
+    labels = config.get("Labels") or {}
+    require(config.get("Entrypoint") and Path(config["Entrypoint"][0]).name == "manabrew-server"
+            and labels.get("org.opencontainers.image.revision") == relay["sourceCommit"]
+            and labels.get("net.commonthing.magic.source-tree") == relay["sourceTree"],
+            "Local relay artifact role or source mismatch")
+
+
+def native_qualification(candidate, result, relay, tool, payload):
+    script = Path(__file__).with_name("qualify-forge-release.mjs")
+    binding = {"nativeImageId": result["nativeImageId"], "relayImageId": relay["imageId"],
+               "deckHash": sha(payload), "qualifier": sha(script.read_bytes()),
+               "fixture": sha((SCRIPTS / "forge-tests/journal-fixture.mjs").read_bytes())}
+    def check():
+        local_relay_image(relay, tool)
+        with tempfile.TemporaryDirectory(prefix="manabrew-native-qualification-") as temp:
+            decks = Path(temp) / "personal-decks.json"
+            decks.write_bytes(payload)
+            output = command(["node", str(script), binding["nativeImageId"],
+                              binding["relayImageId"], str(decks)], timeout=480).decode()
+        prefix = "FORGE_RELEASE_NATIVE_PASS "
+        summaries = [json.loads(line[len(prefix):]) for line in output.splitlines()
+                     if line.startswith(prefix)]
+        require(len(summaries) == 1, "Missing native gameplay qualification")
+        data = summaries[0]
+        require(data["nativeImage"] == binding["nativeImageId"] and
+                data["relayImage"] == binding["relayImageId"] and
+                data["deckHash"] == binding["deckHash"] and data["mulligan"] and
+                data["regularDecision"] and data["reclaimed"] and data["botsReleased"],
+                "Native game did not qualify the exact artifacts")
+        return data
+    return qualification(candidate, "native", binding, check)
+
+
+def stage_native(result, tool):
+    commit, tree, iid = (result[k] for k in ("sourceCommit", "sourceTree", "nativeImageId"))
+    tool["verify_native_image"]("podman", iid, commit, tree)
+    tag = "localhost/manabrew-forge-candidate:" + commit
+    listed = remote("sudo", "-n", "docker", "image", "ls", "--filter", "reference="+tag,
+                    "--format", "{{.Repository}}:{{.Tag}}", timeout=60).decode().splitlines()
+    if listed:
+        require(listed == [tag], "Ambiguous remote native image tag")
+    else:
+        require(tool["image_id"](command(["podman", "image", "inspect", tag,
+                                         "--format", "{{.Id}}"]).decode()) == iid,
+                "Local candidate tag differs from immutable image")
+        with tempfile.TemporaryDirectory(prefix="manabrew-native-transfer-") as temp:
+            archive = Path(temp) / "candidate.tar"
+            command(["podman", "save", "--format", "docker-archive", "-o", str(archive), tag],
+                    timeout=900)
+            with archive.open("rb") as stream:
+                subprocess.run([*SSH, "--", REMOTE, "sudo -n docker load"],
+                               stdin=stream, check=True, timeout=900)
+    actual = remote("sudo", "-n", "docker", "image", "inspect", "--format", "{{.Id}}",
+                    tag, timeout=60).decode().strip()
+    require(actual == iid, "Remote native artifact differs from qualified image")
+
+
+def stage_forge_web(stage, version, digest):
+    # A successful prior transfer needs no second copy. The guarded remote
+    # activator independently verifies every file, not just this digest.
+    existing = remote("python3", "-B", "-c",
+        "from pathlib import Path; import hashlib,sys; p=Path(sys.argv[1]); "
+        "print(hashlib.sha256((p/'dist/offline-assets.json').read_bytes()).hexdigest() "
+        "if p.is_dir() else 'missing')", f"{RELEASES}/{version}").decode().strip()
+    if existing == "missing":
+        stage_release(stage, version, digest)
+    else:
+        require(existing == digest, "Remote release version already has different contents")
+
+
+def activate_prepared(components, result, live, relay, version, digest):
+    args = ["python3", "-B", "-", version, digest, "--web-from-version", live["webVersion"],
+            "--web-from-manifest-sha256", live["webManifestSha256"], "--apply"]
+    if components in ("native", "both"):
+        bases = {n["imageId"] for n in live["nativeNodes"].values()} - {result["nativeImageId"]}
+        require(len(bases) <= 1, "Ambiguous mixed native base; explicit recovery required")
+        base = next(iter(bases), result["nativeImageId"])
+        args += ["--native-image-id", result["nativeImageId"], "--native-source-commit",
+                 result["sourceCommit"], "--native-source-tree", result["sourceTree"],
+                 "--qualified-relay-image-id", relay["imageId"], "--native-from-image-id", base]
+    try:
+        output = remote(*args, input=ACTIVATOR.read_bytes(), timeout=1200)
+    except subprocess.CalledProcessError as error:
+        expected = (b"WEB_RELEASE_STOPPED: Connected human or bot; no activation",
+                    b"WEB_RELEASE_STOPPED: Retained game or missing room metrics; no activation",
+                    b"WEB_RELEASE_STOPPED: Retained or invalid relay authority; no activation",
+                    b"WEB_RELEASE_STOPPED: Retained host journal or other state; no activation",
+                    b"WEB_RELEASE_STOPPED: Host still owns an engine worker; no activation",
+                    b"WEB_RELEASE_STOPPED: Web base version changed; no activation",
+                    b"WEB_RELEASE_STOPPED: Web base manifest changed; no activation",
+                    b"WEB_RELEASE_STOPPED: Native base image changed; no activation")
+        if (error.stderr or b"").strip() in expected:
+            return False
+        raise
+    sys.stderr.buffer.write(output)
+    if components in ("native", "both"):
+        require(b"NATIVE_FORGE_ROLLOUT_PASS " in output or b"NATIVE_FORGE_ALREADY_ACTIVE " in output,
+                "Native activation did not report success")
+    require(b"WEB_ONLY_ROLLOUT_PASS " in output or b"ALREADY_ACTIVE " in output,
+            "Web activation did not report success")
+    return True
+
+
+def deliver_forge(root, source, revision, prepared):
+    tool = forge_tool()
+    live = tool["live_snapshot"](remote)
+    plan = tool["plan_live"](source, revision, live)
+    components = plan["components"]
+    if components != prepared["components"]:
+        return {**prepared, "status": "deferred", "reason": "live component plan changed"}
+    relay = relay_identity(source, tool)
+    if not routine_compatible(source, revision, relay, tool):
+        return {**prepared, "status": "deferred", "reason": "relay compatibility review required"}
+    candidate = Path(prepared["candidate"])
+    require(candidate.parent == root / "forge-candidates" and candidate.is_dir()
+            and not candidate.is_symlink(), "Invalid prepared candidate path")
+    attempt = candidate / "activation-attempt.json"
+    require(not attempt.exists() and not attempt.is_symlink(),
+            "Previous activation unresolved; inspect actual live state before retry")
+    result = json.loads((candidate / "prepared.json").read_bytes())
+    binding = {**plan, "sourceCommit": prepared["candidateSourceCommit"],
+               "sourceTree": prepared["candidateSourceTree"]}
+    verify_prepared_forge(candidate, result, binding, tool)
+    if components in ("native", "both"):
+        bases = {n["imageId"] for n in live["nativeNodes"].values()} - {result["nativeImageId"]}
+        require(len(bases) <= 1, "Ambiguous mixed native base")
+    _, hashes = snapshot(source)
+    version, digest = live["webVersion"], live["webManifestSha256"]
+    if components in ("web", "both"):
+        stage, version, digest = prepare_forge_web(candidate, result, live, hashes)
+        web_qualification(stage, version, digest, candidate, result, hashes)
+        payload = (stage / "dist/personal-decks.json").read_bytes()
+    else:
+        payload = live_payload(live, "personal-decks.json")
+    if components in ("native", "both"):
+        native_qualification(candidate, result, relay, tool, payload)
+        stage_native(result, tool)
+    if components in ("web", "both"):
+        stage_forge_web(stage, version, digest)
+    if busy_hint():
+        return {**prepared, "status": "deferred", "reason": "connected seats"}
+    current, _ = refresh_release_source(source)
+    if current != revision:
+        return {**prepared, "status": "deferred", "reason": "Main changed"}
+    if tool["live_snapshot"](remote) != live or relay_identity(source, tool) != relay:
+        return {**prepared, "status": "deferred", "reason": "live base changed"}
+    # Retain this artifact-local in-flight marker on error or interruption.
+    # A later tick may not blindly repeat an unresolved rollout.
+    with attempt.open("x") as stream:
+        json.dump({"sourceCommit": result["sourceCommit"], "components": components,
+                   "baseWebVersion": live["webVersion"], "baseWebManifest": live["webManifestSha256"],
+                   "baseNativeImages": sorted({n["imageId"] for n in live["nativeNodes"].values()}),
+                   "relayImage": relay["imageId"], "targetWebVersion": version,
+                   "targetWebManifest": digest, "targetNativeImage": result.get("nativeImageId")},
+                  stream, sort_keys=True)
+        stream.write(chr(10))
+        stream.flush()
+        os.fsync(stream.fileno())
+    if not activate_prepared(components, result, live, relay, version, digest):
+        # Only the activator's explicit idle/base refusals are deferrals.
+        observed = tool["live_snapshot"](remote)
+        require(relay_identity(source, tool) == relay, "Relay changed during deferral")
+        allowed = {n["imageId"] for n in live["nativeNodes"].values()}
+        if components in ("native", "both"):
+            allowed.add(result["nativeImageId"])
+        require(all(n["imageId"] in allowed for n in observed["nativeNodes"].values()),
+                "Unexpected native state after activation refusal")
+        require(observed["webVersion"] in (live["webVersion"], version),
+                "Unexpected web state after activation refusal")
+        attempt.unlink()
+        return {**prepared, "status": "deferred", "reason": "remote activation refused"}
+    published = tool["live_snapshot"](remote)
+    require(published["webVersion"] == version and published["webManifestSha256"] == digest,
+            "Activated web identity differs from qualified release")
+    if components in ("native", "both"):
+        require(all(n["imageId"] == result["nativeImageId"] for n in published["nativeNodes"].values()),
+                "Activated native identity differs from qualified image")
+    else:
+        require(published["nativeNodes"] == live["nativeNodes"],
+                "Unrelated native nodes changed")
+    require(relay_identity(source, tool) == relay, "Relay changed during activation")
+    attempt.unlink()
+    return {**prepared, "status": "activated", "activation": "verified",
+            "webVersion": version, "webManifestSha256": digest,
+            "nativeImageIds": sorted({n["imageId"] for n in published["nativeNodes"].values()})}
+
+
+def reconcile_release(root, apply=False, *, activate_forge=False):
     # One timer, one source checkout and one serial run. The old deck-only
     # path remains supported while the reviewed full-source mode is installed.
     source = root / "release-source"
@@ -446,6 +783,8 @@ def reconcile_release(root, apply=False):
     revision = command(["git", "-C", str(source), "rev-parse", "HEAD"]).decode().strip()
     # Do not let an unfinished Forge rollout suppress existing deck updates.
     forge = prepare_forge_candidate(root, source, revision, apply)
+    if apply and activate_forge and forge["status"] == "prepared":
+        forge = deliver_forge(root, source, revision, forge)
     return {"decks": decks, "forge": forge}
 
 
@@ -457,7 +796,11 @@ def main():
                         help="build, qualify and use the existing guarded web activation path")
     parser.add_argument("--prepare-forge", action="store_true",
                         help="also prepare changed Forge engine candidates; no engine activation")
+    parser.add_argument("--activate-forge", action="store_true",
+                        help="qualify, stage and activate routine Forge changes using the existing lock")
     args = parser.parse_args()
+    if args.activate_forge and not (args.prepare_forge and args.apply):
+        parser.error("--activate-forge requires --prepare-forge and --apply")
     root = args.state_dir.expanduser()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(root.is_dir() and not root.is_symlink(), "Invalid dedicated reconciliation state directory")
@@ -466,7 +809,8 @@ def main():
     # Commonserver release serialization remains in activate-web-release.py.
     with (root / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        result = (reconcile_release(root, args.apply) if args.prepare_forge
+        result = (reconcile_release(root, args.apply, activate_forge=args.activate_forge)
+                  if args.prepare_forge
                   else reconcile(root, args.apply))
         print(json.dumps(result), flush=True)
 

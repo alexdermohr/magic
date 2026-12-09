@@ -279,6 +279,23 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
         exact.mkdir()
         self.assertEqual(self.choose(plan), (exact, plan))
 
+    def test_full_candidate_reuses_web_after_native_phase(self):
+        candidate = self.prior("both")
+        plan = self.plan("web", self.base)
+        self.assertEqual(self.choose(plan), (candidate, plan))
+        plan = self.plan("native", self.base)
+        self.assertEqual(self.choose(plan), (candidate, plan))
+
+    def test_known_engine_build_inputs_are_not_relay_inputs(self):
+        target = self.commit_path("apps/manabrew/forge-harness/src/test/java/Probe.java")
+        target = self.commit_path("apps/manabrew/scripts/build-forge-wasm.sh")
+        target = self.commit_path("apps/manabrew/manabrew-rs/crates/self-hosted-node/Dockerfile")
+        self.assertTrue(sync.routine_compatible(self.source, target,
+                                               {"sourceCommit": self.base}, self.tool))
+        target = self.commit_path("apps/manabrew/manabrew-rs/crates/manabrew-server/src/new.rs")
+        self.assertFalse(sync.routine_compatible(self.source, target,
+                                                {"sourceCommit": self.base}, self.tool))
+
     def test_nonancestor_cannot_authorize_reuse(self):
         branch = self.git("branch", "--show-current")
         self.git("checkout", "-qb", "unrelated")
@@ -383,6 +400,149 @@ class ForgeWebInventoryTests(unittest.TestCase):
         asset.symlink_to(outside)
         with self.assertRaises(RuntimeError):
             self.verify()
+
+
+class ForgeDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.source = self.root / "source"
+        self.candidate = self.root / "forge-candidates" / (REV + "-both")
+        self.candidate.mkdir(parents=True)
+        self.new_image = "sha256:" + "b" * 64
+        self.old_image = "sha256:" + "c" * 64
+        self.relay = {"imageId": "sha256:" + "d" * 64, "sourceCommit": REV}
+        self.live = {"webVersion": OLD, "webManifestSha256": OLD_STATE[1],
+                     "nativeNodes": {"host": {"imageId": self.old_image}}}
+        self.published = {"webVersion": NEW, "webManifestSha256": NEW_STATE[1],
+                          "nativeNodes": {"host": {"imageId": self.new_image}}}
+        self.result = {"sourceCommit": REV, "sourceTree": "a" * 40,
+                       "candidate": str(self.candidate), "nativeImageId": self.new_image}
+        (self.candidate / "prepared.json").write_text(json.dumps(self.result))
+        stage = self.candidate / "commonserver-stage"
+        (stage / "dist").mkdir(parents=True)
+        (stage / "dist/personal-decks.json").write_bytes(b"fixture")
+        self.stage = stage
+        self.prepared = {"status": "prepared", "components": "both",
+                         "candidate": str(self.candidate), "sourceCommit": REV,
+                         "candidateSourceCommit": REV, "candidateSourceTree": "a" * 40}
+        self.plan = {"components": "both", "sourceCommit": REV, "sourceTree": "a" * 40}
+        from unittest.mock import Mock
+        self.live_snapshot = Mock(side_effect=[self.live, self.live, self.published])
+        self.tool = {"live_snapshot": self.live_snapshot,
+                     "plan_live": lambda *args: self.plan}
+        for name, value in {
+            "forge_tool": self.tool, "relay_identity": self.relay,
+            "routine_compatible": True, "verify_prepared_forge": None,
+            "snapshot": (REV, NEW_HASHES),
+            "prepare_forge_web": (stage, NEW, NEW_STATE[1]),
+            "web_qualification": {}, "native_qualification": {},
+            "stage_native": None, "stage_forge_web": None, "busy_hint": False,
+            "refresh_release_source": (REV, NEW_HASHES), "activate_prepared": True,
+        }.items():
+            ctx = patch.object(sync, name, return_value=value)
+            setattr(self, name, ctx.start())
+            self.addCleanup(ctx.stop)
+
+    def deliver(self):
+        return sync.deliver_forge(self.root, self.source, REV, self.prepared)
+
+    def test_exact_qualification_transfer_activation_and_readback(self):
+        answer = self.deliver()
+        self.assertEqual(answer["status"], "activated")
+        self.assertEqual(answer["activation"], "verified")
+        self.native_qualification.assert_called_once_with(
+            self.candidate, self.result, self.relay, self.tool, b"fixture")
+        self.web_qualification.assert_called_once_with(
+            self.stage, NEW, NEW_STATE[1], self.candidate, self.result, NEW_HASHES)
+        self.stage_native.assert_called_once_with(self.result, self.tool)
+        self.stage_forge_web.assert_called_once_with(self.stage, NEW, NEW_STATE[1])
+        self.activate_prepared.assert_called_once_with(
+            "both", self.result, self.live, self.relay, NEW, NEW_STATE[1])
+        self.assertFalse((self.candidate / "activation-attempt.json").exists())
+
+    def test_incompatible_relay_never_qualifies_or_activates(self):
+        self.routine_compatible.return_value = False
+        self.assertEqual(self.deliver()["reason"], "relay compatibility review required")
+        self.native_qualification.assert_not_called()
+        self.stage_native.assert_not_called()
+        self.activate_prepared.assert_not_called()
+
+    def test_busy_can_prepare_but_never_activates(self):
+        self.busy_hint.return_value = True
+        self.assertEqual(self.deliver()["reason"], "connected seats")
+        self.stage_native.assert_called_once()
+        self.activate_prepared.assert_not_called()
+
+    def test_source_advance_during_transfer_defers(self):
+        self.refresh_release_source.return_value = ("e" * 40, NEW_HASHES)
+        self.assertEqual(self.deliver()["reason"], "Main changed")
+        self.activate_prepared.assert_not_called()
+
+    def test_live_drift_during_transfer_defers(self):
+        self.live_snapshot.side_effect = [self.live, self.published]
+        self.assertEqual(self.deliver()["reason"], "live base changed")
+        self.activate_prepared.assert_not_called()
+
+    def test_web_game_qualification_failure_stops_transfer(self):
+        self.web_qualification.side_effect = RuntimeError("game failure")
+        with self.assertRaisesRegex(RuntimeError, "game failure"):
+            self.deliver()
+        self.native_qualification.assert_not_called()
+        self.stage_native.assert_not_called()
+        self.stage_forge_web.assert_not_called()
+        self.activate_prepared.assert_not_called()
+
+    def test_explicit_idle_refusal_clears_attempt_for_later_safe_retry(self):
+        self.live_snapshot.side_effect = [self.live, self.live, self.live]
+        self.activate_prepared.return_value = False
+        self.assertEqual(self.deliver()["reason"], "remote activation refused")
+        self.assertFalse((self.candidate / "activation-attempt.json").exists())
+
+    def test_failed_or_unknown_activation_is_never_blindly_retried(self):
+        self.activate_prepared.side_effect = RuntimeError("lost remote outcome")
+        with self.assertRaisesRegex(RuntimeError, "lost remote outcome"):
+            self.deliver()
+        self.assertTrue((self.candidate / "activation-attempt.json").is_file())
+        self.live_snapshot.side_effect = [self.live]
+        with self.assertRaisesRegex(RuntimeError, "Previous activation unresolved"):
+            self.deliver()
+        self.activate_prepared.assert_called_once()
+
+    def test_success_without_exact_native_readback_is_not_success(self):
+        self.live_snapshot.side_effect = [
+            self.live, self.live, {**self.published, "nativeNodes": self.live["nativeNodes"]}]
+        with self.assertRaisesRegex(RuntimeError, "Activated native identity"):
+            self.deliver()
+        self.assertTrue((self.candidate / "activation-attempt.json").exists())
+
+    def test_web_only_does_not_transfer_or_change_native(self):
+        self.plan["components"] = self.prepared["components"] = "web"
+        self.live_snapshot.side_effect = [
+            self.live, self.live, {**self.published, "nativeNodes": self.live["nativeNodes"]}]
+        self.assertEqual(self.deliver()["status"], "activated")
+        self.native_qualification.assert_not_called()
+        self.stage_native.assert_not_called()
+
+    def test_candidate_qualification_is_cached_only_for_same_exact_inputs(self):
+        count = []
+        def check():
+            count.append(True)
+            return {"passed": 1}
+        for x in (1, 1, 2):
+            self.assertEqual(sync.qualification(self.candidate, "web", {"input": x}, check),
+                             {"passed": 1})
+        self.assertEqual(len(count), 2)
+
+    def test_failed_qualification_is_not_repeated_for_same_inputs(self):
+        def fail():
+            raise RuntimeError("test failed")
+        with self.assertRaisesRegex(RuntimeError, "test failed"):
+            sync.qualification(self.candidate, "native", {"input": 1}, fail)
+        with self.assertRaisesRegex(RuntimeError, "no blind retry"):
+            sync.qualification(self.candidate, "native", {"input": 1},
+                               lambda: self.fail("unexpected repeated qualification"))
 
 
 class LiveStateTests(unittest.TestCase):
