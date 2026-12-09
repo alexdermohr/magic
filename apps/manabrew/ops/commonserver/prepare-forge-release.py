@@ -50,6 +50,8 @@ TOOL_FILES = {
     "ops/commonserver/test_web_release.py",
     "ops/commonserver/manabrew-deck-reconcile.service",
     "ops/commonserver/manabrew-deck-reconcile.timer",
+    "ops/commonserver/qualify-forge-release.mjs",
+    "ops/commonserver/README.md",
 }
 
 
@@ -81,8 +83,16 @@ def impact(path):
         if (rel.startswith("src/") and not rel.startswith("src/protocol/")) or (
                 rel.startswith("public/") and not rel.startswith(SHARED_PUBLIC)):
             return {"web", "relay-review"}
-        if rel.startswith(NATIVE_NODE + "src/") or rel == NATIVE_NODE + "Dockerfile":
+        if rel.startswith(NATIVE_NODE + "src/"):
             return {"native", "relay-review"}
+        # These are actual engine-build inputs, not relay/protocol inputs.
+        # Routine activation still requires a real game with the exact relay.
+        if rel == NATIVE_NODE + "Dockerfile":
+            return {"native"}
+        if rel == "scripts/build-forge-wasm.sh":
+            return {"web", "webimage"}
+        if rel.startswith("forge-harness/src/test/"):
+            return {"native", "web", "webimage"}
         if rel.startswith(("patches/forge-", "forge/")):
             return {"native", "web", "webimage"}
     # Unknown/shared inputs must never silently select stale artifacts.

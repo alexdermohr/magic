@@ -145,6 +145,43 @@ a changed live base or new deck revision is deferred rather than overwriting
 a newer release. A final live manifest and deck-hash readback is required for
 success. No relay/node or browser storage changes are performed.
 
+### Routine Forge release activation
+
+The existing \`activate-web-release.py\` also provides an explicitly selected
+native rotation mode for a previously qualified Forge candidate with unchanged
+relay compatibility. Supply the immutable native image ID, its exact Git
+commit/tree, and the immutable relay image ID used in qualification through
+\`--native-image-id\`, \`--native-source-commit\`, \`--native-source-tree\`, and
+\`--qualified-relay-image-id\`. The candidate image must already be present
+under the matching \`localhost/manabrew-forge-candidate:<commit>\` tag. Bind
+the observed live base with \`--native-from-image-id\`, \`--web-from-version\`
+and \`--web-from-manifest-sha256\`; a stale base refuses the operation instead
+of replacing a newer release. The positional web version and manifest digest select the staged PWA release
+(or the already active web release for a native-only update).
+
+Preflight is the default. The native path retains the existing shared
+rollout lock, requires a loopback-only durable relay and idle rooms without
+retained authority or host journals, and resolves the managed Compose files
+from the actual nodes. Only image references may change. The old Compose
+bytes and images are retained. The public frontdoor is temporarily closed
+and the empty state is checked again before each host operation. The relay
+is never stopped or replaced. After the frontdoor is restored, the existing
+web activator performs its own guarded switch. If a new user arrives first,
+the web switch can defer while the compatible new native hosts remain active.
+
+Routine activation uses the verified single-ingress topology; private loopback
+operators must honor the same maintenance boundary. A private, fsynced remote
+release-recovery record binds the exact affected Compose preimages, old image
+references, host identities and web container before the first live mutation.
+The existing rollout lock covers both activation and recovery. The next
+reconcile run calls recovery before reading the web and native inventory,
+so a stopped ingress, missing host or stopped web container is recoverable
+without a separate service. Recovery preserves an already verified target,
+or restores the exact admitted base, and reopens the known ingress. It
+refuses foreign container, image, journal or Compose drift and never discards
+a retained game. Relay migration remains outside routine native rotation.
+A prepared candidate alone is not activation approval.
+
 For the automatic 30-minute reconciliation, install the **reviewed immutable
 tool checkout** (with its Yarn dependencies) at
 `~/.local/share/manabrew-deck-reconcile/tools`. Keep a Nix GC-rooted Python
@@ -233,7 +270,7 @@ an existing grace period. A genuinely expired original seat, terminal
 outcomes and explicit forfeiture/roster changes invalidate the frozen start
 authority rather than resurrect a stale roster. Expired records are removed;
 malformed, unsupported-version or insecure final records fail startup
-closed. No production store has yet been enabled; start with an empty private
+closed. The first durable-store migration must start with an empty private
 directory, never silently reinterpret a format-1 test record.
 If a dedicated cold host has no journal, it explicitly leaves its own
 orphan room on a durable relay before creating a fresh one. An incomplete
@@ -265,3 +302,57 @@ invalidation, kill both processes and require a fresh playable Commander
 game, not merely a healthy listener. The before-journal test also injects
 a synthetic torn unpublished start file. Keep the production deployment
 unchanged until the reviewed release and rollback are qualified.
+
+## Automatic routine Forge releases
+
+The existing 30-minute user timer is the single reconciliation path. The
+reviewed unit uses \`--apply --prepare-forge --activate-forge\` for routine
+updates. Preparation alone remains available without the final flag. The
+full-history source checkout follows Main; the installed tool checkout is
+pinned to a reviewed revision.
+
+The reconciler selects only changed components, reuses equivalent complete
+candidates with their original source identity, and qualifies actual native
+OCI gameplay (four distinct Commander decks, three Forge bots, reconnect,
+continuation and cleanup) against the exact currently deployed relay. It
+also qualifies the complete web deck matrix and real offline WebKit UI on
+the manifest-bound runtime-configured distribution. The artifact-local
+qualification record binds the tested inputs. Transfer uses immutable
+image/release identities; the existing Commonserver rollout lock and
+activator own the switch. Source or deployment drift, connected seats,
+retained rooms, journals or authority defer activation. Unknown shared or
+relay/protocol changes require separate compatibility qualification and
+must not silently replace the durable relay.
+
+A terminal qualification failure is retained with the candidate rather than
+automatically repeated. A hard interruption leaves the remote recovery
+record and local activation-attempt evidence. The next run first recovers
+under the existing remote lock, then independently verifies the live web
+manifest, native image mapping, unchanged relay and healthy ingress/lobby.
+It retains a completed attempt as recovered, or retains a rolled-back or
+partially applied candidate as failed. The same failed candidate is not
+automatically retried; a new relevant build can proceed after recovery.
+Unexpected identity drift remains unresolved and prevents further mutation.
+SIGTERM and SSH hangup enter the normal rollback path. A process that
+cannot run finally, or a host reboot, is handled by the next successful
+reconcile invocation; remote access and the original durable filesystem
+must be available. A timer-based recovery is not instantaneous, and a
+total storage loss requires independent backup recovery.
+
+The original Compose bytes, old images and prior web release remain available
+for rollback. Native and web phases can converge independently when protocol
+compatibility has been established; never undo a newly started game merely
+to finish a web update. Physical-device acceptance remains separate from
+WebKit.
+
+Recovery qualification (2026-12-09): actual isolated Docker/Compose runs used
+the old b575bad and new d6aa10f OCI node images, the deployed relay image,
+and the existing web image. Process exit without finally after the first
+native recreation restored the original nodes and Compose; the same cut
+with an isolated relay restart also passed. Exit after all native nodes
+started but before reopening ingress preserved the target. Exit between web
+rename and start restored the previous web container; exit after a healthy
+new web start preserved it. The isolated fixture resources were removed
+and production container identities remained unchanged. This tests hard
+process interruption and a relay restart, not a destructive physical reboot
+during a live production rollout.
