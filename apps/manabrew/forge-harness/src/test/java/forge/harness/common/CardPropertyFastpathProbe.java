@@ -252,8 +252,16 @@ public final class CardPropertyFastpathProbe {
             // Repeated admission checks must not debit an already-accounted
             // allocation budget. The actual table check stays in makeTokenTable.
             if(total<=remaining && (cellCap<=0 || (a<=cellCap && b<=cellCap))) {
-                game.recordTokenBatchRequest(total);
-                game.recordTokenBatchRequest(total);
+                // Maven first compiles this probe against the clean Forge
+                // reference jar. The actual batch run MUST use the patched API.
+                // Resolve it at execution, not at clean test compilation.
+                try {
+                    var admission = Game.class.getMethod("recordTokenBatchRequest", long.class);
+                    admission.invoke(game, total);
+                    admission.invoke(game, total);
+                } catch (ReflectiveOperationException failure) {
+                    throw new AssertionError("Patched batch admission API required", failure);
+                }
                 if(used(game)!=usedBefore)throw new AssertionError("admission double charged");
             }
             game.getStack().freezeStack(null);

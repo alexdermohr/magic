@@ -256,6 +256,23 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
         self.assertEqual(binding["sourceCommit"], self.base)
         self.assertEqual(binding["sourceTree"], self.git("rev-parse", self.base + "^{tree}"))
 
+    def test_incomplete_web_candidate_reuses_only_verified_native_image(self):
+        prior = self.prior("both")
+        iid = "sha256:" + "b" * 64
+        (prior / "native-image.id").write_text(iid + chr(10))
+        target = self.commit_path("apps/manabrew/forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java")
+        checked = []
+        def verify(source, desired, container, image):
+            checked.append((source, desired, container, image))
+            return self.base, self.git("rev-parse", self.base + "^{tree}")
+        self.tool["reusable_native_image"] = verify
+        self.assertEqual(sync.find_reusable_native(self.candidates, self.source, target, self.tool), iid)
+        self.assertEqual(checked, [(self.source, target, "podman", iid)])
+        self.assertFalse((prior / "prepared.json").exists())
+        self.tool["reusable_native_image"] = lambda *args: (_ for _ in ()).throw(ValueError("Native inputs changed"))
+        self.assertIsNone(sync.find_reusable_native(self.candidates, self.source, target, self.tool))
+        self.assertTrue((prior / "native-image.id").is_file())
+
     def test_engine_change_never_reuses_previous_candidate(self):
         self.prior("both")
         target = self.commit_path("apps/manabrew/patches/forge-changed.patch")

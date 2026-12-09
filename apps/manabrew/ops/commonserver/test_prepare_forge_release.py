@@ -422,6 +422,23 @@ else:
         with self.assertRaises(ValueError):
             self.prepare("drift", "native", target, reuse_native=old["nativeImageId"])
 
+    def test_native_image_reuses_actual_origin_for_shared_probe_only_change(self):
+        old = self.prepare("native-before", "native")
+        target = self.commit_path("apps/manabrew/forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java")
+        self.env["WRONG_NATIVE_REVISION"] = "1"  # No native build permitted.
+        new = self.prepare("combined-after", "both", target, reuse_native=old["nativeImageId"])
+        self.assertEqual(new["sourceCommit"], target)
+        self.assertEqual(new["nativeSourceCommit"], old["sourceCommit"])
+        self.assertEqual(new["nativeSourceTree"], old["sourceTree"])
+        self.assertTrue(new["nativeImageReused"])
+        self.assertEqual(new["nativeImageId"], old["nativeImageId"])
+        plan = module.source_plan(self.source, self.commit, target)
+        self.assertEqual(plan["components"], "web")
+        self.assertTrue(plan["webImageSourceChanged"])
+        changed = self.commit_path("apps/manabrew/forge-harness/src/main/java/forge/harness/common/ActionSpace.java")
+        with self.assertRaisesRegex(ValueError, "Native build inputs changed"):
+            self.prepare("engine-drift", "both", changed, reuse_native=old["nativeImageId"])
+
     def test_native_image_wrong_source_tree_is_rejected(self):
         self.env["WRONG_NATIVE_TREE"] = "1"
         with self.assertRaises(ValueError):
