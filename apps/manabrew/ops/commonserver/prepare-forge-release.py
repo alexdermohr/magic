@@ -91,7 +91,11 @@ def impact(path):
             return {"native"}
         if rel == "scripts/build-forge-wasm.sh":
             return {"web", "webimage"}
-        if rel.startswith("forge-harness/src/test/"):
+        if (rel.startswith("forge-harness/src/test/") or
+                rel == "forge-harness/src/main/java/forge/harness/common/ActionSpace.java"):
+            # ActionSpace is internal engine legality/choice enumeration, not
+            # the relay or the wire protocol. Exact-relay gameplay qualification
+            # still gates its native release. Other harness files stay unknown.
             return {"native", "web", "webimage"}
         if rel.startswith(("patches/forge-", "forge/")):
             return {"native", "web", "webimage"}

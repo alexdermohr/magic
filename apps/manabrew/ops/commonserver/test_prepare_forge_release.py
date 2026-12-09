@@ -110,6 +110,16 @@ else:
                                   components, str(self.container), reuse, info_sha,
                                   reuse_native)
 
+    def test_internal_action_space_is_engine_input_not_relay_protocol(self):
+        path = "apps/manabrew/forge-harness/src/main/java/forge/harness/common/ActionSpace.java"
+        self.assertEqual(module.impact(path), {"native", "web", "webimage"})
+        for rel in ("forge-harness/src/main/java/forge/harness/common/Other.java",
+                    "forge-harness/src/main/java/forge/harness/protocol/Prompt.java",
+                    "forge-harness/src/main/java/forge/harness/host/ManaBrewEngineAdapter.java",
+                    "manabrew-rs/crates/self-hosted-node/src/host.rs",
+                    "src/protocol/messages.ts"):
+            self.assertIn("relay-review", module.impact("apps/manabrew/" + rel))
+
     def test_both_are_bound_to_same_commit_and_source_is_unchanged(self):
         result = self.prepare("both")
         self.assertEqual(result["status"], "built")
