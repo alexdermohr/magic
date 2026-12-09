@@ -18,7 +18,8 @@ export function tableStartsAutomatically(room: RoomInfo): boolean {
     !room.draft_config &&
     !room.sealed_config &&
     !["Any", "Draft", "Sealed"].includes(room.format) &&
-    (room.auto_start ?? !!room.matchmade_bracket)
+    !!room.matchmade_bracket &&
+    room.auto_start !== false
   );
 }
 

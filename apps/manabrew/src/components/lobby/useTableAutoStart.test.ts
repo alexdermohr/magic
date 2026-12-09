@@ -25,6 +25,7 @@ function table(overrides: Partial<RoomInfo> = {}): RoomInfo {
     engine: "Forge",
     max_players: 2,
     auto_start: true,
+    matchmade_bracket: 3,
     hosted: false,
     password_protected: false,
     players: ["Alex", "Sam"].map((username) => ({
@@ -76,12 +77,18 @@ describe("automatic table startup", () => {
     await render(table({ auto_start: false }));
     expect(start).not.toHaveBeenCalled();
   });
-  it("lets only the first human drive a node room", async () => {
-    const room = table({ hosted: true, host: "Node" });
-    await render(room, "Sam");
+  it.each([false, true])("never starts a manually filled table (hosted=%s), even with a legacy auto-start flag", async (hosted) => {
+    const room = table({ hosted, host: hosted ? "Node" : "Alex", matchmade_bracket: undefined, max_players: 4 });
+    await render(room);
+    const full = { ...room, players: [...room.players,
+      { ...room.players[0], username: "Bot1", is_bot: true },
+      { ...room.players[1], username: "Bot2", is_bot: true },
+    ] };
+    await render(full, "Alex", false);
+    await render(full);
+    await render({ ...full, players: full.players.map((player) => player.username === "Bot1" ? { ...player, selected_deck_name: "New deck" } : player) });
     expect(start).not.toHaveBeenCalled();
-    await render(room, "Alex");
-    expect(start).toHaveBeenCalledTimes(1);
+    expect(fillBots).not.toHaveBeenCalled();
   });
   it.each(["Any", "Draft", "Sealed"] as const)("does not auto-start %s", async (format) => {
     await render(table({ format }));
@@ -124,7 +131,7 @@ describe("automatic table startup", () => {
     expect(start).not.toHaveBeenCalled();
   });
   it("never fills a public table with bots without opt-in", async () => {
-    await render(table({ max_players: 4 }));
+    await render(table({ max_players: 4, matchmade_bracket: undefined }));
     expect(fillBots).not.toHaveBeenCalled();
   });
 });
