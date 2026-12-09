@@ -120,6 +120,49 @@ else:
                     "src/protocol/messages.ts"):
             self.assertIn("relay-review", module.impact("apps/manabrew/" + rel))
 
+    def test_release_metadata_version_only_is_web_without_relay_review(self):
+        for rel, old, new in [
+            ("package.json", '{"version":"1.0.0","scripts":{"build":"vite"}}',
+             '{"version":"1.0.1","scripts":{"build":"vite"}}'),
+            ("src-tauri/tauri.conf.json", '{"version":"1.0.0"}', '{"version":"1.0.1"}'),
+            ("src-tauri/Cargo.toml", '[package]\nname="manabrew"\nversion="1.0.0"',
+             '[package]\nname="manabrew"\nversion="1.0.1"'),
+            ("Cargo.lock", '[[package]]\nname="manabrew"\nversion="1.0.0"\n',
+             '[[package]]\nname="manabrew"\nversion="1.0.1"\n'),
+            ("ops/manifest.json", '{"version":1,"packages":{"manabrew":"1.0.0","other":"1.0.0"}}',
+             '{"version":2,"packages":{"manabrew":"1.0.1","other":"1.0.0"}}'),
+        ]:
+            with self.subTest(path=rel):
+                path = "apps/manabrew/" + rel
+                base = self.commit_path(path, old)
+                target = self.commit_path(path, new)
+                plan = module.source_plan(self.source, base, target)
+                self.assertEqual(plan["components"], "web")
+                self.assertFalse(plan["relayCompatibilityReview"])
+                self.assertFalse(plan["webImageSourceChanged"])
+                self.assertIn("relay-review", module.impact(path))
+                self.assertIn("relay-review", module.impact(path, self.source, self.commit, target))
+
+    def test_dependency_changes_are_not_version_only(self):
+        for rel, old, new in [
+            ("package.json", '{"version":"1.0.0","dependencies":{"x":"1"}}',
+             '{"version":"1.0.1","dependencies":{"x":"2"}}'),
+            ("Cargo.lock", '[[package]]\nname="manabrew"\nversion="1.0.0"\n[[package]]\nname="x"\nversion="1.0.0"',
+             '[[package]]\nname="manabrew"\nversion="1.0.1"\n[[package]]\nname="x"\nversion="1.0.1"'),
+        ]:
+            path = "apps/manabrew/" + rel
+            base = self.commit_path(path, old)
+            target = self.commit_path(path, new)
+            plan = module.source_plan(self.source, base, target)
+            self.assertEqual(plan["components"], "both")
+            self.assertTrue(plan["relayCompatibilityReview"])
+
+    def test_reviewed_render_paths_keep_protocol_gate_for_other_ui(self):
+        for path in module.RENDER_FILES:
+            self.assertEqual(module.impact("apps/manabrew/" + path), {"web"})
+        self.assertIn("relay-review", module.impact("apps/manabrew/src/protocol/messages.ts"))
+        self.assertIn("relay-review", module.impact("apps/manabrew/src/components/Lobby.tsx"))
+
     def test_both_are_bound_to_same_commit_and_source_is_unchanged(self):
         result = self.prepare("both")
         self.assertEqual(result["status"], "built")

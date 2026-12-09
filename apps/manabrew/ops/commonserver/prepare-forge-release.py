@@ -10,6 +10,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -69,15 +70,73 @@ def changes_since(source, baseline, target):
     return sorted(os.fsdecode(path) for path in raw.split(bytes([0])) if path)
 
 
-def impact(path):
+VERSION_METADATA = {
+    "package.json", "Cargo.lock", "ops/manifest.json",
+    "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
+}
+RENDER_FILES = {
+    "src/api/scryfall.ts", "src/lib/cardLayout.ts",
+    "src/lib/cardRenderFace.ts", "src/pixi/CardSprite.ts",
+}
+
+
+def version_only(source, baseline, target, path):
+    # Compare committed values, not the worktree or filename alone.
+    # Dependency, script, package, and protocol changes retain the default.
+    if source is None or baseline is None or target is None:
+        return False
+
+    def normalized(rev):
+        data = git(source, "show", f"{rev}:{path}")
+        rel = path[len(APP):]
+        if rel.endswith(".json"):
+            value = json.loads(data)
+            fields = [(value, "version")]
+            if rel == "ops/manifest.json":
+                fields.append((value["packages"], "manabrew"))
+        else:
+            value = tomllib.loads(data)
+            if rel == "Cargo.lock":
+                packages = [item for item in value["package"]
+                            if item.get("name") == "manabrew"]
+                if len(packages) != 1:
+                    raise ValueError("Ambiguous app package")
+                fields = [(packages[0], "version")]
+            else:
+                fields = [(value["package"], "version")]
+        for item, key in fields:
+            old = item[key]
+            if rel == "ops/manifest.json" and key == "version":
+                if type(old) is not int:
+                    raise ValueError("Invalid manifest version")
+                item[key] = 0
+            else:
+                if not isinstance(old, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", old):
+                    raise ValueError("Invalid release version")
+                item[key] = "0.0.0"
+        return value
+
+    try:
+        return normalized(baseline) == normalized(target)
+    except (ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        return False
+
+
+def impact(path, source=None, baseline=None, target=None):
     if path.startswith("decks/"):
         return {"decks"}
     if path.startswith("docs/") or path in ("README.md", "CONTRIBUTING.md"):
         return set()
     if path.startswith(APP):
         rel = path[len(APP):]
-        if rel in TOOL_FILES or rel.startswith("scripts/engine-bench/"):
+        if rel in TOOL_FILES or rel == "CHANGELOG.md" or rel.startswith("scripts/engine-bench/"):
             return set()
+        # These reviewed frontend modules handle printing lookup/layout/rendering.
+        # The relay does not consume them. Other frontend paths remain conservative.
+        if rel in RENDER_FILES:
+            return {"web"}
+        if rel in VERSION_METADATA and version_only(source, baseline, target, path):
+            return {"web"}
         # The native Dockerfile copies public/preset_decks; generated protocol
         # input is used to compile Java prompts. Neither is UI-only.
         if (rel.startswith("src/") and not rel.startswith("src/protocol/")) or (
@@ -109,8 +168,8 @@ def source_plan(source, baseline, revision, native_baseline=None):
     web_changes = changes_since(source, baseline, target)
     native_changes = (web_changes if native_baseline == baseline else
                       changes_since(source, native_baseline, target))
-    web_impact = set().union(*(impact(path) for path in web_changes))
-    native_impact = set().union(*(impact(path) for path in native_changes))
+    web_impact = set().union(*(impact(path, source, baseline, target) for path in web_changes))
+    native_impact = set().union(*(impact(path, source, native_baseline, target) for path in native_changes))
     components = {component for component, effects in (
         ("web", web_impact), ("native", native_impact)) if component in effects}
     selection = ("both" if len(components) == 2 else
@@ -211,15 +270,15 @@ def plan_live(source, revision, snapshot):
                 identity(source, engine) != (engine, info["forgeWebImageSourceTree"])):
             raise ValueError("Live web source identity does not match Git")
         paths = changes_since(source, web, target)
-        effects = set().union(*(impact(path) for path in paths))
+        effects = set().union(*(impact(path, source, web, target) for path in paths))
         changed.update(paths)
         engine_paths = changes_since(source, engine, target)
-        engine_changed = any("webimage" in impact(path) for path in engine_paths)
+        engine_changed = any("webimage" in impact(path, source, engine, target) for path in engine_paths)
         deck_changes = "decks" in effects
         if "web" in effects or engine_changed:
             components.add("web")
             relay_review |= "relay-review" in effects or any(
-                "relay-review" in impact(path) for path in engine_paths)
+                "relay-review" in impact(path, source, engine, target) for path in engine_paths)
     needs_native = []
     compared = {}
     for name, node in snapshot["nativeNodes"].items():
@@ -231,7 +290,7 @@ def plan_live(source, revision, snapshot):
             continue
         if baseline not in compared:
             paths = changes_since(source, baseline, target)
-            compared[baseline] = set().union(*(impact(path) for path in paths))
+            compared[baseline] = set().union(*(impact(path, source, baseline, target) for path in paths))
             changed.update(paths)
         effects = compared[baseline]
         if "native" in effects:
@@ -300,7 +359,7 @@ def reusable_webimage(source, candidate, revision, expected_info_sha):
     if not HEX.fullmatch(commit) or identity(source, commit) != (commit, tree):
         raise ValueError("Previous Forge source identity cannot be verified")
     target, _ = identity(source, revision)
-    if any("webimage" in impact(path) for path in changes_since(source, commit, target)):
+    if any("webimage" in impact(path, source, commit, target) for path in changes_since(source, commit, target)):
         return None
     raw = app / "packages/forge-wasm"
     wasm = raw / "forgeharness.js.wasm"

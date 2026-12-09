@@ -167,7 +167,7 @@ def compatible_candidate(candidates, source, plan, tool):
         except (ValueError, subprocess.CalledProcessError):
             # Unknown or non-ancestor provenance never authorizes reuse.
             continue
-        if any(relevant & tool["impact"](path) for path in paths):
+        if any(relevant & tool["impact"](path, source, commit, plan["sourceCommit"]) for path in paths):
             continue
         return candidate, {**plan, "sourceCommit": commit, "sourceTree": tree}
     return exact, plan
@@ -466,7 +466,7 @@ def relay_identity(source, tool):
 def routine_compatible(source, target, relay, tool):
     # Prove the existing relay is compatible with the intended source, not
     # merely with whatever native node happens to be deployed.
-    return not any("relay-review" in tool["impact"](p) for p in
+    return not any("relay-review" in tool["impact"](p, source, relay["sourceCommit"], target) for p in
                    tool["changes_since"](source, relay["sourceCommit"], target))
 
 
