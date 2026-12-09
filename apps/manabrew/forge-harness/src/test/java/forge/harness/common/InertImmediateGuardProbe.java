@@ -185,6 +185,58 @@ public final class InertImmediateGuardProbe {
         System.out.println("MANDATORY_CARD_LOOP_GUARD resolved=" + resolved + " copies=" + copies);
     }
 
+    private static void tokenQueue(boolean collectedBefore, boolean nearCapacity) throws ReflectiveOperationException {
+        Game game = game();
+        Player player = game.getPlayers().get(0);
+        Card host = load(game, "The Unbeatable Squirrel Girl", ZoneType.Battlefield);
+        SpellAbility ability = host.getSpellAbilities().stream().filter(sa ->
+                sa.getApi() == forge.game.ability.ApiType.Token && sa.hasParam("TokenAmount"))
+                .findFirst().orElseThrow();
+        ability.setActivatingPlayer(player);
+        TriggerHandler handler = game.getTriggerHandler();
+        handler.resetActiveTriggers();
+        game.getAction().checkStaticAbilities();
+        game.copyLastState();
+        handler.clearWaitingTriggers();
+        game.getStack().clearSimultaneousStack();
+        game.getStack().freezeStack(null);
+        Trigger trigger = immediate(game);
+        if (collectedBefore) require(handler.registerOneTrigger(trigger), "active Immediate registration");
+        if (nearCapacity) {
+            for (int i=0;i<9998;i++) enqueue(game, TriggerType.Immediate);
+            require(handler.getWaitingTriggerCount()==9998, "queue threshold fixture");
+        }
+        int before = counted(game);
+        new forge.game.ability.effects.TokenEffect().resolve(ability);
+        require(player.getCardsIn(ZoneType.Battlefield).stream().filter(Card::isToken).count()==1,
+                "actual token resolution");
+        int queued=handler.getWaitingTriggerCount();
+        require(queued == (nearCapacity ? 9999 : 11), "token queue count changed");
+        if (collectedBefore) {
+            handler.collectTriggerForWaiting();
+            handler.clearActiveTriggers(trigger.getHostCard(), null);
+        } else handler.registerDelayedTrigger(trigger);
+        int drains=0;
+        while (handler.getWaitingTriggerCount()>0 && drains<32) {
+            handler.runWaitingTriggers();
+            drains++;
+        }
+        require(game.getStack().hasSimultaneousStackEntries(), "eligible Immediate lost after token");
+        require(handler.getWaitingTriggerCount()==0, "queue not drained");
+        int cost=counted(game)-before;
+        require(cost == (nearCapacity ? 2 : collectedBefore ? 18 : 6), "trigger budget changed");
+        require(drains == 2, "queued trigger drain changed");
+        game.getStack().clearSimultaneousStack();
+        enqueue(game, TriggerType.Immediate);
+        handler.runWaitingTriggers();
+        require(!game.getStack().hasSimultaneousStackEntries(), "removed or one-shot Immediate repeated");
+        require(counted(game)-before==cost, "inert post-drain event spent budget");
+        game.getStack().unfreezeStack();
+        require(!game.isGameOver(), "token queue fixture game over");
+        System.out.println("ETB_QUEUE_WITNESS collected="+collectedBefore+" capacity="+nearCapacity
+                +" queued="+queued+" counted="+cost+" drains="+drains);
+    }
+
     public static void main(String[] args) throws ReflectiveOperationException {
         GuiBase.setInterface(new HeadlessGuiBase(args[0]));
         FModel.initialize(null, prefs -> {
@@ -198,6 +250,9 @@ public final class InertImmediateGuardProbe {
         guard(false);
         guard(true);
         mandatoryCardLoop();
+        tokenQueue(false,false);
+        tokenQueue(true,false);
+        tokenQueue(false,true);
         System.out.println("INERT_IMMEDIATE_GUARD_PROBE_PASS");
         System.exit(0);
     }
