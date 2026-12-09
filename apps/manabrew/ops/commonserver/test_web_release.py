@@ -188,6 +188,27 @@ class ReleaseTest(unittest.TestCase):
                 release.activate(self.root, NEW, self.sha, apply=True)
         self.assertEqual(events, [])
 
+    def test_web_engine_only_activation_requires_exact_base_and_empty_rooms(self):
+        _, events, _, _ = self.fixture()
+        with patch.object(release, "empty_games", return_value=None), \
+                patch.object(release, "empty_authority", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "base version changed"):
+                release.activate_web_from(self.root, NEW, self.sha, "3" * 20,
+                                          self.old_sha, True)
+            with self.assertRaisesRegex(RuntimeError, "base manifest changed"):
+                release.activate_web_from(self.root, NEW, self.sha, OLD, "0" * 64, True)
+        self.assertEqual(events, [])
+        with patch.object(release, "empty_games", side_effect=RuntimeError("Retained game")), \
+                patch.object(release, "empty_authority", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "Retained game"):
+                release.activate_web_from(self.root, NEW, self.sha, OLD, self.old_sha, True)
+        self.assertEqual(events, [])
+        with patch.object(release, "empty_games", return_value=None), \
+                patch.object(release, "empty_authority", return_value=None):
+            release.activate_web_from(self.root, NEW, self.sha, OLD, self.old_sha, True)
+        self.assertEqual([e[0] for e in events], ["create", "stop", "rename", "rename", "start"])
+
+
     def test_config_changed_refuses_without_mutation(self):
         _, events, _, _ = self.fixture()
         (self.new / "Caddyfile").write_text("different")
