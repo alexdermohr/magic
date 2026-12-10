@@ -894,22 +894,22 @@ impl SimpleAi {
         }
     }
 
-    fn own_library_effect(&self, player_id: &str, predicate: impl Fn(&str) -> bool) -> bool {
+    fn library_effect(&self, predicate: impl Fn(&str, &str) -> bool) -> bool {
         self.view.as_ref().is_some_and(|view| view.stack.iter().any(|entry| {
-            if entry.controller_id != player_id || entry.is_casting {
+            if entry.is_casting {
                 return false;
             }
             let text = entry.source_ability_text.as_deref().unwrap_or(&entry.text)
                 .to_ascii_lowercase();
             // The reminder can describe other effects, not their execution.
-            predicate(text.split(" (").next().unwrap_or(&text))
+            predicate(&entry.controller_id, text.split(" (").next().unwrap_or(&text))
         }))
     }
 
     fn pending_clash(&self, player_id: &str) -> bool {
-        self.own_library_effect(player_id, |text| {
+        self.library_effect(|controller, text| {
             // A winning-Clash trigger is not another Clash.
-            text.contains("clash with ")
+            controller == player_id && text.contains("clash with ")
         })
     }
 
@@ -931,7 +931,7 @@ impl SimpleAi {
     }
 
     fn pending_draw(&self, player_id: &str) -> bool {
-        self.own_library_effect(player_id, |text| {
+        self.library_effect(|controller, text| {
             // Forge's ability text can contain an activation cost or a
             // completed trigger event. Look for an actual draw instruction
             // in the effect, not merely the words "you draw".
@@ -939,6 +939,18 @@ impl SimpleAi {
             effect.split([',', '.', ';']).any(|clause| {
                 let clause = clause.trim();
                 let clause = clause.strip_prefix("then ").unwrap_or(clause);
+                // Explicit table-wide draws include the deciding player
+                // regardless of the controller of the stack object.
+                if ["each player draws ", "each player may draw ",
+                    "all players draw ", "all players may draw "]
+                    .iter().any(|prefix| clause.starts_with(prefix))
+                    && !clause.contains("except you") && !clause.contains("other than you")
+                {
+                    return true;
+                }
+                if controller != player_id {
+                    return false;
+                }
                 let clause = clause.strip_prefix("you ").unwrap_or(clause);
                 let clause = clause.strip_prefix("may ").unwrap_or(clause);
                 clause.starts_with("draw ")
@@ -3946,6 +3958,34 @@ mod life_paid_library_filter_tests {
                 view(20, "player-1", StepKind::Main1, Some(("player-0", effect)))),
                 "{effect}");
         }
+    }
+
+    #[test]
+    fn pending_table_wide_draw_includes_me_but_other_player_draw_does_not() {
+        for controller in ["player-0", "player-1"] {
+            for effect in [
+                "{3}{U}: Each player draws a card.",
+                "Each player may draw a card.",
+                "All players draw a card.",
+                "Each player discards a card, then each player draws a card.",
+            ] {
+                assert!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    "{controller}: {effect}");
+            }
+            for effect in [
+                "Whenever each player draws a card, create a Treasure token.",
+                "Each other player draws a card.",
+                "Target opponent draws a card.",
+                "Each player draws a card except you.",
+            ] {
+                assert!(!acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    "{controller}: {effect}");
+            }
+        }
+        assert!(!acts("Pay 2 life", SURVEIL,
+            view(20, "player-1", StepKind::Main1, Some(("player-1", "Draw a card.")))));
     }
 
     #[test]
