@@ -324,6 +324,17 @@ retained rooms, journals or authority defer activation. Unknown shared or
 relay/protocol changes require separate compatibility qualification and
 must not silently replace the durable relay.
 
+Known ordinary Marvo/play-plumbing Java regression files and the existing
+accessible-board browser regression are qualification inputs, not production
+artifact inputs. Qualify their changes before integration with the existing
+harness regression entrypoint (including Java 17 compilation) or actual
+browser test, respectively, against the matching runtime. Reuse an already
+qualified matching artifact; do not skip a newly changed regression. Unknown
+tests, production source, build scripts and explicit engine-build probes retain
+their conservative build/compatibility impact. The accessible-board React
+component is a web-only input; its regression does not require a new WebImage
+or native image. This is not a general exemption for src/test or tests/.
+
 A terminal qualification failure is retained with the candidate rather than
 automatically repeated. A hard interruption leaves the remote recovery
 record and local activation-attempt evidence. The next run first recovers
