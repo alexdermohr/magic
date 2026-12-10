@@ -10,3 +10,5 @@ d099e2c6a87ee9c557ae3c55e64c134c79a07aa721bf544dc5a7dd6a0d993831  forge-game/src
 fe656f341f6935efa921d2bcb5e22f6eb841f166fce5947443311aa70e2cac31  forge-game/src/main/java/forge/game/GameAction.java
 a52411bde96e4fa4e395b69eb2b42f6bcac4779470505f6c9b04c6f9d3b8131f  forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
 26ada17a2892b5623c39764c81214d32e36fe904f8b5111cf420f51517d5d949  forge-game/src/main/java/forge/game/Game.java
+031e276e804b406509ffda31a982a1c3e7152db6425f4d7d3677b6faa16b4f24  forge-ai/src/main/java/forge/ai/ComputerUtilMana.java
+b63f7f04d6d833fb6d753f90b484cb505b30e04220af5b9b906e0f2ebd0ffe0b  forge-game/src/main/java/forge/trackable/Tracker.java
