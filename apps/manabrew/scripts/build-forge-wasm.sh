@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 
 # Keep the pinned Forge checkout clean. Compile the WebImage overlays into a
 # disposable copy of the harness jar.
-patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath inert-immediate-guard x-eligibility target-exception-order pumpall-targetability mana-probe-scope)
+patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath inert-immediate-guard x-eligibility target-exception-order pumpall-targetability mana-probe-scope multiplayer-sacrifice-target)
 if [[ -n "${MANABREW_FORGE_AI_PATCH:-}" ]]; then
   case "$MANABREW_FORGE_AI_PATCH" in
     commander-block) ;;
@@ -84,6 +84,10 @@ for kind in "${patch_kinds[@]}"; do
       source_paths=(forge-ai/src/main/java/forge/ai/ComputerUtilMana.java forge-game/src/main/java/forge/game/Game.java forge-game/src/main/java/forge/game/GameAction.java forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java forge-game/src/main/java/forge/trackable/Tracker.java)
       patch="$REPO_ROOT/patches/forge-mana-probe-scope.patch"
       ;;
+    multiplayer-sacrifice-target)
+      source_paths=(forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java)
+      patch="$REPO_ROOT/patches/forge-multiplayer-sacrifice-target.patch"
+      ;;
   esac
   for source_path in "${source_paths[@]}"; do
     if [[ ! -f "$scratch/$source_path" ]]; then
@@ -108,6 +112,7 @@ mkdir -p "$scratch/probe"
   forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java \
   forge-harness/src/test/java/forge/harness/common/InertImmediateGuardProbe.java \
   forge-harness/src/test/java/forge/harness/common/EtbReplacementProbe.java \
+  forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java \
   forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
   forge-harness/src/test/java/forge/harness/common/FixedManaXProbe.java \
   forge-harness/src/test/java/forge/harness/common/TargetExceptionOrderProbe.java \
@@ -130,6 +135,8 @@ grep -Fxq 'COMMANDER_BLOCK_THREAT unblocked=1 assigned=0 blocked=0 danger=0 seri
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.InertImmediateGuardProbe "$forge/forge-gui")
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.EtbReplacementProbe "$forge/forge-gui")
+(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
+  -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.MarvoClashTest "$forge/forge-gui" native-archon)
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.XEligibilityProbe "$forge/forge-gui")
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \

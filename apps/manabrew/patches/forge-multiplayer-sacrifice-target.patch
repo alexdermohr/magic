@@ -1,0 +1,156 @@
+diff --git a/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java b/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java
+--- a/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java
++++ b/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java
+@@ -58,10 +58,10 @@
+         final String aiLogic = sa.getParamOrDefault("AILogic", "");
+         final String valid = sa.getParamOrDefault("SacValid", "Self");
+ 
++        Player selectedOpponent = null;
+         if (sa.usesTargeting()) {
+             final PlayerCollection targetableOpps = ai.getOpponents().filter(PlayerPredicates.isTargetableBy(sa));
+             if (targetableOpps.isEmpty()) {
+-                // TODO also check if own SacMe makes this a reasonable (or even better) choice
+                 if (mandatory && sa.canTarget(ai)) {
+                     sa.resetTargets();
+                     sa.getTargets().add(ai);
+@@ -69,46 +69,47 @@
+                 }
+                 return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
+             }
+-            final Player opp = targetableOpps.max(PlayerPredicates.compareByLife());
+-            sa.resetTargets();
+-            sa.getTargets().add(opp);
+-            if (mandatory) {
+-                return new AiAbilityDecision(100, AiPlayDecision.WillPlay);
+-            }
+-            String num = sa.getParamOrDefault("Amount" , "1");
+-            final int amount = AbilityUtils.calculateAmount(source, num, sa);
+-
+-            List<Card> list = CardLists.getValidCards(opp.getCardsIn(ZoneType.Battlefield), valid, sa.getActivatingPlayer(), source, sa);
+-
+-            for (Card c : list) {
+-                if (c.hasSVar("SacMe") && Integer.parseInt(c.getSVar("SacMe")) > 3) {
+-                    return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
++            final String num = sa.getParamOrDefault("Amount", "1");
++            final Player preferred = targetableOpps.max(PlayerPredicates.compareByLife());
++            final PlayerCollection useful = new PlayerCollection();
++            boolean allEmpty = true;
++            for (Player candidate : targetableOpps) {
++                sa.resetTargets();
++                sa.getTargets().add(candidate);
++                final int amount = AbilityUtils.calculateAmount(source, num, sa);
++                final List<Card> raw = CardLists.getValidCards(candidate.getCardsIn(ZoneType.Battlefield),
++                        valid, sa.getActivatingPlayer(), source, sa);
++                final List<Card> eligible = destroy ? raw : CardLists.filter(raw, CardPredicates.canBeSacrificedBy(sa, true));
++                if (!eligible.isEmpty()) allEmpty = false;
++                if (raw.stream().anyMatch(c -> c.hasSVar("SacMe") && Integer.parseInt(c.getSVar("SacMe")) > 3)) {
++                    continue;
+                 }
+-            }
+-            if (!destroy) {
+-                list = CardLists.filter(list, CardPredicates.canBeSacrificedBy(sa, true));
+-            } else {
+-                if (!CardLists.getKeyword(list, Keyword.INDESTRUCTIBLE).isEmpty()) {
+-                    // human can choose to destroy indestructibles
+-                    return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
++                if (destroy && !CardLists.getKeyword(raw, Keyword.INDESTRUCTIBLE).isEmpty()) continue;
++                final int half = (amount / 2) + (amount % 2);
++                final String definedPlayer = sa.getParamOrDefault("Defined", "You");
++                final String target = sa.getParamOrDefault("ValidTgts", "");
++                final boolean requiresFull = definedPlayer.equals("Player") || target.equals("Player") || target.equals("Opponent")
++                        || ((definedPlayer.equals("Player.Opponent") || definedPlayer.equals("Opponent")) && !mandatory);
++                if (!eligible.isEmpty() && eligible.size() >= half && (!requiresFull || raw.size() >= amount)) {
++                    useful.add(candidate);
+                 }
+             }
+-
+-            if (list.isEmpty()) {
++            selectedOpponent = useful.isEmpty() ? preferred : useful.max(PlayerPredicates.compareByLife());
++            sa.resetTargets();
++            sa.getTargets().add(selectedOpponent);
++            if (mandatory) return new AiAbilityDecision(100, AiPlayDecision.WillPlay);
++            if (useful.isEmpty()) {
++                // A harmless empty sacrifice may be followed by independent positive effects.
++                // This is a conservative structural proof, not a bypass of ETB evaluation.
++                if (allEmpty && !destroy && hasIndependentOpponentTriggerBenefit(ai, sa)) {
++                    return new AiAbilityDecision(100, AiPlayDecision.WillPlay);
++                }
+                 return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
+             }
+-
++            final int amount = AbilityUtils.calculateAmount(source, num, sa);
+             if (num.equals("X") && sa.getSVar(num).equals("Count$xPaid")) {
+                 sa.setXManaCostPaid(Math.min(ComputerUtilCost.setMaxXValue(sa, ai, sa.isTrigger()), amount));
+             }
+-
+-            final int half = (amount / 2) + (amount % 2); // Half of amount rounded up
+-
+-            // If the Human has at least half rounded up of the amount to be
+-            // sacrificed, cast the spell
+-            if (list.size() < half) {
+-                return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
+-            }
+         }
+ 
+         final String defined = sa.getParamOrDefault("Defined", "You");
+@@ -130,7 +131,8 @@
+                 amount = Math.min(ComputerUtilCost.setMaxXValue(sa, ai, sa.isTrigger()), amount);
+             }
+ 
+-            List<Card> humanList = CardLists.getValidCards(ai.getStrongestOpponent().getCardsIn(ZoneType.Battlefield), valid, sa.getActivatingPlayer(), source, sa);
++            Player evaluatedOpponent = selectedOpponent == null ? ai.getStrongestOpponent() : selectedOpponent;
++            List<Card> humanList = CardLists.getValidCards(evaluatedOpponent.getCardsIn(ZoneType.Battlefield), valid, sa.getActivatingPlayer(), source, sa);
+ 
+             // Since all of the cards have AI:RemoveDeck:All, I enabled 1 for 1
+             // (or X for X) trades for special decks
+@@ -167,6 +169,50 @@
+         return new AiAbilityDecision(100, AiPlayDecision.WillPlay);
+     }
+ 
++    // Accept only a narrow, unconditional opponent-only harm / own benefit
++    // chain. The normal doTriggerNoCostWithSubs still checks each subability.
++    private static boolean hasIndependentOpponentTriggerBenefit(Player ai, SpellAbility sa) {
++        if (!sa.isTrigger() || !"Opponent".equals(sa.getParam("ValidTgts"))
++                || !java.util.Set.of("DB","ValidTgts","SacValid","Amount","SubAbility","SpellDescription","TgtPrompt")
++                    .containsAll(sa.getMapParams().keySet())) return false;
++        boolean positive = false;
++        for (SpellAbility sub = sa.getSubAbility(); sub != null; sub = sub.getSubAbility()) {
++            if (sub.usesTargeting()) return false;
++            String defined = sub.getParamOrDefault("Defined", "You");
++            switch (sub.getApi()) {
++                case Discard:
++                    if (!"Targeted".equals(defined) || !"TgtChoose".equals(sub.getParam("Mode"))
++                            || !java.util.Set.of("DB","Defined","Mode","NumCards","SubAbility","SpellDescription")
++                                .containsAll(sub.getMapParams().keySet())) return false;
++                    break;
++                case LoseLife:
++                    if (!"Targeted".equals(defined) || !java.util.Set.of("DB","Defined","LifeAmount","SubAbility","SpellDescription")
++                            .containsAll(sub.getMapParams().keySet())) return false;
++                    break;
++                case Draw:
++                    if (!"You".equals(defined) || !java.util.Set.of("DB","Defined","NumCards","SubAbility","SpellDescription")
++                            .containsAll(sub.getMapParams().keySet())) return false;
++                    String n = sub.getParamOrDefault("NumCards", "1");
++                    if (!n.matches("[1-9][0-9]{0,3}")) return false;
++                    int draw = Integer.parseInt(n);
++                    if (ai.canDraw()) {
++                        if (draw >= ai.getCardsIn(ZoneType.Library).size()) return false;
++                        positive = true;
++                    }
++                    break;
++                case GainLife:
++                    if (!"You".equals(defined) || !java.util.Set.of("DB","Defined","LifeAmount","SubAbility","SpellDescription")
++                            .containsAll(sub.getMapParams().keySet())) return false;
++                    if (forge.ai.ComputerUtil.lifegainNegative(ai, sa.getHostCard())) return false;
++                    if (ai.canGainLife() && sub.getParamOrDefault("LifeAmount","1").matches("[1-9][0-9]{0,3}")) positive = true;
++                    break;
++                default:
++                    return false;
++            }
++        }
++        return positive;
++    }
++
+     @Override
+     public boolean confirmAction(Player player, SpellAbility sa, PlayerActionConfirmMode mode, String message, Map<String, Object> params) {
+         if ("BirthingRitual".equals(sa.getParam("AILogic"))) {
