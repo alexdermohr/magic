@@ -121,6 +121,7 @@ RUN set -eu; \
         forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java \
         forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java \
         forge-harness/src/test/java/forge/harness/common/InertImmediateGuardProbe.java \
+        forge-harness/src/test/java/forge/harness/common/OptionalControllerLoopProbe.java \
         forge-harness/src/test/java/forge/harness/common/EtbReplacementProbe.java \
         forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
         forge-harness/src/test/java/forge/harness/common/FixedManaXProbe.java \
@@ -144,6 +145,8 @@ RUN set -eu; \
         forge.harness.common.CardPropertyFastpathProbe /build/forge/forge-gui remaining-budget; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.InertImmediateGuardProbe /build/forge/forge-gui; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.OptionalControllerLoopProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.EtbReplacementProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
