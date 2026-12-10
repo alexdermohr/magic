@@ -304,6 +304,64 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
         self.assertIsNone(sync.find_reusable_native(self.candidates, self.source, target, self.tool))
         self.assertTrue((prior / "native-image.id").is_file())
 
+    def web_reuse_fixture(self):
+        candidate = self.prior("both")
+        target = self.commit_path("apps/manabrew/src/components/game/GameBoardAccessibility.tsx")
+        tree = self.git("rev-parse", self.base + "^{tree}")
+        wasm, js, digest = "a" * 64, "b" * 64, "c" * 64
+        plan = self.plan("web", target)
+        plan.update(webImageSourceChanged=False, live={"webBuildInfo": {
+            "forgeWebImageSourceCommit": self.base, "forgeWebImageSourceTree": tree,
+            "forgeWebImageSha256": wasm, "forgeWebImageJsSha256": js,
+        }})
+        record = {"status": "built", "candidate": str(candidate), "sourceCommit": self.base,
+                  "forgeWebImageSourceCommit": self.base, "forgeWebImageSha256": wasm,
+                  "forgeWebImageJsSha256": js, "webBuildInfoSha256": digest}
+        (candidate / "prepared.json").write_text(json.dumps(record))
+        prior = (candidate / "source/apps/manabrew/packages/forge-wasm",
+                 self.base, tree, wasm, js)
+        return candidate, target, plan, record, prior, digest
+
+    def test_webimage_reuse_requires_live_exact_engine_identity(self):
+        candidate, target, plan, record, prior, digest = self.web_reuse_fixture()
+        with patch.dict(self.tool, {"reusable_webimage": lambda *args: prior}):
+            self.assertEqual(sync.find_reusable_webimage(
+                self.candidates, self.source, plan, self.tool), (candidate, digest))
+            changed = {**plan, "webImageSourceChanged": True}
+            self.assertIsNone(sync.find_reusable_webimage(
+                self.candidates, self.source, changed, self.tool))
+            wrong = (*prior[:2], "0" * 40, *prior[3:])
+            self.tool["reusable_webimage"] = lambda *args: wrong
+            self.assertIsNone(sync.find_reusable_webimage(
+                self.candidates, self.source, plan, self.tool))
+            self.tool["reusable_webimage"] = lambda *args: (_ for _ in ()).throw(
+                ValueError("corrupt cached bytes"))
+            self.assertIsNone(sync.find_reusable_webimage(
+                self.candidates, self.source, plan, self.tool))
+        (candidate / "prepared.json").write_text(json.dumps(
+            {**record, "forgeWebImageJsSha256": "0" * 64}))
+        self.tool["reusable_webimage"] = lambda *args: self.fail("Wrong live identity must not be used")
+        self.assertIsNone(sync.find_reusable_webimage(
+            self.candidates, self.source, plan, self.tool))
+
+    def test_web_only_preparation_passes_verified_existing_engine_to_builder(self):
+        candidate, target, plan, record, prior, digest = self.web_reuse_fixture()
+        expected = self.candidates / (target + "-web")
+        def prepare(source, output, revision, components, container, **options):
+            self.assertEqual((source, output, revision, components, container),
+                             (self.source, expected, target, "web", "podman"))
+            self.assertEqual(options, {"reuse_webimage": candidate, "reuse_info_sha": digest})
+            output.mkdir()
+            return {"status": "built"}
+        self.tool.update(plan_live=lambda *args: plan, live_snapshot=lambda _: {},
+                         reusable_webimage=lambda *args: prior, prepare=prepare)
+        with (patch.object(sync, "forge_tool", return_value=self.tool),
+              patch.object(sync, "verify_prepared_forge") as verify):
+            result = sync.prepare_forge_candidate(self.root, self.source, target, True)
+        self.assertEqual(result["status"], "prepared")
+        verify.assert_called_once()
+        self.assertTrue((expected / "prepared.json").is_file())
+
     def test_engine_change_never_reuses_previous_candidate(self):
         self.prior("both")
         target = self.commit_path("apps/manabrew/patches/forge-changed.patch")

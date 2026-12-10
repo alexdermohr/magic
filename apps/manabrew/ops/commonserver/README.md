@@ -334,6 +334,11 @@ tests, production source, build scripts and explicit engine-build probes retain
 their conservative build/compatibility impact. The accessible-board React
 component is a web-only input; its regression does not require a new WebImage
 or native image. This is not a general exemption for src/test or tests/.
+If the WebImage inputs have not changed, the automatic preparer finds the
+existing manifest-bound local candidate matching the exact live engine
+source commit/tree and both JS/WASM hashes. It passes that candidate to the
+existing verified reuse path; the PWA is still built and qualified normally.
+A missing or invalid cache never authorizes reuse of different engine bytes.
 
 A terminal qualification failure is retained with the candidate rather than
 automatically repeated. A hard interruption leaves the remote recovery
