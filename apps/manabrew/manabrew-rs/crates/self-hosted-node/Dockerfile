@@ -96,12 +96,14 @@ COPY --from=protocol-builder /generated/forge/harness/protocol/ \
 
 # The Docker context has no Forge Git metadata. Check the exact pinned
 # preimages before applying the same default Forge patches as WebImage.
-COPY patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/
+COPY patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/forge-mana-probe-scope.patch patches/
 RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
     git apply --check ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
     git apply ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
     git apply --check ../patches/forge-ai-commander-lethal.patch ../patches/forge-card-property-fastpath.patch ../patches/forge-inert-immediate-guard.patch ../patches/forge-x-eligibility.patch ../patches/forge-target-exception-order.patch ../patches/forge-pumpall-targetability.patch && \
-    git apply ../patches/forge-ai-commander-lethal.patch ../patches/forge-card-property-fastpath.patch ../patches/forge-inert-immediate-guard.patch ../patches/forge-x-eligibility.patch ../patches/forge-target-exception-order.patch ../patches/forge-pumpall-targetability.patch
+    git apply ../patches/forge-ai-commander-lethal.patch ../patches/forge-card-property-fastpath.patch ../patches/forge-inert-immediate-guard.patch ../patches/forge-x-eligibility.patch ../patches/forge-target-exception-order.patch ../patches/forge-pumpall-targetability.patch && \
+    git apply --check ../patches/forge-mana-probe-scope.patch && \
+    git apply ../patches/forge-mana-probe-scope.patch
 
 RUN --mount=type=cache,target=/root/.m2/repository \
     mvn -pl forge-harness -am -DskipTests -Dcheckstyle.skip package -q
@@ -119,7 +121,8 @@ RUN set -eu; \
         forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
         forge-harness/src/test/java/forge/harness/common/FixedManaXProbe.java \
         forge-harness/src/test/java/forge/harness/common/TargetExceptionOrderProbe.java \
-        forge-harness/src/test/java/forge/harness/common/PumpAllTargetabilityProbe.java; \
+        forge-harness/src/test/java/forge/harness/common/PumpAllTargetabilityProbe.java \
+        forge-harness/src/test/java/forge/harness/common/ManaProbeScopeProbe.java; \
     cd "$probe"; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.ForcedAttackProbe /build/forge/forge-gui; \
@@ -145,6 +148,8 @@ RUN set -eu; \
         forge.harness.common.TargetExceptionOrderProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.PumpAllTargetabilityProbe /build/forge/forge-gui; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.ManaProbeScopeProbe /build/forge/forge-gui; \
     cd /build; rm -rf "$probe"
 
 # ── Stage 2: GraalVM native-image → libforgeharness.so ──────────────
