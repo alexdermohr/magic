@@ -74,9 +74,15 @@ VERSION_METADATA = {
     "package.json", "Cargo.lock", "ops/manifest.json",
     "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
 }
+QUALIFICATION_ONLY_FILES = {
+    "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
+    "forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java",
+    "tests/e2e-ui/forge-wasm-autopass.mjs",
+}
 RENDER_FILES = {
     "src/api/scryfall.ts", "src/lib/cardLayout.ts",
     "src/lib/cardRenderFace.ts", "src/pixi/CardSprite.ts",
+    "src/components/game/GameBoardAccessibility.tsx",
 }
 
 
@@ -131,14 +137,19 @@ def impact(path, source=None, baseline=None, target=None):
         rel = path[len(APP):]
         if rel in TOOL_FILES or rel == "CHANGELOG.md" or rel.startswith("scripts/engine-bench/"):
             return set()
-        # These reviewed frontend modules handle printing lookup/layout/rendering.
-        # The relay does not consume them. Other frontend paths remain conservative.
+        # Only reviewed regression entrypoints that are not packaged runtime
+        # inputs or explicit engine-build probes. Qualify changes separately
+        # against the existing runtime (Java 17 / actual browser as applicable).
+        # Unknown tests and build probes retain their existing impact.
+        if rel in QUALIFICATION_ONLY_FILES:
+            return set()
         # Relay room implementation and its ownership regression tests are
         # not inputs to either Forge engine build. Still require the separate
         # relay compatibility gate before automatic release activation.
         if rel in ("manabrew-rs/crates/manabrew-server/src/room.rs",
                    "manabrew-rs/crates/manabrew-server/tests/session_ownership.rs"):
             return {"relay-review"}
+        # Reviewed rendering/accessibility modules do not feed the relay.
         if rel in RENDER_FILES:
             return {"web"}
         if rel in VERSION_METADATA and version_only(source, baseline, target, path):

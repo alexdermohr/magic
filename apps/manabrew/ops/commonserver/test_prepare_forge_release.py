@@ -110,6 +110,39 @@ else:
                                   components, str(self.container), reuse, info_sha,
                                   reuse_native)
 
+    def test_reviewed_regressions_do_not_require_new_runtime_artifacts(self):
+        for rel in (
+            "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
+            "forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java",
+            "tests/e2e-ui/forge-wasm-autopass.mjs",
+        ):
+            with self.subTest(path=rel):
+                target = self.commit_path("apps/manabrew/" + rel)
+                plan = module.source_plan(self.source, self.commit, target)
+                self.assertEqual(plan["components"], "none")
+                self.assertFalse(plan["webImageSourceChanged"])
+                self.assertFalse(plan["relayCompatibilityReview"])
+                self.assertIn("apps/manabrew/" + rel, plan["changedPaths"])
+
+        # UI PR with its browser regression is web-only, not an engine build.
+        target = self.commit_path(
+            "apps/manabrew/src/components/game/GameBoardAccessibility.tsx")
+        plan = module.source_plan(self.source, self.commit, target)
+        self.assertEqual(plan["components"], "web")
+        self.assertFalse(plan["webImageSourceChanged"])
+        self.assertFalse(plan["relayCompatibilityReview"])
+
+        # Unknown Java tests and explicit build probes must not become
+        # qualification-only merely because they live under src/test/.
+        unknown = self.commit_path("apps/manabrew/forge-harness/src/test/java/UnknownProbe.java")
+        plan = module.source_plan(self.source, target, unknown)
+        self.assertEqual(plan["components"], "both")
+        self.assertTrue(plan["webImageSourceChanged"])
+        for rel in ("ReplayAiBudgetProbe.java", "EtbReplacementProbe.java",
+                    "CardPropertyFastpathProbe.java"):
+            self.assertIn("webimage", module.impact(
+                "apps/manabrew/forge-harness/src/test/java/forge/harness/common/" + rel))
+
     def test_internal_action_space_is_engine_input_not_relay_protocol(self):
         path = "apps/manabrew/forge-harness/src/main/java/forge/harness/common/ActionSpace.java"
         self.assertEqual(module.impact(path), {"native", "web", "webimage"})

@@ -210,6 +210,38 @@ def find_reusable_native(candidates, source, target, tool):
     return None
 
 
+def find_reusable_webimage(candidates, source, plan, tool):
+    # Reuse the already deployed engine, not merely a locally asserted cache
+    # identity. A prior candidate's metadata may describe a different PWA.
+    live = plan.get("live", {}).get("webBuildInfo")
+    if plan.get("webImageSourceChanged", True) or not live:
+        return None
+    expected = tuple(live[key] for key in ("forgeWebImageSourceCommit",
+        "forgeWebImageSourceTree", "forgeWebImageSha256", "forgeWebImageJsSha256"))
+    for record in sorted(candidates.glob("*/prepared.json"), reverse=True):
+        candidate = record.parent
+        match = re.fullmatch(r"([a-f0-9]{40})-(?:web|both)", candidate.name)
+        if not match or candidate.is_symlink() or record.is_symlink() or not record.is_file():
+            continue
+        try:
+            result = json.loads(record.read_bytes())
+            if (result["status"] != "built" or result["sourceCommit"] != match[1]
+                    or result["candidate"] != str(candidate)
+                    or result["forgeWebImageSourceCommit"] != expected[0]
+                    or result["forgeWebImageSha256"] != expected[2]
+                    or result["forgeWebImageJsSha256"] != expected[3]):
+                continue
+            digest = result["webBuildInfoSha256"]
+            prior = tool["reusable_webimage"](source, candidate, plan["sourceCommit"], digest)
+            # The existing verifier binds the manifest, Git ancestry/tree,
+            # raw JS/WASM bytes and the absence of changed engine inputs.
+            if prior is not None and prior[1:] == expected:
+                return candidate, digest
+        except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError):
+            continue
+    return None
+
+
 def prepare_forge_candidate(root, source, revision, apply=False, *, routine_only=False):
     tool = forge_tool()
     plan = tool["plan_live"](source, revision, tool["live_snapshot"](remote))
@@ -247,11 +279,14 @@ def prepare_forge_candidate(root, source, revision, apply=False, *, routine_only
                 "candidate": str(candidate), "activation": "not-attempted"}
     reuse_native = (find_reusable_native(candidates, source, plan["sourceCommit"], tool)
                     if components in ("native", "both") else None)
+    options = {}
     if reuse_native:
-        result = tool["prepare"](source, candidate, revision, components, "podman",
-                                 reuse_native=reuse_native)
-    else:
-        result = tool["prepare"](source, candidate, revision, components, "podman")
+        options["reuse_native"] = reuse_native
+    if components in ("web", "both"):
+        reuse_web = find_reusable_webimage(candidates, source, plan, tool)
+        if reuse_web:
+            options["reuse_webimage"], options["reuse_info_sha"] = reuse_web
+    result = tool["prepare"](source, candidate, revision, components, "podman", **options)
     verify_prepared_forge(candidate, result, plan, tool)
     pending = candidate / "prepared.json.tmp"
     with pending.open("x") as stream:
