@@ -932,8 +932,17 @@ impl SimpleAi {
 
     fn pending_draw(&self, player_id: &str) -> bool {
         self.own_library_effect(player_id, |text| {
-            text.starts_with("draw ") || text.contains(", draw ")
-                || text.contains(". draw ") || text.contains(" you draw ")
+            // Forge's ability text can contain an activation cost or a
+            // completed trigger event. Look for an actual draw instruction
+            // in the effect, not merely the words "you draw".
+            let effect = text.split_once(": ").map_or(text, |(_, effect)| effect);
+            effect.split([',', '.', ';']).any(|clause| {
+                let clause = clause.trim();
+                let clause = clause.strip_prefix("then ").unwrap_or(clause);
+                let clause = clause.strip_prefix("you ").unwrap_or(clause);
+                let clause = clause.strip_prefix("may ").unwrap_or(clause);
+                clause.starts_with("draw ")
+            })
         })
     }
 
@@ -3908,6 +3917,34 @@ mod life_paid_library_filter_tests {
             ("player-1",StepKind::Main1,Some(("player-0","Target opponent draws a card."))),
         ] {
             assert!(!acts("Pay 2 life",SURVEIL,view(35,active,step,effect)));
+        }
+    }
+
+    #[test]
+    fn pending_draw_distinguishes_effect_from_completed_trigger_or_cost() {
+        for effect in [
+            "Whenever you draw a card, create a 1/1 blue and red Insect creature token with flying and haste.",
+            "Whenever you draw your second card each turn, create a Treasure token.",
+            "If you draw a card, reveal it.",
+            "Target opponent draws a card.",
+            "Draw a card: Create a Treasure token.",
+        ] {
+            assert!(!acts("Pay 2 life", SURVEIL,
+                view(20, "player-1", StepKind::Main1, Some(("player-0", effect)))),
+                "{effect}");
+        }
+        for effect in [
+            "{2}{U}{R}: Draw a card, then discard a card.",
+            "{T}: You may draw a card.",
+            "Whenever you draw a card, draw another card.",
+            "Whenever you win a clash, draw a card. Then you may cast a spell.",
+            "Draw up to two cards.",
+            "Create a Treasure token, then draw a card.",
+            "If you do, you may draw a card.",
+        ] {
+            assert!(acts("Pay 2 life", SURVEIL,
+                view(20, "player-1", StepKind::Main1, Some(("player-0", effect)))),
+                "{effect}");
         }
     }
 
