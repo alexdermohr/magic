@@ -894,7 +894,7 @@ impl SimpleAi {
         }
     }
 
-    fn library_effect(&self, predicate: impl Fn(&str, &str) -> bool) -> bool {
+    fn library_effect(&self, predicate: impl Fn(&manabrew_protocol::game::StackObjectDto, &str) -> bool) -> bool {
         self.view.as_ref().is_some_and(|view| view.stack.iter().any(|entry| {
             if entry.is_casting {
                 return false;
@@ -902,14 +902,14 @@ impl SimpleAi {
             let text = entry.source_ability_text.as_deref().unwrap_or(&entry.text)
                 .to_ascii_lowercase();
             // The reminder can describe other effects, not their execution.
-            predicate(&entry.controller_id, text.split(" (").next().unwrap_or(&text))
+            predicate(entry, text.split(" (").next().unwrap_or(&text))
         }))
     }
 
     fn pending_clash(&self, player_id: &str) -> bool {
-        self.library_effect(|controller, text| {
+        self.library_effect(|entry, text| {
             // A winning-Clash trigger is not another Clash.
-            controller == player_id && text.contains("clash with ")
+            entry.controller_id == player_id && text.contains("clash with ")
         })
     }
 
@@ -931,7 +931,7 @@ impl SimpleAi {
     }
 
     fn pending_draw(&self, player_id: &str) -> bool {
-        self.library_effect(|controller, text| {
+        self.library_effect(|entry, text| {
             // Forge's ability text can contain an activation cost or a
             // completed trigger event. Look for an actual draw instruction
             // in the effect, not merely the words "you draw".
@@ -939,7 +939,7 @@ impl SimpleAi {
             effect.split([',', '.', ';']).any(|clause| {
                 let clause = clause.trim();
                 let clause = clause.strip_prefix("then ").unwrap_or(clause);
-                let own = controller == player_id;
+                let own = entry.controller_id == player_id;
                 // Recognize explicit draw instructions, not mentions of
                 // earlier events. Interpret recipients relative to the
                 // stack object's controller; this is a FFA benefit
@@ -968,6 +968,22 @@ impl SimpleAi {
                     .iter().any(|subject| draws(subject))
                 {
                     return true;
+                }
+                // TargetRefs already identify the chosen recipients. Bind a
+                // single explicit player-target draw to an unambiguous target;
+                // do not attribute an unrelated sub-ability's target to it.
+                let targeted_draw = draws("target player ") || draws("you and target player ")
+                    || (!own && (draws("target opponent ") || draws("you and target opponent ")));
+                if targeted_draw && effect.matches("target ").count() == 1
+                    && entry.targets.len() == 1
+                {
+                    let target = &entry.targets[0];
+                    if target.kind == TargetKind::Player && target.id == player_id
+                        && target.oracle.as_deref().is_none_or(|oracle|
+                            oracle == entry.text || entry.source_ability_text.as_deref() == Some(oracle))
+                    {
+                        return true;
+                    }
                 }
                 if !own {
                     return false;
@@ -4046,6 +4062,54 @@ mod life_paid_library_filter_tests {
         }
         assert!(!acts("Pay 2 life", SURVEIL,
             view(20, "player-1", StepKind::Main1, Some(("player-1", "Draw a card.")))));
+    }
+
+    #[test]
+    fn pending_targeted_draw_uses_bound_player_target() {
+        let cases = [
+            ("player-0", "Target player draws two cards and loses 2 life.", "player-0", "player", true),
+            ("player-1", "Target player draws two cards and loses 2 life.", "player-0", "player", true),
+            ("player-0", "Target player draws two cards and loses 2 life.", "player-1", "player", false),
+            ("player-1", "Target player draws two cards and loses 2 life.", "player-1", "player", false),
+            ("player-1", "Target opponent draws a card.", "player-0", "player", true),
+            ("player-0", "Target opponent draws a card.", "player-0", "player", false),
+            ("player-1", "You and target player each draw a card.", "player-0", "player", true),
+            ("player-1", "You and target opponent may each draw a card.", "player-0", "player", true),
+            ("player-1", "You and target player each draw a card.", "player-1", "player", false),
+            ("player-0", "You and target player each draw a card.", "player-1", "player", true),
+            ("player-1", "Target player draws a card.", "player-0", "card", false),
+            ("player-1", "Whenever target player draws a card, create a token.", "player-0", "player", false),
+            ("player-1", "Target player draws a card: Create a token.", "player-0", "player", false),
+            ("player-1", "{T}: Target player may draw a card.", "player-0", "player", true),
+            ("player-1", "If you do, target player draws a card.", "player-0", "player", true),
+            ("player-1", "Target player discards a card, then target player draws a card.", "player-0", "player", false),
+        ];
+        for (controller, effect, id, kind, expected) in cases {
+            let mut v = view(20, "player-1", StepKind::Main1, Some((controller, effect)));
+            let entry = &mut v.stack[0];
+            // Forge's root target oracle can be the resolved stack description,
+            // not the source's literal rules text.
+            entry.source_ability_text = Some(effect.into());
+            entry.text = "Resolved stack description".into();
+            entry.targets = vec![serde_json::from_value(json!({
+                "kind": kind, "id": id, "oracle": entry.text
+            })).unwrap()];
+            assert_eq!(acts("Pay 2 life", SURVEIL, v), expected,
+                "{controller}: {effect} -> {kind} {id}");
+        }
+        let mut v = view(20, "player-1", StepKind::Main1,
+            Some(("player-1", "Target player draws a card.")));
+        assert!(!acts("Pay 2 life", SURVEIL, v.clone()));
+        v.stack[0].targets = vec![serde_json::from_value(json!({
+            "kind": "player", "id": "player-0", "oracle": "Target player discards a card."
+        })).unwrap()];
+        assert!(!acts("Pay 2 life", SURVEIL, v.clone()));
+        v.stack[0].targets[0].oracle = None;
+        assert!(acts("Pay 2 life", SURVEIL, v.clone()));
+        v.stack[0].targets.push(serde_json::from_value(json!({
+            "kind": "player", "id": "player-1"
+        })).unwrap());
+        assert!(!acts("Pay 2 life", SURVEIL, v));
     }
 
     #[test]
