@@ -939,17 +939,46 @@ impl SimpleAi {
             effect.split([',', '.', ';']).any(|clause| {
                 let clause = clause.trim();
                 let clause = clause.strip_prefix("then ").unwrap_or(clause);
-                // Explicit table-wide draws include the deciding player
-                // regardless of the controller of the stack object.
-                if ["each player draws ", "each player may draw ",
-                    "all players draw ", "all players may draw "]
-                    .iter().any(|prefix| clause.starts_with(prefix))
-                    && !clause.contains("except you") && !clause.contains("other than you")
+                let own = controller == player_id;
+                // Recognize explicit draw instructions, not mentions of
+                // earlier events. Interpret recipients relative to the
+                // stack object's controller; this is a FFA benefit
+                // heuristic, not a legality or target-resolution engine.
+                let draws = |subject: &str| clause.strip_prefix(subject).is_some_and(|rest| {
+                    ["draw ", "draws ", "may draw ", "each draw ", "may each draw ", "each may draw "]
+                        .iter().any(|prefix| rest.starts_with(prefix))
+                });
+                if ["each player ", "all players "].iter().any(|subject| draws(subject)) {
+                    // Unknown exclusions do not prove a benefit. "You"
+                    // denotes the ability's controller, not our agent.
+                    if clause.contains(" except ") || clause.contains(" other than ") {
+                        return !own && (clause.ends_with(" except you")
+                            || clause.ends_with(" other than you"));
+                    }
+                    return true;
+                }
+                if ["each other player ", "all other players ", "each opponent ", "all opponents ",
+                    "each player except you ", "each player other than you ",
+                    "all players except you ", "all players other than you "]
+                    .iter().any(|subject| draws(subject))
+                {
+                    return !own;
+                }
+                if ["you and each opponent ", "you and each other player "]
+                    .iter().any(|subject| draws(subject))
                 {
                     return true;
                 }
-                if controller != player_id {
+                if !own {
                     return false;
+                }
+                // A selected additional recipient need not be known to
+                // establish the controlling player's own draw.
+                if ["you and target opponent ", "you and an opponent ",
+                    "you and target player ", "you and another player "]
+                    .iter().any(|subject| draws(subject))
+                {
+                    return true;
                 }
                 let clause = clause.strip_prefix("you ").unwrap_or(clause);
                 let clause = clause.strip_prefix("may ").unwrap_or(clause);
@@ -3975,13 +4004,44 @@ mod life_paid_library_filter_tests {
             }
             for effect in [
                 "Whenever each player draws a card, create a Treasure token.",
-                "Each other player draws a card.",
+                "If each player draws a card, create a Treasure token.",
                 "Target opponent draws a card.",
-                "Each player draws a card except you.",
+                "Draw a card: Create a Treasure token.",
             ] {
                 assert!(!acts("Pay 2 life", SURVEIL,
                     view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
                     "{controller}: {effect}");
+            }
+            for effect in [
+                "Each other player draws a card.",
+                "Each opponent draws a card.",
+                "Each player draws a card except you.",
+                "Each player other than you draws a card.",
+                "Each player except you draws a card.",
+            ] {
+                assert_eq!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    controller != "player-0", "{controller}: {effect}");
+            }
+            for effect in [
+                "You and each opponent draw a card.",
+                "You and each other player each draw a card.",
+                "If you do, each player draws a card.",
+                "Whenever a creature dies, each player may draw a card.",
+            ] {
+                assert!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    "{controller}: {effect}");
+            }
+            for effect in [
+                "You and target opponent each draw a card.",
+                "You and an opponent each draw a card.",
+                "If you do, you and target player may each draw a card.",
+                "You and another player draw a card.",
+            ] {
+                assert_eq!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    controller == "player-0", "{controller}: {effect}");
             }
         }
         assert!(!acts("Pay 2 life", SURVEIL,
