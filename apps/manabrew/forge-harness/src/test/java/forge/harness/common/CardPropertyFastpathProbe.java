@@ -53,7 +53,7 @@ public final class CardPropertyFastpathProbe {
     }
 
     private static void run(int amount, int cap, boolean chatterfang, boolean heavy) {
-        Game.setRunawayTokensPerEffectCap(cap);
+        if (cap >= 0) Game.setRunawayTokensPerEffectCap(cap);
         Game.setRunawayCardsPerTurnCap(1000);
         Game.setRunawayTriggersPerTurnCap(5000);
         MyRandom.setRandom(new Random(9472));
@@ -204,6 +204,10 @@ public final class CardPropertyFastpathProbe {
     }
 
     private static final class TokenCellGuardProbe extends TokenEffect {
+        static void applyBatch(TokenCreateTable batch, CardZoneTable trigger, SpellAbility sa) {
+            new TokenCellGuardProbe().makeTokenTable(batch,false,trigger,new MutableBoolean(false),sa);
+        }
+
         private static void run(int a, int b) {
             run(a,b,100,1000);
         }
@@ -215,7 +219,7 @@ public final class CardPropertyFastpathProbe {
             } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
         }
         private static void run(int a, int b, int cellCap, int remaining) {
-            Game.setRunawayTokensPerEffectCap(cellCap);
+            if (cellCap >= 0) Game.setRunawayTokensPerEffectCap(cellCap);
             Game.setRunawayCardsPerTurnCap(1000);
             Game.setRunawayTriggersPerTurnCap(5000);
             MyRandom.setRandom(new Random(9472));
@@ -287,6 +291,46 @@ public final class CardPropertyFastpathProbe {
         }
     }
 
+    private static void cumulativeBatches() {
+        Game game=EtbReplacementProbe.game();
+        Game.setRunawayTokensPerEffectCap(0);
+        Player p=game.getPlayers().get(0);
+        Card host=EtbReplacementProbe.load(game,0,"The Unbeatable Squirrel Girl",ZoneType.Battlefield);
+        SpellAbility sa=host.getSpellAbilities().stream().filter(x->x.getApi()==ApiType.Token&&x.hasParam("TokenAmount")).findFirst().orElseThrow();
+        sa.setActivatingPlayer(p);
+        Card proto=TokenInfo.getProtoType("g_1_1_squirrel",sa,p,false);
+        proto.setTokenSpawningAbility(sa);
+        game.getAction().checkStaticAbilities();
+        game.getTriggerHandler().resetActiveTriggers();
+        game.copyLastState();
+        game.getTriggerHandler().clearWaitingTriggers();
+        game.getStack().freezeStack(null);
+        int start=TokenCellGuardProbe.used(game);
+        Game.setRunawayCardsPerTurnCap(start+264);
+        for(int i=0;i<2;i++){
+            TokenCreateTable batch=new TokenCreateTable();
+            batch.put(p,proto,132);
+            CardZoneTable trigger=new CardZoneTable();
+            TokenCellGuardProbe.applyBatch(batch,trigger,sa);
+            trigger.triggerChangesZoneAll(game,sa);
+            if(game.isGameOver()||p.getNumTokenCreatedThisTurn()!=(i+1)*132) throw new AssertionError("finite repeated batch");
+        }
+        if(TokenCellGuardProbe.used(game)-start!=264) throw new AssertionError("cumulative allocation debit");
+        // An optional continuation consumes the remaining budget only if taken.
+        int before=p.getCardsIn(ZoneType.Battlefield).size();
+        if(game.isGameOver()) throw new AssertionError("stopping after finite repeated batches must remain possible");
+        TokenCreateTable extra=new TokenCreateTable();extra.put(p,proto,1);
+        boolean guarded=false;
+        try {
+            TokenCellGuardProbe.applyBatch(extra,new CardZoneTable(),sa);
+        } catch(Game.RunawayGameException ex){
+            guarded=ex.getMessage().contains("cards created or requested by token batch");
+        }
+        if(!guarded||!game.isGameOver()||p.getCardsIn(ZoneType.Battlefield).size()!=before)
+            throw new AssertionError("continued optional allocation exceeded budget or partially entered");
+        System.out.println("CUMULATIVE_BATCH_BUDGET_PASS allocated=264 rejectedAdditional=1");
+    }
+
     public static void main(String[] args) {
         GuiBase.setInterface(new HeadlessGuiBase(args[0]));
         FModel.initialize(null, prefs -> {
@@ -294,6 +338,22 @@ public final class CardPropertyFastpathProbe {
             prefs.setPref(FPref.UI_LANGUAGE, "en-US");
             return null;
         });
+        if (args.length > 1 && args[1].equals("remaining-budget")) {
+            // No call to the cell-cap setter before these cases: actual default.
+            TokenCellGuardProbe.run(132,132,-1,264);
+            TokenCellGuardProbe.run(398,398,-1,796);
+            TokenCellGuardProbe.run(398,398,-1,795);
+            TokenCellGuardProbe.run(1001,1,-1,1000);
+            TokenCellGuardProbe.run(Integer.MAX_VALUE,Integer.MAX_VALUE,-1,1000);
+            run(132,-1,true,true);
+            cumulativeBatches();
+            // Compatibility of an explicit positive cap, and exact budget mode.
+            TokenCellGuardProbe.run(101,1,100,1000);
+            TokenCellGuardProbe.run(132,132,0,264);
+            TokenCellGuardProbe.run(132,132,0,263);
+            System.out.println("REMAINING_TOKEN_BUDGET_PASS");
+            System.exit(0);
+        }
         if (args.length > 1 && args[1].equals("batch")) {
             TokenCellGuardProbe.run(2,3,100,5);
             TokenCellGuardProbe.run(101,1,100,1000);
