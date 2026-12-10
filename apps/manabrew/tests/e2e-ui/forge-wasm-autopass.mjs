@@ -180,11 +180,13 @@ try {
   // A dead empty-stack window should actually be answered by the Pixi countdown.
   const deadline = Date.now() + 60000;
   let live, witness;
+  let landChecked = false;
   while (Date.now() < deadline) {
     const s = await read();
     witness = s.passes.find((x) => x.dead && !x.manual && x.stack === 0);
     if (
       witness &&
+      landChecked &&
       s.type === "chooseAction" &&
       !s.waiting &&
       !s.dead &&
@@ -193,18 +195,28 @@ try {
       live = s;
       break;
     }
-    if (s.type === "chooseAction" && !s.waiting && !s.dead && !witness) {
-      // No auto-pass witness yet: explicitly play a land through the existing
-      // legal-action test seam, or pass by the real keyboard binding.
-      const didLand = await page.evaluate(() => {
-        const s = window.__gameStore.getState(),
-          a = s.currentPrompt?.input?.actions?.find(
-            (a) => a.type === "cast" && /^Play /.test(a.label ?? ""),
-          );
-        if (!a) return false;
-        void s.respond({ type: "act", actionId: a.id });
-        return true;
+    if (s.type === "chooseAction" && !s.waiting && !s.dead && (!witness || !landChecked)) {
+      // Exercise a legal land action through the keyboard-accessible board;
+      // otherwise pass using the real keyboard binding.
+      const landLabel = await page.evaluate(() => {
+        const s = window.__gameStore.getState();
+        const a = s.currentPrompt?.input?.actions?.find(
+          (a) => a.type === "cast" && /^Play /.test(a.label ?? ""),
+        );
+        return a?.label ?? null;
       });
+      const didLand = landLabel !== null;
+      if (landLabel) {
+        const board = page.getByRole("navigation", { name: "Game board controls" });
+        await board.getByRole("button").first().focus();
+        const hand = board.locator("summary").filter({ hasText: "Your hand" });
+        if ((await hand.locator("..").getAttribute("open")) === null) await hand.click();
+        const play = board.getByRole("button", { name: landLabel, exact: true }).first();
+        await play.click({ timeout: 5000 });
+        landChecked = true;
+        console.log("ACCESSIBLE_LAND_ACTION", landLabel);
+        await page.evaluate(() => document.activeElement?.blur?.());
+      }
       if (!didLand) {
         await page.evaluate(() => (window.__probeManual = true));
         await page.keyboard.press("Space");
@@ -218,6 +230,7 @@ try {
     }
     await sleep(100);
   }
+  assert(landChecked, "no legal land action exercised through the accessible board");
   assert(witness, "no genuine automatic empty-stack pass observed");
   assert.equal(witness.until, null, "automatic pass unexpectedly armed an engine-held phase yield");
   assert.equal(witness.exhaustStack, false);

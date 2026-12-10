@@ -200,7 +200,9 @@ export function GameBoardAccessibility({
                     className={controlClass}
                     onClick={() => onSelectHandAction?.(action)}
                   >
-                    {action.label} {card.identity.name}
+                    {action.label.includes(card.identity.name)
+                      ? action.label
+                      : `${action.label} ${card.identity.name}`}
                   </button>
                 ))}
               </div>
