@@ -121,6 +121,7 @@ RUN set -eu; \
         forge-harness/src/test/java/forge/harness/common/InertImmediateGuardProbe.java \
         forge-harness/src/test/java/forge/harness/common/EtbReplacementProbe.java \
         forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java \
+        forge-harness/src/test/java/forge/harness/common/DynamicSacrificeProbe.java \
         forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
         forge-harness/src/test/java/forge/harness/common/FixedManaXProbe.java \
         forge-harness/src/test/java/forge/harness/common/TargetExceptionOrderProbe.java \
@@ -145,6 +146,8 @@ RUN set -eu; \
         forge.harness.common.EtbReplacementProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.MarvoClashTest /build/forge/forge-gui native-archon; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.DynamicSacrificeProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.XEligibilityProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \

@@ -13,7 +13,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java b/forge-ai
                  if (mandatory && sa.canTarget(ai)) {
                      sa.resetTargets();
                      sa.getTargets().add(ai);
-@@ -69,46 +69,47 @@
+@@ -69,46 +69,53 @@
                  }
                  return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
              }
@@ -42,7 +42,13 @@ diff --git a/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java b/forge-ai
 +                final List<Card> raw = CardLists.getValidCards(candidate.getCardsIn(ZoneType.Battlefield),
 +                        valid, sa.getActivatingPlayer(), source, sa);
 +                final List<Card> eligible = destroy ? raw : CardLists.filter(raw, CardPredicates.canBeSacrificedBy(sa, true));
-+                if (!eligible.isEmpty()) allEmpty = false;
++                // A zero target-dependent amount is not a productive target.
++                // Keep the established conservative treatment for a later
++                // subability (earlier effects may create permanents) or unpaid X.
++                final boolean positiveOrPending = amount > 0 || (amount == 0
++                        && (sa.getParent() != null || ("X".equals(num)
++                        && "Count$xPaid".equals(sa.getSVar(num)))));
++                if (!eligible.isEmpty() && positiveOrPending) allEmpty = false;
 +                if (raw.stream().anyMatch(c -> c.hasSVar("SacMe") && Integer.parseInt(c.getSVar("SacMe")) > 3)) {
 +                    continue;
                  }
@@ -59,7 +65,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java b/forge-ai
 +                final String target = sa.getParamOrDefault("ValidTgts", "");
 +                final boolean requiresFull = definedPlayer.equals("Player") || target.equals("Player") || target.equals("Opponent")
 +                        || ((definedPlayer.equals("Player.Opponent") || definedPlayer.equals("Opponent")) && !mandatory);
-+                if (!eligible.isEmpty() && eligible.size() >= half && (!requiresFull || raw.size() >= amount)) {
++                if (positiveOrPending && !eligible.isEmpty() && eligible.size() >= half && (!requiresFull || raw.size() >= amount)) {
 +                    useful.add(candidate);
                  }
              }
@@ -93,7 +99,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java b/forge-ai
          }
  
          final String defined = sa.getParamOrDefault("Defined", "You");
-@@ -130,7 +131,8 @@
+@@ -130,7 +137,8 @@
                  amount = Math.min(ComputerUtilCost.setMaxXValue(sa, ai, sa.isTrigger()), amount);
              }
  
@@ -103,7 +109,7 @@ diff --git a/forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java b/forge-ai
  
              // Since all of the cards have AI:RemoveDeck:All, I enabled 1 for 1
              // (or X for X) trades for special decks
-@@ -167,6 +169,50 @@
+@@ -167,6 +175,50 @@
          return new AiAbilityDecision(100, AiPlayDecision.WillPlay);
      }
  
