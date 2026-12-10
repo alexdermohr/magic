@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 
 # Keep the pinned Forge checkout clean. Compile the WebImage overlays into a
 # disposable copy of the harness jar.
-patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath inert-immediate-guard x-eligibility target-exception-order pumpall-targetability mana-probe-scope)
+patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath inert-immediate-guard x-eligibility target-exception-order pumpall-targetability mana-probe-scope second-real-etb)
 if [[ -n "${MANABREW_FORGE_AI_PATCH:-}" ]]; then
   case "$MANABREW_FORGE_AI_PATCH" in
     commander-block) ;;
@@ -83,6 +83,10 @@ for kind in "${patch_kinds[@]}"; do
     mana-probe-scope)
       source_paths=(forge-ai/src/main/java/forge/ai/ComputerUtilMana.java forge-game/src/main/java/forge/game/Game.java forge-game/src/main/java/forge/game/GameAction.java forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java forge-game/src/main/java/forge/trackable/Tracker.java)
       patch="$REPO_ROOT/patches/forge-mana-probe-scope.patch"
+      ;;
+    second-real-etb)
+      source_paths=(forge-game/src/main/java/forge/game/GameAction.java)
+      patch="$REPO_ROOT/patches/forge-second-real-etb.patch"
       ;;
   esac
   for source_path in "${source_paths[@]}"; do
