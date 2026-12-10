@@ -1,0 +1,201 @@
+diff --git a/forge-ai/src/main/java/forge/ai/ComputerUtilMana.java b/forge-ai/src/main/java/forge/ai/ComputerUtilMana.java
+--- a/forge-ai/src/main/java/forge/ai/ComputerUtilMana.java
++++ b/forge-ai/src/main/java/forge/ai/ComputerUtilMana.java
+@@ -2386,6 +2386,12 @@
+     }
+ 
+     private static ListMultimap<Integer, SpellAbility> groupSourcesByManaColor(final Player ai, boolean checkPlayable) {
++        try (var scope = ai.getGame().getReplacementHandler().beginManaProbeScope()) {
++            return groupSourcesByManaColorNative(ai, checkPlayable);
++        }
++    }
++
++    private static ListMultimap<Integer, SpellAbility> groupSourcesByManaColorNative(final Player ai, boolean checkPlayable) {
+         final ListMultimap<Integer, SpellAbility> manaMap = ArrayListMultimap.create();
+ 
+         for (final Card sourceCard : getAvailableManaSources(ai, checkPlayable)) {
+diff --git a/forge-game/src/main/java/forge/game/Game.java b/forge-game/src/main/java/forge/game/Game.java
+--- a/forge-game/src/main/java/forge/game/Game.java
++++ b/forge-game/src/main/java/forge/game/Game.java
+@@ -674,6 +674,7 @@
+ 
+     // GameAction keys the static-ability application order on it
+     public void bumpStateVersion() {
++        if (replacementHandler != null) replacementHandler.invalidateManaProbeScope();
+         tracker.noteChange();
+     }
+     public long getStateVersion() {
+diff --git a/forge-game/src/main/java/forge/game/GameAction.java b/forge-game/src/main/java/forge/game/GameAction.java
+--- a/forge-game/src/main/java/forge/game/GameAction.java
++++ b/forge-game/src/main/java/forge/game/GameAction.java
+@@ -1142,6 +1142,9 @@
+         if (isCheckingStaticAbilitiesOnHold() || game.isGameOver()) {
+             return false;
+         }
++        // A hypothetical static pass can change traits while the tracker
++        // version is held. Never carry an absence proof across it.
++        game.getReplacementHandler().invalidateManaProbeScope();
+         boolean repeatable = proveEtb && game.getCombat() == null
+                 && game.getTriggerHandler().canRepeatFrozenStaticPass();
+         final long proofVersion = repeatable ? game.getStateVersion() : -1;
+diff --git a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java b/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
+--- a/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
++++ b/forge-game/src/main/java/forge/game/replacement/ReplacementHandler.java
+@@ -68,12 +68,103 @@
+         game = gameState;
+     }
+ 
++    // One synchronous native mana-source query; never retained across
++    // priority, payment, trigger resolution, checkpoints or game turns.
++    // Store only structural absence of an event mode, not a legality result.
++    private ManaProbeScope manaProbeScope;
++
++    public final class ManaProbeScope implements AutoCloseable {
++        private final ManaProbeScope parent;
++        private long version = Long.MIN_VALUE;
++        private long revision;
++        private long boundary = Long.MIN_VALUE;
++        private int absentModes;
++        private boolean collecting;
++
++        private ManaProbeScope(ManaProbeScope parent) { this.parent = parent; }
++
++        private void invalidate() {
++            absentModes = 0;
++            version = Long.MIN_VALUE;
++            boundary = Long.MIN_VALUE;
++            revision++;
++        }
++
++        @Override public void close() {
++            if (manaProbeScope != this) throw new IllegalStateException("Unbalanced mana probe scope");
++            manaProbeScope = parent;
++            if (parent != null) parent.invalidate();
++        }
++    }
++
++    public ManaProbeScope beginManaProbeScope() {
++        manaProbeScope = new ManaProbeScope(manaProbeScope);
++        return manaProbeScope;
++    }
++
++    public void invalidateManaProbeScope() {
++        if (manaProbeScope != null) manaProbeScope.invalidate();
++    }
++
++    private boolean mayUseManaProbeScope() {
++        return !Spell.isPerformanceMode() && !game.getTracker().isFrozen()
++                && !game.getTracker().isChangeVersionHeld();
++    }
++
++    private static int manaProbeMode(ReplacementType event) {
++        return switch (event) {
++            case Tap -> 1;
++            case Untap -> 2;
++            case ProduceMana -> 4;
++            default -> 0;
++        };
++    }
++
+     public List<ReplacementEffect> getReplacementList(final ReplacementType event, final Map<AbilityKey, Object> runParams, final ReplacementLayer layer) {
+         return getReplacementList(event, runParams, layer, null);
+     }
+ 
+     private List<ReplacementEffect> getReplacementList(final ReplacementType event, final Map<AbilityKey, Object> runParams,
+             final ReplacementLayer layer, final boolean[] emptyLaterLayers) {
++        final ManaProbeScope scope = manaProbeScope;
++        final int mode = manaProbeMode(event);
++        if (scope == null || scope.collecting || mode == 0 || emptyLaterLayers != null
++                || !mayUseManaProbeScope()) {
++            return scanReplacementList(event, runParams, layer, emptyLaterLayers, null);
++        }
++        final long version = game.getStateVersion();
++        final long boundary = game.getTracker().getManaProofBoundary();
++        if (scope.version != version || scope.boundary != boundary) {
++            scope.invalidate();
++            scope.version = version;
++            scope.boundary = boundary;
++        }
++        if ((scope.absentModes & mode) != 0) {
++            return Lists.newArrayList();
++        }
++        final boolean[] seenMode = new boolean[1];
++        final long revision = scope.revision;
++        scope.collecting = true;
++        try {
++            final List<ReplacementEffect> result = scanReplacementList(event, runParams, layer, emptyLaterLayers, seenMode);
++            // Empty result alone is insufficient: inspect every native effect
++            // regardless of layer, zone, requirements, hasRun and affected card.
++            // At this pin only ReplaceAddCounter overrides modeCheck, and
++            // its additional match is exclusively Moved.
++            if (!seenMode[0] && result.isEmpty() && manaProbeScope == scope
++                    && scope.revision == revision && game.getStateVersion() == version
++                    && game.getTracker().getManaProofBoundary() == boundary
++                    && mayUseManaProbeScope()) {
++                scope.absentModes |= mode;
++            }
++            return result;
++        } finally {
++            scope.collecting = false;
++        }
++    }
++
++    private List<ReplacementEffect> scanReplacementList(final ReplacementType event, final Map<AbilityKey, Object> runParams,
++            final ReplacementLayer layer, final boolean[] emptyLaterLayers, final boolean[] seenMode) {
+         // only the ETB (Moved to battlefield) path needs a prelist; avoid allocating one for every check
+         final boolean etbCheck = ReplacementType.Moved.equals(event) && ZoneType.Battlefield.equals(runParams.get(AbilityKey.Destination));
+         final CardCollection preList = etbCheck ? new CardCollection() : null;
+@@ -166,13 +257,16 @@
+                 @SuppressWarnings("unchecked")
+                 final List<ReplacementEffect> list = (List<ReplacementEffect>) effects;
+                 for (int i = 0; i < list.size(); i++) {
+-                    if (!collectReplacer(list.get(i), event, runParams, layer, cardZone, possibleReplacers, emptyLaterLayers)) {
++                    final ReplacementEffect effect = list.get(i);
++                    if (seenMode != null && effect.getMode() == event) seenMode[0] = true;
++                    if (!collectReplacer(effect, event, runParams, layer, cardZone, possibleReplacers, emptyLaterLayers)) {
+                         return false;
+                     }
+                 }
+                 return true;
+             }
+             for (final ReplacementEffect replacementEffect : effects) {
++                if (seenMode != null && replacementEffect.getMode() == event) seenMode[0] = true;
+                 if (!collectReplacer(replacementEffect, event, runParams, layer, cardZone, possibleReplacers, emptyLaterLayers)) {
+                     return false;
+                 }
+diff --git a/forge-game/src/main/java/forge/trackable/Tracker.java b/forge-game/src/main/java/forge/trackable/Tracker.java
+--- a/forge-game/src/main/java/forge/trackable/Tracker.java
++++ b/forge-game/src/main/java/forge/trackable/Tracker.java
+@@ -42,6 +42,11 @@
+     // where it found it, such as a static-ability pass.
+     private long changeVersion;
+     private int changeVersionHold;
++    // A held changeVersion may hide changes. This boundary stamp is only
++    // consumed by an in-flight native mana-source proof, not game state.
++    private transient long manaProofBoundary;
++    public final long getManaProofBoundary() { return manaProofBoundary; }
++
+ 
+     public final long getChangeVersion() {
+         return changeVersion;
+@@ -51,7 +56,12 @@
+             changeVersion++;
+         }
+     }
++    public final boolean isChangeVersionHeld() {
++        return changeVersionHold != 0;
++    }
++
+     public final void holdChangeVersion() {
++        manaProofBoundary++;
+         changeVersionHold++;
+     }
+     public final void releaseChangeVersion() {
+@@ -63,6 +73,7 @@
+     }
+ 
+     public void freeze() {
++        manaProofBoundary++;
+         freezeCounter++;
+     }
+ 
