@@ -46,7 +46,7 @@ public final class MarvoClashTest {
         @Override public SpellAbility getAbilityToPlay(Card hostCard,List<SpellAbility> abilities,ITriggerEvent triggerEvent) {
             if(wanted!=null&&hostCard.getName().equals(wanted)){
                 for(SpellAbility sa:abilities) offeredSpellNames.add(sa.getCardState().getName());
-                if(abilities.size()==1)return abilities.getFirst();
+                if(abilities.size()==1)return abilities.get(0);
             }
             return super.getAbilityToPlay(hostCard,abilities,triggerEvent);
         }
