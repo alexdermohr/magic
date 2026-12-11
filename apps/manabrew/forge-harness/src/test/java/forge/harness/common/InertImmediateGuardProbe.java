@@ -249,6 +249,7 @@ public final class InertImmediateGuardProbe {
         collected();
         guard(false);
         guard(true);
+        Game.setRunawayTokensPerEffectCap(0);
         mandatoryCardLoop();
         tokenQueue(false,false);
         tokenQueue(true,false);

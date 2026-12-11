@@ -113,7 +113,7 @@ else:
     def test_reviewed_regressions_do_not_require_new_runtime_artifacts(self):
         for rel in (
             "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
-            "forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java",
+            "scripts/forge-tests/controlled-large-recovery.mjs",
             "tests/e2e-ui/forge-wasm-autopass.mjs",
         ):
             with self.subTest(path=rel):
@@ -139,9 +139,21 @@ else:
         self.assertEqual(plan["components"], "both")
         self.assertTrue(plan["webImageSourceChanged"])
         for rel in ("ReplayAiBudgetProbe.java", "EtbReplacementProbe.java",
-                    "CardPropertyFastpathProbe.java"):
+                    "CardPropertyFastpathProbe.java", "MarvoClashTest.java",
+                    "OptionalControllerLoopProbe.java", "DynamicSacrificeProbe.java"):
             self.assertIn("webimage", module.impact(
                 "apps/manabrew/forge-harness/src/test/java/forge/harness/common/" + rel))
+
+    def test_recovery_fixture_exception_is_exact_not_a_script_directory_exemption(self):
+        for rel in ("scripts/forge-tests/journal-harness.mjs",
+                    "scripts/forge-tests/unknown-recovery.mjs"):
+            self.assertEqual(module.impact("apps/manabrew/" + rel),
+                             {"native", "web", "webimage", "relay-review"})
+        # The formerly standalone Marvo regression is now an explicit probe
+        # of both engine builds, not a qualification-only input.
+        self.assertEqual(module.impact(
+            "apps/manabrew/forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java"),
+            {"native", "web", "webimage"})
 
     def test_internal_action_space_is_engine_input_not_relay_protocol(self):
         path = "apps/manabrew/forge-harness/src/main/java/forge/harness/common/ActionSpace.java"
@@ -152,6 +164,20 @@ else:
                     "manabrew-rs/crates/self-hosted-node/src/host.rs",
                     "src/protocol/messages.ts"):
             self.assertIn("relay-review", module.impact("apps/manabrew/" + rel))
+
+    def test_simple_ai_policy_requires_bot_artifacts_not_forge_webimage(self):
+        path = "apps/manabrew/manabrew-rs/crates/manabot/src/agent/simple_ai.rs"
+        target = self.commit_path(path)
+        plan = module.source_plan(self.source, self.commit, target)
+        self.assertEqual(plan["components"], "both")
+        self.assertFalse(plan["webImageSourceChanged"])
+        self.assertFalse(plan["relayCompatibilityReview"])
+        self.assertEqual(module.impact(path), {"native", "web"})
+        for rel in ("manabrew-rs/crates/manabot/Cargo.toml",
+                    "manabrew-rs/crates/manabot/src/agent/mod.rs",
+                    "manabrew-rs/crates/manabot/src/lib.rs"):
+            self.assertEqual(module.impact("apps/manabrew/" + rel),
+                             {"native", "web", "webimage", "relay-review"})
 
     def test_release_metadata_version_only_is_web_without_relay_review(self):
         for rel, old, new in [

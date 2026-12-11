@@ -76,7 +76,7 @@ VERSION_METADATA = {
 }
 QUALIFICATION_ONLY_FILES = {
     "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
-    "forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java",
+    "scripts/forge-tests/controlled-large-recovery.mjs",
     "tests/e2e-ui/forge-wasm-autopass.mjs",
 }
 RENDER_FILES = {
@@ -159,6 +159,12 @@ def impact(path, source=None, baseline=None, target=None):
         if (rel.startswith("src/") and not rel.startswith("src/protocol/")) or (
                 rel.startswith("public/") and not rel.startswith(SHARED_PUBLIC)):
             return {"web", "relay-review"}
+        # The reviewed SimpleAi policy is compiled into both the Rust hosted
+        # node and browser bot WASM, not the Java harness or relay protocol.
+        # Keep other bot/dependency inputs conservative; the exact-relay
+        # gameplay qualification still gates activation of the new node.
+        if rel == "manabrew-rs/crates/manabot/src/agent/simple_ai.rs":
+            return {"native", "web"}
         if rel.startswith(NATIVE_NODE + "src/"):
             return {"native", "relay-review"}
         # These are actual engine-build inputs, not relay/protocol inputs.
