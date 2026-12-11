@@ -548,6 +548,337 @@ impl SimpleAi {
             .count()
     }
 
+    // The existing DTO distinguishes pending casts, permanent spells and
+    // visible source zones. A nonpermanent item is not automatically a spell:
+    // battlefield abilities (e.g. draw triggers) are a different target class.
+    // Unknown/LKI source metadata is deliberately not treated as a proof.
+    fn stack_is_spell(item: &manabrew_protocol::game::StackObjectDto) -> Option<bool> {
+        if item.is_casting {
+            return None;
+        }
+        if item.is_permanent_spell {
+            return Some(true);
+        }
+        let source = item.source_card.as_ref()?;
+        if source.zone.is_some() {
+            return Some(false);
+        }
+        let text = item.source_ability_text.as_deref().unwrap_or(&item.text)
+            .trim_start().to_ascii_lowercase();
+        if ["when ", "whenever ", "at "].iter().any(|prefix| text.starts_with(*prefix)) {
+            return Some(false);
+        }
+        source.types.iter().any(|ty| ty == "Instant" || ty == "Sorcery").then_some(true)
+    }
+
+    // Only the explicit, unrestricted target classes are interpreted here.
+    // More specialized counter restrictions retain their existing handling.
+    fn counter_classes(text: &str) -> Option<(bool, bool)> {
+        let target = text.trim().strip_prefix("counter target ")?;
+        let matches_class = |class: &str| target == class ||
+            target.strip_prefix(class).is_some_and(|tail|
+                tail.starts_with('.') || tail.starts_with(" unless "));
+        if matches_class("spell or ability") {
+            Some((true, true))
+        } else if matches_class("spell") {
+            Some((true, false))
+        } else if ["activated or triggered ability", "ability"].iter().any(|kind| matches_class(kind)) {
+            Some((false, true))
+        } else {
+            None
+        }
+    }
+
+    fn threatens_own_spell(&self, item: &manabrew_protocol::game::StackObjectDto,
+                           player_id: &str) -> bool {
+        let Some(view) = &self.view else { return false };
+        let own_spell = |entry: &&manabrew_protocol::game::StackObjectDto| {
+            entry.id != item.id && entry.controller_id == player_id
+                && Self::stack_is_spell(entry) == Some(true)
+        };
+        if item.targets.iter().any(|target| target.kind == TargetKind::Spell
+            && target.intent == Some(TargetingIntent::Counter)
+            && view.stack.iter().filter(own_spell).any(|entry| entry.id == target.id)) {
+            return true;
+        }
+        // Some Forge counter descriptions have no typed spell target in the
+        // DTO. Accept only the exact, unique visible stack target annotation,
+        // not a substring or an inferred target from the card's Oracle text.
+        if !item.targets.is_empty() {
+            return false;
+        }
+        let Some((effect, annotation)) = item.text.rsplit_once(" (Targeting: ") else {
+            return false;
+        };
+        let Some(annotation) = annotation.strip_suffix("))") else { return false };
+        let Some((name, printed_number)) = annotation.rsplit_once(" (") else {
+            return false;
+        };
+        // Forge's displayed card number is NOT the engine DTO card ID.
+        // Match an exact name only when the visible spell is unique.
+        if !effect.ends_with("Counter target spell.") || printed_number.is_empty()
+            || !printed_number.bytes().all(|b| b.is_ascii_digit()) || name.is_empty()
+        {
+            return false;
+        }
+        let mut matching = view.stack.iter().filter(|entry| entry.id != item.id
+            && Self::stack_is_spell(entry) == Some(true)
+            && entry.source_card.as_ref().is_some_and(|card| card.identity.name == name));
+        matching.next().is_some_and(|entry| entry.controller_id == player_id)
+            && matching.next().is_none()
+
+    }
+
+    fn counter_value(&self, item: &manabrew_protocol::game::StackObjectDto,
+                     player_id: &str, counter_text: &str) -> Option<i32> {
+        if item.is_casting {
+            return None;
+        }
+        if item.controller_id != player_id {
+            return Some(1000);
+        }
+        // An own counter directed at an own spell can itself be worth
+        // countering. A productive own removal/permanent normally is not.
+        if self.threatens_own_spell(item, player_id) {
+            return Some(800);
+        }
+        let source = item.source_card.as_ref()?;
+        if counter_text.contains("its controller may draw") && counter_text.contains("you draw") {
+            if self.view.as_ref().is_some_and(|view| view.stack.iter().any(|entry|
+                !entry.is_casting && entry.controller_id != player_id
+                && entry.targets.iter().any(|target| target.kind == TargetKind::Spell
+                    && target.intent == Some(TargetingIntent::Counter) && target.id == item.id)))
+            {
+                return Some(500);
+            }
+            if !item.is_permanent_spell && item.targets.is_empty() {
+                // A self-counter draw interaction may be profitable; do not
+                // assert negative utility from an unbound target/effect.
+                return None;
+            }
+        }
+        Some(-1000 - Self::card_value(source).max(0))
+    }
+
+    fn counter_utility(&self, text: &str, player_id: &str) -> Option<i32> {
+        let (spells, abilities) = Self::counter_classes(text)?;
+        let view = self.view.as_ref()?;
+        Some(view.stack.iter().filter(|item| {
+            matches!(Self::stack_is_spell(item), Some(true)) && spells
+                || matches!(Self::stack_is_spell(item), Some(false)) && abilities
+        }).filter_map(|item| self.counter_value(item, player_id, text)).max().unwrap_or(0))
+    }
+
+    fn free_mode_utility(&self, label: &str, source: &CardDto, player_id: &str) -> Option<i32> {
+        let label = label.trim().to_ascii_lowercase();
+        if let Some(value) = self.counter_utility(&label, player_id) {
+            return Some(value);
+        }
+        let view = self.view.as_ref()?;
+        let library = view.zones.iter().find(|zone|
+            zone.zone == ZoneKind::Library && zone.owner_id == player_id);
+        let hand = view.zones.iter().find(|zone|
+            zone.zone == ZoneKind::Hand && zone.owner_id == player_id);
+        let life = view.players.iter().find(|player| player.id == player_id)
+            .map(|player| player.life);
+        let own_turn = view.active_player_id == player_id;
+        let low_life = life.is_some_and(|life| life <= 10);
+        let few_cards = hand.is_some_and(|zone| zone.count <= 2);
+        // Narrow, affirmative free-effect recognizers, not general rules
+        // parsing. Unknown, paid and harmful modes receive no optional bonus.
+        if label == "exile the top card of your library. until the end of your next turn, you may play it." {
+            // Only a public library count is needed. The permission lasts
+            // through the next turn; current untapped mana is not a gate.
+            return Some(if library.is_some_and(|zone| zone.count > 0) {
+                60 + if few_cards { 35 } else { 0 }
+            } else { 0 });
+        }
+        if label == "target player draws a card." || label == "draw a card." {
+            return Some(if library.is_some_and(|zone| zone.count > 0) {
+                70 + if few_cards { 35 } else { 0 }
+            } else { 0 });
+        }
+        let self_buff = format!("put a +1/+1 counter on {}. it gains trample until end of turn.",
+            source.identity.name.to_ascii_lowercase());
+        if label == self_buff {
+            return Some(self.battlefield(player_id).find(|card| card.id == source.id
+                && card.controller_id == player_id && !card.phased_out
+                && card.types.iter().any(|ty| ty == "Creature")).map_or(0, |card| {
+                    let ready = own_turn && !card.tapped && !card.summoning_sick
+                        && matches!(view.step, StepKind::Main1 | StepKind::CombatBegin
+                            | StepKind::CombatDeclareAttackers | StepKind::CombatDeclareBlockers);
+                    25 + if ready { 35 } else { 0 }
+                }));
+        }
+        if let Some(body) = label.strip_prefix("create a ") {
+            if (body.ends_with(" creature token.") || body.ends_with(" creature token with flying."))
+                && !body.trim_end_matches('.').contains('.')
+                && !["target", "opponent", "sacrifice", "pay ", "lose ", "unless", "if ", "then", "and "]
+                    .iter().any(|word| body.contains(word))
+            {
+                return Some(55 + if low_life { 65 } else { 0 });
+            }
+        }
+        if label == "create a token that's a copy of target creature you control." {
+            return Some(self.battlefield(player_id)
+                .filter(|card| card.controller_id == player_id && !card.phased_out
+                    && card.types.iter().any(|ty| ty == "Creature")
+                    && !Self::has_keyword(card, "Shroud"))
+                .map(Self::card_value).max().unwrap_or(0).max(0));
+        }
+        // The real Simic Charm and Collective Resistance failures were
+        // caused by selecting a target class with only the wrong controller.
+        // Score only these simple, visible target classes; do not infer
+        // legality from names or parse arbitrary additional costs.
+        let visible = view.zones.iter().filter(|zone| zone.zone == ZoneKind::Battlefield)
+            .flat_map(|zone| &zone.cards).filter_map(|card| match card {
+                CardView::Visible(card) if !card.phased_out
+                    && !Self::has_keyword(card, "Shroud") => Some(card),
+                _ => None,
+            });
+        if label == "target creature gets +3/+3 until end of turn." {
+            return Some(visible.filter(|card| card.controller_id == player_id
+                && card.types.iter().any(|ty| ty == "Creature"))
+                .map(|card| if card.is_attacking || card.would_die_in_combat { 65 } else { 10 })
+                .max().unwrap_or(-1000));
+        }
+        let target_kind = match label.as_str() {
+            "return target nonland permanent to its owner's hand." => Some("Nonland"),
+            "return target creature to its owner's hand." => Some("Creature"),
+            "destroy target artifact." => Some("Artifact"),
+            "destroy target enchantment." => Some("Enchantment"),
+            _ => None,
+        };
+        if let Some(kind) = target_kind {
+            let destroys = label.starts_with("destroy ");
+            let mut matching = visible.filter(|card|
+                (kind == "Nonland" && !card.types.iter().any(|ty| ty == "Land"))
+                || card.types.iter().any(|ty| ty == kind));
+            let mut best = None;
+            let mut own = false;
+            for card in &mut matching {
+                if destroys && Self::has_keyword(card, "Indestructible") {
+                    continue;
+                }
+                if card.controller_id == player_id {
+                    own = true;
+                } else if !Self::has_keyword(card, "Hexproof") {
+                    let score = Self::card_value(card).max(1);
+                    best = Some(best.map_or(score, |value: i32| value.max(score)));
+                }
+            }
+            return Some(best.unwrap_or(if own { -1000 } else { 0 }));
+        }
+        None
+    }
+
+    // Explicit paw-print budgets are selection weights, not additional
+    // mana or life costs. The observed five-paw prompt has repeatable
+    // modes and a zero minimum, so the ordinary minimum chooser wasted
+    // the whole spell. Handle only this verified budget shape.
+    fn pawn_modal_selection(&self,
+        options: &[manabrew_protocol::prompts::choose_from_selection::SelectionOption],
+        min: usize, max: usize, source: &CardDto, player_id: &str,
+    ) -> Option<Vec<usize>> {
+        const HEADER: &str = "Choose up to five {P} worth of modes. You may choose the same mode more than once.";
+        const BUFF: &str = "Put a +1/+1 counter on a creature you control. It gains vigilance and trample until end of turn.";
+        const DRAW: &str = "Draw cards equal to the greatest power among creatures you control.";
+        if source.controller_id != player_id || min != 0 || max > 5
+            || !source.text.lines().any(|line| line.trim() == HEADER)
+            || options.iter().any(|option| !option.can_repeat || option.weight == 0
+                || option.weight > 5 || !source.text.lines().any(|line|
+                    line.trim() == option.label.trim()))
+        {
+            return None;
+        }
+        let view = self.view.as_ref()?;
+        let mut greatest = 0;
+        let mut buff = 0;
+        for card in self.battlefield(player_id).filter(|card|
+            card.controller_id == player_id && !card.phased_out
+                && card.types.iter().any(|ty| ty == "Creature")) {
+            greatest = greatest.max(Self::stat(card.power.as_deref()));
+            if !Self::has_keyword(card, "Shroud") {
+                buff = buff.max(if card.is_attacking { 45 } else { 25 });
+            }
+        }
+        let library = view.zones.iter().find(|zone|
+            zone.zone == ZoneKind::Library && zone.owner_id == player_id);
+        let mut values = Vec::new();
+        for option in options {
+            let (prefix, effect) = option.label.trim().split_once(" — ")?;
+            // Reject mismatches, including ordinary mana-cost prefixes.
+            if prefix != "{P}".repeat(option.weight) {
+                return None;
+            }
+            let value = match effect {
+                BUFF if option.weight == 1 => buff,
+                // Leave headroom for the preceding +1/+1 modes; do not
+                // choose a draw that could consume the visible library.
+                DRAW if option.weight == 3 && greatest > 0
+                    && library.is_some_and(|zone| zone.count > greatest as usize + max)
+                    => greatest.min(20) * 30,
+                // The artifact/enchantment wipe has a further choice. Its
+                // utility is not proven by this prompt, so do not select it
+                // blindly (particularly with our own mana artifacts).
+                _ => 0,
+            };
+            values.push(value);
+        }
+        let mut remaining = max;
+        let mut chosen = Vec::new();
+        while let Some(index) = (0..options.len())
+            .filter(|&i| options[i].weight <= remaining && values[i] > 0)
+            .max_by_key(|&i| values[i] * 60 / options[i].weight as i32)
+        {
+            chosen.push(index);
+            remaining -= options[index].weight;
+        }
+        Some(chosen)
+    }
+
+    fn modal_selection(&self, options: &[manabrew_protocol::prompts::choose_from_selection::SelectionOption],
+                       min: usize, max: usize, source: Option<&CardDto>,
+                       player_id: &str) -> Option<Vec<usize>> {
+        let source = source?;
+        if let Some(chosen) = self.pawn_modal_selection(options, min, max, source, player_id) {
+            return Some(chosen);
+        }
+        // Do not change weighted, repeatable, paid-cost or arbitrary
+        // selection semantics. The recognized modal choices are independent
+        // unit-weight options from the visible source's own bullet list.
+        if source.controller_id != player_id || min > max || min > options.len()
+            || options.iter().any(|option| option.weight != 1 || option.can_repeat)
+            || !options.iter().all(|option| source.text.lines().any(|line|
+                line.trim().strip_prefix('•').is_some_and(|mode|
+                    mode.trim().eq_ignore_ascii_case(option.label.trim()))))
+        {
+            return None;
+        }
+        let values = options.iter().map(|option|
+            self.free_mode_utility(&option.label, source, player_id)).collect::<Vec<_>>();
+        if !values.iter().any(Option::is_some) {
+            return None;
+        }
+        let mut order = (0..options.len()).collect::<Vec<_>>();
+        order.sort_by_key(|index| std::cmp::Reverse(values[*index].unwrap_or(0)));
+        // Escalate explicitly charges for modes beyond the first. Rank the
+        // mandatory choices, but do not spend extra mana based on a free-mode
+        // score. Other weighted/paid selection shapes keep their old path.
+        let paid_extra = source.text.lines().any(|line|
+            line.trim_start().starts_with("Escalate "));
+        let limit = if paid_extra { min } else { max };
+        let mut chosen = order.iter().copied().filter(|index|
+            values[*index].is_some_and(|value| value > 0)).take(limit).collect::<Vec<_>>();
+        // Mandatory selection still has to be legal even if all effects
+        // are neutral/negative. Prefer unknown/neutral to known harm.
+        for index in order {
+            if chosen.len() >= min { break; }
+            if !chosen.contains(&index) { chosen.push(index); }
+        }
+        Some(chosen)
+    }
+
     fn sane(&self, action: &AvailableAction, player_id: &str) -> bool {
         let AvailableActionKind::Cast { card_id, .. } = &action.kind else {
             return true;
@@ -585,7 +916,11 @@ impl SimpleAi {
         {
             return false;
         }
-        if (roles.contains(Roles::COUNTERSPELL) || text.starts_with("counter target"))
+        if let Some(value) = self.counter_utility(&text, player_id) {
+            if value <= 0 {
+                return false;
+            }
+        } else if (roles.contains(Roles::COUNTERSPELL) || text.starts_with("counter target"))
             && !foreign_stack
         {
             return false;
@@ -2162,7 +2497,7 @@ impl BotAgent for SimpleAi {
                 Some(PromptOutput::ChooseBlockers(ChooseBlockersOutput::DeclareBlockers { assignments }))
             }
             PromptInput::ChooseBoardTargets(manabrew_protocol::prompts::choose_board_targets::ChooseBoardTargetsInput {
-                candidates, hostile, intent, min_targets, max_targets, chosen_targets, ..
+                candidates, hostile, intent, min_targets, max_targets, chosen_targets, cancellable, ..
             }) => {
                 let required = (min_targets - chosen_targets).max(0) as usize;
                 let take = (max_targets - chosen_targets).max(min_targets - chosen_targets).max(0)
@@ -2173,17 +2508,37 @@ impl BotAgent for SimpleAi {
                     .and_then(Self::damage_amount)
                     .or_else(|| prompt.source_card.as_ref().and_then(|card| Self::damage_amount(&card.text)));
                 let mut candidates = candidates;
+                let counter_score = |target: &TargetRef| {
+                    (intent == TargetingIntent::Counter && target.kind == TargetKind::Spell)
+                        .then(|| self.view.as_ref()?.stack.iter()
+                            .find(|item| item.id == target.id)
+                            .and_then(|item| self.counter_value(item, &deciding_player_id, &prompt_source_text)))
+                        .flatten()
+                };
+                if intent == TargetingIntent::Counter && required > 0 && cancellable
+                    && !candidates.is_empty()
+                    && candidates.iter().all(|target| counter_score(target).is_some_and(|value| value < 0))
+                {
+                    return Some(PromptOutput::ChooseBoardTargets(ChooseBoardTargetsOutput::Cancel));
+                }
                 candidates.sort_by_key(|target| {
                     std::cmp::Reverse(match damage {
                         Some(damage) if hostile => {
                             self.damage_target_score(target, &deciding_player_id, damage)
                         }
-                        _ => self.target_score(target, &deciding_player_id, hostile),
+                        _ => counter_score(target).unwrap_or_else(||
+                            self.target_score(target, &deciding_player_id, hostile)),
                     })
                 });
                 Some(PromptOutput::ChooseBoardTargets(ChooseBoardTargetsOutput::BoardTargets {
                     chosen: candidates.into_iter().enumerate()
                         .filter(|(index, target)| {
+                            if intent == TargetingIntent::Counter
+                                && *index >= required
+                                && counter_score(target).is_some_and(|value| value < 0)
+                            {
+                                return false;
+                            }
                             *index < required
                                 || !hostile
                                 || !matches!(intent, TargetingIntent::Debuff)
@@ -2306,6 +2661,12 @@ impl BotAgent for SimpleAi {
                 min_total,
                 max_total,
             }) => {
+                if let Some(chosen_indices) = self.modal_selection(&options, min_total, max_total,
+                    prompt.source_card.as_ref(), &deciding_player_id) {
+                    return Some(PromptOutput::ChooseFromSelection(ChooseFromSelectionOutput::SelectionDecision {
+                        chosen_indices,
+                    }));
+                }
                 let signature =
                     format!("select:{}|{min_total}|{max_total}|{}", presentation.title, options.len());
                 let search = presentation.title.to_ascii_lowercase().contains("search");
@@ -4266,5 +4627,226 @@ mod life_paid_library_filter_tests {
         assert_eq!(order(v,"Surveil 2.",cards), vec![vec!["low"],vec!["high"]]);
         let v = view(20,"player-1",StepKind::Upkeep,Some(("player-0","Draw a card.")));
         assert_eq!(order(v,SURVEIL,vec![card("expensive","Creature",7),card("action","Creature",2)]), vec![vec!["action","expensive"],vec![]]);
+    }
+}
+
+#[cfg(test)]
+mod mode_utility_292_tests {
+    use super::*;
+    use manabrew_protocol::game::{PlayerDto, StackObjectDto, ZoneDto};
+    use manabrew_protocol::prompts::choose_from_selection::SelectionOption;
+    use serde_json::json;
+
+    const EXILE: &str = "Exile the top card of your library. Until the end of your next turn, you may play it.";
+    const BUFF: &str = "Put a +1/+1 counter on Example. It gains trample until end of turn.";
+    const TOKEN: &str = "Create a 1/1 blue Bird creature token with flying.";
+    const SPELL: &str = "Counter target spell.";
+    const ABILITY: &str = "Counter target activated or triggered ability.";
+    const DRAW: &str = "Target player draws a card.";
+
+    fn source(modes: &[&str]) -> CardDto {
+        CardDto {
+            id: "source".into(),
+            identity: manabrew_protocol::game::CardIdentity {
+                name: "Example".into(), ..Default::default()
+            },
+            controller_id: "me".into(), owner_id: "me".into(),
+            types: vec!["Creature".into()], power: Some("3".into()),
+            toughness: Some("3".into()), zone: Some(ZoneKind::Battlefield),
+            text: modes.iter().map(|mode| format!("• {mode}")).collect::<Vec<_>>().join("\n"),
+            ..Default::default()
+        }
+    }
+
+    fn options(modes: &[&str]) -> Vec<SelectionOption> {
+        modes.iter().map(|label| SelectionOption {
+            label: (*label).into(), weight: 1, can_repeat: false,
+        }).collect()
+    }
+
+    fn ai_with(source: &CardDto, life: i32, library: usize, hand: usize) -> SimpleAi {
+        let mut ai = SimpleAi::new();
+        ai.observe(GameViewDto {
+            active_player_id: "me".into(), step: StepKind::Main1,
+            players: vec![serde_json::from_value::<PlayerDto>(json!({
+                "id": "me", "name": "me", "status": "playing",
+                "isHuman": false, "life": life, "counters": {}, "manaPool": {},
+                "commanderDamage": {}, "hasCityBlessing": false, "hasEnduringStory": false,
+                "ringLevel": 0, "speed": 0
+            })).unwrap()],
+            zones: vec![
+                ZoneDto { owner_id: "me".into(), zone: ZoneKind::Battlefield,
+                    count: 1, cards: vec![CardView::Visible(source.clone())] },
+                ZoneDto { owner_id: "me".into(), zone: ZoneKind::Library,
+                    count: library, cards: vec![] },
+                ZoneDto { owner_id: "me".into(), zone: ZoneKind::Hand,
+                    count: hand, cards: vec![] },
+            ],
+            ..Default::default()
+        });
+        ai
+    }
+
+    fn item(id: &str, owner: &str, name: &str, ty: &str, zone: Option<ZoneKind>,
+            permanent: bool, text: &str) -> StackObjectDto {
+        StackObjectDto {
+            id: id.into(), controller_id: owner.into(), is_permanent_spell: permanent,
+            source_id: format!("engine-card-{id}"), text: text.into(),
+            source_card: Some(CardDto {
+                id: format!("engine-card-{id}"), controller_id: owner.into(),
+                identity: manabrew_protocol::game::CardIdentity { name: name.into(), ..Default::default() },
+                types: vec![ty.into()], zone, cmc: 2, ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn free_modes_use_visible_resources_and_danger_not_maximum_by_default() {
+        let modes = [EXILE, BUFF, TOKEN];
+        let src = source(&modes);
+        let opts = options(&modes);
+        let healthy = ai_with(&src, 30, 80, 1);
+        assert_eq!(healthy.modal_selection(&opts, 0, 1, Some(&src), "me"), Some(vec![0]));
+        let low = ai_with(&src, 5, 80, 1);
+        assert_eq!(low.modal_selection(&opts, 0, 1, Some(&src), "me"), Some(vec![2]));
+        let mut empty = ai_with(&src, 30, 0, 5);
+        empty.view.as_mut().unwrap().zones[0].cards.clear();
+        assert_eq!(empty.modal_selection(&opts, 0, 3, Some(&src), "me"), Some(vec![2]));
+    }
+
+    #[test]
+    fn paid_unknown_weighted_and_repeatable_modes_are_not_optional_free_bonuses() {
+        let modes = [TOKEN, "Pay 2 life: Draw a card.", "Sacrifice a creature."];
+        let src = source(&modes);
+        let mut opts = options(&modes);
+        let ai = ai_with(&src, 20, 80, 2);
+        assert_eq!(ai.modal_selection(&opts, 0, 3, Some(&src), "me"), Some(vec![0]));
+        opts[0].weight = 2;
+        assert_eq!(ai.modal_selection(&opts, 0, 3, Some(&src), "me"), None);
+        opts[0].weight = 1;
+        opts[1].can_repeat = true;
+        assert_eq!(ai.modal_selection(&opts, 0, 3, Some(&src), "me"), None);
+    }
+
+    #[test]
+    fn modal_buff_does_not_target_the_only_enemy_creature() {
+        let modes = ["Target creature gets +3/+3 until end of turn.",
+            "Permanents you control gain hexproof until end of turn.",
+            "Return target creature to its owner's hand."];
+        let src = source(&modes);
+        let mut ai = ai_with(&src, 38, 90, 5);
+        let mut enemy = src.clone();
+        enemy.id = "enemy".into();
+        enemy.controller_id = "them".into();
+        enemy.owner_id = "them".into();
+        ai.view.as_mut().unwrap().zones[0].owner_id = "them".into();
+        ai.view.as_mut().unwrap().zones[0].cards = vec![CardView::Visible(enemy)];
+        assert_eq!(ai.modal_selection(&options(&modes), 1, 1, Some(&src), "me"), Some(vec![2]));
+    }
+
+    #[test]
+    fn escalate_ranks_first_mode_without_destroying_own_artifact_or_buying_extra_modes() {
+        let modes = ["Destroy target artifact.", "Destroy target enchantment.",
+            "Target creature gains hexproof and indestructible until end of turn."];
+        let mut src = source(&modes);
+        src.text = format!("Escalate {{G}} (Pay this cost for each mode chosen beyond the first.)\n{}", src.text);
+        let mut ai = ai_with(&src, 19, 70, 2);
+        let mut artifact = src.clone();
+        artifact.id = "own-artifact".into();
+        artifact.types = vec!["Artifact".into()];
+        let mut enchantment = src.clone();
+        enchantment.id = "enemy-enchantment".into();
+        enchantment.types = vec!["Enchantment".into()];
+        enchantment.controller_id = "them".into();
+        let zones = &mut ai.view.as_mut().unwrap().zones;
+        zones[0].cards.push(CardView::Visible(artifact));
+        zones[0].count += 1;
+        zones.push(ZoneDto { owner_id: "them".into(), zone: ZoneKind::Battlefield,
+            cards: vec![CardView::Visible(enchantment)], count: 1 });
+        assert_eq!(ai.modal_selection(&options(&modes), 1, 3, Some(&src), "me"), Some(vec![1]));
+        let mut enemy_artifact = src.clone();
+        enemy_artifact.id = "enemy-artifact".into();
+        enemy_artifact.types = vec!["Artifact".into()];
+        enemy_artifact.controller_id = "them".into();
+        ai.view.as_mut().unwrap().zones.last_mut().unwrap().cards.push(CardView::Visible(enemy_artifact));
+        assert_eq!(ai.modal_selection(&options(&modes), 1, 3, Some(&src), "me").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn weighted_paw_budget_draws_and_buffs_without_forcing_a_wipe() {
+        let modes = [
+            "{P} — Put a +1/+1 counter on a creature you control. It gains vigilance and trample until end of turn.",
+            "{P}{P} — Choose artifact or enchantment. Destroy all permanents of the chosen type.",
+            "{P}{P}{P} — Draw cards equal to the greatest power among creatures you control.",
+        ];
+        let mut src = source(&modes);
+        src.text = format!("Choose up to five {{P}} worth of modes. You may choose the same mode more than once.\n{}", modes.join("\n"));
+        src.power = Some("5".into());
+        let opts = modes.iter().enumerate().map(|(i, label)| SelectionOption {
+            label: (*label).into(), weight: i+1, can_repeat: true,
+        }).collect::<Vec<_>>();
+        let mut ai = ai_with(&src, 20, 76, 2);
+        assert_eq!(ai.modal_selection(&opts, 0, 5, Some(&src), "me"), Some(vec![2,0,0]));
+        ai.view.as_mut().unwrap().zones[0].cards.clear();
+        assert_eq!(ai.modal_selection(&opts, 0, 5, Some(&src), "me"), Some(vec![]));
+        let low_library = ai_with(&src, 20, 1, 2);
+        assert_eq!(low_library.modal_selection(&opts, 0, 5, Some(&src), "me"), Some(vec![0,0,0,0,0]));
+        let mut mismatched = opts;
+        mismatched[2].weight = 2;
+        assert_eq!(low_library.modal_selection(&mismatched, 0, 5, Some(&src), "me"), None);
+    }
+
+    #[test]
+    fn foreign_ability_is_not_a_spell_and_modal_choice_keeps_useful_alternatives() {
+        let modes = [SPELL, ABILITY, DRAW];
+        let src = source(&modes);
+        let mut ai = ai_with(&src, 20, 80, 2);
+        ai.view.as_mut().unwrap().stack = vec![
+            item("1", "me", "Mind Stone", "Artifact", None, true, "Mind Stone"),
+            item("2", "them", "Draw engine", "Enchantment", Some(ZoneKind::Battlefield),
+                false, "Whenever you cast a spell, draw a card."),
+        ];
+        assert_eq!(SimpleAi::counter_classes("counter target triggered ability."), None);
+        assert_eq!(SimpleAi::counter_classes("counter target spell or ability that targets a creature."), None);
+        assert!(ai.counter_utility(&SPELL.to_ascii_lowercase(), "me").unwrap() < 0);
+        assert!(ai.counter_utility(&ABILITY.to_ascii_lowercase(), "me").unwrap() > 0);
+        assert_eq!(ai.modal_selection(&options(&modes), 1, 3, Some(&src), "me"), Some(vec![1,2]));
+        ai.view.as_mut().unwrap().stack.push(
+            item("3", "them", "Opponent creature", "Creature", None, true, "Opponent creature"));
+        assert!(ai.counter_utility(&SPELL.to_ascii_lowercase(), "me").unwrap() > 0);
+    }
+
+    #[test]
+    fn own_counter_repair_uses_unique_visible_target_annotation_not_dto_card_number() {
+        let src = source(&[SPELL]);
+        let mut ai = ai_with(&src, 20, 80, 2);
+        let own = item("190", "me", "Mind Stone", "Artifact", None, true, "Mind Stone");
+        let counter = item("152", "me", "Counter", "Instant", None, false,
+            "Counter (177) - Counter target spell. (Targeting: Mind Stone (149))");
+        ai.view.as_mut().unwrap().stack = vec![own, counter.clone()];
+        assert!(ai.threatens_own_spell(&counter, "me"));
+        assert_eq!(ai.counter_value(&counter, "me", "counter target spell."), Some(800));
+        ai.view.as_mut().unwrap().stack.push(
+            item("999", "them", "Mind Stone", "Artifact", None, true, "Mind Stone"));
+        assert!(!ai.threatens_own_spell(&counter, "me"));
+    }
+
+    #[test]
+    fn explicit_own_spell_target_preserves_repair_and_draw_synergy() {
+        let src = source(&[SPELL]);
+        let mut ai = ai_with(&src, 20, 80, 2);
+        let own = item("1", "me", "My spell", "Instant", None, false, "Draw a card.");
+        let mut counter = item("2", "me", "My counter", "Instant", None, false, SPELL);
+        counter.targets.push(serde_json::from_value(json!({
+            "kind":"spell","id":"1","intent":"counter"
+        })).unwrap());
+        ai.view.as_mut().unwrap().stack = vec![own.clone(), counter.clone()];
+        assert!(ai.threatens_own_spell(&counter, "me"));
+        counter.controller_id = "them".into();
+        ai.view.as_mut().unwrap().stack = vec![own.clone(), counter];
+        assert_eq!(ai.counter_value(&own, "me",
+            "counter target spell. its controller may draw two cards. you draw a card."),
+            Some(500));
     }
 }
