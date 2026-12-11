@@ -96,7 +96,7 @@ COPY --from=protocol-builder /generated/forge/harness/protocol/ \
 
 # The Docker context has no Forge Git metadata. Check the exact pinned
 # preimages before applying the same default Forge patches as WebImage.
-COPY patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/forge-mana-probe-scope.patch patches/forge-second-real-etb.patch patches/
+COPY patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/forge-mana-probe-scope.patch patches/forge-second-real-etb.patch patches/forge-token-remaining-budget.patch patches/
 RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
     git apply --check ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
     git apply ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
@@ -105,7 +105,9 @@ RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
     git apply --check ../patches/forge-mana-probe-scope.patch && \
     git apply ../patches/forge-mana-probe-scope.patch && \
     git apply --check ../patches/forge-second-real-etb.patch && \
-    git apply ../patches/forge-second-real-etb.patch
+    git apply ../patches/forge-second-real-etb.patch && \
+    git apply --check ../patches/forge-token-remaining-budget.patch && \
+    git apply ../patches/forge-token-remaining-budget.patch
 
 RUN --mount=type=cache,target=/root/.m2/repository \
     mvn -pl forge-harness -am -DskipTests -Dcheckstyle.skip package -q
@@ -119,6 +121,7 @@ RUN set -eu; \
         forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java \
         forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java \
         forge-harness/src/test/java/forge/harness/common/InertImmediateGuardProbe.java \
+        forge-harness/src/test/java/forge/harness/common/OptionalControllerLoopProbe.java \
         forge-harness/src/test/java/forge/harness/common/EtbReplacementProbe.java \
         forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
         forge-harness/src/test/java/forge/harness/common/FixedManaXProbe.java \
@@ -139,7 +142,11 @@ RUN set -eu; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.CardPropertyFastpathProbe /build/forge/forge-gui batch; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.CardPropertyFastpathProbe /build/forge/forge-gui remaining-budget; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.InertImmediateGuardProbe /build/forge/forge-gui; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.OptionalControllerLoopProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.EtbReplacementProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
