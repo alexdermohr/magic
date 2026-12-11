@@ -153,6 +153,20 @@ else:
                     "src/protocol/messages.ts"):
             self.assertIn("relay-review", module.impact("apps/manabrew/" + rel))
 
+    def test_simple_ai_policy_requires_bot_artifacts_not_forge_webimage(self):
+        path = "apps/manabrew/manabrew-rs/crates/manabot/src/agent/simple_ai.rs"
+        target = self.commit_path(path)
+        plan = module.source_plan(self.source, self.commit, target)
+        self.assertEqual(plan["components"], "both")
+        self.assertFalse(plan["webImageSourceChanged"])
+        self.assertFalse(plan["relayCompatibilityReview"])
+        self.assertEqual(module.impact(path), {"native", "web"})
+        for rel in ("manabrew-rs/crates/manabot/Cargo.toml",
+                    "manabrew-rs/crates/manabot/src/agent/mod.rs",
+                    "manabrew-rs/crates/manabot/src/lib.rs"):
+            self.assertEqual(module.impact("apps/manabrew/" + rel),
+                             {"native", "web", "webimage", "relay-review"})
+
     def test_release_metadata_version_only_is_web_without_relay_review(self):
         for rel, old, new in [
             ("package.json", '{"version":"1.0.0","scripts":{"build":"vite"}}',

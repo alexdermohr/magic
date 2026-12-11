@@ -853,8 +853,297 @@ impl SimpleAi {
             })
     }
 
+    // Recognize only an exact life-only cost and standalone Scry/Surveil.
+    // Unknown, mixed, and mana-paid abilities retain the ordinary policy.
+    fn life_only_filter_cost(text: &str) -> Option<i32> {
+        let (cost, effect) = text.split_once(": ")?;
+        let life: i32 = cost.strip_prefix("pay ")?.strip_suffix(" life")?.parse().ok()?;
+        if life <= 0 {
+            return None;
+        }
+        let (effect, rest) = effect.split_once('.').unwrap_or((effect, ""));
+        let (kind, amount) = effect.split_once(' ')?;
+        if !matches!(kind, "scry" | "surveil") || amount.parse::<u32>().ok()? == 0 {
+            return None;
+        }
+        if !rest.is_empty() {
+            let reminder = rest.strip_prefix(" (look at the top ")?.strip_suffix(')')?;
+            if reminder.contains(['(', ')']) || !reminder.contains("of your library") {
+                return None;
+            }
+        }
+        Some(life)
+    }
+
+    fn life_paid_library_filter(info: &ActivatableAbilityInfo, text: &str) -> Option<i32> {
+        let cost = info.cost.as_deref()?.to_ascii_lowercase();
+        if text.split_once(": ")?.0 != cost {
+            return None;
+        }
+        Self::life_only_filter_cost(text)
+    }
+
+    fn visible_library_top(&self, player_id: &str) -> Option<&CardDto> {
+        // Forge's player view contains only the top card when visible to that
+        // player. No inference from library count or previous revealed cards.
+        let zone = self.view.as_ref()?.zones.iter()
+            .find(|zone| zone.zone == ZoneKind::Library && zone.owner_id == player_id)?;
+        match zone.cards.first()? {
+            CardView::Visible(card) if !card.identity.name.is_empty() && !card.is_face_down => Some(card),
+            _ => None,
+        }
+    }
+
+    fn library_effect(&self, predicate: impl Fn(&manabrew_protocol::game::StackObjectDto, &str) -> bool) -> bool {
+        self.view.as_ref().is_some_and(|view| view.stack.iter().any(|entry| {
+            if entry.is_casting {
+                return false;
+            }
+            let text = entry.source_ability_text.as_deref().unwrap_or(&entry.text)
+                .to_ascii_lowercase();
+            // The reminder can describe other effects, not their execution.
+            predicate(entry, text.split(" (").next().unwrap_or(&text))
+        }))
+    }
+
+    fn pending_clash(&self, player_id: &str) -> bool {
+        self.library_effect(|entry, text| {
+            // A winning-Clash trigger is not another Clash.
+            entry.controller_id == player_id && text.contains("clash with ")
+        })
+    }
+
+    fn known_clash_already_wins(&self, player_id: &str) -> bool {
+        let Some(top) = self.visible_library_top(player_id) else {
+            return false;
+        };
+        let Some(view) = &self.view else {
+            return false;
+        };
+        let mut opponents = view.players.iter().filter(|player| {
+            player.id != player_id && player.status == manabrew_protocol::game::PlayerStatus::Playing
+        }).peekable();
+        // Sufficient, not necessary: a visible strict win against every live
+        // opponent is enough to decline; missing visibility or a tie is not.
+        opponents.peek().is_some() && opponents.all(|opponent| {
+            self.visible_library_top(&opponent.id).is_some_and(|other| top.cmc > other.cmc)
+        })
+    }
+
+    fn pending_draw(&self, player_id: &str) -> bool {
+        self.library_effect(|entry, text| {
+            // Forge's ability text can contain an activation cost or a
+            // completed trigger event. Look for an actual draw instruction
+            // in the effect, not merely the words "you draw".
+            let effect = text.split_once(": ").map_or(text, |(_, effect)| effect);
+            effect.split([',', '.', ';']).any(|clause| {
+                let clause = clause.trim();
+                let clause = clause.strip_prefix("then ").unwrap_or(clause);
+                let own = entry.controller_id == player_id;
+                // Recognize explicit draw instructions, not mentions of
+                // earlier events. Interpret recipients relative to the
+                // stack object's controller; this is a FFA benefit
+                // heuristic, not a legality or target-resolution engine.
+                let draws = |subject: &str| clause.strip_prefix(subject).is_some_and(|rest| {
+                    ["draw ", "draws ", "may draw ", "each draw ", "may each draw ", "each may draw "]
+                        .iter().any(|prefix| rest.starts_with(prefix))
+                });
+                if ["each player ", "all players "].iter().any(|subject| draws(subject)) {
+                    // Unknown exclusions do not prove a benefit. "You"
+                    // denotes the ability's controller, not our agent.
+                    if clause.contains(" except ") || clause.contains(" other than ") {
+                        return !own && (clause.ends_with(" except you")
+                            || clause.ends_with(" other than you"));
+                    }
+                    return true;
+                }
+                if ["each other player ", "all other players ", "each opponent ", "all opponents ",
+                    "each player except you ", "each player other than you ",
+                    "all players except you ", "all players other than you "]
+                    .iter().any(|subject| draws(subject))
+                {
+                    return !own;
+                }
+                if ["you and each opponent ", "you and each other player "]
+                    .iter().any(|subject| draws(subject))
+                {
+                    return true;
+                }
+                // TargetRefs already identify the chosen recipients. Bind a
+                // single explicit player-target draw to an unambiguous target;
+                // do not attribute an unrelated sub-ability's target to it.
+                let targeted_draw = draws("target player ") || draws("you and target player ")
+                    || (!own && (draws("target opponent ") || draws("you and target opponent ")));
+                if targeted_draw && effect.matches("target ").count() == 1
+                    && entry.targets.len() == 1
+                {
+                    let target = &entry.targets[0];
+                    if target.kind == TargetKind::Player && target.id == player_id
+                        && target.oracle.as_deref().is_none_or(|oracle|
+                            oracle == entry.text || entry.source_ability_text.as_deref() == Some(oracle))
+                    {
+                        return true;
+                    }
+                }
+                if !own {
+                    return false;
+                }
+                // A selected additional recipient need not be known to
+                // establish the controlling player's own draw.
+                if ["you and target opponent ", "you and an opponent ",
+                    "you and target player ", "you and another player "]
+                    .iter().any(|subject| draws(subject))
+                {
+                    return true;
+                }
+                let clause = clause.strip_prefix("you ").unwrap_or(clause);
+                let clause = clause.strip_prefix("may ").unwrap_or(clause);
+                clause.starts_with("draw ")
+            })
+        })
+    }
+
+    fn complete_own_zone(&self, player_id: &str, kind: ZoneKind) -> Option<&manabrew_protocol::game::ZoneDto> {
+        let zone = self.view.as_ref()?.zones.iter()
+            .find(|zone| zone.zone == kind && zone.owner_id == player_id)?;
+        (zone.count == zone.cards.len() && zone.cards.iter().all(|card| {
+            matches!(card, CardView::Visible(card) if !card.is_face_down && !card.identity.name.is_empty())
+        })).then_some(zone)
+    }
+
+    fn nominal_mana_capacity(&self, player_id: &str) -> Option<i32> {
+        self.complete_own_zone(player_id, ZoneKind::Battlefield)?;
+        // Next-use capacity, not an actual legal-payment calculation.
+        Some(self.battlefield(player_id).filter(|card| !card.phased_out).map(|card| {
+            let land = card.types.iter().any(|ty| ty == "Land");
+            if card.types.iter().any(|ty| ty == "Creature") && !card.text.contains("{T}: Add") {
+                return 0;
+            }
+            Self::mana_output(card).map_or(0, |(_, _, amount)| amount).max(i32::from(land))
+        }).sum())
+    }
+
+    fn independent_filter_use(&self, player_id: &str, description: &str) -> bool {
+        let Some((_, effect)) = description.split_once(": ") else { return false };
+        let Some((event, _)) = effect.split_once(' ') else { return false };
+        let reward = |line: &str| {
+            let Some(trigger) = line.strip_prefix("whenever you ") else { return false };
+            let matches = |prefix: &str| trigger.strip_prefix(prefix)
+                .is_some_and(|tail| tail.starts_with([',', ' ']));
+            matches(event) || matches("scry or surveil") || matches("surveil or scry")
+                || matches("lose life") || matches("pay life")
+        };
+        // Preserve the prior policy for visible independent rewards and
+        // top-of-library play permissions; this is not a trigger/legal-use
+        // evaluator. Conditions and activation limits remain Forge's domain.
+        if self.battlefield(player_id).filter(|card| !card.is_face_down && !card.phased_out).any(|card| {
+            let rules = card.text.to_ascii_lowercase();
+            rules.lines().any(reward)
+                || rules.contains("play the top card of your library")
+                || rules.contains("cast spells from the top of your library")
+                || rules.contains("play lands from the top of your library")
+        }) {
+            return true;
+        }
+        let grave = self.complete_own_zone(player_id, ZoneKind::Graveyard);
+        if grave.is_some_and(|zone| zone.cards.iter().any(|card| matches!(card,
+            CardView::Visible(card) if card.text.to_ascii_lowercase().lines().any(|line|
+                reward(line) && line.contains("from your graveyard"))))) {
+            return true;
+        }
+        if event != "surveil" { return false; }
+        let Some(hand) = self.complete_own_zone(player_id, ZoneKind::Hand) else { return false };
+        let Some(grave) = grave else { return false };
+        let Some(capacity) = self.nominal_mana_capacity(player_id) else { return false };
+        let has_creature = grave.cards.iter().any(|card| matches!(card,
+            CardView::Visible(card) if card.types.iter().any(|ty| ty == "Creature")));
+        hand.cards.iter().any(|card| matches!(card, CardView::Visible(card) if
+            (Self::has_keyword(card, "Delve") && card.cmc > capacity + grave.count as i32)
+            || (Self::roles(card).contains(Roles::REANIMATION) && !has_creature)))
+    }
+
+    // (missing land, missing deployable spell, approximate mana capacity).
+    // Only positive, visible resource shortages justify paying for draw quality.
+    fn draw_filter_need(&self, player_id: &str) -> Option<(bool, bool, i32)> {
+        let view = self.view.as_ref()?;
+        let pre_draw = view.active_player_id == player_id && view.step == StepKind::Upkeep;
+        if !pre_draw && !self.pending_draw(player_id) {
+            return None;
+        }
+        let hand = self.complete_own_zone(player_id, ZoneKind::Hand)?;
+        let capacity = self.nominal_mana_capacity(player_id)?;
+        let mut land = false;
+        let mut deployable = false;
+        let mut one_mana_short = false;
+        for card in &hand.cards {
+            let CardView::Visible(card) = card else { continue };
+            if card.types.iter().any(|ty| ty == "Land") {
+                land = true;
+            } else {
+                // Be conservative about alternate/discounted costs: an
+                // expensive printed value alone is not proof of a dead hand.
+                deployable |= card.cmc <= capacity
+                    || card.effective_mana_cost.as_deref().is_some_and(|cost| cost != card.mana_cost)
+                    || card.mana_cost.contains('X') || card.mana_cost.contains('/')
+                    || Self::has_keyword(card, "Delve")
+                    || card.text.to_ascii_lowercase().contains("cycling");
+                one_mana_short |= card.cmc == capacity + 1;
+            }
+        }
+        let wants_land = !land && (capacity == 0 || (!deployable && one_mana_short));
+        let wants_spell = capacity > 0 && !deployable;
+        (wants_land || wants_spell).then_some((wants_land, wants_spell, capacity))
+    }
+
+    fn filter_draw_fit(card: &CardDto, need: (bool, bool, i32)) -> bool {
+        let (land, spell, capacity) = need;
+        if card.types.iter().any(|ty| ty == "Land") {
+            land
+        } else {
+            spell && card.cmc <= capacity
+        }
+    }
+
+    fn wasted_life_paid_filter(&self, info: &ActivatableAbilityInfo, text: &str, player_id: &str) -> bool {
+        let Some(cost) = Self::life_paid_library_filter(info, text) else {
+            return false;
+        };
+        let Some(view) = &self.view else {
+            return true;
+        };
+        let Some(player) = view.players.iter().find(|player| player.id == player_id) else {
+            return true;
+        };
+        if player.life <= cost {
+            return true;
+        }
+        if self.independent_filter_use(player_id, text) {
+            return false;
+        }
+        if view.zones.iter().any(|zone| {
+            zone.owner_id == player_id && zone.zone == ZoneKind::Library && zone.count == 0
+        }) {
+            return true;
+        }
+        if self.pending_clash(player_id) {
+            return self.known_clash_already_wins(player_id);
+        }
+        let Some(need) = self.draw_filter_need(player_id) else {
+            return true;
+        };
+        if self.visible_library_top(player_id).is_some_and(|top| Self::filter_draw_fit(top, need)) {
+            return true;
+        }
+        // The existing reserve heuristic applies to preparation, not a
+        // concrete draw on the stack that may provide a needed answer.
+        !self.pending_draw(player_id) && Self::life_in_danger(player.life, cost, false)
+    }
+
     fn wasted_activation(&self, info: &ActivatableAbilityInfo, player_id: &str) -> bool {
         let text = info.description.to_ascii_lowercase();
+        if self.wasted_life_paid_filter(info, &text, player_id) {
+            return true;
+        }
         if (info
             .cost
             .as_deref()
@@ -1908,8 +2197,32 @@ impl BotAgent for SimpleAi {
                         .collect(),
                 }))
             }
-            PromptInput::Scry(manabrew_protocol::prompts::scry::ScryInput { cards, zones, .. }) => {
+            PromptInput::Scry(manabrew_protocol::prompts::scry::ScryInput { mut cards, zones, .. }) => {
+                use manabrew_protocol::prompts::scry::ScryDestination;
                 let mut zone_card_ids = vec![Vec::new(); zones.len()];
+                let paid_filter = prompt.source_ability_text.as_deref().is_some_and(|text| {
+                    Self::life_only_filter_cost(&text.to_ascii_lowercase()).is_some()
+                });
+                if paid_filter && zones.iter().all(|zone| matches!(zone,
+                    ScryDestination::LibraryTop | ScryDestination::LibraryBottom | ScryDestination::Graveyard))
+                {
+                    if let Some(top) = zones.iter().position(|zone| matches!(zone, ScryDestination::LibraryTop)) {
+                        if self.pending_clash(&deciding_player_id) {
+                            // Highest revealed mana value first; keep the other
+                            // cards rather than discard useful future draws.
+                            cards.sort_by_key(|card| std::cmp::Reverse(card.cmc));
+                            zone_card_ids[top] = cards.iter().map(|card| card.id.clone()).collect();
+                            return Some(PromptOutput::Scry(ScryOutput::ScryDecision { zone_card_ids }));
+                        }
+                        if let Some(need) = self.draw_filter_need(&deciding_player_id) {
+                            if cards.iter().any(|card| Self::filter_draw_fit(card, need)) {
+                                cards.sort_by_key(|card| !Self::filter_draw_fit(card, need));
+                                zone_card_ids[top] = cards.iter().map(|card| card.id.clone()).collect();
+                                return Some(PromptOutput::Scry(ScryOutput::ScryDecision { zone_card_ids }));
+                            }
+                        }
+                    }
+                }
                 let away = zones.iter().position(|zone| {
                     matches!(
                         zone,
@@ -3570,5 +3883,388 @@ mod optional_debuff_targets_tests {
             select(&["unknown"], TargetingIntent::Debuff, true, 0, 3, 0),
             vec!["unknown"]
         );
+    }
+}
+
+#[cfg(test)]
+mod life_paid_library_filter_tests {
+    use super::*;
+    use manabrew_protocol::game::{PlayerDto, StackObjectDto, ZoneDto};
+    use manabrew_protocol::prompts::choose_action::ChooseActionInput;
+    use manabrew_protocol::prompts::scry::{ScryDestination, ScryInput};
+    use serde_json::json;
+
+    const SURVEIL: &str = "Pay 2 life: Surveil 2. (Look at the top two cards of your library, then put any number of them into your graveyard and the rest on top of your library in any order.)";
+    const SCRY: &str = "Pay 1 life: Scry 1.";
+
+    fn card(id: &str, ty: &str, cmc: i32) -> CardDto {
+        CardDto { id: id.into(), identity: manabrew_protocol::game::CardIdentity { name: id.into(), ..Default::default() }, types: vec![ty.into()], cmc, ..Default::default() }
+    }
+
+    fn zone(kind: ZoneKind, owner: &str, cards: Vec<CardView>, count: usize) -> ZoneDto {
+        ZoneDto { zone: kind, owner_id: owner.into(), count, cards }
+    }
+
+    fn player(id: &str, life: i32) -> PlayerDto {
+        serde_json::from_value(json!({
+            "id": id, "name": id, "status": "playing",
+            "isHuman": false, "life": life, "counters": {}, "manaPool": {},
+            "commanderDamage": {}, "hasCityBlessing": false, "hasEnduringStory": false,
+            "ringLevel": 0, "speed": 0
+        })).unwrap()
+    }
+
+    fn view(life: i32, active: &str, step: StepKind, effect: Option<(&str, &str)>) -> GameViewDto {
+        let stack = effect.into_iter().map(|(owner, text)| {
+            serde_json::from_value::<StackObjectDto>(json!({
+                "id": "stack-1", "sourceId": "stack-source", "controllerId": owner,
+                "ownerId": owner, "text": text, "isPermanentSpell": false,
+                "isCasting": false, "targets": []
+            })).unwrap()
+        }).collect();
+        GameViewDto {
+            active_player_id: active.into(), priority_player_id: "player-0".into(),
+            step, players: vec![player("player-0",life),player("player-1",40)],
+            stack, zones: vec![
+                zone(ZoneKind::Hand,"player-0",vec![],0),
+                zone(ZoneKind::Battlefield,"player-0", (0..3).map(|i| CardView::Visible(card(&format!("land-{i}"),"Land",0))).collect(),3),
+                zone(ZoneKind::Library,"player-0",vec![],80),
+                zone(ZoneKind::Library,"player-1",vec![],80),
+            ], ..Default::default()
+        }
+    }
+
+    fn hand(v: &mut GameViewDto, cards: Vec<CardDto>) {
+        v.zones[0].count = cards.len();
+        v.zones[0].cards = cards.into_iter().map(CardView::Visible).collect();
+    }
+
+    fn top(v: &mut GameViewDto, seat: usize, cmc: i32) {
+        v.zones[seat+2].cards = vec![CardView::Visible(card(&format!("top-{seat}"),"Creature",cmc))];
+    }
+
+    fn acts(cost: &str, description: &str, v: GameViewDto) -> bool {
+        let mut ai = SimpleAi::new();
+        ai.observe(v);
+        let input = PromptInput::ChooseAction(ChooseActionInput {
+            actions: vec![AvailableAction {
+                id: "filter".into(),
+                kind: AvailableActionKind::ActivateAbility(ActivatableAbilityInfo {
+                    card_id: "source".into(), ability_index: 0,
+                    description: description.into(), is_mana_ability: false,
+                    level_up: None, cost: Some(cost.into()), produced_mana: None,
+                }),
+            }],
+        });
+        let result = ai.decide(AgentPrompt {
+            prompt_id: 1, deciding_player_id: "player-0".into(),
+            source_card: None, source_ability_text: None, input: input.clone(),
+        }).unwrap();
+        assert_eq!(input.validate_response(&result), Ok(()));
+        matches!(result, PromptOutput::ChooseAction(ChooseActionOutput::Act {action_id}) if action_id == "filter")
+    }
+
+    #[test]
+    fn unrelated_priority_in_any_turn_does_not_create_value() {
+        for (active,step,effect) in [
+            ("player-0",StepKind::Main1,None),
+            ("player-1",StepKind::EndOfTurn,None),
+            ("player-1",StepKind::Main1,Some(("player-1","Draw a card."))),
+            ("player-0",StepKind::Main1,Some(("player-0","Cast a creature."))),
+            ("player-1",StepKind::Main1,Some(("player-0","Target opponent draws a card."))),
+        ] {
+            assert!(!acts("Pay 2 life",SURVEIL,view(35,active,step,effect)));
+        }
+    }
+
+    #[test]
+    fn pending_draw_distinguishes_effect_from_completed_trigger_or_cost() {
+        for effect in [
+            "Whenever you draw a card, create a 1/1 blue and red Insect creature token with flying and haste.",
+            "Whenever you draw your second card each turn, create a Treasure token.",
+            "If you draw a card, reveal it.",
+            "Target opponent draws a card.",
+            "Draw a card: Create a Treasure token.",
+        ] {
+            assert!(!acts("Pay 2 life", SURVEIL,
+                view(20, "player-1", StepKind::Main1, Some(("player-0", effect)))),
+                "{effect}");
+        }
+        for effect in [
+            "{2}{U}{R}: Draw a card, then discard a card.",
+            "{T}: You may draw a card.",
+            "Whenever you draw a card, draw another card.",
+            "Whenever you win a clash, draw a card. Then you may cast a spell.",
+            "Draw up to two cards.",
+            "Create a Treasure token, then draw a card.",
+            "If you do, you may draw a card.",
+        ] {
+            assert!(acts("Pay 2 life", SURVEIL,
+                view(20, "player-1", StepKind::Main1, Some(("player-0", effect)))),
+                "{effect}");
+        }
+    }
+
+    #[test]
+    fn pending_table_wide_draw_includes_me_but_other_player_draw_does_not() {
+        for controller in ["player-0", "player-1"] {
+            for effect in [
+                "{3}{U}: Each player draws a card.",
+                "Each player may draw a card.",
+                "All players draw a card.",
+                "Each player discards a card, then each player draws a card.",
+            ] {
+                assert!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    "{controller}: {effect}");
+            }
+            for effect in [
+                "Whenever each player draws a card, create a Treasure token.",
+                "If each player draws a card, create a Treasure token.",
+                "Target opponent draws a card.",
+                "Draw a card: Create a Treasure token.",
+            ] {
+                assert!(!acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    "{controller}: {effect}");
+            }
+            for effect in [
+                "Each other player draws a card.",
+                "Each opponent draws a card.",
+                "Each player draws a card except you.",
+                "Each player other than you draws a card.",
+                "Each player except you draws a card.",
+            ] {
+                assert_eq!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    controller != "player-0", "{controller}: {effect}");
+            }
+            for effect in [
+                "You and each opponent draw a card.",
+                "You and each other player each draw a card.",
+                "If you do, each player draws a card.",
+                "Whenever a creature dies, each player may draw a card.",
+            ] {
+                assert!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    "{controller}: {effect}");
+            }
+            for effect in [
+                "You and target opponent each draw a card.",
+                "You and an opponent each draw a card.",
+                "If you do, you and target player may each draw a card.",
+                "You and another player draw a card.",
+            ] {
+                assert_eq!(acts("Pay 2 life", SURVEIL,
+                    view(20, "player-1", StepKind::Main1, Some((controller, effect)))),
+                    controller == "player-0", "{controller}: {effect}");
+            }
+        }
+        assert!(!acts("Pay 2 life", SURVEIL,
+            view(20, "player-1", StepKind::Main1, Some(("player-1", "Draw a card.")))));
+    }
+
+    #[test]
+    fn pending_targeted_draw_uses_bound_player_target() {
+        let cases = [
+            ("player-0", "Target player draws two cards and loses 2 life.", "player-0", "player", true),
+            ("player-1", "Target player draws two cards and loses 2 life.", "player-0", "player", true),
+            ("player-0", "Target player draws two cards and loses 2 life.", "player-1", "player", false),
+            ("player-1", "Target player draws two cards and loses 2 life.", "player-1", "player", false),
+            ("player-1", "Target opponent draws a card.", "player-0", "player", true),
+            ("player-0", "Target opponent draws a card.", "player-0", "player", false),
+            ("player-1", "You and target player each draw a card.", "player-0", "player", true),
+            ("player-1", "You and target opponent may each draw a card.", "player-0", "player", true),
+            ("player-1", "You and target player each draw a card.", "player-1", "player", false),
+            ("player-0", "You and target player each draw a card.", "player-1", "player", true),
+            ("player-1", "Target player draws a card.", "player-0", "card", false),
+            ("player-1", "Whenever target player draws a card, create a token.", "player-0", "player", false),
+            ("player-1", "Target player draws a card: Create a token.", "player-0", "player", false),
+            ("player-1", "{T}: Target player may draw a card.", "player-0", "player", true),
+            ("player-1", "If you do, target player draws a card.", "player-0", "player", true),
+            ("player-1", "Target player discards a card, then target player draws a card.", "player-0", "player", false),
+        ];
+        for (controller, effect, id, kind, expected) in cases {
+            let mut v = view(20, "player-1", StepKind::Main1, Some((controller, effect)));
+            let entry = &mut v.stack[0];
+            // Forge's root target oracle can be the resolved stack description,
+            // not the source's literal rules text.
+            entry.source_ability_text = Some(effect.into());
+            entry.text = "Resolved stack description".into();
+            entry.targets = vec![serde_json::from_value(json!({
+                "kind": kind, "id": id, "oracle": entry.text
+            })).unwrap()];
+            assert_eq!(acts("Pay 2 life", SURVEIL, v), expected,
+                "{controller}: {effect} -> {kind} {id}");
+        }
+        let mut v = view(20, "player-1", StepKind::Main1,
+            Some(("player-1", "Target player draws a card.")));
+        assert!(!acts("Pay 2 life", SURVEIL, v.clone()));
+        v.stack[0].targets = vec![serde_json::from_value(json!({
+            "kind": "player", "id": "player-0", "oracle": "Target player discards a card."
+        })).unwrap()];
+        assert!(!acts("Pay 2 life", SURVEIL, v.clone()));
+        v.stack[0].targets[0].oracle = None;
+        assert!(acts("Pay 2 life", SURVEIL, v.clone()));
+        v.stack[0].targets.push(serde_json::from_value(json!({
+            "kind": "player", "id": "player-1"
+        })).unwrap());
+        assert!(!acts("Pay 2 life", SURVEIL, v));
+    }
+
+    #[test]
+    fn draw_quality_requires_a_visible_resource_deficit() {
+        let v = view(20,"player-1",StepKind::Main1,Some(("player-0","Draw a card.")));
+        assert!(acts("Pay 2 life",SURVEIL,v.clone()));
+        let mut rich = v.clone();
+        hand(&mut rich, vec![card("spell","Creature",2),card("land","Land",0)]);
+        assert!(!acts("Pay 2 life",SURVEIL,rich));
+        let mut hidden = v.clone();
+        hidden.zones[0].count = 1;
+        assert!(!acts("Pay 2 life",SURVEIL,hidden));
+        let mut sufficient_top = v.clone();
+        top(&mut sufficient_top,0,2);
+        assert!(!acts("Pay 2 life",SURVEIL,sufficient_top));
+        let mut poor_top = v.clone();
+        top(&mut poor_top,0,8);
+        assert!(acts("Pay 2 life",SURVEIL,poor_top));
+        let mut gap = v;
+        hand(&mut gap,vec![card("four-drop","Creature",4)]);
+        gap.zones[2].cards = vec![CardView::Visible(card("next-land","Land",0))];
+        assert!(!acts("Pay 2 life",SURVEIL,gap));
+        assert!(acts("Pay 1 life",SCRY,view(20,"player-0",StepKind::Upkeep,None)));
+    }
+
+    #[test]
+    fn pending_clash_can_use_selection_but_visible_strict_win_does_not_need_it() {
+        let v = view(20,"player-1",StepKind::Main1,Some(("player-0","Clash with an opponent.")));
+        assert!(acts("Pay 2 life",SURVEIL,v.clone()));
+        let mut won = v.clone();
+        top(&mut won,0,8);top(&mut won,1,5);
+        assert!(!acts("Pay 2 life",SURVEIL,won.clone()));
+        top(&mut won,1,8);
+        assert!(acts("Pay 2 life",SURVEIL,won.clone()));
+        won.zones[3].cards.clear(); // Unknown is not a known win.
+        assert!(acts("Pay 2 life",SURVEIL,won));
+        let mut reward = view(20,"player-1",StepKind::Main1,Some(("player-0","Whenever you win a clash, draw a card.")));
+        hand(&mut reward,vec![card("spell","Creature",2)]);
+        assert!(!acts("Pay 2 life",SURVEIL,reward));
+    }
+
+    #[test]
+    fn nonlethal_concrete_need_is_not_a_blanket_life_floor() {
+        assert!(!acts("Pay 2 life",SURVEIL,view(3,"player-0",StepKind::Upkeep,None)));
+        assert!(!acts("Pay 2 life",SURVEIL,view(2,"player-1",StepKind::Main1,Some(("player-0","Draw a card.")))));
+        assert!(acts("Pay 2 life",SURVEIL,view(3,"player-1",StepKind::Main1,Some(("player-0","Draw a card.")))));
+    }
+
+    #[test]
+    fn mixed_and_unrelated_abilities_keep_original_policy() {
+        for (cost, text) in [
+            ("Pay 2 life", "Pay 2 life: Draw a card."),
+            ("Pay 2 life", "Pay 2 life: Surveil 2. Draw a card."),
+            ("Pay 2 life", "Pay 2 life: Scry 1. Create a Treasure token."),
+            ("{U}, Pay 2 life", "{U}, Pay 2 life: Surveil 2."),
+            ("{T}", "{T}: Surveil 2."),
+            ("Pay 2 life", "Pay 2 life: Surveil 2. (Reminder.) Draw a card."),
+        ] {
+            assert!(acts(cost,text,view(20,"player-1",StepKind::Main1,None)));
+        }
+    }
+
+    #[test]
+    fn visible_independent_rewards_are_not_suppressed_as_pure_library_filtering() {
+        let v = view(20,"player-1",StepKind::Main1,None);
+        for (name, rules, cost, effect) in [
+            ("Mirko, Obsessive Theorist","Whenever you surveil, put a +1/+1 counter on Mirko, Obsessive Theorist.","Pay 2 life",SURVEIL),
+            ("Lost Isle Calling","Whenever you scry, put a verse counter on Lost Isle Calling.","Pay 1 life",SCRY),
+            ("Vilis, Broker of Blood","Whenever you lose life, draw that many cards.","Pay 2 life",SURVEIL),
+        ] {
+            let mut state = v.clone();
+            let mut reward = card(name,"Creature",3);reward.text = rules.into();
+            state.zones[1].cards.push(CardView::Visible(reward));
+            state.zones[1].count += 1;
+            assert!(acts(cost,effect,state.clone()),"{name}");
+            // An offered action may have a separate reward even with no
+            // library cards. Its actual legality/trigger conditions are Forge's.
+            state.zones[2].count=0;
+            assert!(acts(cost,effect,state.clone()),"independent reward {name}");
+            state.players[0].life=1;
+            assert!(!acts(cost,effect,state),"lethal payment {name}");
+        }
+        let mut state=v.clone();
+        let mut cruise=card("Treasure Cruise","Sorcery",8);cruise.keywords.push("Delve".into());
+        hand(&mut state,vec![cruise]);
+        state.zones.push(zone(ZoneKind::Graveyard,"player-0",vec![],0));
+        assert!(acts("Pay 2 life",SURVEIL,state.clone()));
+        assert!(!acts("Pay 1 life",SCRY,state.clone()));
+        state.zones.last_mut().unwrap().cards=(0..8).map(|i|CardView::Visible(card(&format!("grave-{i}"),"Land",0))).collect();
+        state.zones.last_mut().unwrap().count=8;
+        assert!(!acts("Pay 2 life",SURVEIL,state));
+        let mut state=v;
+        hand(&mut state,vec![card("Reanimate","Sorcery",1)]);
+        state.zones.push(zone(ZoneKind::Graveyard,"player-0",vec![],0));
+        assert!(acts("Pay 2 life",SURVEIL,state.clone()));
+        state.zones.last_mut().unwrap().cards=vec![CardView::Visible(card("target","Creature",6))];
+        state.zones.last_mut().unwrap().count=1;
+        assert!(!acts("Pay 2 life",SURVEIL,state));
+    }
+
+    #[test]
+    fn conditional_trigger_and_visible_top_play_are_independent_uses() {
+        let v = view(20,"player-1",StepKind::Main1,None);
+        for (name, rules, cost, effect) in [
+            ("Whispering Snitch","Whenever you surveil for the first time each turn, Whispering Snitch deals 1 damage to each opponent and you gain 1 life.","Pay 2 life",SURVEIL),
+            ("One with the Multiverse","You may play lands and cast spells from the top of your library.","Pay 2 life",SURVEIL),
+            ("test combined trigger","Whenever you scry or surveil, draw a card.","Pay 2 life",SURVEIL),
+        ] {
+            let mut state=v.clone();
+            let mut payoff=card(name,"Creature",2);payoff.text=rules.into();
+            state.zones[1].cards.push(CardView::Visible(payoff));
+            state.zones[1].count+=1;
+            assert!(acts(cost,effect,state),"{name}");
+        }
+        let mut state=v;
+        let mut reward=card("Council's Deliberation","Instant",2);
+        reward.text="Draw a card.\nWhenever you scry, if you control an Island, you may exile Council's Deliberation from your graveyard. If you do, draw a card.".into();
+        state.zones.push(zone(ZoneKind::Graveyard,"player-0",vec![CardView::Visible(reward)],1));
+        assert!(acts("Pay 1 life",SCRY,state.clone()));
+        assert!(!acts("Pay 2 life",SURVEIL,state));
+    }
+
+    #[test]
+    fn unknown_board_or_hand_does_not_invent_a_resource_shortage() {
+        let mut state=view(20,"player-1",StepKind::Main1,Some(("player-0","Draw a card.")));
+        state.zones[1].count=4;
+        assert!(!acts("Pay 2 life",SURVEIL,state.clone()));
+        state.zones[1].count=3;
+        state.zones[0].cards=vec![CardView::Hidden {id:"hidden".into()}];
+        state.zones[0].count=1;
+        assert!(!acts("Pay 2 life",SURVEIL,state));
+    }
+
+    fn order(v: GameViewDto, effect: &str, cards: Vec<CardDto>) -> Vec<Vec<String>> {
+        let mut ai = SimpleAi::new(); ai.observe(v);
+        let input = PromptInput::Scry(ScryInput {
+            presentation: serde_json::from_value(json!({"title":"Surveil","targets":[]})).unwrap(),
+            cards, zones: vec![ScryDestination::LibraryTop,ScryDestination::Graveyard],
+        });
+        let result = ai.decide(AgentPrompt {
+            prompt_id:1,deciding_player_id:"player-0".into(),
+            source_card:None,source_ability_text:Some(effect.into()),input:input.clone(),
+        }).unwrap();
+        assert_eq!(input.validate_response(&result),Ok(()));
+        let PromptOutput::Scry(ScryOutput::ScryDecision {zone_card_ids}) = result else { panic!("scry") };
+        zone_card_ids
+    }
+
+    #[test]
+    fn paid_filter_uses_revealed_cards_for_actual_clash_or_draw_goal() {
+        let v = view(20,"player-0",StepKind::CombatDeclareAttackers,Some(("player-0","Clash with defending player.")));
+        let cards = vec![card("low","Land",0),card("high","Creature",8)];
+        assert_eq!(order(v.clone(),SURVEIL,cards.clone()), vec![vec!["high","low"],vec![]]);
+        assert_eq!(order(v,"Surveil 2.",cards), vec![vec!["low"],vec!["high"]]);
+        let v = view(20,"player-1",StepKind::Upkeep,Some(("player-0","Draw a card.")));
+        assert_eq!(order(v,SURVEIL,vec![card("expensive","Creature",7),card("action","Creature",2)]), vec![vec!["action","expensive"],vec![]]);
     }
 }
