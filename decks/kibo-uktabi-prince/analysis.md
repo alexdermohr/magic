@@ -1,3 +1,62 @@
+# Kibo – Der Bananenkrieg (Upper B3 v3)
+
+Stand 2026-12-11. Ziel: interaktive Viererpartien, maximale belastbare Spielstärke innerhalb Bracket 3, Affen- und Artefaktökonomie statt generischem Combo-Goodstuff.
+
+## v3 – Artefaktökonomie mit beidseitigem Druck
+
+Die v2 bleibt unverändert unter [versions/2026-12-04-upper-b3-v2.txt](versions/2026-12-04-upper-b3-v2.txt) archiviert. v3: [versions/2026-12-11-upper-b3-v3.txt](versions/2026-12-11-upper-b3-v3.txt).
+
+| Raus | Rein | Entscheidung |
+|---|---|---|
+| Genesis Chamber | Party Dude | Food statt Myr-Blockern; ab Level 2 eigener dauerhafter Kartenvorteil auch ohne Kibo. Ziehen ist verpflichtend, bei sehr großen Artefaktmengen Bibliothek beachten. |
+| Silverback Shaman | Elephant-Mandrill | 3 statt 5 Mana, Stammeskörper, Food statt gegnerischen Manas, Angriffsdruck bei behaltenen Artefakten. Verlust von Trample und Death-Draw. |
+| Chameleon Colossus | Hit-Monkey | Gleiches MV; Eile, Vigilance, Reach, Deathtouch, Hexproof, uncounterbar; weniger eigener Mana-Pump, robuster Markenträger. |
+| Agitator Ant | Swiftfoot Boots | Schutz und Eile für Kibo ohne gegnerische Marken. |
+| Descent into Avernus | Sardian Avenger | Gegner bekommen kein kostenloses Mana; First Strike/Trample, Angriffsdruck bei behaltenen Artefakten und Schaden bei Artefaktverlust. Verzicht auf explosive eigene Treasure-Beschleunigung. |
+| Unnatural Growth | Eternal Witness | Flexible Rückgewinnung nach Removal, Boardwipe oder abgewehrtem Finisher; behält Stampede und Kessig als Abschluss. |
+| Rishkar's Expertise | Terrasymbiosis | Drei Mana und optionales Ziehen beim ersten gewählten Markenereignis je Zug; nicht pro Kreatur oder Artefakt mehrfach im selben Zug. Mit Hardened Scales/Branching Evolution besonders wertvoll. |
+| Quest for Renewal | Delighted Halfling | Mehr frühe Manaquellen; ermöglicht uncounterbaren Kibo mit zwei passenden Ländern in Zug 2. Buntes Mana ausschließlich für legendäre Spells. |
+| Liquimetal Coating | Manglehorn | Gegnerische Artefakte kommen getappt; verhindert unmittelbaren Banana-/Treasure-Verbrauch, nicht die spätere Aktivierung. Torque bleibt als Nichtland-Umwandlung und Manaquelle. Kein Land-Denial. |
+| Universal Automaton | Clockwork Percussionist | Einmana-Monkey mit Haste und Death-Impulse; braucht rotes statt farbloses Mana. |
+| Bloodline Pretender | Mutable Explorer | Gleiches MV, Changeling und getappter Mutavault-Token: Ramp und zusätzlicher temporärer Stammeskörper nach Wipe. Mutavault liefert farbloses Mana; beim Animieren zählt er als Land und Kreatur. |
+| Bane of Progress | Rampaging Yao Guai | Selektive Mehrziel-Zerstörung eigener Engines vermeidet; X=0 kann beliebig viele gegnerische Null-MV-Artefakte/Enchantments wählen, die 0/0-Kreatur stirbt ohne zusätzliche Marken trotzdem nach Eintritt. Bei X>0 Gesamt-MV-Budget und GGG beachten. Kein Ersatz für bedingungslosen globalen Enchantment-Wipe. |
+| Uktabi Orangutan | Guerrilla Gorilla | Zwei Mana, Reach und Wahl von Nichtkreatur-Artefakt oder -Enchantment ohne erzwungenes eigenes Ziel; Sorcery-Speed und Selbstopfer kosten einen Markenempfänger. |
+| Illusionist's Bracers | Legolas's Quick Reflexes | Einmana-Split-Second-Schutz, Untap für weitere Kibo-Aktivierung und Kreaturenschaden beim anschließenden Tappen; Hexproof schützt nicht vor ungezieltem Removal. Weniger wiederholte Banana-Multiplikation, geringere Setup-Kosten. |
+
+**Spielplan:** Food und gegnerische Artefakte als Druckmittel; Sardian Avenger und Elephant-Mandrill profitieren vom Behalten, Kibo und die Card-Draw-Engines vom Verbrauch. Manglehorn verzögert gegnerische Nutzung; bei Combo-Gegnern Bananen gezielt erst am Ende der gegnerischen Züge produzieren. Party Dude, Viridian Revel und Sardian Avenger bleiben auch ohne Kibo nutzbar. Mit Terrasymbiosis den optionalen Trigger sinnvoll wählen; bei mehreren gleichzeitigen Kibo-Triggern ist die Kartenzahl je gewähltem Ereignis die tatsächlich auf eine Kreatur gelegte Markenanzahl, nicht die Summe über das Board. Rampaging Yao Guai, Gorilla Shaman und Vandalblast liefern selektive Antworten. Legolas's Quick Reflexes kann auf Kibo auch in einem fremden Zug genutzt werden; der nachfolgende Tap löst den optionalen Schadens-Trigger aus.
+
+**Gegenentwurf und verworfene Optionen:** Reines Voltron wäre schneller bei Commander-Schaden, verliert aber Mehrspieler-Druck, resiliente Stammeskörper und profitiert weniger vom Gegnerverhalten. Reines Artifact-Stax (Karn, Lattice, Ouphe) unterdrückt die eigene Artefaktökonomie bzw. erzeugt ungewünschte Lock-Pfade. Bloodroot Apothecary erzeugt starken alternativen Giftsiegdruck, hemmt aber gegnerische Tokenopfer und zieht die Liste zu einer anderen Siegachse; Sardian Avenger ist hier kohärenter. Stump Stomp bietet eine getappte Land-Rückseite und Sorcery-Removal, aber keine dauerhafte Value-Engine; 36 echte Länder bleiben erhalten und Terrasymbiosis erhält den Draw-Slot. Mugato und Gumato bleiben zu teuer. Herd Heirloom ist attraktiv, ramped aber nur für Kreaturen; Boots und Halfling sind die konkreteren Verbesserungen. Well Rested hat attraktive Untap-Synergie, ist aber ein removalanfälliger Aura-Slot; Sphere Grid dupliziert bestehendes Trample-Paket und generiert Marken erst nach Schaden. Gaea's Gift ist eine Alternative zu Tamiyo/Legolas, nicht zusätzlicher Pflichtslot. Relic Retriever benötigt eine neue Graveyard-Engine; Formless Genesis hängt stark von Landkarten im Friedhof ab. Chameleon Colossus und Bane of Progress bleiben situative Rückwechselkandidaten bei einem schwarzen bzw. enchantmentlastigen Meta. Descent kann bei sehr langsamen Gegnern stärker sein. Clockwork braucht eine rote Quelle und Mutable Explorer erzeugt kein grünes Mana. Drei Game Changer unverändert: Gaea's Cradle, Seedborn Muse, Survival of the Fittest. Keine geplanten Infinite-Kombos, Extra-Turn-Ketten oder Mass Land Denial; Liquimetal Torque kann keine Länder umwandeln. Bracket ist eine Absichts- und Spielstärkeeinstufung, kein alleiniger Legalitätstest.
+
+## Aktuelle Kartenprüfung
+
+Scryfall Search am 2026-12-11: 12.853 unterschiedliche Commander-legale Paper-Karten mit Farbidentität <= RG. Regeltext-/Typ-/Keyword-Filter über diesen gesamten Pool (Ape/Monkey/Changeling, Artifact-Economy 71 Treffer, günstige Marken/Draw/Trample/Haste 227, günstiger Ramp/Schutz 80; Überschneidungen möglich). Kein mathematischer Nachweis eines globalen Optimums und kein manuelles Lesen aller 12.853 Einzelkarten. Audit-Task 160b7113ae594b6a889a5886. Neue legale Karten einschließlich Star Trek geprüft. Vollständige Namen, Commander-Legalität, Paper, Farbidentität, Singleton und Game-Changer-Flags beider Listen gegen Scryfall Collection validiert. Quellen: https://api.scryfall.com/ ; https://magic.wizards.com/en/formats/commander ; https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026 ; https://edhrec.com/commanders/kibo-uktabi-prince (Popularität ist keine Siegstatistik).
+
+## Reproduzierbare Listenstatistik
+
+| Messgröße | v2 | v3 |
+|---|---:|---:|
+| Karten | 100 | 100 |
+| Länder | 36 | 36 |
+| Kreaturen inkl. Commander | 26 | 29 |
+| Ape/Monkey/Changeling inkl. Commander | 17 | 17 |
+| Früher Ramp (MV 1–2, explizite Liste) | 9 | 10 |
+| Ø MV Nichtländer inkl. Commander | 2.875 | 2.641 |
+| Starthand: 2-4 lands | 74.065% | 74.065% |
+| Starthand: 2-4 lands + early ramp | 35.428% | 38.428% |
+| Starthand: 2+ tribal bodies | 31.739% | 31.739% |
+
+Mana Value Verteilung (Nichtländer inkl. Kibo, X=0): v2 {1: 13, 2: 17, 3: 18, 4: 5, 5: 6, 6: 4, 9: 1}; v3 {1: 16, 2: 16, 3: 20, 4: 5, 5: 4, 6: 2, 9: 1}. Bedingte Kosten (Henge, Force, X) und Farbverfügbarkeit werden durch MV nicht abgebildet. 100.000 gepaarte 7-Karten-Starthände je Liste, Python Random Seed 20261211, gleicher Slot-Index, ohne Mulligan/Draw; frühere v1-Werte sind nicht identisch methodisiert. Ramp-Set: Arcane Signet, Birds of Paradise, Delighted Halfling, Elvish Mystic, Farseek, Liquimetal Torque, Llanowar Elves, Nature's Lore, Sol Ring, Three Visits. Keine Aussage über Winrate oder tatsächlichen Turn-2-Cast.
+
+SHA256 v2: 66fe090b08d5258f25c5c856e89d592c14484de92f4336cbd23d6986105ecf15; v3: 3c8771aa050e94630fe0275b107188d723c61fc5a8cd606954c9e577791ebfc6.
+
+## Empirische Abnahme – noch offen
+
+Keine v2/v3-Winrate behauptet. PR #295 war vor der Deckarbeit noch offen; die reguläre Forge-Arbeitsbahn darf nicht durch konkurrierende Builds/Tests gestört werden. Nach deren Freigabe den vorhandenen ManaBrew-Harness (scripts/engine-bench/manabot-game.mjs; vorhandener Pilot b7b74c249f864a25865af1f3) mit exakt demselben qualifizierten Engine-/Bot-Artefakt, Gegenspielerdecks und Seeds paarweise verwenden. Zuerst 1 Seed pro Liste (205001, Kibo/Anowon/Helga/Master, Forge-Sitze 0,1,3 wie Pilot); Kartenauflösung und natürliche Abschlüsse kontrollieren. Danach mindestens Seeds 205001–205004 mit beiden Listen, bei ausreichender regulärer Kapazität rotierende Kibo-Sitze und feste Gegner-/Bot-Zuordnung je Paar. Gleiche Versionen, Zeitlimits und Sitzordnung je Paar, keine stillen Ersatzkarten oder aus Timeouts abgeleiteten Niederlagen. Ergebnisdateien, SHA256 der Decks, Engine, Harness, Gegnerliste, Sieg/Sitz, Kibo-Wirkungen (Cast/Aktivierung), Artefaktverlust-/Draw-/Markenereignisse und Abbruchgrund auswerten. Nur anhand echter gepaarter Partien Änderungen nachjustieren. Historischer v1-Pilot ersetzt diese Prüfung nicht. Keine produktive Auslieferung in dieser Deck-Arbeitsbahn.
+
+---
+
+## Historische v1/v2-Analyse (unverändert)
+
 # Kibo – Der Bananenkrieg (Upper B3 v2)
 Stand 2026-12-04. 100 Karten, 36 Länder, 63 Nichtlandkarten + Kibo. Ziel: interaktive Viererpartien, nicht frühestmöglicher Combo-Kill.
 
