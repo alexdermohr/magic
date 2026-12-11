@@ -12,3 +12,4 @@ a52411bde96e4fa4e395b69eb2b42f6bcac4779470505f6c9b04c6f9d3b8131f  forge-game/src
 26ada17a2892b5623c39764c81214d32e36fe904f8b5111cf420f51517d5d949  forge-game/src/main/java/forge/game/Game.java
 031e276e804b406509ffda31a982a1c3e7152db6425f4d7d3677b6faa16b4f24  forge-ai/src/main/java/forge/ai/ComputerUtilMana.java
 b63f7f04d6d833fb6d753f90b484cb505b30e04220af5b9b906e0f2ebd0ffe0b  forge-game/src/main/java/forge/trackable/Tracker.java
+baf6b6d7ab95a36d3af8118c5ccac1822d28c608e6e7a2949c07a18bd1b4d6e6  forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java
