@@ -113,7 +113,7 @@ else:
     def test_reviewed_regressions_do_not_require_new_runtime_artifacts(self):
         for rel in (
             "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
-            "forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java",
+            "scripts/forge-tests/controlled-large-recovery.mjs",
             "tests/e2e-ui/forge-wasm-autopass.mjs",
         ):
             with self.subTest(path=rel):
@@ -139,9 +139,21 @@ else:
         self.assertEqual(plan["components"], "both")
         self.assertTrue(plan["webImageSourceChanged"])
         for rel in ("ReplayAiBudgetProbe.java", "EtbReplacementProbe.java",
-                    "CardPropertyFastpathProbe.java"):
+                    "CardPropertyFastpathProbe.java", "MarvoClashTest.java",
+                    "OptionalControllerLoopProbe.java", "DynamicSacrificeProbe.java"):
             self.assertIn("webimage", module.impact(
                 "apps/manabrew/forge-harness/src/test/java/forge/harness/common/" + rel))
+
+    def test_recovery_fixture_exception_is_exact_not_a_script_directory_exemption(self):
+        for rel in ("scripts/forge-tests/journal-harness.mjs",
+                    "scripts/forge-tests/unknown-recovery.mjs"):
+            self.assertEqual(module.impact("apps/manabrew/" + rel),
+                             {"native", "web", "webimage", "relay-review"})
+        # The formerly standalone Marvo regression is now an explicit probe
+        # of both engine builds, not a qualification-only input.
+        self.assertEqual(module.impact(
+            "apps/manabrew/forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java"),
+            {"native", "web", "webimage"})
 
     def test_internal_action_space_is_engine_input_not_relay_protocol(self):
         path = "apps/manabrew/forge-harness/src/main/java/forge/harness/common/ActionSpace.java"
