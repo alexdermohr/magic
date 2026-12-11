@@ -76,7 +76,7 @@ VERSION_METADATA = {
 }
 QUALIFICATION_ONLY_FILES = {
     "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
-    "forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java",
+    "scripts/forge-tests/controlled-large-recovery.mjs",
     "tests/e2e-ui/forge-wasm-autopass.mjs",
 }
 RENDER_FILES = {
