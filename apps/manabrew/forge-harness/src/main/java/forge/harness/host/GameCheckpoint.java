@@ -4,18 +4,24 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.stream.JsonWriter;
 import forge.game.card.Card;
 import forge.game.player.Player;
 import forge.game.zone.ZoneType;
 import forge.localinstance.properties.ForgePreferences;
 import forge.model.FModel;
 
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.TreeMap;
+import java.util.Map;
 
 final class GameCheckpoint {
     private static final long STEP_TIMEOUT_NANOS = 30_000_000_000L;
@@ -55,13 +61,13 @@ final class GameCheckpoint {
         }
         state.add("zones", zones);
         final JsonObject verification = new JsonObject();
-        verification.addProperty("state", digest(canonical(state).toString().getBytes(StandardCharsets.UTF_8), witnessHasher));
+        verification.addProperty("state", digest(canonicalJson(state).getBytes(StandardCharsets.UTF_8), witnessHasher));
         if (Boolean.getBoolean("manabrew.replay.debugWitness")) {
             // Diagnostic digests only, never card names, hidden zones or RNG values.
             verification.addProperty("viewDigest",
-                    digest(canonical(views).toString().getBytes(StandardCharsets.UTF_8), witnessHasher));
+                    digest(canonicalJson(views).getBytes(StandardCharsets.UTF_8), witnessHasher));
             verification.addProperty("zoneDigest",
-                    digest(canonical(zones).toString().getBytes(StandardCharsets.UTF_8), witnessHasher));
+                    digest(canonicalJson(zones).getBytes(StandardCharsets.UTF_8), witnessHasher));
         }
         verification.addProperty("rng", rng.position());
         return verification;
@@ -328,19 +334,49 @@ final class GameCheckpoint {
         }
     }
 
-    private static JsonElement canonical(final JsonElement value) {
+    // Preserve the established canonical byte representation without cloning
+    // the entire JSON tree. Keep every view, key, array order and primitive.
+    static String canonicalJson(final JsonElement value) {
+        final StringWriter text = new StringWriter();
+        try (JsonWriter writer = new JsonWriter(text)) {
+            // Match JsonElement.toString(): lenient primitive formatting,
+            // no HTML escaping, serialize nulls, compact output.
+            writer.setLenient(true);
+            writeCanonical(value, writer);
+        } catch (IOException error) {
+            throw new UncheckedIOException(error);
+        }
+        return text.toString();
+    }
+
+    private static void writeCanonical(final JsonElement value, final JsonWriter writer)
+            throws IOException {
         if (value.isJsonObject()) {
-            final TreeMap<String, JsonElement> sorted = new TreeMap<>();
-            value.getAsJsonObject().entrySet().forEach(entry -> sorted.put(entry.getKey(), canonical(entry.getValue())));
-            final JsonObject object = new JsonObject();
-            sorted.forEach(object::add);
-            return object;
+            final var entries = new ArrayList<>(value.getAsJsonObject().entrySet());
+            entries.sort(Map.Entry.comparingByKey());
+            writer.beginObject();
+            for (final var entry : entries) {
+                writer.name(entry.getKey());
+                writeCanonical(entry.getValue(), writer);
+            }
+            writer.endObject();
+        } else if (value.isJsonArray()) {
+            writer.beginArray();
+            for (final JsonElement entry : value.getAsJsonArray()) {
+                writeCanonical(entry, writer);
+            }
+            writer.endArray();
+        } else if (value.isJsonNull()) {
+            writer.nullValue();
+        } else {
+            final JsonPrimitive primitive = value.getAsJsonPrimitive();
+            if (primitive.isNumber()) {
+                writer.value(primitive.getAsNumber());
+            } else if (primitive.isBoolean()) {
+                writer.value(primitive.getAsBoolean());
+            } else {
+                writer.value(primitive.getAsString());
+            }
         }
-        if (value.isJsonArray()) {
-            final JsonArray array = new JsonArray();
-            value.getAsJsonArray().forEach(entry -> array.add(canonical(entry)));
-            return array;
-        }
-        return value;
     }
 }

@@ -1,9 +1,18 @@
 package forge.harness.host;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import forge.card.CardDb;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.TreeMap;
 
 public final class ManaBrewEngineAdapterTest {
     private ManaBrewEngineAdapterTest() {}
@@ -103,7 +112,75 @@ public final class ManaBrewEngineAdapterTest {
         }
     }
 
+    private static JsonElement referenceCanonical(final JsonElement value) {
+        if (value.isJsonObject()) {
+            final TreeMap<String, JsonElement> sorted = new TreeMap<>();
+            value.getAsJsonObject().entrySet().forEach(entry -> sorted.put(entry.getKey(), referenceCanonical(entry.getValue())));
+            final JsonObject object = new JsonObject();
+            sorted.forEach(object::add);
+            return object;
+        }
+        if (value.isJsonArray()) {
+            final JsonArray array = new JsonArray();
+            value.getAsJsonArray().forEach(entry -> array.add(referenceCanonical(entry)));
+            return array;
+        }
+        return value;
+    }
+
+    private static JsonObject edgeCases() {
+        final JsonObject o = new JsonObject();
+        final JsonArray a = new JsonArray();
+        o.addProperty("z", "quotes \" slash \\ tab\t line\n <>& \u2028\u2029 \uD83D\uDE00");
+        o.addProperty("a\u0000", "\u0001\u001f");
+        o.addProperty("ä", -0.0);
+        o.addProperty("漢", new java.math.BigDecimal("123.000E-19"));
+        o.addProperty("nan", Double.NaN);
+        o.addProperty("infinite", Double.POSITIVE_INFINITY);
+        o.addProperty("negativeInfinite", Double.NEGATIVE_INFINITY);
+        o.add("null", JsonNull.INSTANCE);
+        a.add(new JsonPrimitive(Long.MAX_VALUE));
+        a.add(new JsonPrimitive(false));
+        a.add(new JsonPrimitive("1"));
+        a.add(JsonNull.INSTANCE);
+        final JsonObject nested = new JsonObject();
+        nested.addProperty("b", 1);
+        nested.addProperty("a", "two");
+        a.add(nested);
+        a.add(new JsonArray());
+        a.add(new JsonObject());
+        o.add("array", a);
+        return o;
+    }
+
+    private static void canonicalWitnessBytes() {
+        for (final JsonElement input : List.of(
+                edgeCases(),
+                JsonParser.parseString("{\"z\":1e+21,\"a\":[true,null,0.000,-0,{\"x\":\"a\"}]}"),
+                new JsonPrimitive("text"),
+                JsonNull.INSTANCE,
+                new JsonArray(),
+                new JsonObject())) {
+            final String before = input.toString();
+            final byte[] expected = referenceCanonical(input).toString().getBytes(StandardCharsets.UTF_8);
+            final byte[] actual = GameCheckpoint.canonicalJson(input).getBytes(StandardCharsets.UTF_8);
+            if (!Arrays.equals(expected, actual)
+                    || !Arrays.equals(GameCheckpoint.sha256(expected), GameCheckpoint.sha256(actual))
+                    || !before.equals(input.toString())) {
+                throw new AssertionError("canonical witness bytes or source tree changed");
+            }
+        }
+        // Key insertion order is irrelevant; array order remains part of the witness.
+        final String first = GameCheckpoint.canonicalJson(JsonParser.parseString("{\"z\":1,\"a\":[2,1]}"));
+        final String reordered = GameCheckpoint.canonicalJson(JsonParser.parseString("{\"a\":[2,1],\"z\":1}"));
+        final String changed = GameCheckpoint.canonicalJson(JsonParser.parseString("{\"z\":1,\"a\":[1,2]}"));
+        if (!first.equals(reordered) || first.equals(changed)) {
+            throw new AssertionError("canonical witness order contract changed");
+        }
+    }
+
     public static void main(final String[] args) throws java.io.IOException {
+        canonicalWitnessBytes();
         nativeArtifactPin();
         recoveryRpcDispatch();
         commitBarrierAbandonment();
