@@ -519,6 +519,37 @@ else:
         with self.assertRaisesRegex(ValueError, "Native build inputs changed"):
             self.prepare("engine-drift", "both", changed, reuse_native=old["nativeImageId"])
 
+    def test_unused_optional_loop_import_cleanup_preserves_native_identity(self):
+        path = ("apps/manabrew/forge-harness/src/test/java/forge/harness/common/"
+                "OptionalControllerLoopProbe.java")
+        imports = ("import forge.game.GameEndReason;\n"
+                   "import forge.game.ability.AbilityKey;\n")
+        body = "package forge.harness.common;\nclass OptionalControllerLoopProbe {}\n"
+        original = "package forge.harness.common;\n" + imports + body.split("\n", 1)[1]
+        baseline = self.commit_path(path, original)
+        old = self.prepare("optional-before", "native", baseline)
+        target = self.commit_path(path, body)
+        plan = module.source_plan(self.source, baseline, target)
+        self.assertEqual(plan["components"], "web")
+        self.assertTrue(plan["webImageSourceChanged"])
+        self.assertFalse(plan["relayCompatibilityReview"])
+        self.env["WRONG_NATIVE_REVISION"] = "1"  # No native rebuild permitted.
+        new = self.prepare("optional-after", "both", target, reuse_native=old["nativeImageId"])
+        self.assertTrue(new["nativeImageReused"])
+        self.assertEqual(new["nativeImageId"], old["nativeImageId"])
+        self.assertEqual(new["nativeSourceCommit"], baseline)
+        self.assertEqual(new["nativeSourceTree"], old["sourceTree"])
+        self.assertIn("native", module.impact(path))  # No committed evidence.
+        self.assertIn("native", module.impact(path, self.source, self.commit, target))
+        for changed in (body.replace("{}", "{ int changed; }"),
+                        original.replace("import forge.game.GameEndReason;\n", "")):
+            drift = self.commit_path(path, changed)
+            self.assertIn("native", module.impact(path, self.source, baseline, drift))
+        referenced = original.replace("{}", "{ GameEndReason reason; }")
+        used = self.commit_path(path, referenced)
+        removed = self.commit_path(path, referenced.replace(imports, ""))
+        self.assertIn("native", module.impact(path, self.source, used, removed))
+
     def test_native_image_wrong_source_tree_is_rejected(self):
         self.env["WRONG_NATIVE_TREE"] = "1"
         with self.assertRaises(ValueError):

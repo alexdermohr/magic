@@ -128,6 +128,33 @@ def version_only(source, baseline, target, path):
         return False
 
 
+def unused_optional_loop_import_cleanup_only(source, baseline, target, path):
+    # This explicit build probe already passed in the retained native image.
+    # Reuse only when the committed delta is exactly the two unused imports;
+    # all other edits (including missing source evidence) still require native.
+    if source is None or baseline is None or target is None:
+        return False
+    try:
+        def blob(revision):
+            return subprocess.check_output(
+                ["git", "-C", str(source), "show", f"{revision}:{path}"],
+                stderr=subprocess.PIPE)
+
+        before = blob(baseline)
+        after = blob(target)
+        cleaned = before
+        for line, name in (
+                (b"import forge.game.GameEndReason;\n", b"GameEndReason"),
+                (b"import forge.game.ability.AbilityKey;\n", b"AbilityKey")):
+            if cleaned.splitlines(keepends=True).count(line) != 1 or len(
+                    re.findall(rb"\b" + name + rb"\b", before)) != 1:
+                return False
+            cleaned = cleaned.replace(line, b"", 1)
+        return cleaned == after
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
 def impact(path, source=None, baseline=None, target=None):
     if path.startswith("decks/"):
         return {"decks"}
@@ -177,6 +204,9 @@ def impact(path, source=None, baseline=None, target=None):
         # change must rerun the web overlay tests, but does not change the
         # native runtime jar or OCI contents. Preserve its tested native image.
         if rel == "forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java":
+            return {"web", "webimage"}
+        if (rel == "forge-harness/src/test/java/forge/harness/common/OptionalControllerLoopProbe.java"
+                and unused_optional_loop_import_cleanup_only(source, baseline, target, path)):
             return {"web", "webimage"}
         if (rel.startswith("forge-harness/src/test/") or
                 rel == "forge-harness/src/main/java/forge/harness/common/ActionSpace.java"):
