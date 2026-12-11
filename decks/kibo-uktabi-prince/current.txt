@@ -4,37 +4,37 @@ Commander
 Deck
 1 Gorilla Shaman
 1 Ragavan, Nimble Pilferer
-1 Universal Automaton
+1 Clockwork Percussionist
 1 Masked Vandal
 1 Taurean Mauler
 1 Realmwalker
-1 Bloodline Pretender
-1 Chameleon Colossus
-1 Uktabi Orangutan
+1 Mutable Explorer
+1 Hit-Monkey
+1 Guerrilla Gorilla
 1 Gearbane Orangutan
 1 Yavimaya Steelcrusher
 1 Kogla, the Titan Ape
 1 Kogla and Yidaro
 1 Silverback Elder
-1 Silverback Shaman
+1 Elephant-Mandrill
 1 Roaming Throne
 1 Scrounging Bandar
 1 Maskwood Nexus
 1 Seedborn Muse
 1 Sting, the Glinting Dagger
 1 Thousand-Year Elixir
-1 Illusionist's Bracers
-1 Quest for Renewal
+1 Legolas's Quick Reflexes
+1 Delighted Halfling
 1 Liquimetal Torque
-1 Liquimetal Coating
-1 Descent into Avernus
+1 Manglehorn
+1 Sardian Avenger
 1 Curse of Opulence
-1 Genesis Chamber
+1 Party Dude
 1 Viridian Revel
 1 Hardened Scales
 1 Branching Evolution
 1 The Ozolith
-1 Agitator Ant
+1 Swiftfoot Boots
 1 Kodama of the West Tree
 1 Sol Ring
 1 Arcane Signet
@@ -47,7 +47,7 @@ Deck
 1 Vandalblast
 1 Ancient Grudge
 1 Meltdown
-1 Bane of Progress
+1 Rampaging Yao Guai
 1 Force of Vigor
 1 Beast Within
 1 Chaos Warp
@@ -58,13 +58,13 @@ Deck
 1 Tamiyo's Safekeeping
 1 Greater Good
 1 Return of the Wildspeaker
-1 Rishkar's Expertise
+1 Terrasymbiosis
 1 Garruk's Uprising
 1 The Great Henge
 1 Survival of the Fittest
 1 Champion of Lambholt
 1 Overwhelming Stampede
-1 Unnatural Growth
+1 Eternal Witness
 1 Command Tower
 1 Stomping Ground
 1 Taiga
