@@ -928,6 +928,84 @@ impl SimpleAi {
             && Self::can_cover_colored_cost(&[0, 0, 0, red, 0], &sources)
     }
 
+    // A negative printed-cost estimate is not a general payment proof.
+    // In the reproduced ordinary two-Mountain window there are no other
+    // visible resource or adjustment mechanisms. Restrict the pre-cast
+    // funding veto to that transparent class; unknown rules text, zones,
+    // pending effects and adjusted costs keep the engine-owned path.
+    fn heist_plain_funding_context(&self, source: &CardDto, player_id: &str) -> bool {
+        let Some(view) = self.view.as_ref() else { return false };
+        if source.effective_mana_cost.is_some() || !view.stack.is_empty()
+            || source.commander_tax.is_some_and(|tax| tax != 0)
+            || view.active_plane_names.as_ref().is_some_and(|names| !names.is_empty())
+            || view.players.iter().any(|p| !p.player_keywords.is_empty())
+            || self.complete_own_zone(player_id, ZoneKind::Hand).is_none()
+            || self.complete_own_zone(player_id, ZoneKind::Battlefield).is_none()
+        {
+            return false;
+        }
+        let plain_card = |card: &CardDto| {
+            if card.phased_out || card.is_face_down || card.is_double_faced
+                || !card.granted_keywords.is_empty()
+                || (!card.keywords.is_empty() && !(Self::is_train_heist(card)
+                    && card.keywords.iter().all(|keyword| keyword == "Spree")))
+            {
+                return false;
+            }
+            // Only basic one-mana lands, vanilla cards and the exact
+            // tested spell. A reduction such as Ruby Medallion deliberately
+            // makes this proof unavailable rather than becoming a ban.
+            card.text.trim().is_empty() || Self::is_train_heist(card)
+                || (card.types.iter().any(|ty| ty == "Land")
+                    && ["W", "U", "B", "R", "G"].iter().any(|color|
+                        card.text.trim() == format!("({{T}}: Add {{{color}}}.)")
+                        || card.text.trim() == format!("{{T}}: Add {{{color}}}.")))
+        };
+        view.zones.iter().filter(|z|
+            z.zone == ZoneKind::Battlefield || z.zone == ZoneKind::Command
+                || z.zone == ZoneKind::Graveyard || z.zone == ZoneKind::Exile
+                || (z.zone == ZoneKind::Hand && z.owner_id == player_id))
+            .all(|zone| zone.count == zone.cards.len() && zone.cards.iter().all(|card|
+                matches!(card, CardView::Visible(card) if plain_card(card))))
+    }
+
+    // Cast value can exist independently of a spell's selected mode.
+    // The observed counterexample is a lethal flying attacker before
+    // blockers, with a visible Shark Typhoon trigger and no existing
+    // flying/reach blocker. Do not treat every cast trigger as an excuse
+    // to buy a meaningless modal spell.
+    fn heist_emergency_cast(&self, player_id: &str) -> bool {
+        let Some(view) = self.view.as_ref() else { return false };
+        if view.active_player_id == player_id || view.step != StepKind::CombatDeclareAttackers
+            || !self.heist_visible_funding(player_id, 2, 2)
+        {
+            return false;
+        }
+        let Some(life) = view.players.iter().find(|p| p.id == player_id).map(|p| p.life)
+            else { return false };
+        let own = self.battlefield(player_id).filter(|c| c.controller_id == player_id
+            && !c.phased_out).collect::<Vec<_>>();
+        let shark = own.iter().any(|c| c.identity.name == "Shark Typhoon"
+            && c.text.lines().any(|line| line.trim() ==
+                "Whenever you cast a noncreature spell, create an X/X blue Shark creature token with flying, where X is that spell's mana value."));
+        if !shark || own.iter().any(|c| c.types.iter().any(|ty| ty == "Creature")
+            && !c.tapped && (Self::has_keyword(c, "Flying") || Self::has_keyword(c, "Reach")))
+        {
+            return false;
+        }
+        let incoming = self.opponent_creatures(player_id);
+        let mut attackers = incoming.iter().filter(|c| c.is_attacking
+            && c.attacking_player_id.as_deref() == Some(player_id));
+        let Some(attacker) = attackers.next() else { return false };
+        // One blockable, lethal flyer, not trample or menace. No simulated
+        // damage resolution and no promise that an opponent cannot respond.
+        attackers.next().is_none() && Self::stat(attacker.power.as_deref()) >= life.max(1)
+            && Self::has_keyword(attacker, "Flying")
+            && !Self::has_keyword(attacker, "Trample")
+            && !Self::has_keyword(attacker, "Menace")
+            && !attacker.text.to_ascii_lowercase().contains("can't be blocked")
+    }
+
     fn heist_selection(&self,
         options: &[manabrew_protocol::prompts::choose_from_selection::SelectionOption],
         min: usize, max: usize, source: &CardDto, player_id: &str,
@@ -1033,7 +1111,16 @@ impl SimpleAi {
                 // positive window let the engine's offered cast stand:
                 // printed-cost estimates can miss reductions, alternative
                 // sources and already floating mana.
-                return values.iter().any(|&value| value > 0);
+                if self.heist_emergency_cast(player_id) {
+                    return true;
+                }
+                let useful = values.iter().any(|&value| value > 0);
+                if useful && self.heist_plain_funding_context(card, player_id) {
+                    return values.iter().enumerate().any(|(i, &value)| value > 0
+                        && self.heist_visible_funding(player_id,
+                            1 + Self::HEIST_MODES[i].2, 1 + Self::HEIST_MODES[i].3));
+                }
+                return useful;
             }
         }
         if !self.affordable(card, player_id) {
@@ -5023,6 +5110,7 @@ mod heist_305_tests {
         let mut c = card("heist", "Great Train Heist", "me", "Instant");
         c.mana_cost = "{R}".into();
         c.cmc = 1;
+        c.keywords = vec!["Spree".into()];
         c.text = format!("Spree (Choose one or more additional costs.)\n{}",
             SimpleAi::HEIST_MODES.iter().map(|(cost,effect,_,_)|
                 format!("+ {cost} — {effect}")).collect::<Vec<_>>().join("\n"));
@@ -5122,6 +5210,54 @@ mod heist_305_tests {
         ai.observe(view("me",StepKind::CombatDeclareAttackers,2,0,true));
         assert_eq!(ai.heist_attackers("me").get("them"),Some(&3));
         assert!(!ai.heist_attackers("me").contains_key("other"));
+    }
+
+    #[test]
+    fn heist_plain_board_defers_unfunded_extra_combat_without_rejecting_reduction() {
+        let mut v=view("me",StepKind::CombatEnd,2,0,true);
+        for c in v.zones[1].cards.iter_mut().skip(1) {
+            if let CardView::Visible(c)=c {
+                c.types=vec!["Land".into()];
+                c.text="({T}: Add {R}.)".into();
+                c.identity.name="Mountain".into();
+            }
+        }
+        let mut ai=SimpleAi::new();
+        ai.observe(v.clone());
+        assert!(ai.heist_plain_funding_context(&heist(),"me"));
+        assert!(!cast(&ai,PlayCardMode::Normal));
+        v.players[0].mana_pool.insert(manabrew_protocol::game::ManaColor::Red,2);
+        ai.observe(v.clone());
+        assert!(cast(&ai,PlayCardMode::Normal));
+        v.players[0].mana_pool.clear();
+        let mut reducer=card("ruby","Ruby Medallion","me","Artifact");
+        reducer.text="Red spells you cast cost {1} less to cast.".into();
+        v.zones[1].cards.push(CardView::Visible(reducer));
+        v.zones[1].count+=1;
+        ai.observe(v);
+        assert!(!ai.heist_plain_funding_context(&heist(),"me"));
+        assert!(cast(&ai,PlayCardMode::Normal));
+    }
+
+    #[test]
+    fn heist_emergency_shark_cast_is_not_a_blanket_cast_trigger_bonus() {
+        let mut v=view("them",StepKind::CombatDeclareAttackers,2,0,false);
+        v.players[0].life=1;
+        let mut shark=card("shark","Shark Typhoon","me","Enchantment");
+        shark.text="Whenever you cast a noncreature spell, create an X/X blue Shark creature token with flying, where X is that spell's mana value.".into();
+        v.zones[1].cards.push(CardView::Visible(shark));v.zones[1].count+=1;
+        let mut flyer=card("flyer","Flyer","them","Creature");
+        flyer.power=Some("5".into());flyer.is_attacking=true;
+        flyer.attacking_player_id=Some("me".into());flyer.keywords=vec!["Flying".into()];
+        v.zones[2].cards.push(CardView::Visible(flyer));v.zones[2].count=1;
+        let mut ai=SimpleAi::new();ai.observe(v.clone());
+        assert!(ai.heist_emergency_cast("me"));
+        assert!(cast(&ai,PlayCardMode::Normal));
+        v.players[0].life=40;ai.observe(v.clone());
+        assert!(!ai.heist_emergency_cast("me"));
+        assert!(!cast(&ai,PlayCardMode::Normal));
+        v.players[0].life=1;v.step=StepKind::Main1;ai.observe(v);
+        assert!(!cast(&ai,PlayCardMode::Normal));
     }
 
     #[test]
