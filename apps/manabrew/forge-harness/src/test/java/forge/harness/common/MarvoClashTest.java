@@ -6,6 +6,7 @@ import forge.game.ability.ApiType;
 import forge.game.ability.effects.ClashEffect;
 import forge.game.card.Card;
 import forge.game.player.*;
+import forge.game.phase.PhaseType;
 import forge.game.spellability.SpellAbility;
 import forge.game.trigger.TriggerType;
 import forge.game.zone.ZoneType;
@@ -21,7 +22,7 @@ public final class MarvoClashTest {
     static final class Choice extends PlayerControllerAi {
         final boolean top;
         final Player desired;
-        int reveals=0, opponentChoices=0; String wanted; Set<String> offered=new HashSet<>(); Card target; boolean paid; int attempts; String castName; Integer x; String cost; Set<String> offeredSpellNames=new HashSet<>();
+        int reveals=0, opponentChoices=0; String wanted; Set<String> offered=new HashSet<>(); Card target; boolean paid; boolean nativeAi; int attempts; String castName; Integer x; String cost; Set<String> offeredSpellNames=new HashSet<>();
         Choice(Game g,Player p,boolean top,Player desired){
             super(g,p,new LobbyPlayerAi("probe-"+p.getId(),null));
             this.top=top;this.desired=desired;
@@ -38,7 +39,7 @@ public final class MarvoClashTest {
                 require(sa.getTargetRestrictions().getAllCandidates(sa).contains(target),"target unavailable");
                 sa.getTargets().add(target);
             }
-            paid=ComputerUtil.playStack(sa,player,getGame());
+            paid=nativeAi?super.playSaFromPlayEffect(sa):ComputerUtil.playStack(sa,player,getGame());
             x=sa.getXManaCostPaid();
             System.out.println("MARVO_CAST "+castName+" paid="+paid+" x="+x+" cost="+cost);
             return paid;
@@ -252,9 +253,77 @@ public final class MarvoClashTest {
         require(failures.isEmpty(),"Marvo failures "+failures);
         System.out.println("MARVO_ALL_PASS "+tests.size());
     }
+    static void nativeArchonCase(String label,String cardName,boolean allowed,boolean removeMarvo,boolean nativeAi) {
+        Game g=EtbReplacementProbe.game(); Player p=g.getPlayers().get(0),d=g.getPlayers().get(2);
+        Choice cp=new Choice(g,p,true,d),cd=new Choice(g,d,true,null);
+        p.dangerouslySetController(cp);d.dangerouslySetController(cd);
+        Card m=EtbReplacementProbe.load(g,0,"Marvo, Deep Operative",ZoneType.Battlefield);
+        for(int i=0;i<4;i++)library(g,i,i==0?"Sol Ring":"Island",30);
+        if (!label.equals("empty-board")) {
+            cp.target=EtbReplacementProbe.load(g,2,"Grizzly Bears",ZoneType.Battlefield);
+            EtbReplacementProbe.load(g,2,"Forest",ZoneType.Battlefield);
+            EtbReplacementProbe.load(g,2,"Forest",ZoneType.Hand);
+        }
+        if (label.equals("no-legal-targets")) for (int seat:new int[]{1,2,3})
+            EtbReplacementProbe.load(g,seat,"Leyline of Sanctity",ZoneType.Battlefield);
+        if(nativeAi) {
+            if(label.equals("all-opponents")||label.equals("strongest-with-board")){
+                for(int seat:new int[]{1,3}){
+                    EtbReplacementProbe.load(g,seat,"Forest",ZoneType.Hand);
+                    if(label.equals("all-opponents")) EtbReplacementProbe.load(g,seat,"Grizzly Bears",ZoneType.Battlefield);
+                }
+                if(label.equals("strongest-with-board")) {d.setLife(42,null);g.getPlayers().get(1).setLife(30,null);g.getPlayers().get(3).setLife(31,null);}
+            }
+            for(int i=0;i<5;i++){
+                Card land=EtbReplacementProbe.load(g,0,i%2==0?"Island":"Swamp",ZoneType.Battlefield);
+                land.setTapped(true);
+            }
+            g.getPhaseHandler().devModeSet(PhaseType.COMBAT_DECLARE_ATTACKERS,p);
+        }
+        if(label.equals("additional-positive")) EtbReplacementProbe.load(g,0,"Memnite",ZoneType.Battlefield);
+        Card card=EtbReplacementProbe.load(g,0,cardName,ZoneType.Hand);
+        cp.wanted=card.getName();cp.nativeAi=nativeAi;
+        prepare(g);
+        attack(g,m,d);require(g.getStack().size()==1,"attack stack");
+        g.getStack().resolveStack();flush(g);require(g.getStack().size()==1,"win stack");
+        if(removeMarvo){g.getAction().moveToGraveyard(m,null);flush(g);}
+        int before=p.getCardsIn(ZoneType.Battlefield).size(), life=p.getLife();
+        g.getStack().resolveStack();flush(g);
+        require(cp.attempts<=1,"multiple optional casts");
+        System.out.println("ARCHON_CASE "+label+" paid="+cp.paid+" offered="+cp.offered+" attempts="+cp.attempts);
+        if(nativeAi){
+            require(cp.paid==allowed,label+" expected="+allowed+" paid="+cp.paid);
+            if (allowed) {
+                require(g.getStack().size()==1,"actual free cast missing");
+                int[] beforeLife=g.getPlayers().stream().mapToInt(Player::getLife).toArray();
+                int expectedSeat=(label.equals("one-opponent-with-board")||label.equals("strongest-with-board"))?2:1;
+                g.getStack().resolveStack();flush(g);
+                require(card.isInPlay() || p.getCardsIn(ZoneType.Battlefield).stream().anyMatch(x->x.getName().equals(cardName)),"cast did not resolve");
+                require(g.getStack().size()==1,"actual Archon ETB missing");
+                g.getStack().resolveStack();flush(g);
+                require(g.getPlayers().get(expectedSeat).getLife()==beforeLife[expectedSeat]-3,"wrong opponent for actual ETB");
+                require(p.getLife()==beforeLife[0]+3,"actual ETB life gain");
+                System.out.println("ARCHON_EFFECT_PASS "+label+" target="+expectedSeat);
+            }
+            return;
+        }
+    }
+
+    static void runNativeArchonCases() {
+        for (String label:List.of("one-opponent-with-board","strongest-with-board","all-opponents","empty-board","no-legal-targets"))
+            nativeArchonCase(label,"Archon of Cruelty",!label.equals("no-legal-targets"),false,true);
+        Game g=EtbReplacementProbe.game();Player ai=g.getPlayers().get(0);
+        Card edict=EtbReplacementProbe.load(g,0,"Cruel Edict",ZoneType.Hand);
+        SpellAbility sa=edict.getFirstSpellAbility();sa.setActivatingPlayer(ai);
+        require(!SpellApiToAi.Converter.get(sa).doTriggerNoCostWithSubs(ai,sa,false).willingToPlay(),"empty standalone edict must remain rejected");
+        System.out.println("EMPTY_STANDALONE_EDICT_REJECTED");
+        System.out.println("ARCHON_MULTIPLAYER_PROBE_PASS");
+    }
     public static void main(String[] args){
         GuiBase.setInterface(new HeadlessGuiBase(args.length==0?"forge/forge-gui/":args[0]));
         FModel.initialize(null,prefs->{prefs.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY,true);prefs.setPref(FPref.UI_LANGUAGE,"en-US");return null;});
-        runAll();System.exit(0);
+        if (args.length > 1 && args[1].equals("native-archon")) runNativeArchonCases();
+        else runAll();
+        System.exit(0);
     }
 }
