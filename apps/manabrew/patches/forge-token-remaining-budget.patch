@@ -1,0 +1,42 @@
+diff --git a/forge-game/src/main/java/forge/game/Game.java b/forge-game/src/main/java/forge/game/Game.java
+--- a/forge-game/src/main/java/forge/game/Game.java
++++ b/forge-game/src/main/java/forge/game/Game.java
+@@ -1242,25 +1242,27 @@
+      *  calibration note above. */
+     public static final int DEFAULT_RUNAWAY_CAP_PER_TURN = 25_000;
+ 
+-    // The per-turn caps bound memory, not time. Every token that enters
+-    // rescans the statics of a board that just grew by one, so a doubling
+-    // loop (Exalted Sunborn copied by Ghired) makes the turn quadratic:
+-    // 767 tokens in twenty minutes, the 25k cap never reached, the game
+-    // never back at priority. Clamping the count does not help either: a
+-    // board of a hundred doublers makes every later decision take minutes.
+-    // So one effect asking for more copies of a token than this trips the
+-    // same Draw. No printed effect asks for a hundred copies of one token.
+-    public static final int DEFAULT_RUNAWAY_TOKENS_PER_EFFECT = 100;
++    // Token requests are bounded by the remaining native per-turn allocation
++    // budget, not an arbitrary number of identical copies. A finalized batch
++    // also checks the aggregate cost before any allocation. Positive explicit
++    // per-cell caps remain available for conservative host policy/diagnosis.
++    // The separate actual allocation, trigger, queue and priority guards
++    // still bound cascades. A budget trip is not a proof of an infinite loop.
++    public static final int DEFAULT_RUNAWAY_TOKENS_PER_EFFECT = 0;
+ 
+     private static volatile int runawayTokensPerEffectCap = DEFAULT_RUNAWAY_TOKENS_PER_EFFECT;
+ 
+     public static void setRunawayTokensPerEffectCap(final int cap) {
+-        runawayTokensPerEffectCap = cap > 0 ? cap : Integer.MAX_VALUE;
++        runawayTokensPerEffectCap = Math.max(0, cap);
+     }
+ 
+     public void recordTokenRequest(final int count) {
+         resetRunawayWindowOnTurnChange();
+-        checkRunawayCap(count, runawayTokensPerEffectCap, "copies of one token from one effect");
++        if (runawayTokensPerEffectCap > 0) {
++            checkRunawayCap(count, runawayTokensPerEffectCap, "copies of one token from one effect");
++        }
++        checkRunawayCap((long) cardsCreatedThisTurn + Math.max(0, count),
++                runawayCardsPerTurnCap, "cards created or requested by token batch");
+     }
+ 
+     // A finalized token table has a finite minimum allocation cost.

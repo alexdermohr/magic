@@ -1,0 +1,84 @@
+diff --git a/forge-game/src/main/java/forge/game/GameAction.java b/forge-game/src/main/java/forge/game/GameAction.java
+--- a/forge-game/src/main/java/forge/game/GameAction.java
++++ b/forge-game/src/main/java/forge/game/GameAction.java
+@@ -558,10 +558,23 @@
+ 
+         copied.updateStateForView();
+ 
+-        // we don't want always trigger before counters are placed
++        // Only a fresh ordinary token with no counter work can
++        // reuse the existing full static-pass proof. New state triggers are
++        // checked again after the normal active-trigger registration.
++        final boolean candidate = copied.isRealToken() && zoneFrom == null
++                && zoneTo.is(ZoneType.Battlefield) && mergedCards == null && !suppress
++                && table.isEmpty() && game.getCombat() == null
++                && game.getTriggerHandler().canRepeatFrozenStaticPass();
+         game.getTriggerHandler().suppressMode(TriggerType.Always);
+-        // Need to apply any static effects to produce correct triggers
+-        checkStaticAbilities();
++        final boolean proved;
++        if (candidate) {
++            proved = checkStaticAbilitiesImpl(true, Sets.newHashSet(),
++                    CardCollection.EMPTY, null, true);
++        } else {
++            checkStaticAbilities();
++            proved = false;
++        }
++        final long repeatVersion = game.getStateVersion();
+ 
+         // needed for counters + ascend
+         if (!suppress && toBattlefield) {
+@@ -569,12 +582,19 @@
+         }
+ 
+         // do ETB counters after zone add
++        final boolean emptyCounters = table.isEmpty();
+         table.replaceCounterEffect(game, null, true, true, params);
+ 
+         game.getTriggerHandler().clearSuppression(TriggerType.Always);
+ 
+-        // update static abilities after etb counters have been placed
+-        checkStaticAbilities();
++        // No change in state between the two native passes. Keep the second
++        // trigger pulse and the exact affected-card notification; do not
++        // re-apply the already proved derived continuous effects.
++        if (!proved || !emptyCounters || !table.isEmpty()
++                || game.getStateVersion() != repeatVersion
++                || !repeatProvenRealTokenPass()) {
++            checkStaticAbilities();
++        }
+ 
+         // CR 603.6b
+         if (toBattlefield) {
+@@ -1406,6 +1426,31 @@
+         } finally {
+             game.getTracker().unfreeze();
+             game.getTracker().releaseChangeVersion();
++        }
++        return true;
++    }
++
++    private boolean repeatProvenRealTokenPass() {
++        if (isCheckingStaticAbilitiesOnHold() || game.isGameOver()
++                || game.getCombat() != null
++                || !game.getTriggerHandler().canRepeatFrozenStaticPass()) {
++            return false;
++        }
++        game.getReplacementHandler().invalidateManaProbeScope();
++        final Set<Card> affected = Sets.newHashSet();
++        for (final StaticEffect effect : game.getStaticEffects().getEffects()) {
++            effect.getAffectedCards().forEach(affected::add);
++        }
++        game.getTracker().freeze();
++        game.getTracker().holdChangeVersion();
++        try {
++            runStaticAbilityTriggers();
++            if (!affected.isEmpty()) {
++                game.fireEvent(new GameEventCardStatsChanged(affected));
++            }
++        } finally {
++            game.getTracker().unfreeze();
++            game.getTracker().releaseChangeVersion();
+         }
+         return true;
+     }

@@ -138,6 +138,17 @@ public final class EtbReplacementProbe {
         require(c.isInPlay()&&c.getOwner()==q&&c.getController()==p&&c.getName().equals("Essence of the Wild"),"control then copy actual "+c.getName()+" owner="+c.getOwner()+" controller="+c.getController());
         System.out.println("ETB_WITNESS control-copy name="+c.getName()+" owner="+c.getOwner().getId()+" controller="+c.getController().getId());
     }
+    public static final class EventWitness {
+        final StringBuilder ids = new StringBuilder();
+        @com.google.common.eventbus.Subscribe
+        public void stats(forge.game.event.GameEventCardStatsChanged e) {
+            ids.append('[');
+            for (var c : e.cards()) ids.append(c.getId()).append(':')
+                    .append(c.getCurrentState().getPower()).append('/')
+                    .append(c.getCurrentState().getToughness()).append(';');
+            ids.append(']');
+        }
+    }
     static void tokenEntry(String label,String effect,int owner,boolean freeze,boolean tapped,int counters,String name,int expectedQueue){
         Game g=EtbReplacementProbe.game();
         Player p=g.getPlayers().get(0);
@@ -161,7 +172,21 @@ public final class EtbReplacementProbe {
         if(label.equals("command")) girl.getStaticCommandList().add(new Object[]{
                 "1", "EQ2", girl, (forge.GameCommand) () -> { throw new AssertionError("nonmatching static command"); }});
         if(freeze)g.getStack().freezeStack(null);
+        EventWitness events = new EventWitness();
+        g.subscribeToEvents(events);
         new TokenEffect().resolve(sa);
+        // Verify the event pulse, including fallback with counters or dynamic effects.
+        String expectedEvents = switch (label) {
+            case "renata" -> "[2:5/3;][4:2/2;][2:5/3;]";
+            case "essence" -> "[4:6/6;][4:6/6;]";
+            case "dynamic" -> "[1:4/4;4:1/1;][1:5/5;4:2/2;]";
+            case "svar-unknown", "trigger-unknown" -> "[1:4/4;3:1/1;][1:4/4;3:1/1;]";
+            case "trigger-known" -> "[1:4/4;2:4/3;4:1/1;][1:4/4;2:4/3;4:1/1;]";
+            case "mana-grant" -> "[1:4/4;4:1/1;][1:4/4;4:1/1;]";
+            default -> "";
+        };
+        require(expectedEvents.equals(events.ids.toString()), label+" event pulse "+events.ids);
+        System.out.println("REAL_EVENT_WITNESS "+label+" "+events.ids);
         int queued=g.getTriggerHandler().getWaitingTriggerCount();
         List<Card> tokens=p.getCardsIn(ZoneType.Battlefield).stream().filter(Card::isToken).toList();
         require(tokens.size()==1,"token count "+label+" "+tokens.size());
@@ -170,7 +195,25 @@ public final class EtbReplacementProbe {
         require(t.getCounters(CounterEnumType.P1P1)==counters,label+" counters");
         require(t.getName().equals(name),label+" name "+t.getName());
         require(queued==expectedQueue,label+" queued "+queued);
+        if (label.equals("mana-grant")) {
+            require(t.getManaAbilities().size()==1 && girl.getManaAbilities().size()==1,
+                    "continuous mana grant must remain available on both creatures");
+        }
+        if (label.equals("trigger-known")) {
+            require(t.getTriggers().stream().anyMatch(tr -> tr.getMode()==forge.game.trigger.TriggerType.CounterTypeAddedAll),
+                    "continuous counter trigger must remain on the entrant");
+        }
         System.out.println("TOKEN_ETB_WITNESS "+label+" "+t.getName()+" tapped="+t.isTapped()+" counters="+t.getCounters(CounterEnumType.P1P1)+" queued="+queued+" pt="+t.getNetPower()+"/"+t.getNetToughness());
+        // Affected-card/queue witnesses already exist. Compare real grants,
+        // stable IDs, ability text and trigger identity as well, since merely
+        // equal visible P/T does not prove equivalent future choices.
+        for (Card c : g.getPlayers().stream().flatMap(pl -> pl.getCardsIn(ZoneType.Battlefield).stream()).sorted(java.util.Comparator.comparingInt(Card::getId)).toList()) {
+            StringBuilder w = new StringBuilder();
+            for (var a : c.getSpellAbilities()) w.append(" A").append(a.getId()).append(':').append(a.getApi()).append(':').append(a.getDescription());
+            for (var tr : c.getTriggers()) w.append(" T").append(tr.getId()).append(':').append(tr.getMode()).append(':').append(tr.toString());
+            System.out.println("POST_ETB_IDENTITY " + label + " " + c.getId() + " " + c.getName() + w);
+        }
+        System.out.println("POST_ETB_VERSION " + label + " " + g.getStateVersion());
         if(freeze)g.getStack().unfreezeStack();
         require(!g.isGameOver(),"game over "+label);
     }
@@ -199,6 +242,7 @@ public final class EtbReplacementProbe {
         tests.put("token-svar-known",()->tokenEntry("svar-known","Buster Sword",0,true,false,0,"Squirrel Token",11));
         tests.put("token-svar-unknown",()->tokenEntry("svar-unknown",null,0,true,false,0,"Squirrel Token",11));
         tests.put("token-trigger-known",()->tokenEntry("trigger-known","Danny Pink",0,true,false,0,"Squirrel Token",11));
+        tests.put("token-mana-grant",()->tokenEntry("mana-grant","Cryptolith Rite",0,true,false,0,"Squirrel Token",11));
         tests.put("token-trigger-unknown",()->tokenEntry("trigger-unknown",null,0,true,false,0,"Squirrel Token",11));
         int pass=0;
         for(var test:tests.entrySet()) {
