@@ -837,10 +837,146 @@ impl SimpleAi {
         Some(chosen)
     }
 
+    const HEIST_MODES: [(&'static str, &'static str, i32, i32); 3] = [
+        ("{2}{R}", "Untap all creatures you control. If it's your combat phase, there is an additional combat phase after this phase.", 3, 1),
+        ("{2}", "Creatures you control get +1/+0 and gain first strike until end of turn.", 2, 0),
+        ("{R}", "Choose target opponent. Whenever a creature you control deals combat damage to that player this turn, create a tapped Treasure token.", 1, 1),
+    ];
+
+    fn is_train_heist(card: &CardDto) -> bool {
+        card.identity.name == "Great Train Heist" && card.mana_cost == "{R}"
+            && card.text.lines().any(|line| line.trim() == "Spree (Choose one or more additional costs.)")
+            && Self::HEIST_MODES.iter().all(|(cost, effect, _, _)|
+                card.text.lines().any(|line| line.trim() == format!("+ {cost} — {effect}")))
+    }
+
+    fn heist_attackers(&self, player_id: &str) -> HashMap<String, i32> {
+        let mut targets = HashMap::new();
+        let Some(view) = self.view.as_ref() else { return targets };
+        for card in self.battlefield(player_id).filter(|card|
+            card.controller_id == player_id && !card.phased_out && card.is_attacking
+                && Self::stat(card.power.as_deref()) > 0) {
+            let Some(target) = card.attack_target_id.as_ref().or(card.attacking_player_id.as_ref())
+                else { continue };
+            if target == player_id || !view.players.iter().any(|p| p.id == *target
+                && p.status == manabrew_protocol::game::PlayerStatus::Playing) {
+                continue;
+            }
+            // Prefer a currently unblocked attacker; this is a utility
+            // estimate, not a promise of future combat damage.
+            let blocked = view.combat_assignments.iter().any(|a| a.attacker_id == card.id);
+            let weight = if blocked { 1 } else { 3 };
+            *targets.entry(target.clone()).or_insert(0) += weight;
+        }
+        targets
+    }
+
+    fn heist_values(&self, player_id: &str) -> Option<[i32; 3]> {
+        self.complete_own_zone(player_id, ZoneKind::Battlefield)?;
+        let view = self.view.as_ref()?;
+        let own_turn = view.active_player_id == player_id;
+        let combat = matches!(view.step, StepKind::CombatBegin | StepKind::CombatDeclareAttackers
+            | StepKind::CombatDeclareBlockers | StepKind::CombatFirstStrikeDamage
+            | StepKind::CombatDamage | StepKind::CombatEnd);
+        let before_damage = matches!(view.step, StepKind::CombatDeclareAttackers
+            | StepKind::CombatDeclareBlockers | StepKind::CombatFirstStrikeDamage);
+        let own = self.battlefield(player_id).filter(|card|
+            card.controller_id == player_id && !card.phased_out
+                && card.types.iter().any(|ty| ty == "Creature")).collect::<Vec<_>>();
+        let extra_power: i32 = own.iter().filter(|card|
+            !card.summoning_sick || Self::has_keyword(card, "Haste"))
+            .map(|card| Self::stat(card.power.as_deref()).clamp(0, 20)).sum();
+        let attackers = self.heist_attackers(player_id);
+        let attacking = own.iter().any(|c| c.is_attacking);
+        let incoming = !own_turn && self.opponent_creatures(player_id).iter().any(|c|
+            c.is_attacking && c.attacking_player_id.as_deref() == Some(player_id));
+        let can_untap_blocker = incoming && view.step == StepKind::CombatDeclareAttackers
+            && own.iter().any(|c| c.tapped);
+        let blocking = view.combat_assignments.iter().any(|a|
+            own.iter().any(|card| card.id == a.blocker_id));
+        let untap = if own_turn && combat && extra_power > 0 {
+            60 + extra_power.min(20) * 8
+        } else if can_untap_blocker {
+            80
+        } else { 0 };
+        let pump = if before_damage && (attacking || blocking) {
+            45 + own.iter().filter(|c| c.is_attacking
+                || view.combat_assignments.iter().any(|a| a.blocker_id == c.id)).count().min(20) as i32 * 8
+        } else { 0 };
+        let treasure = if own_turn && before_damage {
+            attackers.values().copied().max().unwrap_or(0) * 12
+        } else { 0 };
+        Some([untap, pump, treasure])
+    }
+
+    // Reuse the ordinary visible-mana estimate, including the floating pool.
+    // These are printed costs, not the engine's full adjusted payment offer.
+    // Never use an estimate of missing mana as proof that a discounted or
+    // unusual legal spell is uncastable.
+    fn heist_visible_funding(&self, player_id: &str, total: i32, red: i32) -> bool {
+        use manabrew_protocol::game::ManaColor;
+        let Some(player) = self.view.as_ref().and_then(|v|
+            v.players.iter().find(|p| p.id == player_id)) else { return false };
+        let pool_total: i32 = player.mana_pool.values().map(|n| (*n).min(1000) as i32).sum();
+        let pool_red = player.mana_pool.get(&ManaColor::Red).copied().unwrap_or(0).min(1000) as i32;
+        let mut sources = self.colored_mana_sources(player_id);
+        if pool_red > 0 {
+            sources.push(([0, 0, 0, pool_red, 0], 0, pool_red));
+        }
+        let (_, _, board_total) = self.mana_sources(player_id);
+        board_total + pool_total >= total
+            && Self::can_cover_colored_cost(&[0, 0, 0, red, 0], &sources)
+    }
+
+    fn heist_selection(&self,
+        options: &[manabrew_protocol::prompts::choose_from_selection::SelectionOption],
+        min: usize, max: usize, source: &CardDto, player_id: &str,
+    ) -> Option<Vec<usize>> {
+        if !Self::is_train_heist(source) || source.controller_id != player_id
+            || min != 1 || max < min || options.is_empty() || options.len() > 3
+            || options.iter().any(|o| o.weight != 1 || o.can_repeat) {
+            return None;
+        }
+        let modes = options.iter().map(|o| Self::HEIST_MODES.iter().position(|m|
+            o.label.trim() == m.1)).collect::<Option<Vec<_>>>()?;
+        if modes.iter().copied().collect::<HashSet<_>>().len() != modes.len() {
+            return None;
+        }
+        let values = self.heist_values(player_id)?;
+        let mut best: Option<((bool, bool, i32, i32), Vec<usize>)> = None;
+        for mask in 1usize..(1 << modes.len()) {
+            let chosen = (0..modes.len()).filter(|i| mask & (1 << i) != 0).collect::<Vec<_>>();
+            if chosen.len() > max { continue }
+            // Mandatory fallback: prefer one inexpensive mode if no useful
+            // mode is visible. Never buy gratuitous extra modes or return
+            // an illegal empty selection.
+            if chosen.len() > 1 && chosen.iter().any(|&i| values[modes[i]] <= 0) {
+                continue;
+            }
+            let total = 1 + chosen.iter().map(|&i| Self::HEIST_MODES[modes[i]].2).sum::<i32>();
+            let red = 1 + chosen.iter().map(|&i| Self::HEIST_MODES[modes[i]].3).sum::<i32>();
+            let fits = self.heist_visible_funding(player_id, total, red);
+            // Ranking is conservative, not a second legality check. On
+            // unknown/reduced costs retain a useful mandatory choice and
+            // leave confirmation/cancellation to the existing payment path.
+            if !fits && chosen.len() > 1 { continue }
+            let utility = chosen.iter().map(|&i| values[modes[i]]).sum::<i32>();
+            let net = if fits { utility - 12 * total } else { -total };
+            let score = (utility > 0, fits, net, -total);
+            if best.as_ref().is_none_or(|(old, _)| score > *old) {
+                best = Some((score, chosen));
+            }
+        }
+        best.map(|(_, chosen)| chosen)
+    }
+
     fn modal_selection(&self, options: &[manabrew_protocol::prompts::choose_from_selection::SelectionOption],
                        min: usize, max: usize, source: Option<&CardDto>,
                        player_id: &str) -> Option<Vec<usize>> {
         let source = source?;
+        if let Some(chosen) = self.heist_selection(options, min, max, source, player_id) {
+            return Some(chosen);
+        }
         if let Some(chosen) = self.pawn_modal_selection(options, min, max, source, player_id) {
             return Some(chosen);
         }
@@ -880,7 +1016,7 @@ impl SimpleAi {
     }
 
     fn sane(&self, action: &AvailableAction, player_id: &str) -> bool {
-        let AvailableActionKind::Cast { card_id, .. } = &action.kind else {
+        let AvailableActionKind::Cast { card_id, mode, .. } = &action.kind else {
             return true;
         };
         if self.is_land_play(action) {
@@ -889,6 +1025,17 @@ impl SimpleAi {
         let Some(card) = self.card(card_id) else {
             return true;
         };
+        if Self::is_train_heist(card) && matches!(mode, manabrew_protocol::prompts::common::PlayCardMode::Normal) {
+            if let Some(values) = self.heist_values(player_id) {
+                // In the five real pre-combat main-phase failures none of
+                // the offered effects had current tactical value. Defer
+                // before initiating the obligatory modal prompt. For a
+                // positive window let the engine's offered cast stand:
+                // printed-cost estimates can miss reductions, alternative
+                // sources and already floating mana.
+                return values.iter().any(|&value| value > 0);
+            }
+        }
         if !self.affordable(card, player_id) {
             return false;
         }
@@ -2508,6 +2655,9 @@ impl BotAgent for SimpleAi {
                     .and_then(Self::damage_amount)
                     .or_else(|| prompt.source_card.as_ref().and_then(|card| Self::damage_amount(&card.text)));
                 let mut candidates = candidates;
+                let heist_targets = prompt.source_card.as_ref().filter(|card|
+                    Self::is_train_heist(card) && candidates.iter().all(|t| t.kind == TargetKind::Player))
+                    .map(|_| self.heist_attackers(&deciding_player_id));
                 let counter_score = |target: &TargetRef| {
                     (intent == TargetingIntent::Counter && target.kind == TargetKind::Spell)
                         .then(|| self.view.as_ref()?.stack.iter()
@@ -2526,8 +2676,11 @@ impl BotAgent for SimpleAi {
                         Some(damage) if hostile => {
                             self.damage_target_score(target, &deciding_player_id, damage)
                         }
-                        _ => counter_score(target).unwrap_or_else(||
-                            self.target_score(target, &deciding_player_id, hostile)),
+                        _ => counter_score(target).unwrap_or_else(|| {
+                            let ordinary = self.target_score(target, &deciding_player_id, hostile);
+                            heist_targets.as_ref().and_then(|targets| targets.get(&target.id))
+                                .map_or(ordinary, |value| ordinary.saturating_add(value.saturating_mul(100_000)))
+                        }),
                     })
                 });
                 Some(PromptOutput::ChooseBoardTargets(ChooseBoardTargetsOutput::BoardTargets {
@@ -4848,5 +5001,146 @@ mod mode_utility_292_tests {
         assert_eq!(ai.counter_value(&own, "me",
             "counter target spell. its controller may draw two cards. you draw a card."),
             Some(500));
+    }
+}
+
+#[cfg(test)]
+mod heist_305_tests {
+    use super::*;
+    use manabrew_protocol::game::{PlayerDto, ZoneDto, CombatAssignmentDto};
+    use manabrew_protocol::prompts::choose_from_selection::SelectionOption;
+    use manabrew_protocol::prompts::common::PlayCardMode;
+    use serde_json::json;
+
+    fn card(id: &str, name: &str, owner: &str, ty: &str) -> CardDto {
+        CardDto { id: id.into(), identity: manabrew_protocol::game::CardIdentity {
+            name: name.into(), ..Default::default()
+        }, controller_id: owner.into(), owner_id: owner.into(),
+            types: vec![ty.into()], ..Default::default() }
+    }
+
+    fn heist() -> CardDto {
+        let mut c = card("heist", "Great Train Heist", "me", "Instant");
+        c.mana_cost = "{R}".into();
+        c.cmc = 1;
+        c.text = format!("Spree (Choose one or more additional costs.)\n{}",
+            SimpleAi::HEIST_MODES.iter().map(|(cost,effect,_,_)|
+                format!("+ {cost} — {effect}")).collect::<Vec<_>>().join("\n"));
+        c
+    }
+
+    fn options() -> Vec<SelectionOption> {
+        SimpleAi::HEIST_MODES.iter().map(|(_,effect,_,_)|
+            SelectionOption { label: (*effect).into(), weight: 1, can_repeat: false }).collect()
+    }
+
+    fn player(id: &str, red: u32) -> PlayerDto {
+        serde_json::from_value(json!({
+            "id":id,"name":id,"status":"playing","isHuman":false,"life":40,
+            "counters":{},"manaPool":{"R":red},"commanderDamage":{},
+            "hasCityBlessing":false,"hasEnduringStory":false,"ringLevel":0,"speed":0
+        })).unwrap()
+    }
+
+    fn zone(owner: &str, kind: ZoneKind, cards: Vec<CardDto>) -> ZoneDto {
+        ZoneDto { owner_id: owner.into(), zone:kind, count:cards.len(),
+            cards:cards.into_iter().map(CardView::Visible).collect() }
+    }
+
+    fn view(active: &str, step: StepKind, bananas: usize, red: u32, attacking: bool) -> GameViewDto {
+        let mut creature = card("creature","My creature","me","Creature");
+        creature.power=Some("5".into()); creature.toughness=Some("5".into());
+        creature.tapped=attacking; creature.is_attacking=attacking;
+        creature.attack_target_id=attacking.then(||"them".into());
+        let mut own=vec![creature];
+        for i in 0..bananas {
+            let mut mana=card(&format!("banana{i}"),"Banana","me","Artifact");
+            mana.text="{T}, Sacrifice this artifact: Add {R} or {G}. You gain 2 life.".into();
+            own.push(mana);
+        }
+        GameViewDto { active_player_id:active.into(), priority_player_id:"me".into(),step,
+            players:vec![player("me",red),player("them",0),player("other",0)],
+            zones:vec![zone("me",ZoneKind::Hand,vec![heist()]),
+                zone("me",ZoneKind::Battlefield,own),
+                zone("them",ZoneKind::Battlefield,vec![]),
+                zone("other",ZoneKind::Battlefield,vec![])], ..Default::default() }
+    }
+
+    fn cast(ai:&SimpleAi, mode: PlayCardMode) -> bool {
+        ai.sane(&AvailableAction { id:"cast".into(), kind:AvailableActionKind::Cast {
+            card_id:"heist".into(), mode, label:"Cast Great Train Heist".into(), face_index:None
+        }},"me")
+    }
+
+    #[test]
+    fn heist_defers_wasteful_main_phase_cast_but_preserves_mandatory_choice() {
+        for (active,bananas) in [("them",1),("them",3),("them",4),("me",2)] {
+            let mut ai=SimpleAi::new();
+            ai.observe(view(active,StepKind::Main1,bananas,0,false));
+            assert!(!cast(&ai,PlayCardMode::Normal));
+            assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![2]));
+        }
+    }
+
+    #[test]
+    fn heist_combines_printed_base_and_additional_cost_and_floating_red() {
+        let mut ai=SimpleAi::new();
+        ai.observe(view("me",StepKind::CombatDeclareAttackers,1,0,true));
+        assert!(!ai.heist_visible_funding("me",2,2));
+        assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![2]));
+        ai.observe(view("me",StepKind::CombatDeclareAttackers,1,1,true));
+        assert!(ai.heist_visible_funding("me",2,2));
+        assert!(!ai.heist_visible_funding("me",4,2));
+        assert!(cast(&ai,PlayCardMode::Normal));
+        assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![2]));
+        ai.observe(view("me",StepKind::CombatDeclareAttackers,4,0,true));
+        assert!(ai.heist_visible_funding("me",4,2));
+        assert!(!ai.heist_visible_funding("me",5,3));
+        assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![0]));
+        ai.observe(view("me",StepKind::CombatDeclareAttackers,6,0,true));
+        let chosen=ai.heist_selection(&options(),1,3,&heist(),"me").unwrap();
+        assert_eq!(chosen,vec![0,1]);
+        assert!(ai.heist_visible_funding("me",6,2));
+    }
+
+    #[test]
+    fn heist_keeps_actual_defensive_combat_and_treasure_target() {
+        let mut v=view("them",StepKind::CombatDeclareAttackers,4,0,false);
+        if let CardView::Visible(c)=&mut v.zones[1].cards[0] { c.tapped=true; }
+        let mut enemy=card("enemy","Enemy","them","Creature");
+        enemy.is_attacking=true; enemy.attacking_player_id=Some("me".into());
+        enemy.power=Some("5".into());
+        v.zones[2].cards.push(CardView::Visible(enemy));v.zones[2].count=1;
+        let mut ai=SimpleAi::new();ai.observe(v.clone());
+        assert!(cast(&ai,PlayCardMode::Normal));
+        assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![0]));
+        v.step=StepKind::CombatDeclareBlockers;
+        v.combat_assignments=vec![CombatAssignmentDto{attacker_id:"enemy".into(),blocker_id:"creature".into()}];
+        ai.observe(v);
+        assert!(cast(&ai,PlayCardMode::Normal));
+        assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![1]));
+        ai.observe(view("me",StepKind::CombatDeclareAttackers,2,0,true));
+        assert_eq!(ai.heist_attackers("me").get("them"),Some(&3));
+        assert!(!ai.heist_attackers("me").contains_key("other"));
+    }
+
+    #[test]
+    fn heist_unknown_costs_and_other_spree_cards_are_not_banned() {
+        let mut ai=SimpleAi::new();
+        let mut v=view("me",StepKind::CombatEnd,1,0,true);
+        if let CardView::Visible(c)=&mut v.zones[0].cards[0] {
+            c.effective_mana_cost=Some("{0}".into());
+        }
+        ai.observe(v);
+        assert!(cast(&ai,PlayCardMode::Normal));
+        // Still return the useful offered mandatory effect despite the
+        // incomplete printed-cost estimate; payment stays engine-owned.
+        assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![0]));
+        let mut other=heist();other.identity.name="Different Spree".into();
+        assert_eq!(ai.heist_selection(&options(),1,3,&other,"me"),None);
+        let mut reversed=options();reversed.reverse();
+        assert_eq!(ai.heist_selection(&reversed,1,3,&heist(),"me"),Some(vec![2]));
+        reversed[0].weight=2;
+        assert_eq!(ai.heist_selection(&reversed,1,3,&heist(),"me"),None);
     }
 }
