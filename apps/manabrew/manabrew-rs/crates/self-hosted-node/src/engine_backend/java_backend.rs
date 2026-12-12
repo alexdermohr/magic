@@ -1704,25 +1704,8 @@ fn run_hosted_engine_game_inner(
         (session, None, 0)
     };
 
-    struct SessionGuard {
-        engine: ForgeEngine,
-        session_id: String,
-        armed: std::cell::Cell<bool>,
-    }
-    impl Drop for SessionGuard {
-        fn drop(&mut self) {
-            if self.armed.get() {
-                if let Err(error) = self.engine.abort_game(&self.session_id) {
-                    warn!(session_id = %self.session_id, %error, "failed to abort java session; context may leak");
-                }
-            }
-        }
-    }
-    let guard = SessionGuard {
-        engine: engine.clone(),
-        session_id: session_id.clone(),
-        armed: std::cell::Cell::new(true),
-    };
+    // Hosted games own a dedicated worker. Dropping the engine kills and reaps
+    // it on every exit, even if cancellation has already closed the RPC transport.
 
     // A real committed boundary must exist before any state/prompt is exposed.
     let mut recovery = match (resumed, recovery_root.as_deref()) {
@@ -2105,7 +2088,6 @@ fn run_hosted_engine_game_inner(
             } else {
                 engine.end_game(&session_id)?;
             }
-            guard.armed.set(false);
             return Ok(false);
         }
 
