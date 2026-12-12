@@ -883,8 +883,16 @@ impl SimpleAi {
         let own = self.battlefield(player_id).filter(|card|
             card.controller_id == player_id && !card.phased_out
                 && card.types.iter().any(|ty| ty == "Creature")).collect::<Vec<_>>();
+        // Heist untaps creatures now, not at the start of the added combat.
+        // Before attackers are declared, an already untapped ordinary
+        // attacker gets no extra attack from casting this mode yet. A tapped
+        // attack-ready creature can regain its first attack, and vigilance
+        // can preserve readiness for both combats. After declaration the
+        // additional combat can use creatures untapped by this spell.
         let extra_power: i32 = own.iter().filter(|card|
             !card.summoning_sick || Self::has_keyword(card, "Haste"))
+            .filter(|card| view.step != StepKind::CombatBegin
+                || card.tapped || Self::has_keyword(card, "Vigilance"))
             .map(|card| Self::stat(card.power.as_deref()).clamp(0, 20)).sum();
         let attackers = self.heist_attackers(player_id);
         let attacking = own.iter().any(|c| c.is_attacking);
@@ -5168,6 +5176,57 @@ mod heist_305_tests {
             assert!(!cast(&ai,PlayCardMode::Normal));
             assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![2]));
         }
+    }
+
+    #[test]
+    fn heist_combat_begin_defers_extra_combat_for_ordinary_untapped_attacker() {
+        let mut ai=SimpleAi::new();
+        ai.observe(view("me",StepKind::CombatBegin,4,0,false));
+        assert_eq!(ai.heist_values("me"),Some([0,0,0]));
+        assert!(!cast(&ai,PlayCardMode::Normal));
+        // A mandatory selection remains legal and inexpensive.
+        assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),Some(vec![2]));
+    }
+
+    #[test]
+    fn heist_combat_begin_preserves_real_untap_or_vigilance_benefit() {
+        for (tapped,vigilance,granted,sick,haste,expected) in [
+            (true,false,false,false,false,true),
+            (false,true,false,false,false,true),
+            (false,true,true,false,false,true),
+            (true,false,false,true,false,false),
+            (true,false,false,true,true,true),
+            (false,true,false,true,false,false),
+        ] {
+            let mut v=view("me",StepKind::CombatBegin,4,0,false);
+            if let CardView::Visible(c)=&mut v.zones[1].cards[0] {
+                c.tapped=tapped;
+                c.summoning_sick=sick;
+                if vigilance {
+                    // Both snapshot producers expose effective keywords here.
+                    c.keywords.push("Vigilance".into());
+                    if granted { c.granted_keywords.push("Vigilance".into()); }
+                }
+                if haste { c.keywords.push("Haste".into()); }
+            }
+            let mut ai=SimpleAi::new();ai.observe(v);
+            assert_eq!(ai.heist_values("me").unwrap()[0]>0,expected,
+                "tapped={tapped} vigilance={vigilance} granted={granted} sick={sick} haste={haste}");
+            assert_eq!(cast(&ai,PlayCardMode::Normal),expected);
+            assert_eq!(ai.heist_selection(&options(),1,3,&heist(),"me"),
+                Some(if expected {vec![0]} else {vec![2]}));
+        }
+    }
+
+    #[test]
+    fn heist_combat_begin_counts_only_marginal_attack_power() {
+        let mut v=view("me",StepKind::CombatBegin,4,0,false);
+        let mut tapped=card("tapped","Tapped creature","me","Creature");
+        tapped.tapped=true;tapped.power=Some("2".into());
+        v.zones[1].cards.push(CardView::Visible(tapped));v.zones[1].count+=1;
+        let mut ai=SimpleAi::new();ai.observe(v);
+        assert_eq!(ai.heist_values("me"),Some([76,0,0]));
+        assert!(cast(&ai,PlayCardMode::Normal));
     }
 
     #[test]
