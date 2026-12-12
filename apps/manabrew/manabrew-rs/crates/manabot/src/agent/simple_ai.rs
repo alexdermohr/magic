@@ -1621,6 +1621,9 @@ impl SimpleAi {
             }
             AvailableActionKind::ActivateAbility(info) if !info.is_mana_ability => {
                 let text = info.description.to_ascii_lowercase();
+                if let Some(gain) = self.conversion_gain(info, player_id) {
+                    return 120 + gain.clamp(0, 40);
+                }
                 if text.contains("search your library") {
                     240
                 } else if text.contains("draw") || text.contains("create") {
@@ -1967,7 +1970,197 @@ impl SimpleAi {
         !self.pending_draw(player_id) && Self::life_in_danger(player.life, cost, false)
     }
 
+
+    // This exact temporary type change does not itself increase combat power.
+    // Recognize only the observed tap-cost ability and two complete ETB
+    // patterns. Unknown uses keep the ordinary policy.
+    const ARTIFACT_CONVERSION: &'static str =
+        "{T}: Target nonland permanent becomes an artifact in addition to its other types until end of turn.";
+
+    fn artifact_entry_sacrifice(card: &CardDto) -> Option<bool> {
+        if card.is_face_down || !card.types.iter().any(|ty| ty == "Creature") {
+            return None;
+        }
+        let name = &card.identity.name;
+        if name.is_empty() {
+            return None;
+        }
+        let destroy = format!("When {name} enters, destroy target artifact.");
+        let modal = format!("When {name} enters, choose one —\n• Destroy up to one target artifact.\n• Sacrifice an artifact. If you do, put two +1/+1 counters on {name}.");
+        if card.text.lines().any(|line| line.trim() == destroy) {
+            Some(false)
+        } else if card.text.contains(&modal) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    fn paid_artifact_entry(&self, player: &str) -> Option<bool> {
+        let mut entries = self.view.as_ref()?.stack.iter().filter_map(|item| {
+            let card = item.source_card.as_ref()?;
+            (item.controller_id == player && item.is_permanent_spell && !item.is_casting
+                && item.targets.is_empty() && item.source_id == card.id)
+                .then(|| Self::artifact_entry_sacrifice(card)).flatten()
+        });
+        let result = entries.next()?;
+        // Do not guess sequencing/target allocation for multiple pending ETBs.
+        entries.next().is_none().then_some(result)
+    }
+
+    fn conversion_source(&self, id: &str, player: &str) -> Option<&CardDto> {
+        let card = self.card(id)?;
+        (self.card_zone(id) == Some(ZoneKind::Battlefield) && card.controller_id == player
+            && !card.phased_out && !card.is_face_down
+            && card.text.lines().any(|line| line.trim() == Self::ARTIFACT_CONVERSION))
+            .then_some(card)
+    }
+
+    fn conversion_independent_use(&self, player: &str, source: &str) -> bool {
+        // An independent visible artifact payoff is a reason not to apply
+        // this narrow ETB-only restriction, not a proof of legal activation.
+        self.battlefield(player).filter(|card| card.controller_id == player
+            && card.id != source && !card.phased_out && !card.is_face_down)
+            .any(|card| {
+                let rules = card.text.to_ascii_lowercase();
+                rules.lines().any(|line| {
+                    let line = line.trim();
+                    line.starts_with("artifacts you control ")
+                        || line.starts_with("artifact creatures you control ")
+                        || (line.starts_with("whenever ") && line.contains("becomes an artifact"))
+                        || line.split_once(": ").is_some_and(|(cost, _)| {
+                            cost.contains("sacrifice an artifact")
+                        })
+                })
+            })
+    }
+
+    fn unpaid_artifact_entry(&self, player: &str) -> bool {
+        let Some(view) = self.view.as_ref() else { return false };
+        if !view.stack.is_empty() || view.active_player_id != player
+            || !matches!(view.step, StepKind::Main1 | StepKind::Main2)
+        {
+            return false;
+        }
+        self.complete_own_zone(player, ZoneKind::Hand).is_some_and(|zone|
+            zone.cards.iter().any(|card| matches!(card, CardView::Visible(card)
+                if Self::artifact_entry_sacrifice(card).is_some())))
+    }
+
+    fn artifact_followup_value(card: &CardDto, player: &str, sacrifice: bool,
+        newly_converted: bool) -> i32 {
+        if card.controller_id == player {
+            // Two +1/+1 counters have the same stat proxy as card_value.
+            // Only a clearly expendable new own permanent is a supported
+            // conversion-for-sacrifice; existing artifacts provide alternatives.
+            if sacrifice && card.commander_tax.is_none()
+                && (!newly_converted || card.text.trim().is_empty())
+            {
+                return (10 - Self::grift_give_value(card)).max(0);
+            }
+            return 0;
+        }
+        if card.keywords.iter().any(|keyword| {
+            let k = keyword.to_ascii_lowercase();
+            matches!(k.as_str(), "indestructible" | "hexproof" | "shroud")
+                || k.starts_with("protection") || k.starts_with("ward")
+        }) {
+            return 0;
+        }
+        Self::card_value(card).max(1)
+    }
+
+    fn conversion_threshold(board: &[&CardDto], source: &CardDto, player: &str,
+        sacrifice: bool) -> i32 {
+        let existing = board.iter().filter(|card| card.types.iter().any(|ty| ty == "Artifact"))
+            .map(|card| Self::artifact_followup_value(card, player, sacrifice, false))
+            .max().unwrap_or(0);
+        // Tapping a mana source has an opportunity cost. A paid ETB is
+        // already funded, so never demand its mana again or count this
+        // source both for conversion and payment. This is a utility proxy,
+        // not an engine legality/payment calculation.
+        existing + Self::mana_output(source).map_or(0, |(_, _, amount)| amount)
+    }
+
+    fn conversion_new_value(card: &CardDto, player: &str, sacrifice: bool) -> i32 {
+        if card.types.iter().any(|ty| matches!(ty.as_str(), "Land" | "Artifact"))
+            || Self::has_keyword(card, "Shroud")
+        {
+            return 0;
+        }
+        Self::artifact_followup_value(card, player, sacrifice, true)
+    }
+
+    fn conversion_gain(&self, info: &ActivatableAbilityInfo, player: &str) -> Option<i32> {
+        if info.is_mana_ability || info.cost.as_deref() != Some("{T}")
+            || info.description != Self::ARTIFACT_CONVERSION
+        {
+            return None;
+        }
+        let source = self.conversion_source(&info.card_id, player)?;
+        if self.conversion_independent_use(player, &source.id) {
+            return None;
+        }
+        let Some(sacrifice) = self.paid_artifact_entry(player) else {
+            // These are creature spells with a later ETB target, not spells
+            // that need an artifact target before casting. Let the actual
+            // offered cast/payment happen first. Printed-cost guesses would
+            // miss Cradle, reductions and other legitimate mana sources.
+            return self.unpaid_artifact_entry(player).then_some(0);
+        };
+        let board = self.grift_board()?;
+        let threshold = Self::conversion_threshold(&board, source, player, sacrifice);
+        Some(board.iter().map(|card| Self::conversion_new_value(card, player, sacrifice))
+            .max().unwrap_or(0) - threshold)
+    }
+
+    fn conversion_targets(&self, source: Option<&CardDto>, ability: Option<&str>,
+        candidates: &[TargetRef], min: i32, max: i32, chosen: i32,
+        cancellable: bool, player: &str) -> Option<ChooseBoardTargetsOutput> {
+        if ability != Some(Self::ARTIFACT_CONVERSION) || (min, max, chosen) != (1, 1, 0) {
+            return None;
+        }
+        let source = self.conversion_source(&source?.id, player)?;
+        if self.conversion_independent_use(player, &source.id) {
+            return None;
+        }
+        let Some(sacrifice) = self.paid_artifact_entry(player) else {
+            return (cancellable && self.unpaid_artifact_entry(player))
+                .then_some(ChooseBoardTargetsOutput::Cancel);
+        };
+        let board = self.grift_board()?;
+        let threshold = Self::conversion_threshold(&board, source, player, sacrifice);
+        let offered = candidates.iter().filter_map(|target| {
+            if target.kind != TargetKind::Card { return None; }
+            let card = board.iter().copied().find(|card| card.id == target.id)?;
+            Some((target, card))
+        }).collect::<Vec<_>>();
+        let best = offered.iter().filter_map(|(target, card)| {
+            let value = Self::conversion_new_value(card, player, sacrifice);
+            (value > threshold).then_some((*target, value))
+        }).max_by_key(|(_, value)| *value);
+        // Only the conversion target is an actual legal offer. The later
+        // ETB mode, target and resolution remain under Forge's authority.
+        if let Some((target, _)) = best {
+            return Some(ChooseBoardTargetsOutput::BoardTargets { chosen: vec![target.clone()] });
+        }
+        if cancellable {
+            return Some(ChooseBoardTargetsOutput::Cancel);
+        }
+        // A forced old prompt must still receive an offered answer. Prefer
+        // an already-artifact no-op, then avoid sacrificing own high value.
+        let (target, _) = offered.into_iter().max_by_key(|(_, card)| (
+            card.types.iter().any(|ty| ty == "Artifact"),
+            card.controller_id != player,
+            if card.controller_id == player { -Self::grift_give_value(card) } else { 0 }
+        ))?;
+        Some(ChooseBoardTargetsOutput::BoardTargets { chosen: vec![target.clone()] })
+    }
+
     fn wasted_activation(&self, info: &ActivatableAbilityInfo, player_id: &str) -> bool {
+        if self.conversion_gain(info, player_id).is_some_and(|gain| gain <= 0) {
+            return true;
+        }
         let text = info.description.to_ascii_lowercase();
         if self.wasted_life_paid_filter(info, &text, player_id) {
             return true;
@@ -2994,6 +3187,11 @@ impl BotAgent for SimpleAi {
             }) => {
                 if let Some(output) = self.grift_targets(prompt.source_card.as_ref(),
                     prompt.source_ability_text.as_deref(), &candidates, intent, min_targets,
+                    max_targets, chosen_targets, cancellable, &deciding_player_id) {
+                    return Some(PromptOutput::ChooseBoardTargets(output));
+                }
+                if let Some(output) = self.conversion_targets(prompt.source_card.as_ref(),
+                    prompt.source_ability_text.as_deref(), &candidates, min_targets,
                     max_targets, chosen_targets, cancellable, &deciding_player_id) {
                     return Some(PromptOutput::ChooseBoardTargets(output));
                 }
@@ -5486,6 +5684,90 @@ mod heist_305_tests {
     fn grift_ids(output:Option<ChooseBoardTargetsOutput>)->Vec<String>{
         match output {Some(ChooseBoardTargetsOutput::BoardTargets{chosen})=>
             chosen.into_iter().map(|t|t.id).collect(),_=>panic!("expected exchange targets")}
+    }
+
+
+    fn conversion_fixture(sacrifice: bool, mut own: Vec<CardDto>, enemy: Vec<CardDto>)
+        -> (GameViewDto, CardDto, ActivatableAbilityInfo) {
+        use manabrew_protocol::game::StackObjectDto;
+        let mut source = grift_artifact("converter", "me", 2);
+        source.text = format!("{{T}}: Add {{C}}.\n{}", SimpleAi::ARTIFACT_CONVERSION);
+        own.push(source.clone());
+        let mut view = grift_view(own, enemy, vec![]);
+        let mut entry = grift_creature("entry", "me", "2");
+        entry.text = if sacrifice {
+            "When entry enters, choose one —\n• Destroy up to one target artifact.\n• Sacrifice an artifact. If you do, put two +1/+1 counters on entry.".into()
+        } else {
+            "When entry enters, destroy target artifact.".into()
+        };
+        view.stack.push(StackObjectDto {
+            source_id: entry.id.clone(), controller_id: "me".into(), is_permanent_spell: true,
+            source_card: Some(entry), ..Default::default()
+        });
+        let info = ActivatableAbilityInfo {
+            card_id: source.id.clone(), ability_index: 3,
+            description: SimpleAi::ARTIFACT_CONVERSION.into(), is_mana_ability: false,
+            level_up: None, cost: Some("{T}".into()), produced_mana: None,
+        };
+        (view, source, info)
+    }
+
+    #[test]
+    fn conversion_paid_entry_uses_only_offered_incremental_targets() {
+        let (view, source, info) = conversion_fixture(false,
+            vec![grift_creature("own-big", "me", "9")],
+            vec![grift_creature("enemy-high", "them", "8"),
+                grift_creature("enemy-offered", "them", "6"), grift_artifact("old", "them", 3)]);
+        let mut ai = SimpleAi::new();
+        ai.observe(view);
+        assert!(ai.conversion_gain(&info, "me").is_some_and(|v| v > 0));
+        assert!(!ai.wasted_activation(&info, "me"));
+        let decide = |ids: &[&str]| ai.conversion_targets(Some(&source),
+            Some(SimpleAi::ARTIFACT_CONVERSION), &ids.iter().map(|id| grift_ref(id, None))
+                .collect::<Vec<_>>(), 1, 1, 0, true, "me");
+        assert_eq!(grift_ids(decide(&["own-big", "enemy-offered"])), vec!["enemy-offered"]);
+        assert!(matches!(decide(&["own-big", "old"]), Some(ChooseBoardTargetsOutput::Cancel)));
+    }
+
+    #[test]
+    fn conversion_hand_only_defers_and_unknown_use_stays_ordinary() {
+        let (mut view, source, info) = conversion_fixture(false, vec![],
+            vec![grift_creature("enemy-high", "them", "8")]);
+        let entry = view.stack.pop().unwrap().source_card.unwrap();
+        view.zones[0].cards.push(CardView::Visible(entry));
+        view.zones[0].count += 1;
+        let mut ai = SimpleAi::new();
+        ai.observe(view.clone());
+        assert_eq!(ai.conversion_gain(&info, "me"), Some(0));
+        assert!(ai.wasted_activation(&info, "me"));
+        view.zones[0].cards.pop();
+        view.zones[0].count -= 1;
+        ai.observe(view);
+        assert_eq!(ai.conversion_gain(&info, "me"), None);
+        assert!(ai.conversion_targets(Some(&source), Some(SimpleAi::ARTIFACT_CONVERSION),
+            &[grift_ref("enemy-high", None)], 1, 1, 0, true, "me").is_none());
+    }
+
+    #[test]
+    fn conversion_retains_disposable_own_sacrifice_and_independent_use() {
+        let mut disposable = grift_creature("disposable", "me", "0");
+        disposable.toughness = Some("1".into());
+        let (mut view, source, info) = conversion_fixture(true,
+            vec![disposable, grift_creature("own-big", "me", "9")], vec![]);
+        let mut ai = SimpleAi::new();
+        ai.observe(view.clone());
+        assert!(ai.conversion_gain(&info, "me").is_some_and(|v| v > 0));
+        let chosen = ai.conversion_targets(Some(&source), Some(SimpleAi::ARTIFACT_CONVERSION),
+            &[grift_ref("own-big", None), grift_ref("disposable", None)], 1, 1, 0, true, "me");
+        assert_eq!(grift_ids(chosen), vec!["disposable"]);
+        let mut synergy = grift_creature("synergy", "me", "2");
+        synergy.text = "Artifacts you control get +1/+1.".into();
+        view.zones[1].cards.push(CardView::Visible(synergy));
+        view.zones[1].count += 1;
+        ai.observe(view);
+        assert_eq!(ai.conversion_gain(&info, "me"), None);
+        assert!(ai.conversion_targets(Some(&source), Some(SimpleAi::ARTIFACT_CONVERSION),
+            &[grift_ref("own-big", None)], 1, 1, 0, true, "me").is_none());
     }
 
     #[test]
