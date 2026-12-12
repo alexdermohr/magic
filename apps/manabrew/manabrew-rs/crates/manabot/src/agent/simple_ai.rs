@@ -1056,11 +1056,262 @@ impl SimpleAi {
         best.map(|(_, chosen)| chosen)
     }
 
+    const GRIFT_MODES: [(&'static str, &'static str, i32); 3] = [
+        ("Creature", "Exchange control of two target creatures.", 2),
+        ("Artifact", "Exchange control of two target artifacts.", 1),
+        ("Enchantment", "Exchange control of two target enchantments.", 1),
+    ];
+
+    fn is_shifting_grift(card: &CardDto) -> bool {
+        card.identity.name == "Shifting Grift" && card.mana_cost == "{U}{U}"
+            && card.text.lines().any(|line| line.trim() == "Spree (Choose one or more additional costs.)")
+            && Self::GRIFT_MODES.iter().all(|(_, effect, cost)|
+                card.text.lines().any(|line| line.trim() == format!("+{{{cost}}} — {effect}")
+                    || line.trim() == format!("+ {{{cost}}} — {effect}")))
+    }
+
+    // Only the selected exchange clause, not the three printed Spree options,
+    // identifies a target group. Ambiguous multi-mode views use the old path.
+    fn grift_effect(text: &str) -> Option<usize> {
+        let mut selected = None;
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if Self::GRIFT_MODES.iter().any(|(_, effect, cost)|
+                line == format!("+ {{{cost}}} — {effect}") || line == format!("+{{{cost}}} — {effect}")) {
+                continue;
+            }
+            let mode = Self::GRIFT_MODES.iter().position(|(_, effect, _)| line == *effect)?;
+            if selected.replace(mode).is_some() { return None; }
+        }
+        selected
+    }
+
+    // Complete public battlefield snapshots are a precondition for the
+    // strategic estimate. Never turn missing information into a cancellation.
+    fn grift_board(&self) -> Option<Vec<&CardDto>> {
+        let view = self.view.as_ref()?;
+        for p in view.players.iter().filter(|p|
+            p.status == manabrew_protocol::game::PlayerStatus::Playing) {
+            self.complete_own_zone(&p.id, ZoneKind::Battlefield)?;
+        }
+        Some(view.zones.iter().filter(|z| z.zone == ZoneKind::Battlefield)
+            .flat_map(|z| &z.cards).filter_map(|c| match c {
+                CardView::Visible(c) if !c.phased_out && !c.is_face_down
+                    && view.players.iter().any(|p| p.id == c.controller_id
+                        && p.status == manabrew_protocol::game::PlayerStatus::Playing) => Some(c),
+                _ => None,
+            }).collect())
+    }
+
+    fn grift_value(card: &CardDto) -> i32 {
+        // A bounded comparison proxy, not a legality or complete synergy
+        // model. Recurring mana is worth more than a one-shot sacrifice.
+        let recurring_mana = if card.text.contains("{T}: Add ") {
+            Self::mana_output(card).map_or(0, |(_, _, n)| n.clamp(0, 5) * 4)
+        } else { 0 };
+        Self::card_value(card).clamp(0, 1000) + recurring_mana
+    }
+
+    fn grift_give_value(card: &CardDto) -> i32 {
+        // Giving up a commander or a visible ongoing cast engine has an
+        // opportunity cost not captured by mana value or combat stats.
+        Self::grift_value(card) + if card.commander_tax.is_some() { 100 } else { 0 }
+            + if card.text.lines().any(|line| line.trim().starts_with("Whenever you cast ")) {
+                32
+            } else { 0 }
+    }
+
+    fn grift_strength(board: &[&CardDto]) -> HashMap<String, i32> {
+        let mut totals = HashMap::new();
+        for c in board {
+            let v = totals.entry(c.controller_id.clone()).or_insert(0i32);
+            *v = v.saturating_add(Self::grift_value(c));
+        }
+        totals
+    }
+
+    fn grift_pair_value(a: &CardDto, b: &CardDto, player_id: &str,
+                        strength: &HashMap<String, i32>) -> i32 {
+        if a.controller_id == b.controller_id { return 0; }
+        if a.controller_id == player_id { return Self::grift_value(b) - Self::grift_give_value(a); }
+        if b.controller_id == player_id { return Self::grift_value(a) - Self::grift_give_value(b); }
+        // Opponent-to-opponent exchanges can help by reducing the largest
+        // visible opposing board, but are less valuable than a direct gain.
+        let av = *strength.get(&a.controller_id).unwrap_or(&0);
+        let bv = *strength.get(&b.controller_id).unwrap_or(&0);
+        let delta = Self::grift_value(b) - Self::grift_value(a);
+        (av.max(bv) - av.saturating_add(delta).max(bv.saturating_sub(delta))) / 2
+    }
+
+    fn grift_best_pair<'a>(cards: &[&'a CardDto], prefix: Option<&'a CardDto>,
+                           player_id: &str, strength: &HashMap<String, i32>)
+        -> Option<(i32, &'a CardDto, &'a CardDto)> {
+        let mut best = None;
+        let mut consider = |a: &'a CardDto, b: &'a CardDto| {
+            if a.id == b.id { return; }
+            let value = Self::grift_pair_value(a, b, player_id, strength);
+            if best.as_ref().is_none_or(|(old, _, _)| value > *old) {
+                best = Some((value, a, b));
+            }
+        };
+        if let Some(first) = prefix {
+            for &c in cards { consider(first, c); }
+        } else {
+            // Equivalent token swarms need at most two representatives:
+            // the score depends only on controller and these two values.
+            // Retain order for deterministic tie-breaking.
+            let mut seen = HashMap::new();
+            let unique = cards.iter().copied().filter(|c| {
+                let key = (c.controller_id.as_str(), Self::grift_value(c),
+                    Self::grift_give_value(c));
+                let count = seen.entry(key).or_insert(0usize);
+                if *count >= 2 { false } else { *count += 1; true }
+            }).collect::<Vec<_>>();
+            for (i, &a) in unique.iter().enumerate() {
+                for &b in &unique[i+1..] { consider(a, b); }
+            }
+        }
+        best
+    }
+
+    fn grift_nominal_funding(&self, player_id: &str) -> Option<(i32, bool)> {
+        use manabrew_protocol::game::ManaColor;
+        let p = self.view.as_ref()?.players.iter().find(|p| p.id == player_id)?;
+        let blue = p.mana_pool.get(&ManaColor::Blue).copied().unwrap_or(0).min(1000) as i32;
+        let pool_total: i32 = p.mana_pool.values().map(|n| (*n).min(1000) as i32).sum();
+        let mut sources = self.colored_mana_sources(player_id);
+        if blue > 0 { sources.push(([0, blue, 0, 0, 0], 0, blue)); }
+        let (_, _, board_total) = self.mana_sources(player_id);
+        Some((board_total + pool_total,
+            Self::can_cover_colored_cost(&[0, 2, 0, 0, 0], &sources)))
+    }
+
+    fn grift_selection(&self,
+        options: &[manabrew_protocol::prompts::choose_from_selection::SelectionOption],
+        min: usize, max: usize, source: &CardDto, player_id: &str,
+    ) -> Option<Vec<usize>> {
+        if !Self::is_shifting_grift(source) || source.controller_id != player_id
+            || min != 1 || max < min || options.is_empty() || options.len() > 3
+            || options.iter().any(|o| o.weight != 1 || o.can_repeat) { return None; }
+        let modes = options.iter().map(|o| Self::GRIFT_MODES.iter().position(|m|
+            o.label.trim() == m.1)).collect::<Option<Vec<_>>>()?;
+        if modes.iter().copied().collect::<HashSet<_>>().len() != modes.len() { return None; }
+        let board = self.grift_board()?;
+        let strength = Self::grift_strength(&board);
+        let (mana, blue) = self.grift_nominal_funding(player_id)?;
+        // Keep the existing single mandatory mode policy. Independent best
+        // pairs are not proof that several exchanges compose profitably.
+        // At this prompt the engine has not offered the actual target lists.
+        let mut best = None;
+        for (index, &mode) in modes.iter().enumerate() {
+            let (kind, _, additional) = Self::GRIFT_MODES[mode];
+            let cards = board.iter().copied().filter(|c| c.types.iter().any(|ty| ty == kind)
+                && !Self::has_keyword(c, "Shroud")
+                && (c.controller_id == player_id || !Self::has_keyword(c, "Hexproof")))
+                .collect::<Vec<_>>();
+            let value = Self::grift_best_pair(&cards, None, player_id, &strength)
+                .map_or(-1000, |(value, _, _)| value);
+            let total = 2 + additional;
+            let fits = blue && mana >= total;
+            // Funding is a ranking hint, not a veto on engine-offered
+            // adjusted costs. Prefer useful choices, otherwise the least
+            // harmful mandatory choice, then cheaper printed cost.
+            let score = (value > 0, value >= 0, fits, value - total, -total);
+            if best.as_ref().is_none_or(|(old, _)| score > *old) {
+                best = Some((score, index));
+            }
+        }
+        best.map(|(_, index)| vec![index])
+    }
+
+    // Cancellation requires an affirmative narrow no-independent-reward
+    // context, not merely a missing positive pair. Riku, other cast
+    // triggers, unknown rules text and pending effects preserve the cast.
+    fn grift_plain_no_reward_context(&self, player_id: &str) -> bool {
+        let Some(view) = self.view.as_ref() else { return false };
+        if view.stack.len() != 1 || view.players.iter().any(|p| !p.player_keywords.is_empty())
+            || view.active_plane_names.as_ref().is_some_and(|names| !names.is_empty())
+            || self.complete_own_zone(player_id, ZoneKind::Hand).is_none() {
+            return false;
+        }
+        view.zones.iter().filter(|z| matches!(z.zone, ZoneKind::Battlefield | ZoneKind::Command
+            | ZoneKind::Graveyard | ZoneKind::Exile) || z.zone == ZoneKind::Hand && z.owner_id == player_id)
+            .all(|z| z.count == z.cards.len() && z.cards.iter().all(|c| {
+                matches!(c, CardView::Visible(c) if !c.is_face_down && !c.phased_out
+                    && c.granted_keywords.is_empty()
+                    && (c.text.trim().is_empty() && c.keywords.is_empty()
+                        || Self::is_shifting_grift(c)
+                        || c.types.iter().any(|ty| ty == "Land") && c.keywords.is_empty()
+                            && ["W","U","B","R","G","C"].iter().any(|color|
+                                c.text.trim() == format!("({{T}}: Add {{{color}}}.)")
+                                || c.text.trim() == format!("{{T}}: Add {{{color}}}."))))
+            }))
+    }
+
+    fn grift_targets(&self, source: Option<&CardDto>, ability: Option<&str>,
+                     candidates: &[TargetRef], intent: TargetingIntent,
+                     min: i32, max: i32, chosen: i32, cancellable: bool, player_id: &str)
+        -> Option<ChooseBoardTargetsOutput> {
+        let source = source?;
+        if !Self::is_shifting_grift(source) || source.controller_id != player_id
+            || intent != TargetingIntent::GainControl || min != 2 || max != 2
+            || !matches!(chosen, 0 | 1) || candidates.iter().any(|t| t.kind != TargetKind::Card) {
+            return None;
+        }
+        let mode = Self::grift_effect(ability?)?;
+        let view = self.view.as_ref()?;
+        let mut casting = view.stack.iter().filter(|e| e.is_casting
+            && e.controller_id == player_id && e.source_id == source.id);
+        let entry = casting.next()?;
+        if casting.next().is_some() || entry.targets.len() != chosen as usize
+            || Self::grift_effect(entry.source_ability_text.as_deref().unwrap_or(&entry.text)) != Some(mode) {
+            return None;
+        }
+        let board = self.grift_board()?;
+        let strength = Self::grift_strength(&board);
+        let kind = Self::GRIFT_MODES[mode].0;
+        let find = |id: &str| board.iter().copied().find(|c|
+            c.id == id && c.types.iter().any(|ty| ty == kind));
+        let prefix = if let Some(t) = entry.targets.first() {
+            if t.kind != TargetKind::Card || Self::grift_effect(t.oracle.as_deref()?) != Some(mode) {
+                return None;
+            }
+            Some(find(&t.id)?)
+        } else { None };
+        let cards = candidates.iter().map(|t| find(&t.id)).collect::<Option<Vec<_>>>()?;
+        let (value, a, b) = Self::grift_best_pair(&cards, prefix, player_id, &strength)?;
+        // A non-positive utility estimate alone is not proof of no effect.
+        // Cancel only a known same-controller group in a plain context,
+        // and never discard a potentially useful other selected mode.
+        let same_controller_only = cards.iter().all(|c| c.controller_id == a.controller_id)
+            && prefix.is_none_or(|c| c.controller_id == a.controller_id);
+        let other_exchange_possible = Self::GRIFT_MODES.iter().enumerate()
+            .filter(|(i, _)| *i != mode).any(|(_, (ty, _, _))| {
+                let mut controllers = board.iter().filter(|c| c.types.iter().any(|t| t == ty))
+                    .map(|c| c.controller_id.as_str());
+                controllers.next().is_some_and(|first| controllers.any(|c| c != first))
+            });
+        if value == 0 && same_controller_only && !other_exchange_possible
+            && cancellable && self.grift_plain_no_reward_context(player_id) {
+            return Some(ChooseBoardTargetsOutput::Cancel);
+        }
+        // Actual offered references only. The first target of a sequential
+        // prompt belongs to Forge, not a new local target-history cache.
+        let ids = if prefix.is_some() { vec![b.id.as_str()] }
+            else { vec![a.id.as_str(), b.id.as_str()] };
+        Some(ChooseBoardTargetsOutput::BoardTargets {
+            chosen: ids.into_iter().map(|id| candidates.iter().find(|t| t.id == id).cloned())
+                .collect::<Option<Vec<_>>>()?,
+        })
+    }
+
     fn modal_selection(&self, options: &[manabrew_protocol::prompts::choose_from_selection::SelectionOption],
                        min: usize, max: usize, source: Option<&CardDto>,
                        player_id: &str) -> Option<Vec<usize>> {
         let source = source?;
         if let Some(chosen) = self.heist_selection(options, min, max, source, player_id) {
+            return Some(chosen);
+        }
+        if let Some(chosen) = self.grift_selection(options, min, max, source, player_id) {
             return Some(chosen);
         }
         if let Some(chosen) = self.pawn_modal_selection(options, min, max, source, player_id) {
@@ -2741,6 +2992,11 @@ impl BotAgent for SimpleAi {
             PromptInput::ChooseBoardTargets(manabrew_protocol::prompts::choose_board_targets::ChooseBoardTargetsInput {
                 candidates, hostile, intent, min_targets, max_targets, chosen_targets, cancellable, ..
             }) => {
+                if let Some(output) = self.grift_targets(prompt.source_card.as_ref(),
+                    prompt.source_ability_text.as_deref(), &candidates, intent, min_targets,
+                    max_targets, chosen_targets, cancellable, &deciding_player_id) {
+                    return Some(PromptOutput::ChooseBoardTargets(output));
+                }
                 let required = (min_targets - chosen_targets).max(0) as usize;
                 let take = (max_targets - chosen_targets).max(min_targets - chosen_targets).max(0)
                     as usize;
@@ -5166,6 +5422,159 @@ mod heist_305_tests {
         ai.sane(&AvailableAction { id:"cast".into(), kind:AvailableActionKind::Cast {
             card_id:"heist".into(), mode, label:"Cast Great Train Heist".into(), face_index:None
         }},"me")
+    }
+
+    fn grift() -> CardDto {
+        let mut c=card("grift","Shifting Grift","me","Sorcery");
+        c.mana_cost="{U}{U}".into();c.cmc=2;c.keywords=vec!["Spree".into()];
+        c.text=format!("Spree (Choose one or more additional costs.)\n{}",
+            SimpleAi::GRIFT_MODES.iter().map(|(_,effect,cost)| format!("+{{{cost}}} — {effect}"))
+                .collect::<Vec<_>>().join("\n"));
+        c
+    }
+
+    fn grift_options() -> Vec<SelectionOption> {
+        SimpleAi::GRIFT_MODES.iter().map(|(_,effect,_)|
+            SelectionOption {label:(*effect).into(),weight:1,can_repeat:false}).collect()
+    }
+
+    fn grift_view(own: Vec<CardDto>, enemy: Vec<CardDto>, other: Vec<CardDto>) -> GameViewDto {
+        let mut lands=(0..4).map(|i|{
+            let mut c=card(&format!("island{i}"),"Island","me","Land");
+            c.text="({T}: Add {U}.)".into();c
+        }).collect::<Vec<_>>();
+        lands.extend(own);
+        GameViewDto {active_player_id:"me".into(),priority_player_id:"me".into(),step:StepKind::Main1,
+            players:vec![player("me",0),player("them",0),player("other",0)],
+            zones:vec![zone("me",ZoneKind::Hand,vec![grift()]),zone("me",ZoneKind::Battlefield,lands),
+                zone("them",ZoneKind::Battlefield,enemy),zone("other",ZoneKind::Battlefield,other)],
+            ..Default::default()}
+    }
+
+    fn grift_creature(id:&str,owner:&str,power:&str)->CardDto {
+        let mut c=card(id,id,owner,"Creature");
+        c.power=Some(power.into());c.toughness=Some(power.into());c
+    }
+
+    fn grift_artifact(id:&str,owner:&str,cmc:i32)->CardDto {
+        let mut c=card(id,id,owner,"Artifact");c.cmc=cmc;c
+    }
+
+    fn grift_ref(id:&str,oracle:Option<&str>)->TargetRef {
+        TargetRef{kind:TargetKind::Card,id:id.into(),intent:None,oracle:oracle.map(str::to_owned)}
+    }
+
+    fn grift_casting(v:&mut GameViewDto,mode:usize,prior:&[&str])->String {
+        use manabrew_protocol::game::StackObjectDto;
+        let source=grift();
+        let ability=format!("{}\n\n{}",SimpleAi::GRIFT_MODES.iter().map(|(_,effect,cost)|
+            format!("+ {{{cost}}} — {effect}")).collect::<Vec<_>>().join("\n"),
+            SimpleAi::GRIFT_MODES[mode].1);
+        v.stack=vec![StackObjectDto{id:"casting-grift".into(),source_id:source.id.clone(),
+            controller_id:"me".into(),is_casting:true,source_card:Some(source),
+            text:ability.clone(),source_ability_text:Some(ability.clone()),
+            targets:prior.iter().map(|id|grift_ref(id,Some(&ability))).collect(),..Default::default()}];
+        ability
+    }
+
+    fn grift_choose(ai:&SimpleAi,ability:&str,candidates:&[&str],chosen:i32,cancellable:bool)
+        -> Option<ChooseBoardTargetsOutput> {
+        ai.grift_targets(Some(&grift()),Some(ability),&candidates.iter().map(|id|grift_ref(id,None))
+            .collect::<Vec<_>>(),TargetingIntent::GainControl,2,2,chosen,cancellable,"me")
+    }
+
+    fn grift_ids(output:Option<ChooseBoardTargetsOutput>)->Vec<String>{
+        match output {Some(ChooseBoardTargetsOutput::BoardTargets{chosen})=>
+            chosen.into_iter().map(|t|t.id).collect(),_=>panic!("expected exchange targets")}
+    }
+
+    #[test]
+    fn grift_modes_rank_pairs_and_costs_by_offered_labels() {
+        let mut riku=grift_creature("riku","me","5");
+        riku.commander_tax=Some(4);riku.text="Whenever you cast a modal spell, draw a card.".into();
+        let mut signet=grift_artifact("signet","them",2);signet.text="{T}: Add one mana of any color.".into();
+        let v=grift_view(vec![riku,grift_artifact("banana","me",0)],
+            vec![grift_creature("goose","them","7"),grift_creature("helga","them","6"),signet],vec![]);
+        let mut ai=SimpleAi::new();ai.observe(v);
+        let mut opts=grift_options();
+        assert_eq!(ai.grift_selection(&opts,1,3,&grift(),"me"),Some(vec![1]));
+        opts.swap(0,1);
+        assert_eq!(ai.grift_selection(&opts,1,3,&grift(),"me"),Some(vec![0]));
+        assert_eq!(ai.grift_selection(&opts[..1],1,1,&grift(),"me"),Some(vec![0]));
+        opts[0].weight=2;assert_eq!(ai.grift_selection(&opts,1,3,&grift(),"me"),None);
+    }
+
+    #[test]
+    fn grift_actual_targets_choose_joint_gain_and_bound_prefix() {
+        let mut v=grift_view(vec![grift_creature("small","me","1")],
+            vec![grift_creature("big","them","7"),grift_creature("medium","them","5")],vec![]);
+        let ability=grift_casting(&mut v,0,&[]);
+        let mut ai=SimpleAi::new();ai.observe(v.clone());
+        assert_eq!(grift_ids(grift_choose(&ai,&ability,&["big","medium","small"],0,true)),
+            vec!["big","small"]);
+        grift_casting(&mut v,0,&["big"]);ai.observe(v);
+        assert_eq!(grift_ids(grift_choose(&ai,&ability,&["medium","small"],1,true)),vec!["small"]);
+    }
+
+    #[test]
+    fn grift_preserves_commander_and_cast_trigger_noop_fallback() {
+        let mut riku=grift_creature("riku","me","5");riku.commander_tax=Some(4);
+        riku.text="Whenever you cast a modal spell, draw a card.".into();
+        let mut v=grift_view(vec![riku],vec![grift_creature("goose","them","7"),
+            grift_creature("helga","them","6")],vec![]);
+        let ability=grift_casting(&mut v,0,&["goose"]);
+        let mut ai=SimpleAi::new();ai.observe(v);
+        // Already chosen mode: do not sacrifice Riku or cancel its cast
+        // reward merely to force a nonzero exchange. Mode ranking fixes
+        // the earlier decision when a useful artifact mode is offered.
+        assert_eq!(grift_ids(grift_choose(&ai,&ability,&["riku","helga"],1,true)),vec!["helga"]);
+    }
+
+    #[test]
+    fn grift_opponent_exchange_can_reduce_a_dominant_board() {
+        let mut v=grift_view(vec![],vec![grift_creature("big","them","8"),
+            grift_creature("other-big","them","9")],vec![grift_creature("small","other","1")]);
+        let ability=grift_casting(&mut v,0,&[]);
+        let mut ai=SimpleAi::new();ai.observe(v);
+        let result=grift_ids(grift_choose(&ai,&ability,&["big","other-big","small"],0,true));
+        assert!(result.contains(&"small".to_string()));
+        assert!(result.contains(&"big".to_string())||result.contains(&"other-big".to_string()));
+    }
+
+    #[test]
+    fn grift_safe_cancel_and_conservative_unknown_target_groups() {
+        let mut v=grift_view(vec![],vec![grift_creature("one","them","3"),
+            grift_creature("two","them","2")],vec![]);
+        let ability=grift_casting(&mut v,0,&[]);
+        let mut ai=SimpleAi::new();ai.observe(v.clone());
+        assert!(matches!(grift_choose(&ai,&ability,&["one","two"],0,true),
+            Some(ChooseBoardTargetsOutput::Cancel)));
+        assert_eq!(grift_ids(grift_choose(&ai,&ability,&["one","two"],0,false)),vec!["one","two"]);
+        let multi=format!("{}\n{}",ability,SimpleAi::GRIFT_MODES[1].1);
+        assert!(grift_choose(&ai,&multi,&["one","two"],0,true).is_none());
+        // A potentially useful second group prevents cancellation even
+        // if the current effect label identifies only this no-op group.
+        v.zones[1].cards.push(CardView::Visible(grift_artifact("give","me",0)));
+        v.zones[1].count+=1;
+        v.zones[2].cards.push(CardView::Visible(grift_artifact("gain","them",3)));
+        v.zones[2].count+=1;ai.observe(v.clone());
+        assert_eq!(grift_ids(grift_choose(&ai,&ability,&["one","two"],0,true)),vec!["one","two"]);
+        grift_casting(&mut v,0,&["one"]);v.stack[0].targets[0].oracle=None;
+        ai.observe(v);
+        assert!(grift_choose(&ai,&ability,&["two"],1,true).is_none());
+    }
+
+    #[test]
+    fn grift_preserves_filtered_real_artifact_pair_and_second_target() {
+        let mut signet=grift_artifact("signet","them",2);
+        signet.text="{T}: Add one mana of any color in your commander's color identity.".into();
+        let mut v=grift_view(vec![grift_artifact("crypt","me",0)],vec![signet],vec![]);
+        let ability=grift_casting(&mut v,1,&[]);
+        let mut ai=SimpleAi::new();ai.observe(v.clone());
+        assert_eq!(ai.grift_selection(&grift_options()[1..2],1,1,&grift(),"me"),Some(vec![0]));
+        assert_eq!(grift_ids(grift_choose(&ai,&ability,&["crypt","signet"],0,true)),vec!["crypt","signet"]);
+        grift_casting(&mut v,1,&["crypt"]);ai.observe(v);
+        assert_eq!(grift_ids(grift_choose(&ai,&ability,&["signet"],1,true)),vec!["signet"]);
     }
 
     #[test]
