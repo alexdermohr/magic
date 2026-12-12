@@ -439,6 +439,10 @@ def qualify(release, version, revision, count):
             sys.stderr.buffer.write(error.stdout or b"")
             raise
     sys.stderr.write(output)
+    return matrix_acceptance(output, version, revision, count)
+
+
+def matrix_acceptance(output, version, revision, count):
     prefix = "FORGE_PERSONAL_START_MATRIX "
     summaries = [json.loads(line[len(prefix):]) for line in output.splitlines()
                  if line.startswith(prefix)]
@@ -448,6 +452,7 @@ def qualify(release, version, revision, count):
             and data["tested"] == data["passed"] == count
             and not data["failed"] and not data["pageErrors"],
             "Forge matrix did not qualify the exact full deck candidate")
+    return data
 
 
 def stage_release(release, version, manifest_sha):
@@ -630,24 +635,58 @@ def qualification(candidate, kind, binding, check):
     return result
 
 
+def web_qualification_binding(stage, version, digest, candidate, result, deck_hashes):
+    # The deck export can predate a UI-only build. Preserve its true origin
+    # rather than changing the export or conflating two independent revisions.
+    dist = stage / "dist"
+    raw = (dist / "offline-assets.json").read_bytes()
+    manifest = json.loads(raw)
+    require(sha(raw) == digest and manifest["version"] == version,
+            "Web qualification manifest changed")
+    payload = (dist / "personal-decks.json").read_bytes()
+    entries = [e for e in manifest["files"] if e["url"] == "/personal-decks.json"]
+    require(len(entries) == 1 and entries[0]["sha256"] == sha(payload)
+            and entries[0]["bytes"] == len(payload),
+            "Deck export differs from qualification manifest")
+    data = json.loads(payload)
+    revision = data["revision"]
+    source = candidate / "source"
+    require(isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
+            and snapshot(source) == (result["sourceCommit"], deck_hashes)
+            and exported_hashes(data) == deck_hashes,
+            "Deck export differs from committed candidate sources")
+    # Prove provenance even when the export and web client differ.
+    git = ["git", "-C", str(source)]
+    command([*git, "merge-base", "--is-ancestor", revision, result["sourceCommit"]])
+    command([*git, "diff", "--quiet", revision, result["sourceCommit"], "--",
+             ":(glob)decks/*/current.txt"])
+    return {"manifestSha256": digest, "sourceCommit": result["sourceCommit"],
+            "deckRevision": revision, "deckSha256": sha(payload),
+            "deckCount": len(deck_hashes), "tools": {
+                name: sha((SCRIPTS / name).read_bytes()) for name in
+                ("test-ipad-deck-start-matrix.mjs", "test-ipad-webkit-offline-series.py")},
+            "reconciler": sha(Path(__file__).read_bytes())}
+
+
+def webkit_acceptance(output, version):
+    prefix = "WEBKIT27_UI_ORIGIN_DOWN_RESULT "
+    summaries = [json.loads(line[len(prefix):]) for line in output.splitlines()
+                 if line.startswith(prefix)]
+    require(len(summaries) == 1, "Missing real WebKit acceptance")
+    data = summaries[0]
+    require(data["manifest"] == version and data["passed"] >= 8 and
+            not data["pageErrors"] and not data["crashes"] and not data["forgeErrors"],
+            "WebKit did not qualify the exact release")
+    return data
+
+
 def web_qualification(stage, version, digest, candidate, result, deck_hashes):
-    binding = {"manifestSha256": digest, "sourceCommit": result["sourceCommit"],
-               "deckCount": len(deck_hashes), "tools": {
-                   name: sha((SCRIPTS / name).read_bytes()) for name in
-                   ("test-ipad-deck-start-matrix.mjs", "test-ipad-webkit-offline-series.py")},
-               "reconciler": sha(Path(__file__).read_bytes())}
+    binding = web_qualification_binding(stage, version, digest, candidate, result, deck_hashes)
     def check():
-        qualify(stage, version, result["sourceCommit"], len(deck_hashes))
+        qualify(stage, version, binding["deckRevision"], len(deck_hashes))
         output = command([sys.executable, "-B", str(SCRIPTS / "test-ipad-webkit-offline-series.py"),
                           str(stage / "dist")], cwd=APP, timeout=1500).decode()
-        prefix = "WEBKIT27_UI_ORIGIN_DOWN_RESULT "
-        summaries = [json.loads(line[len(prefix):]) for line in output.splitlines()
-                     if line.startswith(prefix)]
-        require(len(summaries) == 1, "Missing real WebKit acceptance")
-        data = summaries[0]
-        require(data["manifest"] == version and data["passed"] >= 8 and
-                not data["pageErrors"] and not data["crashes"] and not data["forgeErrors"],
-                "WebKit did not qualify the exact release")
+        data = webkit_acceptance(output, version)
         return {"version": version, "passed": data["passed"],
                 "deckCount": len(deck_hashes)}
     return qualification(candidate, "web", binding, check)

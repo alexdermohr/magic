@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -549,6 +550,61 @@ else:
         used = self.commit_path(path, referenced)
         removed = self.commit_path(path, referenced.replace(imports, ""))
         self.assertIn("native", module.impact(path, self.source, used, removed))
+
+    def test_reviewed_checkpoint_serialization_requires_exact_committed_transition(self):
+        path = ("apps/manabrew/forge-harness/src/main/java/forge/harness/host/"
+                "GameCheckpoint.java")
+        before = "class GameCheckpoint { /* old serializer */ }\n"
+        after = "class GameCheckpoint { /* reviewed serializer */ }\n"
+        baseline = self.commit_path(path, before)
+        target = self.commit_path(path, after)
+        reviewed = tuple(hashlib.sha256(value.encode()).hexdigest()
+                         for value in (before, after))
+        unknown = {"native", "web", "webimage", "relay-review"}
+        # Synthetic committed bytes never satisfy the real reviewed hashes.
+        self.assertEqual(module.impact(path, self.source, baseline, target), unknown)
+        with patch.object(module, "REVIEWED_GAME_CHECKPOINT_SERIALIZATION", reviewed):
+            self.assertEqual(module.impact(path), unknown)
+            self.assertEqual(module.impact(path, self.source, self.commit, target), unknown)
+            self.assertEqual(module.impact(path, self.source, target, baseline), unknown)
+            self.assertEqual(module.impact(path, self.source, baseline, target),
+                             {"native", "web", "webimage"})
+            plan = module.source_plan(self.source, baseline, target)
+            self.assertEqual(plan["components"], "both")
+            self.assertTrue(plan["webImageSourceChanged"])
+            self.assertFalse(plan["relayCompatibilityReview"])
+            drift = self.commit_path(path, after + "// unreviewed change\n")
+            self.assertEqual(module.impact(path, self.source, baseline, drift), unknown)
+            self.assertEqual(module.impact(path, self.source, target, drift), unknown)
+            other = path.replace("GameCheckpoint.java", "Other.java")
+            other_base = self.commit_path(other, before)
+            other_target = self.commit_path(other, after)
+            self.assertEqual(module.impact(other, self.source, other_base, other_target),
+                             unknown)
+
+    def test_reviewed_cover_preload_requires_exact_committed_transition(self):
+        path = "apps/manabrew/src/lib/appInit.ts"
+        before = "export const coverWarmup = true;\n"
+        after = "export const coverWarmup = false;\n"
+        base = self.commit_path(path, before)
+        target = self.commit_path(path, after)
+        reviewed = tuple(hashlib.sha256(value.encode()).hexdigest()
+                         for value in (before, after))
+        unknown = {"web", "relay-review"}
+        self.assertEqual(module.impact(path, self.source, base, target), unknown)
+        with patch.object(module, "REVIEWED_COVER_PRELOAD_REMOVAL", reviewed):
+            self.assertEqual(module.impact(path), unknown)
+            self.assertEqual(module.impact(path, self.source, self.commit, target), unknown)
+            self.assertEqual(module.impact(path, self.source, target, base), unknown)
+            self.assertEqual(module.impact(path, self.source, base, target), {"web"})
+            plan = module.source_plan(self.source, base, target)
+            self.assertEqual(plan["components"], "web")
+            self.assertFalse(plan["relayCompatibilityReview"])
+            self.assertFalse(plan["webImageSourceChanged"])
+            drift = self.commit_path(path, after + "// unrelated edit\n")
+            self.assertEqual(module.impact(path, self.source, base, drift), unknown)
+            self.assertEqual(module.impact(path, self.source, target, drift), unknown)
+            self.assertEqual(module.impact("apps/manabrew/src/lib/appInit.test.ts"), set())
 
     def test_native_image_wrong_source_tree_is_rejected(self):
         self.env["WRONG_NATIVE_TREE"] = "1"

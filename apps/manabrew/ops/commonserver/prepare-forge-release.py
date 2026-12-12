@@ -78,6 +78,7 @@ QUALIFICATION_ONLY_FILES = {
     "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
     "scripts/forge-tests/controlled-large-recovery.mjs",
     "tests/e2e-ui/forge-wasm-autopass.mjs",
+    "src/lib/appInit.test.ts",
 }
 RENDER_FILES = {
     "src/api/scryfall.ts", "src/lib/cardLayout.ts",
@@ -155,6 +156,48 @@ def unused_optional_loop_import_cleanup_only(source, baseline, target, path):
         return False
 
 
+# #301/#307: reviewed byte-identical canonical witness serialization.
+# The precise transition was qualified on the combined native image against
+# the exact deployed relay and on WebImage with identical replay witnesses.
+# Do not generalize to later changes of GameCheckpoint or other harness files.
+REVIEWED_GAME_CHECKPOINT_SERIALIZATION = (
+    "68cba054f5bfad5e0eb7b1c24ffa9729bdee087764ff94f4add93fa32a7cd2ee",
+    "96a8fde8c6bcb1d4b501d58986680b77c7c8e8f684add2b78b815fbf6d885259",
+)
+
+
+def reviewed_game_checkpoint_serialization_only(source, baseline, target, path):
+    if source is None or baseline is None or target is None:
+        return False
+    try:
+        digests = tuple(hashlib.sha256(subprocess.check_output(
+            ["git", "-C", str(source), "show", f"{revision}:{path}"],
+            stderr=subprocess.PIPE)).hexdigest() for revision in (baseline, target))
+        return digests == REVIEWED_GAME_CHECKPOINT_SERIALIZATION
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+# #307: only the reviewed packaged-cover warmup removal. appInit also starts
+# the platform and relay availability, so never classify arbitrary edits as UI-only.
+REVIEWED_COVER_PRELOAD_REMOVAL = (
+    "10e19ca0f784da06ad83938e09dacafa54300d459fd4d1634b86047927398312",
+    "8dfc4dea22b35a9af7a9c6639f7b53c0770bd3b4475d67a181a677d5f1598952",
+)
+
+
+def reviewed_cover_preload_only(source, baseline, target, path):
+    if source is None or baseline is None or target is None:
+        return False
+    try:
+        digests = tuple(hashlib.sha256(subprocess.check_output(
+            ["git", "-C", str(source), "show", f"{revision}:{path}"],
+            stderr=subprocess.PIPE)).hexdigest() for revision in (baseline, target))
+        return digests == REVIEWED_COVER_PRELOAD_REMOVAL
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
 def impact(path, source=None, baseline=None, target=None):
     if path.startswith("decks/"):
         return {"decks"}
@@ -178,6 +221,8 @@ def impact(path, source=None, baseline=None, target=None):
             return {"relay-review"}
         # Reviewed rendering/accessibility modules do not feed the relay.
         if rel in RENDER_FILES:
+            return {"web"}
+        if rel == "src/lib/appInit.ts" and reviewed_cover_preload_only(source, baseline, target, path):
             return {"web"}
         if rel in VERSION_METADATA and version_only(source, baseline, target, path):
             return {"web"}
@@ -208,6 +253,11 @@ def impact(path, source=None, baseline=None, target=None):
         if (rel == "forge-harness/src/test/java/forge/harness/common/OptionalControllerLoopProbe.java"
                 and unused_optional_loop_import_cleanup_only(source, baseline, target, path)):
             return {"web", "webimage"}
+        if (rel == "forge-harness/src/main/java/forge/harness/host/GameCheckpoint.java"
+                and reviewed_game_checkpoint_serialization_only(source, baseline, target, path)):
+            # This exact source transition still rebuilds both engines and
+            # requires the normal native/relay and web release qualifications.
+            return {"native", "web", "webimage"}
         if (rel.startswith("forge-harness/src/test/") or
                 rel == "forge-harness/src/main/java/forge/harness/common/ActionSpace.java"):
             # ActionSpace is internal engine legality/choice enumeration, not
