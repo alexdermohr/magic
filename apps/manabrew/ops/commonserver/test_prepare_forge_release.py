@@ -551,6 +551,31 @@ else:
         removed = self.commit_path(path, referenced.replace(imports, ""))
         self.assertIn("native", module.impact(path, self.source, used, removed))
 
+    def test_hosted_cleanup_requires_both_exact_committed_transitions(self):
+        backend, journal = module.REVIEWED_HOSTED_CLEANUP
+        self.commit_path(backend, "old backend")
+        base = self.commit_path(journal, "old journal")
+        partial = self.commit_path(backend, "new backend")
+        target = self.commit_path(journal, "new journal")
+        drift = self.commit_path(journal, "new journal + unknown edit")
+        review = {"native", "relay-review"}
+        self.assertEqual(module.impact(backend, self.source, base, target), review)
+        pairs = {path: tuple(hashlib.sha256((prefix + name).encode()).hexdigest()
+                             for prefix in ("old ", "new "))
+                 for path, name in ((backend, "backend"), (journal, "journal"))}
+        with patch.object(module, "REVIEWED_HOSTED_CLEANUP", pairs):
+            for path in pairs:
+                self.assertEqual(module.impact(path), review)
+                for start, end in ((self.commit, target), (base, partial),
+                                   (partial, target), (target, base), (base, drift)):
+                    self.assertEqual(module.impact(path, self.source, start, end), review)
+                self.assertEqual(module.impact(path, self.source, base, target), {"native"})
+            plan = module.source_plan(self.source, base, target)
+            self.assertEqual(plan["components"], "native")
+            self.assertFalse(plan["relayCompatibilityReview"])
+            extra = self.commit_path(module.HOSTED_BACKEND + "another.rs")
+            self.assertTrue(module.source_plan(self.source, base, extra)["relayCompatibilityReview"])
+
     def test_reviewed_checkpoint_serialization_requires_exact_committed_transition(self):
         path = ("apps/manabrew/forge-harness/src/main/java/forge/harness/host/"
                 "GameCheckpoint.java")
