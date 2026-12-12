@@ -166,18 +166,6 @@ REVIEWED_GAME_CHECKPOINT_SERIALIZATION = (
 )
 
 
-def reviewed_game_checkpoint_serialization_only(source, baseline, target, path):
-    if source is None or baseline is None or target is None:
-        return False
-    try:
-        digests = tuple(hashlib.sha256(subprocess.check_output(
-            ["git", "-C", str(source), "show", f"{revision}:{path}"],
-            stderr=subprocess.PIPE)).hexdigest() for revision in (baseline, target))
-        return digests == REVIEWED_GAME_CHECKPOINT_SERIALIZATION
-    except (OSError, subprocess.CalledProcessError):
-        return False
-
-
 # #307: only the reviewed packaged-cover warmup removal. appInit also starts
 # the platform and relay availability, so never classify arbitrary edits as UI-only.
 REVIEWED_COVER_PRELOAD_REMOVAL = (
@@ -186,14 +174,30 @@ REVIEWED_COVER_PRELOAD_REMOVAL = (
 )
 
 
-def reviewed_cover_preload_only(source, baseline, target, path):
+# #313 removed one redundant abort RPC and its wrapper. These two files
+# were qualified together against the deployed relay. Keep native rebuild
+# and gameplay qualification mandatory, including for this exact transition.
+HOSTED_BACKEND = APP + NATIVE_NODE + "src/engine_backend/"
+REVIEWED_HOSTED_CLEANUP = {
+    HOSTED_BACKEND + "java_backend.rs": (
+        "86a09c458fc8647a393b9b77157ed8ee4253615238f4430f0200d3916fee11e0",
+        "d62dae84e3e27404d6987610b9270eec178cb582d33891e0ecd6c51ebc1fc4d4",
+    ),
+    HOSTED_BACKEND + "java_backend/journal_engine.rs": (
+        "bb75544586ac1253bb9c9973516b053f1a7a94c2f0b57050a07005ae689da877",
+        "e11813dfaec08159f347a7828ce0fed65ceda2bd750d7beb95698295dfd69003",
+    ),
+}
+
+
+def reviewed_transition(source, baseline, target, path, expected):
     if source is None or baseline is None or target is None:
         return False
     try:
         digests = tuple(hashlib.sha256(subprocess.check_output(
             ["git", "-C", str(source), "show", f"{revision}:{path}"],
             stderr=subprocess.PIPE)).hexdigest() for revision in (baseline, target))
-        return digests == REVIEWED_COVER_PRELOAD_REMOVAL
+        return digests == expected
     except (OSError, subprocess.CalledProcessError):
         return False
 
@@ -222,7 +226,8 @@ def impact(path, source=None, baseline=None, target=None):
         # Reviewed rendering/accessibility modules do not feed the relay.
         if rel in RENDER_FILES:
             return {"web"}
-        if rel == "src/lib/appInit.ts" and reviewed_cover_preload_only(source, baseline, target, path):
+        if rel == "src/lib/appInit.ts" and reviewed_transition(
+                source, baseline, target, path, REVIEWED_COVER_PRELOAD_REMOVAL):
             return {"web"}
         if rel in VERSION_METADATA and version_only(source, baseline, target, path):
             return {"web"}
@@ -237,6 +242,10 @@ def impact(path, source=None, baseline=None, target=None):
         # gameplay qualification still gates activation of the new node.
         if rel == "manabrew-rs/crates/manabot/src/agent/simple_ai.rs":
             return {"native", "web"}
+        if path in REVIEWED_HOSTED_CLEANUP and all(
+                reviewed_transition(source, baseline, target, name, pair)
+                for name, pair in REVIEWED_HOSTED_CLEANUP.items()):
+            return {"native"}
         if rel.startswith(NATIVE_NODE + "src/"):
             return {"native", "relay-review"}
         # These are actual engine-build inputs, not relay/protocol inputs.
@@ -254,7 +263,8 @@ def impact(path, source=None, baseline=None, target=None):
                 and unused_optional_loop_import_cleanup_only(source, baseline, target, path)):
             return {"web", "webimage"}
         if (rel == "forge-harness/src/main/java/forge/harness/host/GameCheckpoint.java"
-                and reviewed_game_checkpoint_serialization_only(source, baseline, target, path)):
+                and reviewed_transition(source, baseline, target, path,
+                                        REVIEWED_GAME_CHECKPOINT_SERIALIZATION)):
             # This exact source transition still rebuilds both engines and
             # requires the normal native/relay and web release qualifications.
             return {"native", "web", "webimage"}
