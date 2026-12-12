@@ -4,7 +4,7 @@ import { resolveCoverCard } from "@/components/deck/deckCover.utils";
 import { prefetchPresetDecks, usePresetDecksStore } from "@/stores/usePresetDecksStore";
 import type { DeckCard } from "@/protocol/deck";
 import { initializeForgeRoomAvailability } from "@/stores/useForgeRoomAvailabilityStore";
-import { getEventBus, getPlatform } from "@/platform";
+import { getEventBus, getPlatform, getPlatformType } from "@/platform";
 import type { AppInitStage } from "@/stores/useAppInitStore";
 
 const COVER_WAIT_CAP_MS = 1_500;
@@ -22,7 +22,9 @@ async function initScryfallSets(): Promise<void> {
 }
 
 /**
- * Warm the texture cache for every visible deck-list cover image. Per-card
+ * Warm the texture cache for deck-list covers that need it. Packaged PWA
+ * covers are rendered as lazy DOM art images, not full-card Pixi textures.
+ * Leave those textures to game-start prefetch. Per-card
  * images are fetched on demand by the deck builder (`<img src=...>`) and at
  * game start (`initializeGame` → `prefetchCards`). Doing more here saturates
  * the Scryfall image queue and starves the active game's prefetch.
@@ -31,10 +33,17 @@ async function prefetchDeckCovers(): Promise<void> {
   await prefetchPresetDecks();
   const presetDecks = usePresetDecksStore.getState().decks;
   const { savedDecks = [], currentDeck } = useDeckStore.getState();
+  const controlledWeb = getPlatformType() === "web" && !!navigator.serviceWorker?.controller;
   const seen = new Set<string>();
   const covers: DeckCard[] = [];
   const push = (c: DeckCard | null | undefined) => {
     if (!c) return;
+    if (
+      controlledWeb &&
+      c.uris?.normal?.startsWith("/a/") &&
+      c.uris?.border_crop?.startsWith("/a/")
+    )
+      return;
     const { name, setCode, cardNumber } = c.identity;
     const k = `${name.toLowerCase()}::${setCode.toLowerCase()}::${cardNumber.toLowerCase()}`;
     if (seen.has(k)) return;

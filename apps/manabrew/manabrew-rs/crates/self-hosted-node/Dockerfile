@@ -91,7 +91,7 @@ COPY forge/forge-game/    forge/forge-game/
 COPY forge/forge-ai/      forge/forge-ai/
 COPY forge/forge-gui/     forge/forge-gui/
 COPY forge-harness/       forge-harness/
-COPY patches/forge-multiplayer-sacrifice-target.patch patches/
+COPY patches/forge-multiplayer-sacrifice-target.patch patches/forge-devotion-layer.patch patches/
 COPY --from=protocol-builder /generated/forge/harness/protocol/ \
     forge-harness/src/main/java/forge/harness/protocol/
 
@@ -112,7 +112,9 @@ RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
 
 RUN --mount=type=cache,target=/root/.m2/repository \
     cd forge && git apply --check ../patches/forge-multiplayer-sacrifice-target.patch && \
-    git apply ../patches/forge-multiplayer-sacrifice-target.patch && cd /build && \
+    git apply ../patches/forge-multiplayer-sacrifice-target.patch && \
+    git apply --check ../patches/forge-devotion-layer.patch && \
+    git apply ../patches/forge-devotion-layer.patch && cd /build && \
     mvn -pl forge-harness -am -DskipTests -Dcheckstyle.skip package -q
 
 RUN set -eu; \
@@ -126,6 +128,7 @@ RUN set -eu; \
         forge-harness/src/test/java/forge/harness/common/InertImmediateGuardProbe.java \
         forge-harness/src/test/java/forge/harness/common/OptionalControllerLoopProbe.java \
         forge-harness/src/test/java/forge/harness/common/EtbReplacementProbe.java \
+        forge-harness/src/test/java/forge/harness/common/DevotionPassProbe.java \
         forge-harness/src/test/java/forge/harness/common/MarvoClashTest.java \
         forge-harness/src/test/java/forge/harness/common/DynamicSacrificeProbe.java \
         forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
@@ -154,6 +157,8 @@ RUN set -eu; \
         forge.harness.common.OptionalControllerLoopProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.EtbReplacementProbe /build/forge/forge-gui; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.DevotionPassProbe /build/forge/forge-gui; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.MarvoClashTest /build/forge/forge-gui native-archon; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \

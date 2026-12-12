@@ -733,6 +733,79 @@ class ForgeDeliveryTests(unittest.TestCase):
                                lambda: self.fail("unexpected repeated qualification"))
 
 
+class WebQualificationBindingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.candidate = Path(temp.name)
+        self.source = self.candidate / "source"
+        self.source.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.deck = self.source / "decks/example/current.txt"
+        self.deck.parent.mkdir(parents=True)
+        self.deck.write_text("fixture deck\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "deck")
+        self.deck_revision = self.git("rev-parse", "HEAD")
+        (self.source / "ui.ts").write_text("ui-only")
+        self.git("add", ".")
+        self.git("commit", "-qm", "ui")
+        self.revision, self.hashes = sync.snapshot(self.source)
+        self.stage = self.candidate / "stage"
+        self.dist = self.stage / "dist"
+        self.dist.mkdir(parents=True)
+        self.export()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.source), *args],
+                                       text=True).strip()
+
+    def export(self, revision=None):
+        data = {"revision": revision or self.deck_revision, "decks": [
+            {"slug": slug, "sourceHash": digest} for slug, digest in self.hashes.items()]}
+        payload = json.dumps(data).encode()
+        (self.dist / "personal-decks.json").write_bytes(payload)
+        manifest = {"version": NEW, "files": [
+            {"url": "/personal-decks.json", "sha256": sync.sha(payload), "bytes": len(payload)}]}
+        raw = json.dumps(manifest).encode()
+        (self.dist / "offline-assets.json").write_bytes(raw)
+        self.digest = sync.sha(raw)
+
+    def binding(self):
+        return sync.web_qualification_binding(
+            self.stage, NEW, self.digest, self.candidate,
+            {"sourceCommit": self.revision}, self.hashes)
+
+    def test_ui_only_revision_preserves_actual_deck_origin(self):
+        binding = self.binding()
+        self.assertEqual(binding["deckRevision"], self.deck_revision)
+        self.assertEqual(binding["sourceCommit"], self.revision)
+        self.assertNotEqual(binding["deckRevision"], binding["sourceCommit"])
+        self.assertEqual(binding["deckSha256"],
+                         sync.sha((self.dist / "personal-decks.json").read_bytes()))
+
+    def test_changed_deck_since_export_is_rejected(self):
+        self.deck.write_text("changed deck\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "deck drift")
+        self.revision, self.hashes = sync.snapshot(self.source)
+        self.export()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.binding()
+
+    def test_tampered_export_is_rejected(self):
+        (self.dist / "personal-decks.json").write_text("{}")
+        with self.assertRaisesRegex(RuntimeError, "differs from qualification manifest"):
+            self.binding()
+
+    def test_unknown_export_revision_is_rejected(self):
+        self.export("0" * 40)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.binding()
+
+
 class LiveStateTests(unittest.TestCase):
     def test_payload_is_hash_bound_to_manifest(self):
         payload = json.dumps({"decks": [{"slug": "deck", "sourceHash": "4" * 64}]}).encode()

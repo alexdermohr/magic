@@ -1,0 +1,82 @@
+diff --git a/forge-game/src/main/java/forge/game/GameAction.java b/forge-game/src/main/java/forge/game/GameAction.java
+--- a/forge-game/src/main/java/forge/game/GameAction.java
++++ b/forge-game/src/main/java/forge/game/GameAction.java
+@@ -1288,9 +1288,7 @@
+             current.signature.put(layer, signature);
+             current.order.put(layer, order);
+             staticAbilities.addAll(toAdd);
+-            for (Player p : game.getPlayers()) {
+-                p.afterStaticAbilityLayer(layer);
+-            }
++            Player.afterStaticAbilityLayer(game, layer);
+         }
+         orderCache.put(preListSignature, current);
+         if (repeatable) {
+diff --git a/forge-game/src/main/java/forge/game/player/Player.java b/forge-game/src/main/java/forge/game/player/Player.java
+--- a/forge-game/src/main/java/forge/game/player/Player.java
++++ b/forge-game/src/main/java/forge/game/player/Player.java
+@@ -4214,6 +4214,28 @@
+         devotionMod = StaticAbilityDevotion.getDevotionMod(this);
+     }
+
++    public static void afterStaticAbilityLayer(final Game game, final StaticAbilityLayer layer) {
++        if (layer != StaticAbilityLayer.TEXT || game.getPlayers().isEmpty()) {
++            return;
++        }
++        final PlayerCollection players = game.getPlayers();
++        final Player first = players.get(0);
++        // The first native evaluation also establishes whether any mode is
++        // present. No additional scan, no result cached across game states.
++        final Integer firstModifier = StaticAbilityDevotion.getDevotionModIfPresent(first);
++        first.devotionMod = firstModifier == null ? 0 : firstModifier;
++        for (int i = 1; i < players.size(); i++) {
++            final Player player = players.get(i);
++            if (firstModifier == null) {
++                player.devotionMod = 0;
++            } else {
++                // A mode exists even if it is currently inactive. Preserve
++                // ordered condition/value evaluation for every other player.
++                player.afterStaticAbilityLayer(layer);
++            }
++        }
++    }
++
+     public void triggerElementalBend(TriggerType type) {
+         elementalBendThisTurn.add(type);
+
+diff --git a/forge-game/src/main/java/forge/game/staticability/StaticAbilityDevotion.java b/forge-game/src/main/java/forge/game/staticability/StaticAbilityDevotion.java
+--- a/forge-game/src/main/java/forge/game/staticability/StaticAbilityDevotion.java
++++ b/forge-game/src/main/java/forge/game/staticability/StaticAbilityDevotion.java
+@@ -8,11 +8,23 @@
+ public class StaticAbilityDevotion {
+
+     public static int getDevotionMod(final Player player) {
++        final Integer modifier = getDevotionModIfPresent(player);
++        return modifier == null ? 0 : modifier;
++    }
++
++    // Null means structural absence of the mode, not a zero result or an
++    // inactive effect. It is valid only for this native layer evaluation.
++    public static Integer getDevotionModIfPresent(final Player player) {
+         int i = 0;
++        boolean present = false;
+         final Game game = player.getGame();
+         for (final Card ca : game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
+             for (final StaticAbility stAb : ca.getStaticAbilities()) {
+-                if (!stAb.checkConditions(StaticAbilityMode.Devotion)) {
++                if (!stAb.checkMode(StaticAbilityMode.Devotion)) {
++                    continue;
++                }
++                present = true;
++                if (!stAb.checkConditions()) {
+                     continue;
+                 }
+                 if (!stAb.matchesValidParam("ValidPlayer", player)) {
+@@ -22,6 +34,6 @@
+                 i += t;
+             }
+         }
+-        return i;
++        return present ? i : null;
+     }
+ }
