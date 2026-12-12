@@ -87,10 +87,6 @@ impl JournalEngine {
         self.bridge.borrow_mut().end_game(session)
     }
 
-    pub(super) fn abort_game(&self, session: &str) -> Result<(), String> {
-        self.bridge.borrow_mut().abort_game(session)
-    }
-
     #[cfg(all(feature = "graal-forge", not(feature = "java-forge")))]
     pub(super) fn gc_stats(&self) -> Result<GcStats, String> {
         serde_json::from_str(&self.call("gcStats", "")?).map_err(|error| error.to_string())
@@ -163,8 +159,8 @@ impl JournalEngine {
         if !self.transport_failed() || replacement.transport_failed() {
             return Err("invalid worker recovery promotion".into());
         }
-        // All existing handle clones, including the session guard, now refer
-        // to the verified replacement. Dropping it reaps the failed source.
+        // The engine now refers to the verified replacement. Dropping the
+        // replacement handle reaps the failed source.
         self.bridge.swap(&replacement.bridge);
         Ok(())
     }
