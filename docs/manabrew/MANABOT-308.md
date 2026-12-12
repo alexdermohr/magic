@@ -1,12 +1,24 @@
 # ManaBot #308 – temporäre Artefaktumwandlung (12.12.2026)
 
-Status: **isoliert qualifizierter Kandidat, nicht produktiv abgenommen**. Bahn 1 besitzt die alleinige Integrations-/Auslieferungsverantwortung; #308 bleibt offen.
+Die folgende Messreihe gilt für den isolierten Kandidaten vor der P2-Korrektur auf PR #314. Sie belegt keine produktive Abnahme. Bahn 1 besitzt die alleinige Integrations-/Auslieferungsverantwortung; #308 bleibt offen.
 
 ## Beleg und Änderung
 
 Basis: `154cde32cc7667dc8706cbd490a1187c206992e0`. Historische reale Zustände: Tasks `c94a85a1234942caaaf75a8c`, `2153286da38f42f0b6ae358c`. Der bestehende Bot behandelte die reine Typänderung wie einen eigenen Buff und wählte in zwei real angebotenen Zielprompts den eigenen Ape Token. Der zweite historische Verlauf zerstörte den eigenen 9/9-Affen später durch Bane of Progress.
 
-Die schmale Policy erkennt den beobachteten Tap-Kosten-Text und die zwei vollständigen Artifact-Destroy-ETB-Textformen. Handkarten allein rechtfertigen im leeren eigenen Hauptphasen-Stack keine vorgezogene Umwandlung. Bereits bezahlte eigene permanente Kreaturenzauber auf dem Stack brauchen keine zweite Manaprüfung. Die verfügbare Manaquelle verursacht nur einen heuristischen Opportunitätsabzug. Die vorhandenen Kartenwert-/Boardheuristiken vergleichen die neue Option mit bereits vorhandenen Artefaktzielen. Im Zielprompt entscheidet nur die tatsächliche Kandidatenliste; die spätere ETB-Legalität bleibt Forge vorbehalten. Eigene entbehrliche Opferoptionen und erkannte unabhängige Artefakt-Payoffs bleiben erhalten. Unbekannte Textformen bleiben beim bisherigen Verhalten; keine allgemeine Regel- oder Synergieerkennung.
+Die schmale Policy erkennt den beobachteten Tap-Kosten-Text und die zwei vollständigen Artifact-Destroy-ETB-Textformen. Handkarten allein rechtfertigen im leeren eigenen Hauptphasen-Stack keine vorgezogene Umwandlung. Bereits bezahlte eigene permanente Kreaturenzauber auf dem Stack brauchen keine zweite Manaprüfung. Die verfügbare Manaquelle verursacht nur einen heuristischen Opportunitätsabzug. Die vorhandenen Kartenwert-/Boardheuristiken vergleichen die neue Option mit bereits vorhandenen Artefaktzielen. Im Zielprompt entscheidet nur die tatsächliche Kandidatenliste; die spätere ETB-Legalität bleibt Forge vorbehalten. Die Moduswahl nutzt bei Gearbane nur die Zerstörungsoption. Deshalb zählen eigene bleibende Karten weder als lohnendes Umwandlungsziel noch als vorhandene Opferalternative. Unabhängige Artefaktsynergien behalten ihre bisherige Behandlung. Unbekannte Textformen bleiben beim bisherigen Verhalten; keine allgemeine Regel- oder Synergieerkennung.
+
+### Korrektur der Modusbewertung auf PR #314
+
+Gearbane wählt im vorhandenen Moduspfad die Zerstörung. Die Bewertung rechnet daher keinen Bonus für das Opfern eigener Karten an. Bei alleinigen eigenen Zielen verwirft der Bot die optionale Umwandlung. Ein vorhandenes eigenes Artefakt erhöht die Schwelle für gegnerische Ziele nicht mehr.
+
+Mit dieser Korrektur bestanden 87 von 87 Rust-Tests einschließlich der Gegenprobe mit einem eigenen entbehrlichen Ziel. Die acht aufgezeichneten Entscheidungen blieben bytegleich. Die beiden Zielangebote 709 und 849 führten weiterhin zu Docent of Perfection und Surrak and Goreclaw. Das Replay belegt die Entscheidungen im vorliegenden Angebot. Die spätere Auflösung in einer neuen Partie bleibt offen.
+
+- Rust-Aufgabe `af66568f5dc149a3ae4ca149`
+- WASM `8f05bae505245a8ea441599ab3c04ebe5ad875c321e4927751360ee062342cf6` bei unverändertem Glue
+- Die Aufgabe `3a66cd44ebb44d2e97373363` zeichnete das Ergebnis auf. Ihr JSON-Leser brach an zwei Initialisierungsmeldungen ab. Aufgabe `fe5ff5faec6649739e83891c` prüfte die vorhandenen Bytes, alle acht IDs und alle Ergebnisse. Bericht `50615b5f1a4a18ab380c063e9eb058c4e5d8dc367ee4bc1ea16a6215390d3be3`.
+
+### Frühere Messreihe auf d58f21dd
 
 | Prompt | Baseline | Kandidat |
 |---|---|---|
