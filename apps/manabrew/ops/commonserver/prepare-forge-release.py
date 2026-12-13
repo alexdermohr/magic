@@ -511,6 +511,30 @@ def reusable_webimage(source, candidate, revision, expected_info_sha):
     return raw, commit, tree, info["forgeWebImageSha256"], info["forgeWebImageJsSha256"]
 
 
+def mark_candidate_dependencies(checkout, app):
+    cache = app / "node_modules"
+    inputs = [app / "package.json", app / "yarn.lock"]
+    try:
+        # Only the fresh release producer owns this directory. Keep source,
+        # manifests, qualified payloads, and pre-existing markers untouched.
+        if (cache.resolve(strict=True) != cache or not cache.is_dir()
+                or cache.is_mount() or cache.stat().st_dev != app.stat().st_dev
+                or any(not f.is_file() or f.is_symlink() for f in inputs)):
+            return
+        paths = [str(f.relative_to(checkout)) for f in inputs]
+        tracked = git(checkout, "ls-files", "--", *paths,
+                      str(cache.relative_to(checkout))).splitlines()
+        if set(tracked) != set(paths) or git(
+                checkout, "diff", "--name-only", "HEAD", "--", *paths):
+            return
+        with (cache / "CACHEDIR.TAG").open("xb") as marker:
+            marker.write(b"Signature: 8a477f597d28d172789f06886806bc55\n")
+    except FileExistsError:
+        pass
+    except (OSError, subprocess.CalledProcessError):
+        print("Candidate dependency cache left in backup scope", file=sys.stderr)
+
+
 def prepare(source, output, revision, components, container, reuse_webimage=None,
             reuse_info_sha=None, reuse_native=None):
     source = source.resolve(strict=True)
@@ -558,6 +582,7 @@ def prepare(source, output, revision, components, container, reuse_webimage=None
         result.update(nativeImageId=iid, nativeImageReused=bool(reuse_native),
                       nativeSourceCommit=native_commit, nativeSourceTree=native_tree)
 
+    fresh_dependencies = False
     if components in ("both", "web"):
         prior = (reusable_webimage(source, reuse_webimage, commit, reuse_info_sha)
                  if reuse_webimage else None)
@@ -565,6 +590,7 @@ def prepare(source, output, revision, components, container, reuse_webimage=None
         if prior:
             raw, engine_commit, engine_tree, expected_wasm, expected_js = prior
             env["MANABREW_FORGE_WEBIMAGE_DIR"] = str(raw)
+        fresh_dependencies = not os.path.lexists(app / "node_modules")
         run([str(app / "scripts/build-ipad-offline.sh")], cwd=app, env=env)
         dist = app / "dist"
         manifest_path = dist / "offline-assets.json"
@@ -606,6 +632,8 @@ def prepare(source, output, revision, components, container, reuse_webimage=None
 
     if identity(checkout, "HEAD") != (commit, tree):
         raise ValueError("Candidate source identity changed during build")
+    if fresh_dependencies:
+        mark_candidate_dependencies(checkout, app)
     result["status"] = "built"
     # This is a build output, not an activation receipt. Existing release tests,
     # runtime configuration staging and the guarded activator still apply.

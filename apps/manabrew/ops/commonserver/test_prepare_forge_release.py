@@ -111,6 +111,80 @@ else:
                                   components, str(self.container), reuse, info_sha,
                                   reuse_native)
 
+    def dependency_fixture(self, extra=""):
+        (self.app / "package.json").write_text("{}\n")
+        (self.app / "yarn.lock").write_text("# fixture lock\n")
+        script = self.app / "scripts/build-ipad-offline.sh"
+        script.write_text(script.read_text().replace(
+            'wasm = Path("packages/forge-wasm/forgeharness.js.wasm")',
+            'Path("node_modules").mkdir(exist_ok=True)\n'
+            'Path("node_modules/installed").write_text("dependency")\n'
+            + extra + '\n'
+            'wasm = Path("packages/forge-wasm/forgeharness.js.wasm")'))
+        self.git("add", "apps/manabrew/package.json", "apps/manabrew/yarn.lock",
+                 "apps/manabrew/scripts/build-ipad-offline.sh")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "dependency fixture")
+        self.commit = self.git("rev-parse", "HEAD")
+
+    def test_completed_candidate_marks_only_fresh_dependencies(self):
+        self.dependency_fixture()
+        result = self.prepare("tagged", "both")
+        app = self.root / "tagged/source/apps/manabrew"
+        cache = app / "node_modules"
+        self.assertEqual((cache / "CACHEDIR.TAG").read_bytes(),
+                         b"Signature: 8a477f597d28d172789f06886806bc55\n")
+        self.assertEqual((cache / "installed").read_text(), "dependency")
+        self.assertEqual(hashlib.sha256((app / "dist/offline-assets.json").read_bytes()).hexdigest(),
+                         result["webManifestSha256"])
+        self.assertTrue((app / "yarn.lock").is_file())
+        self.assertFalse((app / "CACHEDIR.TAG").exists())
+        self.assertFalse((app / "dist/CACHEDIR.TAG").exists())
+        self.assertFalse((self.root / "tagged/CACHEDIR.TAG").exists())
+        self.assertTrue((self.root / "tagged/native-image.id").is_file())
+        self.assertFalse((self.app / "node_modules").exists())
+
+    def test_failed_candidate_keeps_dependencies_in_backup(self):
+        self.dependency_fixture()
+        self.env["FAIL_WEB"] = "1"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.prepare("failed-deps", "web")
+        self.assertFalse((self.root / "failed-deps/source/apps/manabrew/node_modules/CACHEDIR.TAG").exists())
+
+    def test_changed_lock_keeps_dependencies_in_backup(self):
+        self.dependency_fixture('Path("yarn.lock").write_text("changed")')
+        self.prepare("changed-lock", "web")
+        self.assertFalse((self.root / "changed-lock/source/apps/manabrew/node_modules/CACHEDIR.TAG").exists())
+
+    def test_existing_marker_is_not_overwritten(self):
+        self.dependency_fixture('Path("node_modules/CACHEDIR.TAG").write_text("existing")')
+        self.prepare("existing-marker", "web")
+        self.assertEqual((self.root / "existing-marker/source/apps/manabrew/node_modules/CACHEDIR.TAG").read_text(),
+                         "existing")
+
+    def test_symlink_cache_is_not_marked(self):
+        self.dependency_fixture(
+            'Path("node_modules/installed").unlink()\n'
+            'Path("node_modules").rmdir()\n'
+            'Path("dist-target").mkdir()\n'
+            'Path("node_modules").symlink_to("dist-target", target_is_directory=True)')
+        self.prepare("linked-cache", "web")
+        self.assertFalse((self.root / "linked-cache/source/apps/manabrew/dist-target/CACHEDIR.TAG").exists())
+
+    def test_preexisting_tracked_dependencies_are_not_marked(self):
+        self.dependency_fixture()
+        cache = self.app / "node_modules"
+        cache.mkdir()
+        (cache / "unique").write_text("retained")
+        self.git("add", "apps/manabrew/node_modules/unique")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "tracked dependency fixture")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.prepare("tracked-cache", "web")
+        candidate_cache = self.root / "tracked-cache/source/apps/manabrew/node_modules"
+        self.assertEqual((candidate_cache / "unique").read_text(), "retained")
+        self.assertFalse((candidate_cache / "CACHEDIR.TAG").exists())
+
     def test_reviewed_regressions_do_not_require_new_runtime_artifacts(self):
         for rel in (
             "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
