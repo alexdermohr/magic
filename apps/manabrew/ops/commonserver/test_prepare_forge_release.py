@@ -650,6 +650,34 @@ else:
             extra = self.commit_path(module.HOSTED_BACKEND + "another.rs")
             self.assertTrue(module.source_plan(self.source, base, extra)["relayCompatibilityReview"])
 
+    def test_reviewed_upstream_v31023_requires_exact_committed_transitions(self):
+        transitions = module.REVIEWED_UPSTREAM_V31023
+        before = "old reviewed source\n"
+        after = "new reviewed source\n"
+        for path in transitions:
+            baseline = self.commit_path(path, before)
+        for path in transitions:
+            target = self.commit_path(path, after)
+        fixture = {path: (tuple(hashlib.sha256(value.encode()).hexdigest()
+                                 for value in (before, after)), effects)
+                   for path, (_, effects) in transitions.items()}
+        for path in transitions:
+            self.assertIn("relay-review", module.impact(path, self.source, baseline, target))
+        with patch.object(module, "REVIEWED_UPSTREAM_V31023", fixture):
+            for path, (_, effects) in fixture.items():
+                self.assertIn("relay-review", module.impact(path))
+                self.assertIn("relay-review", module.impact(path, self.source, target, baseline))
+                self.assertEqual(module.impact(path, self.source, baseline, target), set(effects))
+            plan = module.source_plan(self.source, baseline, target)
+            self.assertEqual(plan["components"], "both")
+            self.assertTrue(plan["webImageSourceChanged"])
+            self.assertFalse(plan["relayCompatibilityReview"])
+            for path in fixture:
+                drift = self.commit_path(path, after + "unknown change\n")
+                self.assertIn("relay-review", module.impact(path, self.source, baseline, drift))
+            unknown = self.commit_path("apps/manabrew/manabrew-rs/crates/manabrew-server/src/new.rs")
+            self.assertTrue(module.source_plan(self.source, baseline, unknown)["relayCompatibilityReview"])
+
     def test_reviewed_checkpoint_serialization_requires_exact_committed_transition(self):
         path = ("apps/manabrew/forge-harness/src/main/java/forge/harness/host/"
                 "GameCheckpoint.java")
