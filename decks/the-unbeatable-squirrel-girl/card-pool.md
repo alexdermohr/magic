@@ -1,4 +1,4 @@
-# Kandidatenpool — Squirrel Girl v2 (13.12.2026)
+# Kandidatenpool — Squirrel Girl v3 (13.12.2026)
 
 | Karte | Entscheidung |
 | --- | --- |
@@ -24,13 +24,15 @@
 | Overwhelming Stampede, Tyvar, the Pummeler, Ruxa, Patient Professor | Alternative Finisher; Ruxa verliert Synergie, wenn Token Manafähigkeiten erhalten. Stampede guter Ersatz für Infect bei entsprechender Tischabsprache. |
 | Regal Force, Rishkar's Expertise, The Great Henge, Eternal Witness | Gute Value-Alternativen; aktueller günstiger/variabler Draw und modale Recovery priorisiert. |
 | Swiftfoot Boots, Fresh Meat | Schutz bzw. Wipe-Recovery statt einzelner Ramp-/Pump-Slots, wenn weitere Spielnachweise Bedarf belegen. |
-| Spore Frog | V2 aufgenommen statt Sylvan Safekeeper: gleiche 1-G-Kreatur, kostenloser Kampfschutz auch ohne Commander. Konkreter beobachteter Slot und Gegenfall 317004/249, keine gespielte V2-Partie. |
-| Sylvan Safekeeper | V2 entfernt: kostenloser wiederholbarer gezielter Kreaturenschutz gegen Landopfer bleibt wertvoll; Wiedereinbau bei belegtem Removalproblem und fehlender anderer Antwort. |
-| Arachnogenesis | Gute Alternative bei ausreichend offenem Mana und Bedarf dauerhafter Reichweite; {2}{G}, keine Einmana-Kreatur, verhindert nur Nicht-Spinnen-Kampfschaden. |
-| Obscuring Haze | Starke kostenlose Alternative mit Commander, auch Nichtkampfschaden gegnerischer Kreaturen; ohne Commander {2}{G}, nicht per Creature-Tutor suchbar. |
+| Spore Frog | V2 aufgenommen, in v3 wieder entfernt. Gleiche 1-G-Kreatur, kostenloser einmaliger Kampfschutz ohne Commander; Gegenfall 317004/249 nur regelbasierte Alternative, keine gespielte V2-Partie. |
+| Sylvan Safekeeper | V2 entfernt, v3 wieder aufgenommen: wiederholbarer Schutz zentraler Kreaturen ohne Mana/Tap; Landkosten einschließlich Awaken-the-Woods-Landtokens situativ abwägen. |
+| Arachnogenesis | Gute Alternative bei offenem Mana und Bedarf dauerhafter Reichweite; {2}{G}, im 317003/175-Fenster nicht bezahlbar, verhindert nur Nicht-Spinnen-Kampfschaden. |
+| Obscuring Haze | Erster Prüfkandidat für Deranged Hermit: in 317003/175 wäre Haze mit anwesendem Commander kostenlos gewesen. Kein ausgeführter Gegenfall, kein weiterer Tausch. Auch Nichtkampfschaden gegnerischer Kreaturen; ohne Commander {2}{G}. |
 | Tamiyo's Safekeeping | {G}, Hexproof/Indestructible für eigenes Permanent und +2 Leben; bevorzugen bei nachgewiesenem gezieltem Removalbedarf, nicht allgemeiner Fog. |
-| Druid's Deliverance, Moment's Peace, Tangle, Fog, Pause for Reflection | Weitere Fog-Varianten (Populate, Flashback, Untap-Sperre, günstiger Instant, Convoke); Frosch wegen frühem, manaunabhängigem Creature-Slot priorisiert. |
+| Druid's Deliverance, Moment's Peace, Tangle, Fog, Pause for Reflection | Weitere Fog-Varianten (Populate, Flashback, Untap-Sperre, günstiger Instant, Convoke); Frosch als alternative früh verfügbare Kreatur behalten, in v3 nicht aktiv. |
 | Legolas's Quick Reflexes, Gaea's Gift | Flexible Reichweite/Schutz für ein Ziel, kein allgemeiner Schutz gegen mehrere Flieger. |
 | Constant Mists, Sandwurm Convergence, Silklash Spider, Whiptongue Hydra, Elder Gargaroth | Landopfer bzw. höheres Tempo-/Mana-Risiko; erst bei belegtem Bedarf zusätzlicher dauerhafter Abwehr. |
+| Deranged Hermit | Stärkster künftiger Ausstiegskandidat für Obscuring Haze: in 317003 auf Hand bis zum tödlichen Fenster, kein Cast. Unabhängige Squirrel-Produktion und Lord-Effekt bleiben wertvoll, kein Austausch ohne weiteren Nutzenbeleg. |
+| Urban Burgeoning, Quest for Renewal, Wilderness Reclamation, Return of the Wildspeaker | Geprüft und behalten: unterschiedliche Mana-/Untap-Rollen bzw. Draw/Pump; keine belegte Entbehrlichkeit. |
 
 Auswahl über gefilterte aktuelle Scryfall-Oracle-Suchen und zielgerichtete EDHREC-/Spellbook-Gegenprüfung, nicht nach vollständigem Ranking des gesamten Commander-Kartenbestands. Änderungen erst anhand echter Spielprobleme.
