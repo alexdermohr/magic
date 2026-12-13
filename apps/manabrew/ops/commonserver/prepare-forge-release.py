@@ -190,6 +190,44 @@ REVIEWED_HOSTED_CLEANUP = {
 }
 
 
+# #321 / v3.102.3: exact reviewed transitions against the deployed relay.
+# Node/app versions only (no dependency change); MaybePay is internal Forge
+# legality/payment code, and the two publication/documentation edits do not
+# enter the local release. Unknown/reversed transitions retain the default.
+# Native and web qualification, actual relay identity and activation stay gated.
+REVIEWED_UPSTREAM_V31023 = {
+    'apps/manabrew/.github/workflows/publish.yml': (
+        ('e1e8394ce276ec8ad2b9ecbeaa1716aa6c1c65e2b9c8bfce3915f43b6458f548',
+         'bd85fe541e1799e1fb60b2bdc766c3005a8c85ce11eb884a1a96bb7af8ca8726'),
+        (),
+    ),
+    'apps/manabrew/Cargo.lock': (
+        ('a5b19588c915e70a02478f5433108d82315d9dcd2660fde5a329926b604a4249',
+         'cf6e059b2f77d035d8c830938acb500f25456316db86ab6ab07ff71ce829d2f0'),
+        ('native', 'web'),
+    ),
+    'apps/manabrew/forge-harness/src/main/java/forge/harness/common/MaybePay.java': (
+        ('031d624e42a34f6f3d48e661645382640a183aa325c7a3513edd919f3f4a598f',
+         '2e19aa64226f1a0747c882ac66bbb5042208c590f62c79ce3649198f62bb3562'),
+        ('native', 'web', 'webimage'),
+    ),
+    'apps/manabrew/manabrew-rs/crates/self-hosted-node/Cargo.toml': (
+        ('ee450206dd8fa7cefb7f2180c4241b4262a39b7570df958e3230f8c9bc3a8b40',
+         'ac544b77dad42e02da4a337a2c90fa4d2d7788e873947448881ba5bddcc69951'),
+        ('native',),
+    ),
+    'apps/manabrew/ops/manifest.json': (
+        ('5735dc99969b8c29e48a80bf45f98504198bfbe6da3c323eee7c613e7459168e',
+         '65610efe8a43019244dcc3d179297f6e241be7f2abc87d15a3c81814294d675e'),
+        ('native', 'web'),
+    ),
+    'apps/manabrew/website/src/content/docs/download-ios.mdx': (
+        ('52b564a156a62e850fa37d657abe0e262a44a5d55556e4471d17e01e418f7abb',
+         '7753a8605d2153963a1f586e65254b3b6908e174eda5434194fd59ff1b354217'),
+        (),
+    ),
+}
+
 def reviewed_transition(source, baseline, target, path, expected):
     if source is None or baseline is None or target is None:
         return False
@@ -229,6 +267,10 @@ def impact(path, source=None, baseline=None, target=None):
         if rel == "src/lib/appInit.ts" and reviewed_transition(
                 source, baseline, target, path, REVIEWED_COVER_PRELOAD_REMOVAL):
             return {"web"}
+        upstream = REVIEWED_UPSTREAM_V31023.get(path)
+        if upstream is not None and reviewed_transition(
+                source, baseline, target, path, upstream[0]):
+            return set(upstream[1])
         if rel in VERSION_METADATA and version_only(source, baseline, target, path):
             return {"web"}
         # The native Dockerfile copies public/preset_decks; generated protocol
