@@ -8,7 +8,7 @@
 
 Commander Spellbook API (POST /find-my-combos mit exakt diesen Karten und Mengen, Commander gesondert) lieferte 0 included, 0 includedByChangingCommanders, 40 almostIncluded. Keine vollständig enthaltene dokumentierte Kombo gefunden; kein formaler Beweis der Kombofreiheit. Bracket ist Spielabsprache und hängt auch vom tatsächlichen Tempo ab. Ziel: üblicherweise nicht vor Runde sechs gewinnen, nicht frühe Kill-Linien optimieren. Ein Spiel kann durch gegnerische Interaktion anders verlaufen. Infect-Finisher vor Spielbeginn offenlegen.
 
-Chatterfang v4 bleibt unverändert. Dieses Deck ist keine Anpassung der schwarzen Aristocrats-Linie, sondern eine eigenständige Mana-/Schwarm-Strategie. Noch keine Vergleichspartien; keine behauptete Winrate oder Vollständigkeit des theoretischen Optimums.
+Chatterfang v4 bleibt unverändert. Dieses Deck ist keine Anpassung der schwarzen Aristocrats-Linie, sondern eine eigenständige Mana-/Schwarm-Strategie. Die [terminal ausgewertete Vergleichsserie vom 13.12.2026](comparisons/2026-12-13-v1-vs-chatterfang-v4.md) dokumentiert sieben natürliche Spielabschlüsse und einen Timeout. CF liegt explorativ vorne; keine statistisch belastbare allgemeine Winrate oder Vollständigkeit des theoretischen Optimums. Beide Decklisten bleiben unverändert.
 
 ## Spielplan
 
@@ -50,4 +50,3 @@ Vergleich ausschließlich im vorhandenen Commander-Labor mit festem Engine-/Bot-
 - https://commanderspellbook.com/find-my-combos/ ; API https://backend.commanderspellbook.com/find-my-combos
 - https://commanderspellbook.com/card/7686/ ; https://commanderspellbook.com/combo/2757-7686/ ; https://commanderspellbook.com/combo/4050-7686/ ; https://commanderspellbook.com/combo/7647-7686/
 - https://edhrec.com/commanders/the-unbeatable-squirrel-girl (Kandidaten, keine Erfolgsstatistik)
-
