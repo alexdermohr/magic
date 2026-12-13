@@ -13,6 +13,7 @@ import { playSound } from "@/lib/soundRuntime";
 import { usePreferencesStore } from "@/stores/usePreferencesStore";
 import { usePromptPreferencesStore } from "@/stores/usePromptPreferencesStore";
 import { useAutoResolvePrompt } from "@/components/prompts/internal/useAutoResolvePrompt";
+import { isAiCardSuitabilityNotice } from "@/components/prompts/internal/informational";
 import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CardChoiceDto, CardDto, CheckpointDto, StackObjectDto } from "@/protocol/game";
@@ -391,7 +392,7 @@ export default function Game({ exitTo }: GameProps = {}) {
     return () => window.removeEventListener(MODAL_OPEN_EVENT, syncModal);
   }, []);
   const [boardSurfaceEl, setBoardSurfaceEl] = useState<HTMLDivElement | null>(null);
-  const activePrompt = manualApi ? null : currentPrompt;
+  const activePrompt = manualApi || isAiCardSuitabilityNotice(currentPrompt) ? null : currentPrompt;
   const promptType = activePrompt?.input.type;
   const gameResultVisible = !!gameView?.gameOver || promptType === "gameOver";
   useEffect(() => {
