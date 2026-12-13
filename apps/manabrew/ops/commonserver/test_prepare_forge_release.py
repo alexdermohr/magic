@@ -291,6 +291,88 @@ else:
             self.assertEqual(plan["components"], "both")
             self.assertTrue(plan["relayCompatibilityReview"])
 
+    def test_node_release_versions_preserve_build_impact_without_relay_review(self):
+        for rel, old, new, components in [
+            ("Cargo.lock",
+             '[[package]]\nname="manabrew"\nversion="1.0.0"\n'
+             '[[package]]\nname="self-hosted-node"\nversion="0.57.0"\n',
+             '[[package]]\nname="manabrew"\nversion="1.0.2"\n'
+             '[[package]]\nname="self-hosted-node"\nversion="0.57.2"\n', "both"),
+            ("ops/manifest.json",
+             '{"version":370,"packages":{"manabrew":"1.0.0","self-hosted-node":"0.57.0","other":"1.0.0"}}',
+             '{"version":373,"packages":{"manabrew":"1.0.2","self-hosted-node":"0.57.2","other":"1.0.0"}}',
+             "both"),
+            (module.NATIVE_NODE + "Cargo.toml",
+             '[package]\nname="self-hosted-node"\nversion="0.57.0"\n[dependencies]\nfoo="1"',
+             '[package]\nname="self-hosted-node"\nversion="0.57.2"\n[dependencies]\nfoo="1"',
+             "native"),
+        ]:
+            with self.subTest(path=rel):
+                path = module.APP + rel
+                base = self.commit_path(path, old)
+                target = self.commit_path(path, new)
+                plan = module.source_plan(self.source, base, target)
+                self.assertEqual(plan["components"], components)
+                self.assertFalse(plan["relayCompatibilityReview"])
+                self.assertFalse(plan["webImageSourceChanged"])
+                self.assertIn("relay-review", module.impact(path))
+                self.assertIn("relay-review", module.impact(path, self.source, self.commit, target))
+
+    def test_node_metadata_drift_keeps_conservative_impact(self):
+        lock = ('[[package]]\nname="manabrew"\nversion="1.0.0"\n'
+                '[[package]]\nname="self-hosted-node"\nversion="0.57.0"\n')
+        manifest = '{"version":1,"packages":{"manabrew":"1.0.0","self-hosted-node":"0.57.0","other":"1.0.0"}}'
+        cargo = '[package]\nname="self-hosted-node"\nversion="0.57.0"\n[dependencies]\nfoo="1"'
+        for rel, old, changed in [
+            ("Cargo.lock", lock, lock.replace("0.57.0", "0.57.1")
+             + '[[package]]\nname="new-dependency"\nversion="1.0.0"\n'),
+            ("Cargo.lock", lock, lock + '[[package]]\nname="self-hosted-node"\nversion="0.57.1"\n'),
+            ("Cargo.lock", lock, lock.replace("0.57.0", "0.57.1")
+             + 'source="registry+https://example.invalid"\n'),
+            ("ops/manifest.json", manifest, manifest.replace('"other":"1.0.0"', '"other":"2.0.0"')),
+            ("ops/manifest.json", manifest, manifest.replace('"version":1', '"version":true')),
+            ("ops/manifest.json", manifest, manifest.replace('"version":1', '"version":1,"version":2')),
+            ("ops/manifest.json", manifest, manifest.replace(',"self-hosted-node":"0.57.0"', '')),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, cargo.replace('foo="1"', 'foo="2"')),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, cargo.replace('name="self-hosted-node"', 'name="other"')),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, cargo.replace("0.57.0", "0.57.1-dev")),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, "not valid toml"),
+        ]:
+            with self.subTest(path=rel, changed=changed):
+                path = module.APP + rel
+                base = self.commit_path(path, old)
+                target = self.commit_path(path, changed)
+                self.assertEqual(module.impact(path, self.source, base, target),
+                                 {"native", "web", "webimage", "relay-review"})
+
+    def test_ai_notice_review_applies_only_to_exact_client_transition(self):
+        before, after = "old reviewed client\n", "new reviewed client\n"
+        for path in module.REVIEWED_AI_NOTICE:
+            baseline = self.commit_path(path, before)
+        for path in module.REVIEWED_AI_NOTICE:
+            target = self.commit_path(path, after)
+        fixture = {path: tuple(hashlib.sha256(value.encode()).hexdigest()
+                              for value in (before, after))
+                   for path in module.REVIEWED_AI_NOTICE}
+        with patch.object(module, "REVIEWED_AI_NOTICE", fixture):
+            for path in fixture:
+                self.assertEqual(module.impact(path, self.source, baseline, target), {"web"})
+                for start, end in ((target, baseline), (self.commit, target)):
+                    self.assertIn("relay-review", module.impact(path, self.source, start, end))
+                self.assertIn("relay-review", module.impact(path))
+            plan = module.source_plan(self.source, baseline, target)
+            self.assertEqual(plan["components"], "web")
+            self.assertFalse(plan["webImageSourceChanged"])
+            self.assertFalse(plan["relayCompatibilityReview"])
+            for path in fixture:
+                drift = self.commit_path(path, after + "unknown change\n")
+                self.assertIn("relay-review", module.impact(path, self.source, baseline, drift))
+            protocol = self.commit_path(module.APP + "src/protocol/messages.ts")
+            self.assertTrue(module.source_plan(self.source, baseline, protocol)["relayCompatibilityReview"])
+        test_path = module.APP + "src/components/prompts/internal/informational.test.ts"
+        self.assertEqual(module.impact(test_path), set())
+        self.assertIn("relay-review", module.impact(test_path.replace("informational", "other")))
+
     def test_reviewed_render_paths_keep_protocol_gate_for_other_ui(self):
         for path in module.RENDER_FILES:
             self.assertEqual(module.impact("apps/manabrew/" + path), {"web"})

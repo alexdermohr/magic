@@ -73,12 +73,14 @@ def changes_since(source, baseline, target):
 VERSION_METADATA = {
     "package.json", "Cargo.lock", "ops/manifest.json",
     "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
+    NATIVE_NODE + "Cargo.toml",
 }
 QUALIFICATION_ONLY_FILES = {
     "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
     "scripts/forge-tests/controlled-large-recovery.mjs",
     "tests/e2e-ui/forge-wasm-autopass.mjs",
     "src/lib/appInit.test.ts",
+    "src/components/prompts/internal/informational.test.ts",
 }
 RENDER_FILES = {
     "src/api/scryfall.ts", "src/lib/cardLayout.ts",
@@ -87,46 +89,76 @@ RENDER_FILES = {
 }
 
 
-def version_only(source, baseline, target, path):
-    # Compare committed values, not the worktree or filename alone.
-    # Dependency, script, package, and protocol changes retain the default.
+def version_impact(source, baseline, target, path):
+    # Compare complete committed metadata, normalizing only release versions
+    # of the two local packages. Other changes remain compatibility-sensitive.
     if source is None or baseline is None or target is None:
-        return False
+        return None
+    rel = path[len(APP):]
+
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("Duplicate metadata key")
+            value[key] = item
+        return value
+
+    def normalize_version(item, key):
+        old = item[key]
+        if not isinstance(old, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", old):
+            raise ValueError("Invalid release version")
+        item[key] = "0.0.0"
+        return old
 
     def normalized(rev):
         data = git(source, "show", f"{rev}:{path}")
-        rel = path[len(APP):]
+        node_version = None
         if rel.endswith(".json"):
-            value = json.loads(data)
-            fields = [(value, "version")]
+            value = json.loads(data, object_pairs_hook=unique_object)
             if rel == "ops/manifest.json":
-                fields.append((value["packages"], "manabrew"))
+                if type(value["version"]) is not int:
+                    raise ValueError("Invalid manifest version")
+                value["version"] = 0
+                packages = value["packages"]
+                normalize_version(packages, "manabrew")
+                if "self-hosted-node" in packages:
+                    node_version = normalize_version(packages, "self-hosted-node")
+            else:
+                normalize_version(value, "version")
         else:
             value = tomllib.loads(data)
             if rel == "Cargo.lock":
-                packages = [item for item in value["package"]
-                            if item.get("name") == "manabrew"]
-                if len(packages) != 1:
-                    raise ValueError("Ambiguous app package")
-                fields = [(packages[0], "version")]
+                for name in ("manabrew", "self-hosted-node"):
+                    packages = [item for item in value["package"] if item.get("name") == name]
+                    if name == "self-hosted-node" and not packages:
+                        continue
+                    if len(packages) != 1 or any(key in packages[0] for key in ("source", "checksum")):
+                        raise ValueError("Ambiguous or non-workspace release package")
+                    version = normalize_version(packages[0], "version")
+                    if name == "self-hosted-node":
+                        node_version = version
             else:
-                fields = [(value["package"], "version")]
-        for item, key in fields:
-            old = item[key]
-            if rel == "ops/manifest.json" and key == "version":
-                if type(old) is not int:
-                    raise ValueError("Invalid manifest version")
-                item[key] = 0
-            else:
-                if not isinstance(old, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", old):
-                    raise ValueError("Invalid release version")
-                item[key] = "0.0.0"
-        return value
+                package = value["package"]
+                name = "self-hosted-node" if rel == NATIVE_NODE + "Cargo.toml" else "manabrew"
+                if package["name"] != name:
+                    raise ValueError("Unexpected release package")
+                version = normalize_version(package, "version")
+                if name == "self-hosted-node":
+                    node_version = version
+        # Canonical serialization distinguishes e.g. booleans from integers.
+        return json.dumps(value, sort_keys=True, allow_nan=False), node_version
 
     try:
-        return normalized(baseline) == normalized(target)
-    except (ValueError, KeyError, TypeError, subprocess.CalledProcessError):
-        return False
+        before, old_node = normalized(baseline)
+        after, new_node = normalized(target)
+        if before != after:
+            return None
+        if rel == NATIVE_NODE + "Cargo.toml":
+            return {"native"}
+        return {"native", "web"} if old_node != new_node else {"web"}
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.CalledProcessError):
+        return None
 
 
 def unused_optional_loop_import_cleanup_only(source, baseline, target, path):
@@ -191,8 +223,8 @@ REVIEWED_HOSTED_CLEANUP = {
 
 
 # #321 / v3.102.3: exact reviewed transitions against the deployed relay.
-# Node/app versions only (no dependency change); MaybePay is internal Forge
-# legality/payment code, and the two publication/documentation edits do not
+# MaybePay is internal Forge legality/payment code, and the two
+# publication/documentation edits do not
 # enter the local release. Unknown/reversed transitions retain the default.
 # Native and web qualification, actual relay identity and activation stay gated.
 REVIEWED_UPSTREAM_V31023 = {
@@ -201,25 +233,10 @@ REVIEWED_UPSTREAM_V31023 = {
          'bd85fe541e1799e1fb60b2bdc766c3005a8c85ce11eb884a1a96bb7af8ca8726'),
         (),
     ),
-    'apps/manabrew/Cargo.lock': (
-        ('a5b19588c915e70a02478f5433108d82315d9dcd2660fde5a329926b604a4249',
-         'cf6e059b2f77d035d8c830938acb500f25456316db86ab6ab07ff71ce829d2f0'),
-        ('native', 'web'),
-    ),
     'apps/manabrew/forge-harness/src/main/java/forge/harness/common/MaybePay.java': (
         ('031d624e42a34f6f3d48e661645382640a183aa325c7a3513edd919f3f4a598f',
          '2e19aa64226f1a0747c882ac66bbb5042208c590f62c79ce3649198f62bb3562'),
         ('native', 'web', 'webimage'),
-    ),
-    'apps/manabrew/manabrew-rs/crates/self-hosted-node/Cargo.toml': (
-        ('ee450206dd8fa7cefb7f2180c4241b4262a39b7570df958e3230f8c9bc3a8b40',
-         'ac544b77dad42e02da4a337a2c90fa4d2d7788e873947448881ba5bddcc69951'),
-        ('native',),
-    ),
-    'apps/manabrew/ops/manifest.json': (
-        ('5735dc99969b8c29e48a80bf45f98504198bfbe6da3c323eee7c613e7459168e',
-         '65610efe8a43019244dcc3d179297f6e241be7f2abc87d15a3c81814294d675e'),
-        ('native', 'web'),
     ),
     'apps/manabrew/website/src/content/docs/download-ios.mdx': (
         ('52b564a156a62e850fa37d657abe0e262a44a5d55556e4471d17e01e418f7abb',
@@ -227,6 +244,20 @@ REVIEWED_UPSTREAM_V31023 = {
         (),
     ),
 }
+
+# #326: exact shared presentation and auto-ack change. No transport,
+# journal, or protocol edits. Keep later unrelated UI edits conservative.
+REVIEWED_AI_NOTICE = {
+    APP + "src/components/prompts/internal/informational.ts": (
+        "377840c0c8577b48f2ba437e6d8c3edbe1092e44c381f9b12d148b36d1a95177",
+        "5728788b3febb3b7fc0767f7ed3dfa31ce89d62882848c426727cca3b2bffa43",
+    ),
+    APP + "src/views/Game.tsx": (
+        "153b82ab2d62adba7764741c7cab412fced4308423492121fc4a4ae25fa2caca",
+        "cf8ac293d138d5b71ddf0d649fe2543245987958855e103c37c00ca919e7171c",
+    ),
+}
+
 
 def reviewed_transition(source, baseline, target, path, expected):
     if source is None or baseline is None or target is None:
@@ -271,8 +302,13 @@ def impact(path, source=None, baseline=None, target=None):
         if upstream is not None and reviewed_transition(
                 source, baseline, target, path, upstream[0]):
             return set(upstream[1])
-        if rel in VERSION_METADATA and version_only(source, baseline, target, path):
+        notice = REVIEWED_AI_NOTICE.get(path)
+        if notice is not None and reviewed_transition(source, baseline, target, path, notice):
             return {"web"}
+        if rel in VERSION_METADATA:
+            versions = version_impact(source, baseline, target, path)
+            if versions is not None:
+                return versions
         # The native Dockerfile copies public/preset_decks; generated protocol
         # input is used to compile Java prompts. Neither is UI-only.
         if (rel.startswith("src/") and not rel.startswith("src/protocol/")) or (
