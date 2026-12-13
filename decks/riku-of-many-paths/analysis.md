@@ -39,9 +39,24 @@ Aktuelle Scryfall-Suchen wurden vollständig paginiert: 623 günstige Kandidaten
 
 Scryfall Collection live am 2026-12-13: 100 Karten, 91 unterschiedliche Oracle-Namen, alle Commander-legal, Farbidentität Teilmenge GUR, Singleton außer Basics. 37 echte Länder. Histogramm der 62 Nichtländer ohne Commander nach gedrucktem MV: 1=13, 2=26, 3=14, 4=4, 5=2, 6=3; Mittel 2,4355 (V1 2,7419); zusätzliche Spree-Kosten, X, alternative und optionale Kosten nicht modelliert. 29 modale Sprüche einschließlich Spree/Seasons (V1 37); die Oracle-Suche mit bloßen Aufzählungspunkten ergibt 21 und unterschlägt acht Spree/Season-Karten. Scryfall is:gamechanger: 53 Treffer, Schnittmenge Jeska's Will, Rhystic Study, Seedborn Muse. Commander Spellbook POST find-my-combos/ für exakte V2: results.included=[] und results.includedByChangingCommanders=[]. Das schließt unbekannte Kombos nicht aus; keine bewusst eingebauten Endlosschleifen. Bracket-Konformität ist Spielabsprache und hängt auch vom tatsächlichen Tempo ab.
 
-Exakte hypergeometrische Stichprobe: acht Karten aus 99 ohne Zurücklegen (Start 7 plus erster Draw im Multiplayer, kein Mulligan), mindestens eine nominelle Ein-Mana-Rampkarte: V1 8.08%, V2 40.51%. Fünf neue farbunterstützende Ein-Mana-Rampkarten: 34.98%. Das misst Ziehen, nicht bezahlbare Hand oder garantierten T2-Commander; Sol Ring kann mit einem geeigneten Zweimana-Rock beschleunigen, die Farben müssen trotzdem stimmen. Keine Spielstärken- oder Winrate-Schätzung. Forge-/ManaBot-Vergleich noch offen; keine Produktions- oder iPad-Abnahme.
+Exakte hypergeometrische Stichprobe: acht Karten aus 99 ohne Zurücklegen (Start 7 plus erster Draw im Multiplayer, kein Mulligan), mindestens eine nominelle Ein-Mana-Rampkarte: V1 8.08%, V2 40.51%. Fünf neue farbunterstützende Ein-Mana-Rampkarten: 34.98%. Das misst Ziehen, nicht bezahlbare Hand oder garantierten T2-Commander; Sol Ring kann mit einem geeigneten Zweimana-Rock beschleunigen, die Farben müssen trotzdem stimmen. Keine Spielstärken- oder Winrate-Schätzung. Isolierter Forge-/ManaBot-Pilot siehe unten; keine Produktions- oder iPad-Abnahme.
 
 Quellen: https://api.scryfall.com/cards/search ; https://api.scryfall.com/cards/collection ; https://api.scryfall.com/cards/search?q=is%3Agamechanger ; https://backend.commanderspellbook.com/find-my-combos/ ; https://magic.wizards.com/en/formats/commander ; https://edhrec.com/commanders/riku-of-many-paths/ramp .
+
+---
+
+## Gepaarter V1/V2-Pilot im bestehenden Commander-Labor (2026-12-13)
+
+Task `0d08bee51c2540478ed69aa7`, terminal completed, Lifecycle-Receipt `55aaf6506dcf8d77ad845a38dad33ad78becdcf2779ce8deb0f5f1c26b72bdb2`. Beide Eingabelisten, sieben bestehende Forge-/ManaBot-/Harness-/Gegnerlisten-Artefakte sowie die Ergebnis-/Log-Hashes geprüft. Reproduzierbarer Seed 205001, Riku Sitz 0 mit identischem ManaBot, Anowon, Helga und The Master, Multiplied auf Sitzen 1–3 mit Forge. Bestehende isolierte Forge-WebImage-Version b52355f9… und ManaBot-WASM ba8ec481…; kein neuer Build, keine produktive Partie oder Infrastrukturänderung. Zwei getrennte Prozesse, kein Performancebenchmark.
+
+| Revision | Ausgang | Globaler Zug | Riku gewirkt | Zahlungsabbrüche Riku | Ergebnis-SHA256 |
+|---|---|---:|---:|---:|---|
+| V1 | natürliche Niederlage, Sieger player-3 | 22 | 1 | 0 | 1c36951709d908dbf395270e7a76f03748a06609131dfa2e5a0791111713e025 |
+| V2 | natürliche Niederlage, Sieger player-3 | 25 | 1 | 1 | 0772eee1059a3106f86721be204b8ec94165a1766806ae27e27c5687507843b4 |
+
+V1 5/5, V2 6/7 automatische Zahlungsbestätigungen. V2-Abbruch beim Cast von Trash the Town, bereits in V1 enthaltener Spruch. Der Cast wurde auch erfolgreich ausgeführt; ein Zahlungsabbruch belegt allein keinen Regel- oder Deckfehler. V2 protokolliert Rikus Vogelmodus, Flame of Anor (Artefaktzerstörung), Wild Growth sowie Three Visits. Beide Läufe enthalten bekannte Engine-Startmeldungen zu einem zukünftigen Set und ID-Reset; keine natürliche Niederlage als Engine-Abbruch umklassifiziert. Nur ein gepaarter Seed, keine Überlegenheit oder belastbare Winrate belegt. V2 aufgrund der plausiblen Ramp-/Kurvenstruktur beibehalten, nicht aus diesem Spielausgang; keine weitere Deckänderung ohne diskriminierenden Test. Der Zahlungsabbruch ist bei der bestehenden KI-/Engine-Arbeitsbahn zu berücksichtigen, nicht durch eine konkurrierende Infrastrukturänderung.
+
+Private Rohdaten: `~/.local/state/manabrew-benchmarks/riku-v1-v2-pilot-20261213.pjnqrpa4`. Manifest SHA256 `04f767d5a5c84b18569c4411232bbfaa3792720de160101df67f5bd7a680c35c`; Summary SHA256 `90812474b1858e880524fdc8cbac3e7f0b84a00001de81db6ab4b9fe2f2a75e2`.
 
 ---
 
