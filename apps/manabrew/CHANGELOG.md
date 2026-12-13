@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.102.3](https://github.com/witchesofthehill/manabrew/compare/v3.102.2...v3.102.3) (2026-12-13)
+
+### Fixes
+
+* blacklotus ([#1315](https://github.com/witchesofthehill/manabrew/issues/1315)) ([fdd43ae](https://github.com/witchesofthehill/manabrew/commit/fdd43ae81bf3e0f84f97c91b7bc2c861670f7fee))
+
+## [3.102.2](https://github.com/witchesofthehill/manabrew/compare/v3.102.1...v3.102.2) (2026-12-13)
+
+### Fixes
+
+* **ci:** publish SideStore after final deploy ([#1327](https://github.com/witchesofthehill/manabrew/issues/1327)) ([1811594](https://github.com/witchesofthehill/manabrew/commit/18115948ab96f046873152eb2afabc0b13ceaa22))
+
 ## [3.102.1](https://github.com/witchesofthehill/manabrew/compare/v3.102.0...v3.102.1) (2026-12-09)
 
 ### Fixes
