@@ -1,4 +1,4 @@
-# Kandidatenpool — Squirrel Girl v1 (13.12.2026)
+# Kandidatenpool — Squirrel Girl v2 (13.12.2026)
 
 | Karte | Entscheidung |
 | --- | --- |
@@ -23,6 +23,14 @@
 | Deserted Temple, Wirewood Lodge, War Room | Nützliche farblose Länder; drei initial farblose Utility-Slots und bedingtes Cradle bereits ausreichend. |
 | Overwhelming Stampede, Tyvar, the Pummeler, Ruxa, Patient Professor | Alternative Finisher; Ruxa verliert Synergie, wenn Token Manafähigkeiten erhalten. Stampede guter Ersatz für Infect bei entsprechender Tischabsprache. |
 | Regal Force, Rishkar's Expertise, The Great Henge, Eternal Witness | Gute Value-Alternativen; aktueller günstiger/variabler Draw und modale Recovery priorisiert. |
-| Tamiyo's Safekeeping, Swiftfoot Boots, Arachnogenesis, Fresh Meat | Mehr Schutz bzw. Wipe-Recovery statt einzelner Ramp-/Pump-Slots, wenn Vergleichspartien Bedarf belegen. |
+| Swiftfoot Boots, Fresh Meat | Schutz bzw. Wipe-Recovery statt einzelner Ramp-/Pump-Slots, wenn weitere Spielnachweise Bedarf belegen. |
+| Spore Frog | V2 aufgenommen statt Sylvan Safekeeper: gleiche 1-G-Kreatur, kostenloser Kampfschutz auch ohne Commander. Konkreter beobachteter Slot und Gegenfall 317004/249, keine gespielte V2-Partie. |
+| Sylvan Safekeeper | V2 entfernt: kostenloser wiederholbarer gezielter Kreaturenschutz gegen Landopfer bleibt wertvoll; Wiedereinbau bei belegtem Removalproblem und fehlender anderer Antwort. |
+| Arachnogenesis | Gute Alternative bei ausreichend offenem Mana und Bedarf dauerhafter Reichweite; {2}{G}, keine Einmana-Kreatur, verhindert nur Nicht-Spinnen-Kampfschaden. |
+| Obscuring Haze | Starke kostenlose Alternative mit Commander, auch Nichtkampfschaden gegnerischer Kreaturen; ohne Commander {2}{G}, nicht per Creature-Tutor suchbar. |
+| Tamiyo's Safekeeping | {G}, Hexproof/Indestructible für eigenes Permanent und +2 Leben; bevorzugen bei nachgewiesenem gezieltem Removalbedarf, nicht allgemeiner Fog. |
+| Druid's Deliverance, Moment's Peace, Tangle, Fog, Pause for Reflection | Weitere Fog-Varianten (Populate, Flashback, Untap-Sperre, günstiger Instant, Convoke); Frosch wegen frühem, manaunabhängigem Creature-Slot priorisiert. |
+| Legolas's Quick Reflexes, Gaea's Gift | Flexible Reichweite/Schutz für ein Ziel, kein allgemeiner Schutz gegen mehrere Flieger. |
+| Constant Mists, Sandwurm Convergence, Silklash Spider, Whiptongue Hydra, Elder Gargaroth | Landopfer bzw. höheres Tempo-/Mana-Risiko; erst bei belegtem Bedarf zusätzlicher dauerhafter Abwehr. |
 
 Auswahl über gefilterte aktuelle Scryfall-Oracle-Suchen und zielgerichtete EDHREC-/Spellbook-Gegenprüfung, nicht nach vollständigem Ranking des gesamten Commander-Kartenbestands. Änderungen erst anhand echter Spielprobleme.
