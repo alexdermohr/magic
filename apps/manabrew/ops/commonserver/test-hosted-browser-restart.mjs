@@ -10,7 +10,7 @@ import {tmpdir} from "node:os";
 import {join, resolve, extname, sep} from "node:path";
 import {mkdtempSync, mkdirSync, readdirSync, openSync, closeSync, statSync, createReadStream} from "node:fs";
 import {chromium} from "playwright";
-import {launchOpts,pickPreset,deckButton,uniqueName} from "../../tests/e2e-ironsmith/lib.mjs";
+import {launchOpts,pickPreset,deckButton} from "../../tests/e2e-ironsmith/lib.mjs";
 import {readFileSync} from "node:fs";
 import {scriptedAnswer} from "../../scripts/forge-tests/journal-fixture.mjs";
 
@@ -72,7 +72,7 @@ async function health() {
     } catch {return null;}
 }
 let created=false, web, context, page, lastRoom;
-const gameIds=[], promptTypes=[], responses=[], pageErrors=[], leaveFrames=[];
+const gameIds=[], promptTypes=[], responses=[], pageErrors=[], leaveFrames=[], humanAuth=[];
 const profile=join(work,"browser");
 const root=resolve(dist);
 const types={".html":"text/html; charset=utf-8",".js":"application/javascript",".json":"application/json",".css":"text/css",".wasm":"application/wasm",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json",".woff2":"font/woff2",".jpg":"image/jpeg",".webp":"image/webp"};
@@ -84,7 +84,7 @@ function serve(req,res){
   res.setHeader("Cache-Control","no-store");
   if(u.pathname==="/config.js"){
     res.setHeader("Content-Type","application/javascript");
-    res.end("window.__MANABREW_RUNTIME__="+JSON.stringify({relay:{host:"127.0.0.1",port:rp,password},hostedAiEnabled:true,hubApiUrl:"/api",featureFlags:{accounts:false,forgeWasm:true}})+";");
+    res.end("window.__MANABREW_RUNTIME__="+JSON.stringify({relay:{host:"127.0.0.1",port:rp,password},hostedAiEnabled:true,hubApiUrl:"/api",featureFlags:{forgeWasm:true}})+";");
     return;
   }
   let file=resolve(root,"."+decodeURIComponent(u.pathname));
@@ -101,7 +101,11 @@ function observe(p){
   p.on("console",m=>{const t=m.text();if(m.type()==="error"||/bot.*(failed|error|authenticat)/i.test(t))console.log("CLIENT_DIAGNOSTIC",t.slice(0,400));const a=t.match(/^\[prompt:Remote\] (\w+)/);if(a){promptTypes.push(a[1]);console.log("PWA_PROMPT",a[1]);}else if(t.includes("guest respond →"))responses.push(t);});
   p.on("websocket",w=>{
     assert.equal(new URL(w.url()).origin,"ws://127.0.0.1:"+rp,"No external relay");
-    w.on("framesent",({payload})=>{try{if(JSON.parse(String(payload)).type==="LeaveRoom")leaveFrames.push(Date.now());}catch{}});
+    w.on("framesent",({payload})=>{try{
+      const m=JSON.parse(String(payload));
+      if(m.type==="LeaveRoom")leaveFrames.push(Date.now());
+      if(m.type==="Authenticate"&&!m.service)humanAuth.push({username:m.username,deviceHash:createHash("sha256").update(m.identity?.device??"").digest("hex")});
+    }catch{}});
     w.on("framereceived",({payload})=>{try{const m=JSON.parse(String(payload));if(m.type==="GameStarted"&&m.game_id)gameIds.push(m.game_id);if(m.room?.reconnect_timeout_s)lastRoom=m.room;}catch{}});
   });
 }
@@ -140,11 +144,9 @@ try {
     web=httpServer(serve);web.listen(0,"127.0.0.1");await once(web,"listening");
     const origin="http://127.0.0.1:"+web.address().port;
     context=await browser(origin);page=context.pages()[0]??await context.newPage();observe(page);
-    await page.goto(origin+"/play",{waitUntil:"domcontentloaded"});
-    const terms=page.getByRole("button",{name:/Dismiss terms notice/i});if(await terms.count())await terms.click();
-    const rename=page.getByRole("button",{name:/Change name/i}).first();
-    await rename.waitFor({timeout:20000});await page.waitForTimeout(1000);await rename.click();await page.fill("#guest-username",uniqueName("PwaResume"));await page.locator("#guest-username").press("Enter");
-    await page.waitForTimeout(1000);await page.goto(origin+"/lobby",{waitUntil:"domcontentloaded"});
+    // The local fixture has no Hub account service. Use the actual generated
+    // guest and its durable device proof; do not pretend a name reservation succeeded.
+    await page.goto(origin+"/lobby",{waitUntil:"domcontentloaded"});
     const table=page.getByText("ReleaseCheck",{exact:true});await table.waitFor({timeout:30000});await table.locator("xpath=ancestor::article[1]").getByRole("button",{name:/^Join(?: table)?$/i}).click();
     const fmt=page.getByRole("dialog",{name:"Choose a format"});
     if(await Promise.race([fmt.waitFor({timeout:20000}).then(()=>true),deckButton(page).waitFor({timeout:20000}).then(()=>false)]))await fmt.getByRole("button",{name:/^Commander CMD/}).click();
@@ -164,7 +166,13 @@ try {
     const saved=await wait("durable browser-bot authority",authorityRecord,10000);
     assert.equal(saved.game_id,original);assert.equal(saved.seats.filter(s=>s.is_bot&&s.owner.identity.some(i=>i.Device)).length,3);
     const seatIds=saved.seats.map(s=>s.owner.player_id);
-    console.log("PWA_BROWSER_GAME_BEFORE_RESTART",JSON.stringify({gameId:original,seatIds,originalBots}));
+    const human=saved.seats.find(s=>!s.is_bot).owner;
+    const marker=await page.evaluate(()=>JSON.parse(localStorage.getItem("manabrew.activeMultiplayerGame")||"null"));
+    assert.equal(marker?.gameId,original);
+    assert.equal(marker?.username,human.username);
+    assert(humanAuth.some(a=>a.username===human.username&&human.identity.some(i=>i.Device===a.deviceHash)));
+    const authBefore=humanAuth.length;
+    console.log("PWA_BROWSER_GAME_BEFORE_RESTART",JSON.stringify({gameId:original,seatIds,originalBots,human:human.username}));
     const before=promptTypes.length;
     await context.close();context=null;
     await wait("only native host remains",async()=>{const h=await health();return h?.connected_players===1},30000);
@@ -175,11 +183,14 @@ try {
     await wait("original bots reconnected",()=>allConnected()&&JSON.stringify(botNames())===JSON.stringify(originalBots),60000);
     assert(gameIds.filter(id=>id===original).length>=2&&gameIds.every(id=>id===original));
     assert.deepEqual(authorityRecord().seats.map(s=>s.owner.player_id),seatIds);
+    assert(humanAuth.slice(authBefore).length>0,"Restart must authenticate");
+    assert(humanAuth.slice(authBefore).every(a=>a.username===human.username&&human.identity.some(i=>i.Device===a.deviceHash)),"Restart must use the exact retained human identity");
+    console.log("PWA_RECLAIM_IDENTITY_MATCH",human.username);
     assert.equal(leaveFrames.length,0,"Recovery must not send LeaveRoom");
     await page.bringToFront();await page.waitForTimeout(1000);await page.evaluate(()=>{if(document.activeElement instanceof HTMLElement)document.activeElement.blur()});
     await page.keyboard.press("Space");
     await wait("real keep accepted",()=>responses.some(r=>r.includes("mulligan")),20000);
-    await wait("real priority after resumed keep",()=>promptTypes.includes("chooseAction"),100000);
+    await wait("real priority after resumed keep",()=>promptTypes.slice(before).includes("chooseAction"),100000);
     assert.equal(leaveFrames.length,0);
     console.log("HOSTED_BROWSER_RESTART_PASS",JSON.stringify({gameId:original,seatIds,originalBots,leaveFrames:leaveFrames.length,pageErrors,relaySha256,nativeImage}));
 } catch(e){console.error("BROWSER_FIXTURE_ERROR",String(e));if(page&&!page.isClosed())console.log("BROWSER_STATE",(await page.locator("body").innerText().catch(()=>"")).slice(0,1800));throw e;}

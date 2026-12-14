@@ -19,6 +19,8 @@ const PROD = "relay.example";
 const relay = vi.hoisted(() => ({
   socketHost: null as string | null,
   connects: [] as string[],
+  connectNames: [] as string[],
+  retained: null as null | { roomId: string; gameId: string; isHost: boolean; username: string },
   roomCreatedOn: null as string | null,
   roomJoinedOn: null as string | null,
   listeners: new Map<string, Set<(payload: unknown) => void>>(),
@@ -32,10 +34,11 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 vi.mock("@/platform", () => {
   const server = {
-    connect: vi.fn(async ({ host }: { host: string }) => {
+    connect: vi.fn(async ({ host, username }: { host: string; username: string }) => {
       await tick();
       relay.socketHost = host;
       relay.connects.push(host);
+      relay.connectNames.push(username);
       setTimeout(() => emit("server:auth_result", { success: true, error: null }), 0);
     }),
     disconnect: vi.fn(async () => {
@@ -89,6 +92,10 @@ vi.mock("@/lib/tabSession", () => ({
 }));
 
 vi.mock("@/lib/relayUsername", () => ({ relayUsername: () => "Cheeto666" }));
+vi.mock("@/lib/activeGameSession", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/activeGameSession")>()),
+  remoteGuestResumeAtPageLoad: () => relay.retained,
+}));
 
 vi.mock("@/game/limitedStorage", () => ({
   LIMITED_STORE_NAMES: {},
@@ -119,6 +126,8 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(() => {
   relay.socketHost = PROD;
   relay.connects = [];
+  relay.connectNames = [];
+  relay.retained = null;
   relay.roomCreatedOn = null;
   relay.roomJoinedOn = null;
   usePreferencesStore.setState({ serverHost: PROD, serverPort: 443, serverPassword: "" });
@@ -156,5 +165,28 @@ describe("desktop all-AI lobby table handoff (#1218)", () => {
     expect(relay.roomJoinedOn).toBe(LOOPBACK);
     const handoff = relay.connects.slice(0, relay.connects.indexOf(LOOPBACK) + 1);
     expect(handoff).toEqual([LOOPBACK]);
+  });
+});
+
+describe("remote guest startup connection", () => {
+  it("prioritizes the retained seat when the lobby initiates the first connection", async () => {
+    relay.retained = {
+      roomId: "room-1",
+      gameId: "game-1",
+      isHost: false,
+      username: "retained@1234",
+    };
+    useServerStore.setState({ connected: false, connecting: false, username: null });
+    await useServerStore.getState().connectPreferred("new-guest@5678");
+    expect(relay.connects).toEqual([PROD]);
+    expect(relay.connectNames).toEqual(["retained@1234"]);
+    expect(useServerStore.getState().username).toBe("retained@1234");
+  });
+
+  it("uses the requested identity when no retained session exists", async () => {
+    useServerStore.setState({ connected: false, connecting: false, username: null });
+    await useServerStore.getState().connectPreferred("new-guest@5678");
+    expect(relay.connects).toEqual([PROD]);
+    expect(relay.connectNames).toEqual(["new-guest@5678"]);
   });
 });
