@@ -56,7 +56,7 @@ Deck
 1 Torrential Gearhulk
 1 Sublime Epiphany
 1 Consecrated Sphinx
-1 One with the Multiverse
+1 Griselbrand
 1 Breach the Multiverse
 1 Archon of Cruelty
 1 Hidetsugu and Kairi
