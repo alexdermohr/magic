@@ -2,7 +2,7 @@
 
 ## Verbindliche Dateien
 
-Mishra hat genau **eine aktive Bracket-3-Deckliste** sowie eine separat gepflegte Bracket-4-Liste. Alle vom Deck ausgeschlossenen, aber bekannten Karten bleiben im **Erweiterten Kreis**, nicht in konkurrierenden B3-Versionen.
+Mishra hat genau **eine aktive Bracket-3-Deckliste**. Alle vom Deck ausgeschlossenen, aber bekannten Karten bleiben im **Erweiterten Kreis**, nicht in konkurrierenden B3-Versionen.
 
 | Zweck | Datei |
 |---|---|
@@ -10,7 +10,6 @@ Mishra hat genau **eine aktive Bracket-3-Deckliste** sowie eine separat gepflegt
 | **Erweiterter Kreis (historisch entfernt oder geprüft, aber nicht eingebaut)** | [erweiterter-kreis.md](erweiterter-kreis.md) |
 | **Aktuelle individuelle Bewertung aller 100 Karten** | [replaceability.md](replaceability.md) |
 | **Entscheidungen, Karteninteraktionen und historische Revisionen** | [analysis.md](analysis.md) |
-| **Separates Bracket-4-Deck (unverändert)** | [versions/2026-10-07-optimized-b4-v1.txt](versions/2026-10-07-optimized-b4-v1.txt) |
 | **Manabrew-Funktionsprüfung / Testfälle** | [manabrew-tests.md](manabrew-tests.md) |
 | **Reproduzierbare Struktur-/Scryfall-Validierung** | [validate.py](validate.py) (`python3 decks/mishra/validate.py --oracle`) |
 
@@ -23,7 +22,7 @@ Mishra hat genau **eine aktive Bracket-3-Deckliste** sowie eine separat gepflegt
 
 **Bewertung:** Key hat ohne Vault weiterhin Nutzwert, aber keine ähnlich starke Hauptsynergie. Forge und Whir bevorzugen nachhaltigen Kartenzugriff statt kurzfristiger Manaspitzen. Mit Sensei's Divining Top und einem Artefakt-Kostenreduzierer kann Forge eine wiederholbare Drei-Karten-Draw-Linie bilden; vor dem Spiel ansprechen.
 
-**Struktur:** 100 Singleton-Karten, **35 Länder, 47 Artefaktkarten, 12 Mana-Artefakte, zwei Game Changer** (Demonic Tutor, Mishra's Workshop). **46 historische Cuts + 98 weitere Alternativen** sind im [Erweiterten Kreis](erweiterter-kreis.md) dokumentiert. Bracket-4-Liste unverändert; keine neuen Manabrew-Partietests oder Gewinnratenmessungen belegt.
+**Struktur:** 100 Singleton-Karten, **35 Länder, 47 Artefaktkarten, 12 Mana-Artefakte, zwei Game Changer** (Demonic Tutor, Mishra's Workshop). **46 historische Cuts + 98 weitere Alternativen** sind im [Erweiterten Kreis](erweiterter-kreis.md) dokumentiert. Keine neuen Manabrew-Partietests oder Gewinnratenmessungen belegt.
 
 ## Vorangegangene B3-Revision: Machine God's Effigy und Manifold Key (14.11.2026)
 
@@ -38,7 +37,7 @@ Mishra hat genau **eine aktive Bracket-3-Deckliste** sowie eine separat gepflegt
 
 **Regelgrenzen:** Machine God's Effigy übernimmt als Kopie auch Name und Legendeneigenschaft einer Kreatur; eine Kopie von Arcum Dagsson kann deshalb nicht dauerhaft neben demselben eigenen legendären Arcum liegen. Als Nichtkreatur-Artefakt kann Effigy übernommene Tap-Fähigkeiten unmittelbar einsetzen. Manifold Key enttappt ein **anderes** Artefakt, nicht sich selbst; Unblockbarkeit muss vor dem Blocken verliehen werden. Lightning Greaves gewährt Shroud auch gegenüber eigenen zielenden Fähigkeiten.
 
-**Struktur:** Weiterhin **100 Singleton-Karten, 35 Länder, 48 Artefaktkarten, 13 definierte Mana-Artefakte und genau drei Game Changer** (**Demonic Tutor, Mana Vault, Mishra's Workshop**). Der [Erweiterte Kreis](erweiterter-kreis.md) enthält **45 historische Cuts + 99 weitere Alternativen = 144 ausgeschlossene Karten**. Die Bracket-4-Liste bleibt unverändert; keine tatsächlichen Manabrew-Partien als Bestätigung dieser Engine-Kombination behauptet.
+**Struktur:** Weiterhin **100 Singleton-Karten, 35 Länder, 48 Artefaktkarten, 13 definierte Mana-Artefakte und genau drei Game Changer** (**Demonic Tutor, Mana Vault, Mishra's Workshop**). Der [Erweiterte Kreis](erweiterter-kreis.md) enthält **45 historische Cuts + 99 weitere Alternativen = 144 ausgeschlossene Karten**. Keine tatsächlichen Manabrew-Partien als Bestätigung dieser Engine-Kombination behauptet.
 
 ## Vorangegangene B3-Revision: Spine of Ish Sah statt Thousand-Year Elixir (13.11.2026)
 
@@ -46,7 +45,7 @@ Mishra hat genau **eine aktive Bracket-3-Deckliste** sowie eine separat gepflegt
 
 **Abwägung:** Thousand-Year Elixir ({3}) beschleunigte die Tap-Fähigkeiten von **Arcum Dagsson, Goblin Welder, Goblin Engineer, Emry** und **Master Transmuter** im Ausspielzug und enttappte für {1},{T} eine Kreatur. Ohne das Elixier werden diese Linien langsamer, während Spine regulär {7} Mana kostet. Dafür gewinnt Mishra eine wiederholt kopierbare, universelle Antwort auf bleibende Karten. **Nautiloid Ship** bleibt als anderes Warform-Ziel für Friedhofsexil, fliegende Angriffe und die gelegentliche Übernahme einer exilierten Kreatur erhalten. **Demonic Junker, Whir of Invention, Brudiclad, Determined Iteration und Ashnod's Altar** bleiben wie zuvor beschlossen.
 
-**Struktur:** Unverändert 100 Singleton, **35 Länder, 47 Artefakte, 13 Mana-Artefakte und drei Game Changer** (Demonic Tutor, Mana Vault, Mishra's Workshop). Erweiterter Kreis: 43 historische Cuts + 99 weitere Alternativen = 142 ausgeschlossene Karten. Bracket 4 unverändert; ein verbesserter Spielerfolg oder korrekte Manabrew-Interaktionen sind nicht durch Partien bewiesen.
+**Struktur:** Unverändert 100 Singleton, **35 Länder, 47 Artefakte, 13 Mana-Artefakte und drei Game Changer** (Demonic Tutor, Mana Vault, Mishra's Workshop). Erweiterter Kreis: 43 historische Cuts + 99 weitere Alternativen = 142 ausgeschlossene Karten. Ein verbesserter Spielerfolg oder korrekte Manabrew-Interaktionen sind nicht durch Partien bewiesen.
 
 ## Vorangegangene B3-Revision: Diabolic Intent statt Marionette Apprentice (13.10.2026)
 
@@ -58,7 +57,7 @@ Mishra hat genau **eine aktive Bracket-3-Deckliste** sowie eine separat gepflegt
 
 Mit **Mishra** im Kampf eine Warform erzeugen, gegebenenfalls angreifen und bei überlebender Warform in der **zweiten Hauptphase** Diabolic Intent wirken. Die Warform wäre sonst im Endsegment geopfert worden; die Opferung ist dennoch ein echter Preis und lässt sich nicht nach einem Counter rückgängig machen. **Determined Iteration bleibt ausdrücklich enthalten** und verdoppelt weiter Warforms mit den richtigen Kampfauslösern. Auch Brudiclad, Ashnod's Altar, Whir of Invention, Demonic Junker, Memory Jar und Sensei's Divining Top bleiben unverändert.
 
-**Struktur:** 100 unterschiedliche Karten, **35 Länder, 47 Artefakte, 13 definierte Mana-Artefakte, genau drei Game Changer (Demonic Tutor, Mana Vault, Mishra's Workshop)**. Der [Erweiterte Kreis](erweiterter-kreis.md) dokumentiert **43 historische Cuts und 99 weitere Alternativen = 142 disjunkte ausgeschlossene Karten**. Bracket 4 bleibt separat und unverändert; keine weitere B3-Parallelversion. Manabrew-Tests sind als offen dokumentiert.
+**Struktur:** 100 unterschiedliche Karten, **35 Länder, 47 Artefakte, 13 definierte Mana-Artefakte, genau drei Game Changer (Demonic Tutor, Mana Vault, Mishra's Workshop)**. Der [Erweiterte Kreis](erweiterter-kreis.md) dokumentiert **43 historische Cuts und 99 weitere Alternativen = 142 disjunkte ausgeschlossene Karten**. Keine weitere B3-Parallelversion. Manabrew-Tests sind als offen dokumentiert.
 
 [Analyse](analysis.md) · [100 Einzelbewertungen](replaceability.md) · [Manabrew-Testfälle](manabrew-tests.md)
 
@@ -73,7 +72,7 @@ Mit **Mishra** im Kampf eine Warform erzeugen, gegebenenfalls angreifen und bei 
 
 **Drei Game Changer:** **Demonic Tutor, Mana Vault, Mishra's Workshop**. Die bisher aus dem Deck gestrichenen Rhystic Study und Cyclonic Rift bleiben draußen. Die bisherige Sensei's Top bleibt ein Saga-Suchtreffer und arbeitet mit Fetchlands, aber **ohne Citadel existiert kein Top-/Life-Casting-Loop**. Brudiclad kann die nichtlegendäre Memory-Jar-Warform in weitere Tokenkopien verwandeln, ohne dadurch zusätzliche ETBs auszulösen.
 
-**Struktur:** 100 unterschiedliche legale Commander-Karten, **35 Länder, 47 Artefakte und 13 definierte Mana-Artefakte**, maximal drei Game Changer. Der [Erweiterte Kreis](erweiterter-kreis.md) führt **42 historische Cuts und 99 Alternativen = 141 disjunkte Karten**. Die separate Bracket-4-Liste bleibt unverändert. Neue Engine-/Manabrew-Tests noch ohne bestandene Spielsequenzen.
+**Struktur:** 100 unterschiedliche legale Commander-Karten, **35 Länder, 47 Artefakte und 13 definierte Mana-Artefakte**, maximal drei Game Changer. Der [Erweiterte Kreis](erweiterter-kreis.md) führt **42 historische Cuts und 99 Alternativen = 141 disjunkte Karten**. Neue Engine-/Manabrew-Tests noch ohne bestandene Spielsequenzen.
 
 [Analyse und Gegenargumente](analysis.md) · [100 Einzelbewertungen](replaceability.md) · [Manabrew-Prüfprotokoll](manabrew-tests.md)
 
@@ -93,7 +92,7 @@ Die folgenden Abschnitte dokumentieren frühere B3-Stände; ihre damaligen Aussa
 
 **Brudiclad** kann nach Mishras Kampfauslöser bestehende Tokens dauerhaft zu Warform-Kopien machen (ohne zusätzliche ETBs). **Ashnod's Altar** liefert für drei Mana eine kostenlose Opferfähigkeit für Warforms und andere Kreaturen. Die Game Changer bleiben **Demonic Tutor, Mana Vault und Bolas's Citadel**; kein vierter Slot.
 
-**Struktur:** 100 Karten, 35 Länder, 47 Artefakte, 13 benannte Mana-Artefakte, drei Game Changer. [Erweiterter Kreis](erweiterter-kreis.md): **40 historische Cuts + 96 nicht aktive Alternativen = 136 Karten**, disjunkt zur aktiven Liste. Bracket 4 bleibt unverändert. Live-Spieltests der neuen Top-/Brudiclad-Sequenzen stehen aus.
+**Struktur:** 100 Karten, 35 Länder, 47 Artefakte, 13 benannte Mana-Artefakte, drei Game Changer. [Erweiterter Kreis](erweiterter-kreis.md): **40 historische Cuts + 96 nicht aktive Alternativen = 136 Karten**, disjunkt zur aktiven Liste. Live-Spieltests der neuen Top-/Brudiclad-Sequenzen stehen aus.
 
 [Entscheidungsanalyse](analysis.md) · [100 Einzelbewertungen](replaceability.md) · [Manabrew-Tests](manabrew-tests.md)
 
@@ -108,7 +107,7 @@ Die folgenden Abschnitte dokumentieren frühere B3-Stände; ihre damaligen Aussa
 
 **Damals gültige Struktur:** **100 Einzelkarten, 35 Länder, 47 Artefakte, 13 Mana-Artefakte, exakt drei Game Changer**. Keine Kreaturenwipes, keine bewusst eingebaute frühe Zweikarten-Endloskombo. Demonic Tutor, Arcum Dagsson, Thousand-Year Elixir, Tezzeret, Master of the Bridge, Demonic Junker, Whir of Invention und The Mightstone and Weakstone bleiben im Deck.
 
-Im damaligen Stand standen **40 historische Cuts + 95 weitere geprüfte Alternativen = 135 nicht aktive Karten**, ohne Überschneidung. [Ersetzbarkeitsmatrix](replaceability.md) bewertet genau die 100 aktiven. **B4 unverändert.** Die Regeltexte sind verifizierbar, die neuen Engine-Fälle F1–F6 jedoch **nicht durch Manabrew-Testpartien bestätigt**.
+Im damaligen Stand standen **40 historische Cuts + 95 weitere geprüfte Alternativen = 135 nicht aktive Karten**, ohne Überschneidung. [Ersetzbarkeitsmatrix](replaceability.md) bewertet genau die 100 aktiven. Die Regeltexte sind verifizierbar, die neuen Engine-Fälle F1–F6 jedoch **nicht durch Manabrew-Testpartien bestätigt**.
 
 ## Vorherige Optimierung – Draught und Tezzeret (historisch, 11.10.2026)
 
@@ -117,7 +116,7 @@ Im damaligen Stand standen **40 historische Cuts + 95 weitere geprüfte Alternat
 | **Chromatic Lantern** | **Mephitic Draught** | Der Nutzer beurteilt die vorhandene Farbversorgung durch Länder/Manarocks als ausreichend. Das günstige {1}{B}-Artefakt zieht beim ETB eine Karte und eine weitere, sobald es aus dem Spielfeld in den Friedhof geht; durch Mishras Warform regelmäßig zwei Karten, verbunden mit **insgesamt zwei Lebenspunkten Verlust**. |
 | **Reckless Fireweaver** | **Tezzeret, Master of the Bridge** | Statt punktuellem ETB-Schaden ein unabhängiger Abschluss für {4}{U}{B}: Tezzerets **+2 verursacht X Schaden an jedem Gegner**, wobei X die Zahl eigener Artefakte ist, und du gewinnst **einmal X Leben**; die −3-Fähigkeit holt Artefakte zurück. |
 
-**Damals gültige Struktur der vorherigen Deckfassung:** 100 unterschiedliche Karten einschließlich Mishra, **35 Länder, 45 Artefakte, 12 Mana-Artefakte**, exakt drei Game Changer (**Demonic Tutor, Rhystic Study, Cyclonic Rift**); kein absichtlicher früher Zweikarten-Loop und keine Kreaturenwipes. **Thousand-Year Elixir**, Arcum Dagsson, Demonic Junker, Whir of Invention und The Mightstone and Weakstone bleiben enthalten. Der [Erweiterte Kreis](erweiterter-kreis.md) verwaltet **38 frühere Cuts + 95 weitere Alternativen = 133 nicht aktive Karten**. Bracket 4 ist unverändert.
+**Damals gültige Struktur der vorherigen Deckfassung:** 100 unterschiedliche Karten einschließlich Mishra, **35 Länder, 45 Artefakte, 12 Mana-Artefakte**, exakt drei Game Changer (**Demonic Tutor, Rhystic Study, Cyclonic Rift**); kein absichtlicher früher Zweikarten-Loop und keine Kreaturenwipes. **Thousand-Year Elixir**, Arcum Dagsson, Demonic Junker, Whir of Invention und The Mightstone and Weakstone bleiben enthalten. Der [Erweiterte Kreis](erweiterter-kreis.md) verwaltet **38 frühere Cuts + 95 weitere Alternativen = 133 nicht aktive Karten**.
 
 **Echte Opportunitätskosten:** Chromatic Lantern verbesserte alle Farbquellen; ohne sie gibt es weniger verfügbare Manaquellen. Mephitic Draught zieht gegen Lebensverlust, und der neue Sechs-Mana-Finisher ist langsamer als Fireweavers {1}{R}-Druck. Das ist eine begründete Priorisierung von **Kartennachschub und einer von Mishra unabhängigen Gewinnoption**, keine statistisch verifizierte höhere Siegquote. Die aktuellen Spielinteraktionen in Manabrew sind noch nicht durch Partien nachgewiesen; [Testfälle](manabrew-tests.md).
 
@@ -125,7 +124,7 @@ Im damaligen Stand standen **40 historische Cuts + 95 weitere geprüfte Alternat
 
 **Damals jüngster bestätigter Tausch:** **Thought Monitor raus → Thousand-Year Elixir rein.** Das Elixier ermöglicht Arcum Dagsson, Goblin Welder, Goblin Engineer, Emry und Master Transmuter, Tap-Fähigkeiten bereits im Ausspielzug einzusetzen, und kann für {1},{T} eine Kreatur enttappen. Es ist nun ein **Nichtkreatur-Artefakt** und kann selbst als Mishra-Warform kopiert werden; die Kopie hat nur die bis zum Endsegment zur Verfügung stehenden Aktivierungen. Es gibt **keinen sofortigen Kartenzieh-ETB** wie Thought Monitor. Die Software-Interaktionen sind noch nicht in Manabrew nachgespielt.
 
-**Damals unverändert:** 100 Singleton-Karten, 35 Länder, 45 Artefakte, 13 Mana-Artefakte, drei Game Changer (**Demonic Tutor, Rhystic Study, Cyclonic Rift**); kein Kreaturenwipe oder absichtlich frühe Zweikarten-Endloskombo. Der Erweiterte Kreis enthielt zu diesem Zeitpunkt **37 historische Cuts und 95 weitere Alternativen**, insgesamt 132. Thought Monitor ist mit Gegenargument und Rückkehrbedingung eingetragen, Elixir nicht mehr als ausgeschlossen geführt. **Bracket 4 bleibt separat unverändert.**
+**Damals unverändert:** 100 Singleton-Karten, 35 Länder, 45 Artefakte, 13 Mana-Artefakte, drei Game Changer (**Demonic Tutor, Rhystic Study, Cyclonic Rift**); kein Kreaturenwipe oder absichtlich frühe Zweikarten-Endloskombo. Der Erweiterte Kreis enthielt zu diesem Zeitpunkt **37 historische Cuts und 95 weitere Alternativen**, insgesamt 132. Thought Monitor ist mit Gegenargument und Rückkehrbedingung eingetragen, Elixir nicht mehr als ausgeschlossen geführt.
 
 ## Vorherige Nachprüfung vom 11. Oktober 2026 (historisch, vor Elixir)
 
@@ -133,7 +132,7 @@ Im damaligen Stand standen **40 historische Cuts + 95 weitere geprüfte Alternat
 - **Live-Scryfall-Prüfung:** Alle 100 Karten Commander-legal und innerhalb Grixis; die drei offiziellen Game Changer sind bestätigt. 100 unterschiedliche Namen in [current.txt](current.txt); genau diese 100 in [replaceability.md](replaceability.md); 132 ausgeschlossene andere Namen in [erweiterter-kreis.md](erweiterter-kreis.md), keine Überschneidung.
 - **Manabrew:** Die Browser-Startseite wurde erreicht. **Keine** Nautiloid-/Arcum-/Kopiersequenz wurde in einer Partie reproduziert. Papierregeln sind **kein** Manabrew-Funktionsnachweis. [Reproduzierbares Testprotokoll](manabrew-tests.md).
 - **Damals offene Tauschhypothese:** **Thousand-Year Elixir** kann Arcum Dagsson, Goblin Welder, Goblin Engineer, Emry und Master Transmuter früher aktivieren, benötigt aber einen Synergieslot. **The Master, Multiplied** verhindert Warform-Opfertrigger nach Papierregeln, kostet jedoch sechs Mana und ist in Manabrew ungetestet.
-- **Bracket 3 bleibt die Grenze:** Drei Game Changer, keine Kreaturenwipes, keine bewusst frühe Zweikarten-Endloskombo. Der Validator prüft namentlich ausdrücklich ausgeschlossene Wipes (u. a. Toxic Deluge, Karn's Sylex), aber nicht jede mögliche Massenentfernung semantisch; bei neuen Karten ist zusätzlich die fachliche Prüfung nötig. **The Mightstone and Weakstone, Demonic Junker, Whir of Invention** bleiben. Bracket 4 unverändert.
+- **Bracket 3 bleibt die Grenze:** Drei Game Changer, keine Kreaturenwipes, keine bewusst frühe Zweikarten-Endloskombo. Der Validator prüft namentlich ausdrücklich ausgeschlossene Wipes (u. a. Toxic Deluge, Karn's Sylex), aber nicht jede mögliche Massenentfernung semantisch; bei neuen Karten ist zusätzlich die fachliche Prüfung nötig. **The Mightstone and Weakstone, Demonic Junker, Whir of Invention** bleiben.
 
 ## Historische B3-Fassung vom 11.10.2026 (nicht aktuell)
 
