@@ -72,7 +72,7 @@ async function health() {
     } catch {return null;}
 }
 let created=false, web, context, page, lastRoom;
-const gameIds=[], promptTypes=[], responses=[], pageErrors=[], leaveFrames=[], humanAuth=[];
+const gameIds=[], promptTypes=[], responses=[], pageErrors=[], leaveFrames=[], humanAuth=[], authResults=[];
 const profile=join(work,"browser");
 const root=resolve(dist);
 const types={".html":"text/html; charset=utf-8",".js":"application/javascript",".json":"application/json",".css":"text/css",".wasm":"application/wasm",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json",".woff2":"font/woff2",".jpg":"image/jpeg",".webp":"image/webp"};
@@ -98,15 +98,16 @@ function serve(req,res){
 }
 function observe(p){
   p.on("pageerror",e=>pageErrors.push(e.message));
-  p.on("console",m=>{const t=m.text();if(m.type()==="error"||/bot.*(failed|error|authenticat)/i.test(t))console.log("CLIENT_DIAGNOSTIC",t.slice(0,400));const a=t.match(/^\[prompt:Remote\] (\w+)/);if(a){promptTypes.push(a[1]);console.log("PWA_PROMPT",a[1]);}else if(t.includes("guest respond →"))responses.push(t);});
+  p.on("console",m=>{const t=m.text();if((m.type()==="error"||/bot.*(failed|error|authenticat)/i.test(t))&&!/Failed to load resource|\[scryfall-image\]|\[appInit\] sets failed/.test(t))console.log("CLIENT_DIAGNOSTIC",t.slice(0,400));const a=t.match(/^\[prompt:Remote\] (\w+)/);if(a){promptTypes.push(a[1]);console.log("PWA_PROMPT",a[1]);}else if(t.includes("guest respond →"))responses.push(t);});
   p.on("websocket",w=>{
     assert.equal(new URL(w.url()).origin,"ws://127.0.0.1:"+rp,"No external relay");
+    let authName;
     w.on("framesent",({payload})=>{try{
       const m=JSON.parse(String(payload));
       if(m.type==="LeaveRoom")leaveFrames.push(Date.now());
-      if(m.type==="Authenticate"&&!m.service)humanAuth.push({username:m.username,deviceHash:createHash("sha256").update(m.identity?.device??"").digest("hex")});
+      if(m.type==="Authenticate"){authName=m.username;if(!m.service)humanAuth.push({username:m.username,deviceHash:createHash("sha256").update(m.identity?.device??"").digest("hex")});}
     }catch{}});
-    w.on("framereceived",({payload})=>{try{const m=JSON.parse(String(payload));if(m.type==="GameStarted"&&m.game_id)gameIds.push(m.game_id);if(m.room?.reconnect_timeout_s)lastRoom=m.room;}catch{}});
+    w.on("framereceived",({payload})=>{try{const m=JSON.parse(String(payload));if(m.type==="GameStarted"&&m.game_id)gameIds.push(m.game_id);if(m.type==="AuthResult"&&m.success)authResults.push({username:authName,id:m.player_id,reconnected:m.reconnected});if(m.room?.reconnect_timeout_s)lastRoom=m.room;}catch{}});
   });
 }
 async function browser(origin){
@@ -120,6 +121,7 @@ const board=p=>p.waitForFunction(()=>document.body.innerText.includes("Game boar
 const botNames=()=>lastRoom?.players?.filter(x=>x.is_bot).map(x=>x.username).sort()??[];
 const allConnected=()=>lastRoom?.players?.length===4&&lastRoom.players.every(x=>x.connected)&&botNames().length===3;
 const authorityRecord=()=>{const files=readdirSync(authority).filter(x=>x.endsWith(".json"));return files.length===1?JSON.parse(readFileSync(join(authority,files[0]),"utf8")):null;};
+const decisions=()=>run("exec",node,"cat","/home/forge/recovery/retained.journal").split("\n").filter(Boolean).map(JSON.parse).filter(x=>x.kind==="decision").length;
 try {
     jwks.listen(0,"127.0.0.1"); await once(jwks,"listening");
     const env={PATH:process.env.PATH,HOME:work,RUST_LOG:"manabrew_server=info",
@@ -172,6 +174,7 @@ try {
     assert.equal(marker?.username,human.username);
     assert(humanAuth.some(a=>a.username===human.username&&human.identity.some(i=>i.Device===a.deviceHash)));
     const authBefore=humanAuth.length;
+    const resultsBefore=authResults.length;
     console.log("PWA_BROWSER_GAME_BEFORE_RESTART",JSON.stringify({gameId:original,seatIds,originalBots,human:human.username}));
     const before=promptTypes.length;
     await context.close();context=null;
@@ -180,7 +183,16 @@ try {
     lastRoom=undefined;context=await browser(origin);page=context.pages()[0]??await context.newPage();observe(page);
     await page.goto(origin+"/lobby",{waitUntil:"domcontentloaded"});
     await board(page);await wait("same prompt after actual browser restart",()=>promptTypes.slice(before).includes("mulligan"),60000);
-    await wait("original bots reconnected",()=>allConnected()&&JSON.stringify(botNames())===JSON.stringify(originalBots),60000);
+    // Reclaims emit per-connection auth results and PlayerConnected, not a
+    // fresh full RoomUpdate to every existing seat. Require actual original
+    // player IDs, cleared durable disconnect deadlines and live relay health.
+    await wait("original four seats reconnected",async()=>{
+      const record=authorityRecord(), h=await health();
+      return record?.game_id===original&&h?.connected_players===5&&
+        record.seats.length===4&&record.seats.every(s=>s.owner.reconnect_until===null)&&
+        seatIds.every(id=>authResults.slice(resultsBefore).some(a=>a.id===id&&a.reconnected===true));
+    },30000);
+    console.log("PWA_ALL_FOUR_SEATS_RECLAIMED",JSON.stringify({gameId:original,seatIds}));
     assert(gameIds.filter(id=>id===original).length>=2&&gameIds.every(id=>id===original));
     assert.deepEqual(authorityRecord().seats.map(s=>s.owner.player_id),seatIds);
     assert(humanAuth.slice(authBefore).length>0,"Restart must authenticate");
@@ -188,11 +200,13 @@ try {
     console.log("PWA_RECLAIM_IDENTITY_MATCH",human.username);
     assert.equal(leaveFrames.length,0,"Recovery must not send LeaveRoom");
     await page.bringToFront();await page.waitForTimeout(1000);await page.evaluate(()=>{if(document.activeElement instanceof HTMLElement)document.activeElement.blur()});
+    const journalBefore=decisions();
     await page.keyboard.press("Space");
     await wait("real keep accepted",()=>responses.some(r=>r.includes("mulligan")),20000);
     await wait("real priority after resumed keep",()=>promptTypes.slice(before).includes("chooseAction"),100000);
     assert.equal(leaveFrames.length,0);
-    console.log("HOSTED_BROWSER_RESTART_PASS",JSON.stringify({gameId:original,seatIds,originalBots,leaveFrames:leaveFrames.length,pageErrors,relaySha256,nativeImage}));
+    const journalAfter=await wait("actual journal advance",()=>{const n=decisions();return n>journalBefore?n:false},15000);
+    console.log("HOSTED_BROWSER_RESTART_PASS",JSON.stringify({gameId:original,seatIds,originalBots,leaveFrames:leaveFrames.length,journalBefore,journalAfter,pageErrors,relaySha256,nativeImage}));
 } catch(e){console.error("BROWSER_FIXTURE_ERROR",String(e));if(page&&!page.isClosed())console.log("BROWSER_STATE",(await page.locator("body").innerText().catch(()=>"")).slice(0,1800));throw e;}
 finally{
     try{if(context)await context.close();}finally{
