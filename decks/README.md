@@ -7,7 +7,7 @@ Die [Deckordnerliste](./) zeigt auf GitHub automatisch die vorhandenen Unterordn
 - Pro Deck ein eigener Ordner mit einem dauerhaften Slug; Deckinhalte bleiben ausschließlich in diesem Ordner.
 - `current.txt` enthält die aktive, importierbare Liste. `analysis.md` für Spielplan, Quellen und Risiken, eine lokale `README.md` sowie **`card-pool.md` als erweiterte Kartenbasis** sind optional.
 - Historische Snapshots bleiben unverändert erhalten, üblicherweise unter `versions/`. Optimierungen ersetzen `current.txt`; echte ältere Fassungen können dort archiviert werden.
-- **Mishra-Ausnahme:** genau eine aktive B3-Liste in `current.txt`; keine zusätzlichen B3-Dateien oder datierten B3-Snapshots anlegen. B4 bleibt separat. Bereits überlieferte Historie bleibt erhalten, auch in Git.
+- **Mishra-Ausnahme:** genau eine aktive B3-Liste in `current.txt`; keine zusätzlichen Mishra-Decklisten oder datierten Snapshots anlegen. Bereits überlieferte Historie bleibt in Git erhalten.
 
 ## Erweiterte Kartenbasis je Deck (empfohlen, optional)
 
