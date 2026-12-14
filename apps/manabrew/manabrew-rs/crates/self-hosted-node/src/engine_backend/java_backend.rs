@@ -647,6 +647,8 @@ mod journal_engine;
 #[cfg(forge_backend)]
 mod hosted_recovery;
 #[cfg(forge_backend)]
+mod decision_audit;
+#[cfg(forge_backend)]
 use hosted_recovery::HostedRecovery;
 
 #[derive(Clone, Serialize, serde::Deserialize)]
@@ -1720,6 +1722,7 @@ fn run_hosted_engine_game_inner(
             HostedRecoveryStatus::Unavailable
         });
     }
+    let mut audit = decision_audit::DecisionAudit::new(recovery_root.as_deref(), &game_id);
     let mut roll_acknowledged = std::collections::HashSet::new();
 
     let mut remote_response_rxs: HashMap<usize, std_mpsc::Receiver<ClientToServerMessage>> =
@@ -1736,6 +1739,7 @@ fn run_hosted_engine_game_inner(
 
     loop {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            audit.mark("cancelled");
             info!(
                 session_id,
                 "hosted java-forge session cancelled; player left the game"
@@ -1782,7 +1786,9 @@ fn run_hosted_engine_game_inner(
                         }
                     }
                     Ok(ClientToServerMessage::Response { prompt_id, action }) => {
+                        audit.received(*player_index, prompt_id, &action, last_prompt.as_ref());
                         if recovery.is_some() && prompt_id == 0 {
+                            audit.rejected(*player_index, prompt_id, "unfenced_response");
                             continue;
                         }
                         // prompt_id 0 is transport-synthesized: the
@@ -1791,6 +1797,7 @@ fn run_hosted_engine_game_inner(
                             let Some(prompt) =
                                 last_prompt.as_ref().filter(|p| p.prompt_id == prompt_id)
                             else {
+                                audit.rejected(*player_index, prompt_id, "stale_prompt");
                                 reject_response(
                                     &remote_prompt_tx,
                                     *player_index,
@@ -1803,6 +1810,7 @@ fn run_hosted_engine_game_inner(
                                 continue;
                             };
                             if self::player_index(&prompt.deciding_player_id) != *player_index {
+                                audit.rejected(*player_index, prompt_id, "wrong_player");
                                 reject_response(
                                     &remote_prompt_tx,
                                     *player_index,
@@ -1818,6 +1826,7 @@ fn run_hosted_engine_game_inner(
                             match prompt.input.validate_response(&action) {
                                 Ok(()) => {}
                                 Err(ResponseViolation::WrongPromptType) => {
+                                    audit.rejected(*player_index, prompt_id, "wrong_prompt_type");
                                     reject_response(
                                         &remote_prompt_tx,
                                         *player_index,
@@ -1829,6 +1838,7 @@ fn run_hosted_engine_game_inner(
                                     continue;
                                 }
                                 Err(ResponseViolation::UnknownActionId(id)) => {
+                                    audit.rejected(*player_index, prompt_id, "unknown_action_id");
                                     reject_response(
                                         &remote_prompt_tx,
                                         *player_index,
@@ -1841,6 +1851,7 @@ fn run_hosted_engine_game_inner(
                                     continue;
                                 }
                                 Err(ResponseViolation::CancelNotAllowed) => {
+                                    audit.rejected(*player_index, prompt_id, "cancel_not_allowed");
                                     reject_response(
                                         &remote_prompt_tx,
                                         *player_index,
@@ -1860,6 +1871,7 @@ fn run_hosted_engine_game_inner(
                         })?;
                         debug!(player_index, %action_json, "submitting remote response to java");
                         let fence = submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
+                        audit.submitted(*player_index, prompt_id, fence);
                         decision_submitted = Some(Instant::now());
                         last_activity = Instant::now();
                         if fence {
@@ -1868,6 +1880,7 @@ fn run_hosted_engine_game_inner(
                         }
                     }
                     Ok(ClientToServerMessage::Directive { directive }) => {
+                        audit.directive(*player_index, matches!(directive, DirectiveInput::Concede));
                         // A directive can arrive while another player's prompt
                         // is open (this loop drains every seat), so it names
                         // its seat.
@@ -1904,7 +1917,7 @@ fn run_hosted_engine_game_inner(
                     return Ok(false);
                 }
             }
-            send_observer_state(&engine, &session_id, &remote_prompt_tx);
+            send_observer_state(&engine, &session_id, &remote_prompt_tx, &mut audit);
         }
 
         for (seat, directive) in drain_engine_directives(&engine, &session_id)? {
@@ -1942,6 +1955,7 @@ fn run_hosted_engine_game_inner(
                 .checked_add(prompt_offset)
                 .ok_or("prompt id overflow")?;
             if last_prompt.as_ref().map(|p| p.prompt_id) != Some(prompt.prompt_id) {
+                audit.prompt(&prompt);
                 if let Some(active) = recovery.as_mut() {
                     active.reserve_prompt(prompt.prompt_id)?;
                 }
@@ -1982,6 +1996,7 @@ fn run_hosted_engine_game_inner(
                 debug!(player, "forwarding java prompt to remote");
                 if matches!(prompt.input, PromptInput::DiceRolled(_)) {
                     let snapshots_started = Instant::now();
+                    let audit_prompt_id = prompt.prompt_id;
                     let prompt_msg = AgentMessage::Prompt(prompt);
                     for &agent_index in remote_response_rxs.keys() {
                         let state = AgentMessage::State(state_via_handle(
@@ -1990,9 +2005,11 @@ fn run_hosted_engine_game_inner(
                             Some(agent_index),
                         )?);
                         let _ = remote_prompt_tx.send((agent_index, state));
-                        let _ = remote_prompt_tx.send((agent_index, prompt_msg.clone()));
+                        if remote_prompt_tx.send((agent_index, prompt_msg.clone())).is_ok() {
+                            audit.enqueued(agent_index, audit_prompt_id);
+                        }
                     }
-                    send_observer_state(&engine, &session_id, &remote_prompt_tx);
+                    send_observer_state(&engine, &session_id, &remote_prompt_tx, &mut audit);
                     pending_roll_acks = remote_response_rxs.len();
                     roll_acknowledged.clear();
                     if pending_roll_acks == 0 {
@@ -2021,20 +2038,22 @@ fn run_hosted_engine_game_inner(
                 } else {
                     let snapshots_started = Instant::now();
                     for &agent_index in remote_response_rxs.keys() {
-                        let state = AgentMessage::State(state_via_handle(
-                            &engine,
-                            &session_id,
-                            Some(agent_index),
-                        )?);
+                        let update = state_via_handle(&engine, &session_id, Some(agent_index))?;
+                        if agent_index == player {
+                            audit.offer_context(&prompt, &update.game_view);
+                        }
+                        let state = AgentMessage::State(update);
                         if remote_prompt_tx.send((agent_index, state)).is_err() {
                             return Ok(false);
                         }
                     }
-                    send_observer_state(&engine, &session_id, &remote_prompt_tx);
+                    send_observer_state(&engine, &session_id, &remote_prompt_tx, &mut audit);
+                    let audit_prompt_id = prompt.prompt_id;
                     let prompt_msg = AgentMessage::Prompt(prompt);
                     if remote_prompt_tx.send((player, prompt_msg)).is_err() {
                         return Ok(false);
                     }
+                    audit.enqueued(player, audit_prompt_id);
                     crate::metrics::record_forge_decision_stage(
                         "snapshots",
                         snapshots_started.elapsed(),
@@ -2045,6 +2064,7 @@ fn run_hosted_engine_game_inner(
 
         if engine.is_game_over(&session_id)? {
             report_checkpoint_metrics(&engine, &session_id, player_names.len());
+            audit.mark("game_over");
             info!("hosted java-forge session reached game over");
             let mut final_messages = Vec::new();
             for &agent_index in remote_response_rxs.keys() {
@@ -2104,8 +2124,9 @@ fn run_hosted_engine_game_inner(
         }
         match iteration {
             Ok(true) => {}
-            Ok(false) => return Ok(()),
+            Ok(false) => { audit.mark("loop_exit"); return Ok(()); }
             Err(error) => {
+                audit.mark("engine_iteration_error");
                 if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                     if let Some(recovery) = recovery.as_mut() {
                         recovery.invalidate()?;
@@ -2130,6 +2151,7 @@ fn run_hosted_engine_game_inner(
                 decision_submitted = None;
                 last_activity = Instant::now();
                 engine_clock.set_recovery_status(HostedRecoveryStatus::Ready);
+                audit.mark("worker_restored");
             }
         }
     }
@@ -2189,9 +2211,11 @@ fn send_observer_state(
     engine: &ForgeEngine,
     session_id: &str,
     remote_prompt_tx: &std_mpsc::Sender<(usize, AgentMessage)>,
+    audit: &mut decision_audit::DecisionAudit,
 ) {
     match state_via_handle(engine, session_id, None) {
         Ok(state_update) => {
+            audit.public_state(&state_update.game_view);
             let _ = remote_prompt_tx.send((
                 crate::host::OBSERVER_SEAT,
                 AgentMessage::State(state_update),

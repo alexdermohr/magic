@@ -1,0 +1,34 @@
+# Hosted Forge decision audit (issue #332)
+
+## Scope and evidence
+
+The post-game audit is a small, lossy diagnostic projection, not a replay, save game, recovery journal, or evidence of receipt by a browser. It must not restore or mutate a game.
+
+Baseline: the exact production Forge image associated with the reported match, source `f047ae49de49942baf1506ee01bd93d13ac1ff06`, image ID `sha256:ba1769ea2d315b5e21b6b50e623d99937273d4bd6b33147d8b60581c4fa7bdca`, was run in disposable containers without network access (task `2649e56c1ea94834977101ac`). All three four-seat controlled fixtures passed:
+
+- Urza's Saga: third lore counter, chapter III stack object, one eligible Sol Ring, consumed chooseCards decision, Sol Ring on battlefield, Saga in graveyard (sequence 326).
+- Urza's Saga without eligible artifact: chapter III resolved without chooseCards; Saga in graveyard (sequence 325).
+- Brago seat: Thraben Inspector offered, payment prompt, confirmed mana payment, creature on battlefield (sequence 88).
+
+Use `apps/manabrew/scripts/forge-tests/issue-332-native.py` with an existing matching worker and assets. These tests are controlled native-worker tests, not historical match replay or browser tests. No rule change is justified by these results.
+
+Both reported browser versions have retained Commonserver bundles: 3.101.0 (e.g. `3c10e475fb3ba116bffc`) and 3.102.4 (e.g. `041c56a46d929fd3d457`). The version strings were verified in their actual entry JS assets, not inferred from directory names. Exact cached client-build identity during the reported game is unknown. Isolated browser/relay interaction tests against these retained releases remain required. Do not rebuild either version merely to test it.
+
+## Storage and privacy
+
+- Default location: `decision-audit-v1` under the node's configured persistent recovery root, using the existing volume but independent files and lifecycle. Optional `MANABREW_DECISION_AUDIT_DIR` overrides this; configure a private, persistent, dedicated directory per node, not a shared writer directory. Without either configured root, the audit is disabled.
+- Only valid UUID game identities are archived. Each host-loop lifetime has a unique segment UUID.
+- Keep the latest 4096 records or approximately 1 MiB per game segment, whichever is smaller. Header counts dropped records; a truncated prefix is not evidence that an event did not occur.
+- On orderly host-loop exit, write a private JSONL archive (0700 directory, 0600 file on Unix) using a temporary file and atomic rename. Limit to 16 archives per root. Files older than seven days are pruned on the next archive operation, not by an idle timer. Partial files count towards retention. An abrupt process kill can lose the current in-memory segment. The archive is not a crash-durable recovery store.
+- No raw responses, card IDs, hidden card names, candidate card lists, decks, hands, usernames, free-text errors or state snapshots are persisted. Public context consists of turn, phase, active/priority seat, stack depth and visible face-up Saga context. Counts and fixed classifications of offered casts/payments and selected cards are retained. The projection is operator-only, not exposed by a player endpoint.
+- No added RPCs or additional snapshots. Diagnostic storage errors are logged without propagating to game logic; orderly exit performs a bounded synchronous archive write, so filesystem stalls can still delay teardown.
+
+## Reading an archive
+
+Read only as an authorized operator, by the known game UUID. The first JSONL line contains schema, game and segment UUIDs, host package version, start time, stored/dropped record counts and archive completeness. Subsequent lines contain sequence, elapsed milliseconds, event type and typed metadata. Correlate with existing deployment/build identity and client analytics; package version alone is not exact source identity.
+
+`prompt_observed` means the host saw a prompt; `prompt_enqueued` means it sent to its local transport channel, not that the browser received/rendered it. `response_received`, `response_rejected` and `submit_ok` distinguish response arrival, protocol rejection and successful submission. A fenced prompt is not a general durable-consumption proof. The counts under `offer_context` distinguish visible creature cast offers from unclassified casts; they do not prove why a particular unknown card was unavailable. No archive is used by recovery.
+
+## Qualification
+
+The three projection/retention/failure tests passed on the Java Forge feature build (task `85cdb5510a0f41f5bb7e81ad`). Before production: verify a real hosted game produces the archive after orderly teardown, with recovery journal lifecycle intact; verify both archived browser versions on an isolated relay against the real worker. Coordinate integration with #187/#197 and the upstream lane #128. Keep #332 open until evidence covers the remaining browser and actual archive lifecycle. No competing release.
