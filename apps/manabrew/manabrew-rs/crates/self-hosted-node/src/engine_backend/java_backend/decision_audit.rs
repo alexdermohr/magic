@@ -459,4 +459,160 @@ mod tests {
         drop(audit);
         assert_eq!(fs::read(not_dir).unwrap(),b"untouched");
     }
+
+    #[test]
+    #[ignore = "requires an existing native Forge worker and matching assets"]
+    fn real_hosted_game_over_archives_without_recovery_journal() {
+        use super::super::{run_hosted_engine_game_inner, ForgeEngine};
+        use crate::host::EngineClock;
+        use manabrew_protocol::{
+            deck_dto::{Deck, DeckCard, DeckCardIdentity},
+            transport::{AgentMessage, ClientToServerMessage, DirectiveInput},
+        };
+        use std::{process::{Command, Stdio}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, thread};
+        let root = Temp::new();
+        ensure_private_directory(&root.0).unwrap();
+        let recovery_root = root.0.clone();
+        let game_id = Uuid::new_v4().to_string();
+        let thread_game = game_id.clone();
+        let (prompt_tx, prompt_rx) = mpsc::channel();
+        let (over_tx, over_rx) = mpsc::channel();
+        let mut txs = Vec::new();
+        let mut rxs = Vec::new();
+        for seat in 0..2 {
+            let (tx, rx) = mpsc::channel();
+            txs.push(tx);
+            rxs.push((seat, rx));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let thread = thread::spawn(move || {
+            let card = |name: &str| DeckCard {
+                identity: DeckCardIdentity { name:name.into(), ..Default::default() },
+                ..Default::default()
+            };
+            let decks = (0..2).map(|seat| Deck {
+                name: format!("SYNTHETIC_DECK_{seat}"),
+                cards: (0..99).map(|n| card(if n<50 {"Forest"} else {"Llanowar Elves"})).collect(),
+                commanders: Some(vec![card("Ghalta, Primal Hunger")]),
+                ..Default::default()
+            }).collect();
+            run_hosted_engine_game_inner(
+                thread_game, vec!["SYNTHETIC_PLAYER_A".into(),"SYNTHETIC_PLAYER_B".into()],
+                decks, vec![None;2], true, "Commander".into(), None,
+                vec![], vec![], 40, prompt_tx, rxs, over_tx, worker_cancel,
+                EngineClock::default(),
+                || {
+                    let binary = std::env::var_os("MANABREW_TEST_NATIVE_NODE").expect("existing native node");
+                    let assets = std::env::var_os("MANABREW_TEST_NATIVE_ASSETS").expect("matching assets");
+                    let child = Command::new(binary).arg("--forge-engine-worker").arg(assets)
+                        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+                        .spawn().expect("native worker");
+                    ForgeEngine::from_test_worker(child)
+                },
+                Some(recovery_root), None, None,
+            )
+        });
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let started=Instant::now();
+            let mut answered=0;
+            let mut conceded=false;
+            let mut saw_live_journal=false;
+            let mut saw_game_over=false;
+            let mut seen=HashSet::new();
+            while started.elapsed()<Duration::from_secs(120) {
+                if let Ok(over)=over_rx.try_recv() {
+                    assert_eq!(over.game_id,game_id);
+                    saw_game_over=true;
+                    break;
+                }
+                let Ok((seat,msg))=prompt_rx.recv_timeout(Duration::from_secs(2)) else {continue};
+                let AgentMessage::Prompt(prompt)=msg else {continue};
+                if conceded {continue;}
+                assert!(seat<2);
+                if !seen.insert((seat,prompt.prompt_id)) {continue;}
+                saw_live_journal |= fs::read_dir(&root.0).unwrap()
+                    .any(|e|e.unwrap().path().extension().is_some_and(|x|x=="journal"));
+                let p=serde_json::to_value(&prompt).unwrap();
+                let input=&p["input"];
+                let kind=input["type"].as_str().unwrap();
+                if kind=="chooseAction" && answered>=10 {
+                    txs[1].send(ClientToServerMessage::Directive{directive:DirectiveInput::Concede}).unwrap();
+                    conceded=true;
+                    continue;
+                }
+                let output=match kind {
+                    "diceRolled"=>json!({"type":"diceRolledAcknowledged"}),
+                    "chooseStartingPlayer"=>json!({"type":"chooseStartingPlayerDecision","playerId":prompt.deciding_player_id}),
+                    "mulligan"=>json!({"type":"mulliganDecision","keep":true}),
+                    "mulliganPutBack"=>json!({"type":"mulliganPutBackDecision","cardIds":[]}),
+                    "chooseAction"=>json!({"type":"pass"}),
+                    "chooseAttackers"=>json!({"type":"declareAttackers","assignments":[]}),
+                    "chooseBlockers"=>json!({"type":"declareBlockers","assignments":[]}),
+                    "revealCards"=>json!({"type":"revealCardsAcknowledged"}),
+                    _=>panic!("unexpected fixture prompt {kind}"),
+                };
+                let action:PromptOutput=serde_json::from_value(json!({"type":kind,"output":output})).unwrap();
+                txs[seat].send(ClientToServerMessage::Response{prompt_id:prompt.prompt_id,action}).unwrap();
+                answered+=1;
+            }
+            assert!(saw_live_journal,"actual live recovery journal was not observed");
+            assert!(conceded && saw_game_over,"regular game-over publication missing");
+            println!("HOSTED_GAME_OVER game_id={game_id} answers={answered} elapsed_ms={}",started.elapsed().as_millis());
+        }));
+        if result.is_err() {cancel.store(true,Ordering::Relaxed);}
+        let outcome=thread.join().unwrap();
+        if let Err(panic)=result {std::panic::resume_unwind(panic);}
+        outcome.unwrap();
+        assert!(!fs::read_dir(&root.0).unwrap().any(|e|e.unwrap().path().extension().is_some_and(|x|x=="journal")),
+            "normal completion must invalidate recovery journal");
+        let archive_root=root.0.join("decision-audit-v1");
+        let files:Vec<_>=fs::read_dir(&archive_root).unwrap().map(|e|e.unwrap().path()).collect();
+        assert_eq!(files.len(),1);
+        let bytes=fs::read(&files[0]).unwrap();
+        assert!(bytes.len()<=MAX_ARCHIVE_BYTES);
+        let text=std::str::from_utf8(&bytes).unwrap();
+        let rows:Vec<Value>=text.lines().map(|line|serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(rows[0]["game_id"],game_id);
+        assert_eq!(rows[0]["records"].as_u64().unwrap() as usize,rows.len()-1);
+        assert_eq!(rows[0]["dropped"],0);
+        for event in ["prompt_observed","prompt_enqueued","response_received","submit_ok","public_state","directive_received","game_over","loop_exit"] {
+            assert!(rows.iter().any(|row|row["event"]==event),"missing {event}");
+        }
+        for forbidden in ["SYNTHETIC_DECK_","SYNTHETIC_PLAYER_","Llanowar Elves","engine-card-","chosenCardIds","startRequest"] {
+            assert!(!text.contains(forbidden),"unexpected private payload {forbidden}");
+        }
+        println!("HOSTED_ARCHIVE_PASS game_id={game_id} records={} bytes={} recovery_journal_absent=true",rows.len()-1,bytes.len());
+    }
+
+    #[test]
+    #[ignore = "explicit timing probe; not a deterministic pass/fail performance threshold"]
+    fn bounded_projection_cost_probe() {
+        use manabrew_protocol::game::{CardDto, CardIdentity, ZoneDto};
+        // Use the real serialized protocol shape, not a mock event string.
+        let mut cards=Vec::new();
+        let mut actions=Vec::new();
+        for i in 0..150 {
+            let id=format!("private-card-{i}");
+            cards.push(CardView::Visible(CardDto {id:id.clone(),identity:CardIdentity{name:"SECRET_FIXTURE_CARD".into(),..Default::default()},types:vec!["Creature".into()],..Default::default()}));
+            if i<50 { actions.push(json!({"type":"cast","id":format!("action-{i}"),"cardId":id,"mode":{"type":"normal"},"label":"Cast fixture"})); }
+        }
+        let prompt:AgentPrompt=serde_json::from_value(json!({"promptId":1,"decidingPlayerId":"player-0","input":{"type":"chooseAction","actions":actions}})).unwrap();
+        let view=GameViewDto{zones:vec![ZoneDto{zone:ZoneKind::Hand,owner_id:"player-0".into(),cards,count:150}],..Default::default()};
+        let root=Temp::new();
+        let game=Uuid::new_v4().to_string();
+        let mut audit=DecisionAudit::with_root(Some(root.0.clone()),&game);
+        let loops=1000u128;
+        let start=Instant::now();
+        for _ in 0..loops {
+            audit.prompt(&prompt);
+            audit.offer_context(&prompt,&view);
+            audit.public_state(&view);
+        }
+        let total=start.elapsed();
+        assert!(audit.events.len()<=MAX_RECORDS && audit.bytes<=MAX_EVENT_BYTES);
+        let started=Instant::now();
+        drop(audit);
+        println!("AUDIT_COST loops={loops} projection_us_per_prompt={} archive_ms={}",total.as_micros()/loops,started.elapsed().as_millis());
+    }
 }
