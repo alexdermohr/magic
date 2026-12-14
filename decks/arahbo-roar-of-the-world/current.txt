@@ -98,7 +98,7 @@ Deck
 1 Yavimaya, Cradle of Growth
 1 Boseiju, Who Endures
 1 Eiganjo, Seat of the Empire
-1 Gaea's Cradle
+1 Gavony Township
 1 Three Tree City
 1 Mutavault
 1 Pendelhaven

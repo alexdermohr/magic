@@ -16,7 +16,7 @@
 1 The Locust God
 1 Solphim, Mayhem Dominus
 1 Storm-Kiln Artist
-1 Howling Golem
+1 Consecrated Sphinx
 1 Sol Ring
 1 Arcane Signet
 1 Izzet Signet
@@ -79,7 +79,7 @@
 1 Sokenzan, Crucible of Defiance
 1 Mikokoro, Center of the Sea
 1 Geier Reach Sanitarium
-1 Ancient Tomb
+1 Exotic Orchard
 1 Reliquary Tower
 1 War Room
 1 Thundering Falls

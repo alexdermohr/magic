@@ -62,7 +62,6 @@
 1 Victimize
 1 Exsanguinate
 1 Living Death
-1 Ancient Tomb
 1 Urborg, Tomb of Yawgmoth
 1 Cabal Coffers
 1 Phyrexian Tower
@@ -76,4 +75,4 @@
 1 Castle Locthwain
 1 Deserted Temple
 1 The Mycosynth Gardens
-22 Swamp
+23 Swamp

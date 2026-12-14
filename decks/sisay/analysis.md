@@ -138,3 +138,11 @@ Mulligan: zwei bis vier Länder mit sicherem **Grün/Weiß** und Beschleunigung 
 **Bewusst nicht enthalten:** Dockside Extortionist, Mana Crypt und Jeweled Lotus (Commander-Bannliste), frühe Oracle-/Consultation-Siegketten, Najeela/Derevi-Endloskampf, Rhystic Study oder weitere Game Changer. **Alternative Kandidaten** für bestimmte Metas: Drana and Linvala (kreaturenbasierte aktivierte Fähigkeiten), Boromir, Warden of the Tower (freie Zauber und Destroy-Wipes), Primevals' Glorious Rebirth (lange Graveyard-/Wipe-Partien), Mirari's Wake (mehr Mana im Lategame), **Urza's Ruinous Blast** (historischer breiter Exil-Sweeper) und **Austere Command** (flexibler Boardwipe gegen große Boards).
 
 **Technisch verifiziert am 15.10.2026 für v5:** 100 eindeutige Kartennamen, 100/100 Scryfall-Kartentreffer (inkl. MDFC-Vorderseite), Papierverfügbarkeit, Commander-Legalität, 37 Länder, 41 legendäre Karten (40 mögliche Sisay-Tutorziele) und drei Game-Changer-Flags. **Nicht verifiziert:** echte Spielpartien, Mulligan-Statistik und durchschnittliche Siegquote. Die Änderung ist ein regel- und synergiebasierter Stärkegewinn, keine gemessene Matchperformance.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mox Amber → Springleaf Drum: Nutzt Kreaturen als Manaquelle.
+- Gaea's Cradle → Forest: Frühes Grün fürs Fünffarben-Fixing.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

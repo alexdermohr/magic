@@ -281,3 +281,15 @@ Belege: [The Master](https://scryfall.com/card/who/146/the-master-multiplied),
 [Great Train Heist](https://scryfall.com/card/otj/125/great-train-heist),
 [Aggravated Assault](https://scryfall.com/card/ons/185/aggravated-assault),
 [Goldlust Triad](https://scryfall.com/card/tdc/34/goldlust-triad).
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Ancient Tomb → Fabled Passage: Erhält Landzahl und Basisland-Fixing.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
+
+
+## Clash-Nachprüfung: konkrete Zweikartenkombos (2026-12-14)
+
+Terror of the Peaks → Warstorm Surge, Gray Merchant of Asphodel → Witty Roastmaster. Konservativer Schnitt der drei von Spellbook gemeldeten Near-infinite-Varianten 1110-2136, 1110-1908 und 328-2136. Orthion und Rionya bleiben als zentrale Tokenkopierer; Surge braucht eine zusätzliche Kreatur für den Schadensmotor, Roastmaster gibt endliche Gruppenschaden-Trigger. Verlust der massiven Gary-Lifegain-Achse bewusst akzeptiert. Historischer Befund und Zwischenversion bleiben unverändert archiviert. Finale erneute Spellbook-Prüfung anhand des neuen Listenhashs erforderlich.

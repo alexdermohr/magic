@@ -11,7 +11,7 @@
 1 Psychosis Crawler
 1 Robe of the Archmagi
 1 Court of Locthwain
-1 Mechanized Production
+1 Dragonmaster Outcast
 1 Court of Vantress
 1 Rousing Refrain
 1 Aether Tunnel
@@ -94,7 +94,7 @@
 1 Otawara, Soaring City
 1 Takenuma, Abandoned Mire
 1 Arena of Glory
-1 Ancient Tomb
+1 Reflecting Pool
 1 Island
 1 Swamp
 1 Mountain

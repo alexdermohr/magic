@@ -72,3 +72,10 @@ V1 hatte zwei eindeutige/unabhängig vom konkreten gegnerischen Kreaturentyp wir
 **Verifikation:** Repository-Validator prüft nur 100 Karten, Singleton, Deckscope und dokumentierte Pfade; Scryfall bestätigt Namen/Color/Legality/Game-Changer-Status; Wizards ist die Primärquelle für Commander-/Bracket-Leitlinien und Spark-Double-Regeln. Weder Simulation echter Partien noch empirisch gemessene Siegquote liegen vor. Kartenpakete, Antworten der Gegner und tatsächliche Matchups benötigen Spielerfahrung.
 
 **Quellen:** [Wizards Commander-Regeln & Brackets](https://magic.wizards.com/en/formats/commander) · [Bracket-Update Februar 2026](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026) · [Wizards Ravnica Remastered: Spark Double](https://magic.wizards.com/en/news/feature/ravnica-remastered-release-notes) · [Wizards Commander Masters: Grand Abolisher](https://magic.wizards.com/en/news/feature/commander-masters-release-notes) · [Skrelv Oracle](https://scryfall.com/card/one/33/skrelv-defector-mite) · [Scryfall API](https://scryfall.com/docs/api).
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Ancient Tomb → Seachrome Coast: Frühes Weiß/Blau für Schutz und Ishai.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

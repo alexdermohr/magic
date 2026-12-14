@@ -37,7 +37,7 @@ Deck
 1 Elder Gargaroth
 1 Thorn Mammoth
 1 Sol Ring
-1 Mox Amber
+1 Moonsnare Prototype
 1 Arcane Signet
 1 Talisman of Curiosity
 1 Fellwar Stone
@@ -53,7 +53,7 @@ Deck
 1 Garruk's Uprising
 1 Tribute to the World Tree
 1 Cyclonic Rift
-1 Mana Drain
+1 Counterspell
 1 Swan Song
 1 An Offer You Can't Refuse
 1 Pact of Negation
@@ -93,7 +93,6 @@ Deck
 1 Otawara, Soaring City
 1 Yavimaya, Cradle of Growth
 1 Nykthos, Shrine to Nyx
-1 Gemstone Caverns
 1 Mistrise Village
-4 Forest
+5 Forest
 2 Island

@@ -61,3 +61,10 @@ Die Kartennamen und Commander-/Paper-Legalität wurden gegen den Scryfall-Karten
 - 22 Kreaturen sind keine besonders breite Angreiferbasis. `Finale of Devastation` als Abschluss ist abhängig von Manavorrat und Boardstate. Die frühere Massen-Reanimation durch `Primevals' Glorious Rebirth` ist im Hauptdeck nicht mehr enthalten; sie bleibt nur eine Option im erweiterten Kreis.
 - `Shuri, Wakandan Inventor` bleibt trotz begrenzter Artefaktzahl für die frühe blaue Legendenfarbe und das Wakanda-Thema. `Storm, Windrider` bietet Schutz vor fliegenden Angreifern und bleibt als dunkelhautige ikonische Figur. `Oath of Teferi` bleibt mit sieben Planeswalkern, insbesondere Tyvar, Kiora, Teferi und Aminatou, als Mehrfach-Aktivierungs-Engine.
 - `Rashmi`, `Rielle`, `Misty Knight`, `Kaya the Inexorable`, `Kaya, Orzhov Usurper`, `Kaya, Ghost Assassin`, `Bard Class`, `Windfall`, `Search for Glory`, `Primevals' Glorious Rebirth` und `Forbidden Orchard` sind im erweiterten Kreis weiter mögliche Meta-Slots, **nicht in der aktuellen 100-Karten-Liste**.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mox Amber → Springleaf Drum: Farbiges Mana durch Kreaturen; Legendendichte.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

@@ -108,3 +108,8 @@ Die Infinite-Loops bestehen aus mindestens drei unterschiedlichen Karten (einsch
 - Commander-Brackets-Beta, aktuelle Game-Changer-Karten: https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026
 - Helga / Chakram Retriever / Ancestral Statue mit Voraussetzungen: https://commanderspellbook.com/combo/2-3152-5922/
 - Übersicht der bekannten Helga-Kombinationen: https://commanderspellbook.com/card/5922/
+
+
+## Clash-Nachprüfung: konkrete Zweikartenkombos (2026-12-14)
+
+Intruder Alarm → Kiora, Behemoth Beckoner. Entfernt beide konkreten Zweikarten-Alarm-Varianten 1636-3634 und 2-1636. Kiora liefert Draw bei starken Kreaturen und ein einzelnes Enttappen; die übrigen Helga-Motoren bleiben. Historischer Befund und Zwischenversion bleiben unverändert archiviert. Finale erneute Spellbook-Prüfung anhand des neuen Listenhashs erforderlich.

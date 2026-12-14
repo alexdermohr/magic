@@ -64,3 +64,10 @@ Die Entscheidungen aus v1→v3 bleiben, soweit nicht oben ausdrücklich geänder
 - **Hauptschwächen:** Massentfernung einschließlich Exil, frühe Mana-/Kommanderstörung, tutorbare Token-Hate-Permanents, fehlendes Schwarz für Aktivierungen; ohne Board sind viele Payoff-Karten wenig wert.
 
 **Teststand:** vollständige Kartenlegalität, Game-Changer-Zählung, Singleton und Mana-/Deckstruktur geprüft. **Keine** echten Multiplayer-Spiele, keine Manabrew-Partiesimulation, keine statistisch verifizierte Winrate oder formale Vollständigkeitsprüfung aller möglichen Kombos. v4 ist eine begründete Optimierung, kein behauptetes theoretisches Optimum.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Gaea's Cradle → Forest: Ungetapptes Grün für Dorks; Three Tree City/Itlimoc skalieren weiterhin.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

@@ -79,7 +79,7 @@
 1 Misty Rainforest
 1 Polluted Delta
 1 Plaza of Heroes
-1 Ancient Tomb
+1 Power Depot
 1 Phyrexian Tower
 1 Urborg, Tomb of Yawgmoth
 1 Yavimaya, Cradle of Growth

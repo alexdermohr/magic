@@ -63,7 +63,7 @@
 1 Akroma's Will
 1 Galadriel's Dismissal
 1 Raise the Alarm
-1 Ancient Tomb
+1 Rugged Prairie
 1 Command Tower
 1 Sacred Foundry
 1 Plateau

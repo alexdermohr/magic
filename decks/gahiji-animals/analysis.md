@@ -61,3 +61,10 @@ Andere Game Changer (z. B. Teferi's Protection, Smothering Tithe, Worldly Tutor 
 - **Meta-Grenze:** Ohne Spieltests ist die Bezeichnung Bracket 3 eine dokumentierte Deckbau-Einordnung, **keine gemessene Siegquote**. Der individuelle Tisch kann Natural Order auf Craterhoof als besonders scharf empfinden.
 
 **Deckliste:** [current.txt](current.txt).
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Gaea's Cradle → Forest: Grüne Startmana-Konsistenz.
+- Terastodon → Sylvan Primordial: Nutzt freien GC-Slot; MV7 statt 8, Ramp und Entfernung gegnerischer Nichtkreaturpermanents. Primär Nichtländer wählen, keine geplante wiederholte Landzerstörung, auch nicht per Phelia.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

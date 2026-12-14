@@ -4,6 +4,7 @@ from pathlib import Path
 
 from audit_commander_brackets import (
     assess_names, audit_repository, count_compatible_bracket, load_policy, summarize,
+    compact_card, scan_oracle,
 )
 
 
@@ -60,6 +61,25 @@ class CommanderPolicyTests(unittest.TestCase):
         result = self.assess("GAEA’S CRADLE", "Gaea's Cradle", " mana drain ")
         self.assertEqual(result["game_changers"], 2)
         self.assertEqual(result["permanent_fast_mana"], 1)
+
+    def test_oracle_extra_turn_and_land_review_candidates(self):
+        grant = scan_oracle("Temporal Trespass", "Take an extra turn after this one.")
+        prevention = scan_oracle("Trouble in Pairs", "If an opponent would begin an extra turn, that player skips that turn instead.")
+        self.assertTrue(grant["extra_turn_text"])
+        self.assertTrue(prevention["extra_turn_text"])
+        self.assertTrue(scan_oracle("Sylvan Primordial", "Destroy target noncreature permanent.")["named_land_denial_candidate"])
+        self.assertTrue(scan_oracle("Incendiary Command", "Destroy target nonbasic land.")["land_interaction_text"])
+        self.assertFalse(scan_oracle("Basic", "Add {G}.")["land_interaction_text"])
+
+    def test_legendary_artifact_creature_commander_candidate(self):
+        card = {"name": "Trazyn the Infinite", "oracle_id": "test",
+                "type_line": "Legendary Artifact Creature — Necron",
+                "oracle_text": "Deathtouch", "color_identity": ["B"],
+                "legalities": {"commander": "legal"}, "games": ["paper"],
+                "released_at": "2022-10-07", "layout": "normal"}
+        self.assertTrue(compact_card(card)["commander_candidate"])
+        card["type_line"] = "Artifact Creature — Necron"
+        self.assertFalse(compact_card(card)["commander_candidate"])
 
     def test_current_and_history_preserved_and_errors_visible(self):
         with tempfile.TemporaryDirectory() as directory:

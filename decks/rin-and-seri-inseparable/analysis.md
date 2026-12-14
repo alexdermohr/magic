@@ -93,3 +93,10 @@ Das Deck setzt auf die **drei unterschiedlichen Ressourcen** (Kreaturenanzahl, K
 **Änderung am 8.11.2026:** Qasali Pridemage wurde durch **Beastmaster Ascension** ersetzt. Artefakt-/Verzauberungsinteraktion bleibt mit Aura Shards, Qasali Slingers, Feline Sovereign, Masked Vandal, Boseiju und weiteren Antworten ausreichend vertreten. Der neue 3-Mana-Finisher wandelt eine breite Katzen-/Hunde-Spielsteinbasis bereits beim Angriff mit sieben Kreaturen in +5/+5 für die ganze Armee um; er benötigt weder eine Endlosschleife noch einen weiteren Game-Changer-Platz. Damit: unverändert drei Game Changer, weiterhin Bracket-3-Ziel. Qasali Pridemage bleibt als Wiedereinbau-Kandidat in [card-pool.md](card-pool.md) dokumentiert.
 
 **Änderung am 9.11.2026:** **Aura Shards → Enlightened Tutor.** Ein Game Changer wird funktionsübergreifend ersetzt: Statt wiederholter Artefakt-/Verzauberungszerstörung bei jedem Kreatureneintritt erhält das Deck Zugriff auf die stärksten Artefakt- und Verzauberungs-Engines sowie Finisher. Gegen problematische Artefakte/Verzauberungen verbleiben Qasali Slingers, Feline Sovereign, Masked Vandal, Boseiju, Who Endures und Chaos Warp. Die **drei Game Changer** sind jetzt Gaea's Cradle, Seedborn Muse und Enlightened Tutor. Weiterhin 100 Karten und Bracket-3-Ziel. Aura Shards bleibt im [Kartenpool](card-pool.md) als Wiedereinbaukandidat für interaktionslastige Metas. Enlightened Tutor legt die gesuchte Karte nur oben auf die Bibliothek.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Gaea's Cradle → Gavony Township: Erhält Landzahl und skaliert Katzen-/Hundeboard.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

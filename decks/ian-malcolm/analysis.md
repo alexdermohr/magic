@@ -54,3 +54,11 @@ Das Bracket ist eine Spielabsprache und nicht automatisch ein Beweis für gleich
 - https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026
 - https://mtg.wtf/card/rex/38/Ian-Malcolm-Chaotician
 - https://edhrec.com/commanders/ian-malcolm-chaotician
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Ancient Tomb → Exotic Orchard: Farbiges Land für den Izzet-Commander.
+- Howling Golem → Consecrated Sphinx: Starker eigener Draw-Payoff statt symmetrischer langsamer Quelle; höherer MV.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

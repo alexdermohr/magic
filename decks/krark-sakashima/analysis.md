@@ -88,3 +88,10 @@ Bei n Krark-Triggern ist das Ziel **mindestens eine Kopie und mindestens eine R�
 - Bekannte versehentliche Zweikarten-Schleife: https://commanderspellbook.com/combo/11-2539/
 
 Hinweis: Offizielle Bracket- und Oracle-Aussagen werden möglichst an Primärquellen gespiegelt. Nicht dokumentierte Regelannahmen oder Spielstärke-Metriken sind keine geprüfte Evidenz.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mana Drain → Counterspell: Günstiger Schutz und Kopierbarkeit; drei übrige GC bleiben.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

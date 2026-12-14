@@ -62,7 +62,7 @@ Deck
 1 Deflecting Swat
 1 Swan Song
 1 Warkite Marauder
-1 Mana Drain
+1 Counterspell
 1 Chaos Warp
 1 Fathom Fleet Swordjack
 1 Corsair Captain

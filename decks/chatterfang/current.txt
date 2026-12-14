@@ -83,7 +83,7 @@
 1 Prismatic Vista
 1 Boseiju, Who Endures
 1 Takenuma, Abandoned Mire
-1 Gaea's Cradle
+1 Forest
 1 Yavimaya, Cradle of Growth
 1 Urborg, Tomb of Yawgmoth
 1 Phyrexian Tower

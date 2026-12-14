@@ -34,7 +34,7 @@
 1 Talisman of Dominance
 1 Sensei's Divining Top
 1 Scroll Rack
-1 Mox Amber
+1 Springleaf Drum
 1 Cover of Darkness
 1 Arcane Adaptation
 1 Bitterblossom
@@ -44,7 +44,7 @@
 1 Mystical Tutor
 1 Fierce Guardianship
 1 Force of Negation
-1 Mana Drain
+1 Dismember
 1 Swan Song
 1 An Offer You Can't Refuse
 1 Snuff Out

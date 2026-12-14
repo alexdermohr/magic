@@ -117,3 +117,10 @@ S = natürlicher Kibo-Sieg; N = natürliche Niederlage; T = zeitlich zensiert (k
 Median natürliche Laufzeit (v2 ManaBot/Forge, v3 ManaBot/Forge): 108.1785 / 98.5015 / 119.588 / 106.019 s; mit unterschiedlichen Spielverläufen und zensierten Armen kein reiner Performancevergleich. Externe Kibo-Sitze: acht von acht mit null Payment-Cancels. Forge-interne Aktionen nicht als null interpretieren. Die beschränkten Warnungsauszüge enthalten keine erkannten Kartenauflösungsfehler/Interactive-Errors; kein vollständiger Beweis für jede einzelne Kartenauflösung oder jeden Kibo-Trigger. Der Vergleich liefert keine Aussage zum zusätzlichen Nutzen statischer Profile oder Live-LLMs; daher keine Hybridintegration.
 
 Private Rohdaten bleiben lokal: `~/.local/state/manabrew-benchmarks/kibo-v2-v3-paired-20261212.85681u07`. SHA256 Manifest `a02f38562c2d20da95e08973ce5e90e2365f429fa6a21c547b2b2f5484eacc25`, Records `883af12556ca2ba40a3706acd0d59243ad9175d28b9972b79450005eb812b6b6`, Summary `cbc3987d1d4d302c3eb8c2e9e0532a2811de68fc226f7714e736bbb585360c23`. Analyseversion und Decklisten bleiben getrennt; Forge bleibt Regelinstanz und Standardgegner.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Gaea's Cradle → Forest: Ungetapptes Grün für Kibo/Ramp.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
