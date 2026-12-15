@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { BugReportModal } from "@/components/game/modals/BugReportModal";
 import { HoverCardPreview } from "@/components/game/HoverCardPreview";
 import { Button } from "@/components/ui/button";
 import type { PromptActionSpec } from "@/components/game/game.types";
@@ -42,6 +43,7 @@ export function PromptModalPreview({ preview, fixtures, onClose }: PromptModalPr
   const OverlayCanvas = mobile ? MobileBoardOverlayCanvas : DesktopBoardOverlayCanvas;
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => registerModal(panelRef.current!), []);
+  const bugReport = useRef<(() => void) | null>(null);
   const [damageOrder, setDamageOrder] = useState<string[]>([]);
   const [rematchRequests, setRematchRequests] = useState<string[]>([]);
   const toggleRematchRequest = (playerId: string) => {
@@ -185,6 +187,7 @@ export function PromptModalPreview({ preview, fixtures, onClose }: PromptModalPr
               busy: false,
               onPlayAgain: onClose,
               onChangeDeck: onClose,
+              onReportBug: () => bugReport.current?.(),
               onHome: onClose,
             }
           : null,
@@ -253,6 +256,15 @@ export function PromptModalPreview({ preview, fixtures, onClose }: PromptModalPr
           )}
         </div>
       </div>
+      {preview === "game-over" && (
+        <BugReportModal
+          ref={bugReport}
+          round={fixtures.gameView.turn}
+          players={fixtures.gameView.players.length}
+          multiplayer
+          crashed={false}
+        />
+      )}
       {previewStyle === "printed" && (
         <HoverCardPreview preview={cardPreview} onToggleView={togglePreviewView} />
       )}
