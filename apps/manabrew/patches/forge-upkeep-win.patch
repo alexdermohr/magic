@@ -1,0 +1,70 @@
+diff --git a/forge-ai/src/main/java/forge/ai/AiAttackController.java b/forge-ai/src/main/java/forge/ai/AiAttackController.java
+index a663a80..4e5843f 100644
+--- a/forge-ai/src/main/java/forge/ai/AiAttackController.java
++++ b/forge-ai/src/main/java/forge/ai/AiAttackController.java
+@@ -247,6 +247,14 @@ public class AiAttackController {
+                 score += lifeDeficit * lifeDeficit;
+             }
+             if (forCombatDmg) {
++                if (opp.canLoseLife()) {
++                    for (Card card : opp.getCardsIn(ZoneType.Battlefield)) {
++                        if (ComputerUtilCard.hasReadyUpkeepWin(card, true)) {
++                            score += ComputerUtilCard.UPKEEP_WIN_BONUS;
++                            break;
++                        }
++                    }
++                }
+                 if (opp.isMonarch() && ai.canBecomeMonarch()) {
+                     score += 80;
+                 }
+diff --git a/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java b/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java
+index 76fd49a..9899911 100644
+--- a/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java
++++ b/forge-ai/src/main/java/forge/ai/ComputerUtilCard.java
+@@ -686,6 +686,38 @@ public class ComputerUtilCard {
+         return most;
+     }
+
++    static final int UPKEEP_WIN_BONUS = 1000;
++    private static final Set<String> PUBLIC_WIN_PARAMS = Set.of("Mode", "Phase", "TriggerDescription",
++            "TriggerZones", "ValidPlayer", "Execute", "LifeTotal", "LifeAmount", "IsPresent", "PresentCompare");
++
++    // Only public conditions. Never inspect a hidden zone to predict an opposing trigger.
++    static boolean hasReadyUpkeepWin(final Card card, final boolean damageMatters) {
++        if (!card.isInZone(ZoneType.Battlefield) || card.isPhasedOut() || card.isFaceDown()) return false;
++        for (final Trigger t : card.getTriggers()) {
++            if (t.getMode() != TriggerType.Phase || t.isSuppressed()
++                    || !"Upkeep".equals(t.getParam("Phase")) || !"You".equals(t.getParam("ValidPlayer"))
++                    || !"Battlefield".equals(t.getParam("TriggerZones"))) continue;
++            final SpellAbility effect = t.getOverridingAbility();
++            if (effect == null || effect.getApi() != ApiType.WinsGame || !"You".equals(effect.getParam("Defined"))) continue;
++            final boolean life = "You".equals(t.getParam("LifeTotal"))
++                    && t.getParamOrDefault("LifeAmount", "").startsWith("GE");
++            if (!PUBLIC_WIN_PARAMS.containsAll(t.getMapParams().keySet())) continue;
++            if (life) {
++                if (t.hasParam("IsPresent") || !numericThreshold(t.getParam("LifeAmount"))) continue;
++            } else if (damageMatters || t.hasParam("LifeTotal") || !t.hasParam("IsPresent")
++                    || !t.getParam("IsPresent").endsWith(".YouCtrl")
++                    || !numericThreshold(t.getParam("PresentCompare"))) continue;
++            if (!card.getController().cantWin() && t.requirementsCheck(card.getGame())) return true;
++        }
++        return false;
++    }
++
++    private static boolean numericThreshold(String value) {
++        if (value == null || !value.startsWith("GE") || value.length() < 3) return false;
++        for (int i = 2; i < value.length(); i++) if (!Character.isDigit(value.charAt(i))) return false;
++        return true;
++    }
++
+     private static int evaluateRemovalTargetPriority(final Player ai, final Card c) {
+         int value;
+         if (c.isCreature()) {
+@@ -709,6 +741,7 @@ public class ComputerUtilCard {
+         }
+
+         if (c.getController().isOpponentOf(ai)) {
++            if (hasReadyUpkeepWin(c, false)) value += UPKEEP_WIN_BONUS;
+             value += ComputerUtil.evaluateBoardPosition(ai, c.getController()) / 4;
+         }
+         return value;

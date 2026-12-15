@@ -1080,7 +1080,7 @@ pub fn start_game_sync(
 fn launch_game(state: &ServerState, room: &mut Room) -> Result<StartedGame, ServerError> {
     let starting_life = match room.format {
         GameFormat::Commander => 40,
-        GameFormat::Brawl => 25,
+        GameFormat::Brawl | GameFormat::Centurion => 25,
         GameFormat::PauperCommander => 30,
         GameFormat::DuelCommander
         | GameFormat::Standard
