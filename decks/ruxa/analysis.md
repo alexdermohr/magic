@@ -85,3 +85,11 @@ Der exakte PR-Quellstand `974fe540ecb7e8088ae22c50dd9542fac32c4523` (Ruxa-`curre
 - Offizielle Game Changers, Oktober 2025: https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-october-21-2025
 - Bracket-Update Februar 2026: https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026
 - Oracle-/Legalitätsbeispiele: https://mtg.wtf/card/m21/179/Elder-Gargaroth ; https://mtg.wtf/card/40k/243/Mask-of-Memory ; https://mtg.wtf/card/c19/55/Idol-of-Oblivion ; https://mtg.wtf/card/nph/109/Fresh-Meat ; https://mtg.wtf/card/c15/207/Verdant-Force
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Gaea's Cradle → Snow-Covered Forest: Grüne Manaentwicklung und gleiche Basisland-Identität.
+- Ancient Tomb → Oran-Rief, the Vastwood: Marken für grüne Tokens ohne zusätzliche Fähigkeiten; getappt.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

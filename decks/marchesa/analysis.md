@@ -128,3 +128,10 @@ Marchesa braucht zugleich Markenquellen, Opfermöglichkeiten und wiederkehrende 
 - Game Changers: https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-october-21-2025
 - Kartenregeln: https://mtg.wtf
 
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mana Drain → Counterspell: Günstige Interaktion; Tutor, Rhystic und Rift bleiben.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

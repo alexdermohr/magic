@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "effective_date": "2026-12-14",
+  "sources": {
+    "brackets": "https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-december-14-2026",
+    "ban_list": "https://magic.wizards.com/en/banned-restricted-list",
+    "ban_update": "https://magic.wizards.com/en/news/announcements/commander-banned-and-restricted-december-14-2026"
+  },
+  "semantics": "Bracket expectations, not format legality or turn gates. Intent and Rule Zero require judgment. Named format bans are separate; card-type/group bans and Oracle legality need card data. The December 14 announcement supersedes the older consolidated named-ban snapshot for its two unbans.",
+  "categories": {
+    "disruption": [
+      "Aura Shards",
+      "Braids, Cabal Minion",
+      "Cyclonic Rift",
+      "Drannith Magistrate",
+      "Farewell",
+      "Fierce Guardianship",
+      "Force of Will",
+      "Glacial Chasm",
+      "Grand Arbiter Augustin IV",
+      "Humility",
+      "Narset, Parter of Veils",
+      "Notion Thief",
+      "Opposition Agent",
+      "Orcish Bowmasters",
+      "Teferi's Protection",
+      "Tergrid, God of Fright",
+      "The Tabernacle at Pendrell Vale"
+    ],
+    "tutors": [
+      "Crop Rotation",
+      "Demonic Consultation",
+      "Demonic Tutor",
+      "Enlightened Tutor",
+      "Entomb",
+      "Gamble",
+      "Gifts Ungiven",
+      "Imperial Seal",
+      "Intuition",
+      "Mystical Tutor",
+      "Natural Order",
+      "Survival of the Fittest",
+      "Tainted Pact",
+      "Vampiric Tutor",
+      "Worldly Tutor"
+    ],
+    "resource_advantage": [
+      "Bolas's Citadel",
+      "Field of the Dead",
+      "Griselbrand",
+      "Jeska's Will",
+      "Mana Drain",
+      "Necropotence",
+      "Rhystic Study",
+      "Seedborn Muse",
+      "Smothering Tithe",
+      "Sylvan Primordial",
+      "The One Ring"
+    ],
+    "permanent_fast_mana": [
+      "Ancient Tomb",
+      "Chrome Mox",
+      "Gaea's Cradle",
+      "Gemstone Caverns",
+      "Grim Monolith",
+      "Lion's Eye Diamond",
+      "Mana Vault",
+      "Mishra's Workshop",
+      "Mox Amber",
+      "Mox Diamond",
+      "Mox Opal",
+      "Serra's Sanctum"
+    ],
+    "combo_pieces": [
+      "Ad Nauseam",
+      "Displacer Kitten",
+      "Thassa's Oracle",
+      "Underworld Breach"
+    ]
+  },
+  "brackets": {
+    "1": {
+      "name": "Exhibition",
+      "expected_setup_turns": 9,
+      "max_game_changers": 0,
+      "max_permanent_fast_mana": 0,
+      "planned_two_card_combo": false,
+      "planned_multiple_extra_turns": false,
+      "mass_land_denial": false
+    },
+    "2": {
+      "name": "Battlecruiser",
+      "expected_setup_turns": 8,
+      "max_game_changers": 0,
+      "max_permanent_fast_mana": 0,
+      "planned_two_card_combo": false,
+      "planned_multiple_extra_turns": false,
+      "mass_land_denial": false
+    },
+    "3": {
+      "name": "Clash",
+      "expected_setup_turns": 7,
+      "max_game_changers": 3,
+      "max_permanent_fast_mana": 0,
+      "planned_two_card_combo": false,
+      "planned_multiple_extra_turns": false,
+      "mass_land_denial": false
+    },
+    "4": {
+      "name": "High-Power",
+      "expected_setup_turns": 5,
+      "max_game_changers": 6,
+      "max_permanent_fast_mana": 3,
+      "planned_two_card_combo": true,
+      "planned_multiple_extra_turns": true,
+      "mass_land_denial": false
+    },
+    "5": {
+      "name": "Unlimited",
+      "expected_setup_turns": null,
+      "max_game_changers": null,
+      "max_permanent_fast_mana": null,
+      "planned_two_card_combo": true,
+      "planned_multiple_extra_turns": true,
+      "mass_land_denial": true
+    }
+  },
+  "named_format_bans": [
+    "Ancestral Recall",
+    "Balance",
+    "Black Lotus",
+    "Channel",
+    "Chaos Orb",
+    "Dockside Extortionist",
+    "Emrakul, the Aeons Torn",
+    "Erayo, Soratami Ascendant",
+    "Falling Star",
+    "Fastbond",
+    "Flash",
+    "Golos, Tireless Pilgrim",
+    "Hullbreacher",
+    "Iona, Shield of Emeria",
+    "Jeweled Lotus",
+    "Karakas",
+    "Leovold, Emissary of Trest",
+    "Library of Alexandria",
+    "Limited Resources",
+    "Mana Crypt",
+    "Mox Emerald",
+    "Mox Jet",
+    "Mox Pearl",
+    "Mox Ruby",
+    "Mox Sapphire",
+    "Nadu, Winged Wisdom",
+    "Paradox Engine",
+    "Primeval Titan",
+    "Prophet of Kruphix",
+    "Recurring Nightmare",
+    "Rofellos, Llanowar Emissary",
+    "Shahrazad",
+    "Sundering Titan",
+    "Time Vault",
+    "Time Walk",
+    "Tinker",
+    "Tolarian Academy",
+    "Trade Secrets",
+    "Upheaval",
+    "Yawgmoth's Bargain"
+  ],
+  "companion_only_bans": [
+    "Lutri, the Spellchaser"
+  ],
+  "format_ban_groups": [
+    "Conspiracy",
+    "Playing for ante",
+    "Wizards all-format offensive-card ban list"
+  ],
+  "unbanned": [
+    "Griselbrand",
+    "Sylvan Primordial"
+  ],
+  "added_game_changers": [
+    "Entomb",
+    "Demonic Consultation",
+    "Tainted Pact",
+    "Displacer Kitten",
+    "Mana Drain",
+    "Mox Opal",
+    "Mox Amber",
+    "Gemstone Caverns",
+    "Griselbrand",
+    "Sylvan Primordial"
+  ],
+  "removed_game_changers": [
+    "Biorhythm",
+    "Coalition Victory",
+    "Consecrated Sphinx",
+    "Panoptic Mirror"
+  ]
+}

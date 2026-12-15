@@ -23,7 +23,7 @@
 1 Silverback Elder
 1 Rampaging Baloths
 1 Craterhoof Behemoth
-1 Terastodon
+1 Sylvan Primordial
 1 Ghalta, Stampede Tyrant
 1 Ghalta, Primal Hunger
 1 Etali, Primal Conqueror
@@ -87,7 +87,7 @@
 1 Eiganjo, Seat of the Empire
 1 Yavimaya, Cradle of Growth
 1 Kessig Wolf Run
-1 Gaea's Cradle
+1 Forest
 1 Bonders' Enclave
 1 Horizon Canopy
 1 Forest

@@ -52,3 +52,10 @@ Genau: **Gaea's Cradle**, **Aura Shards**, **Teferi's Protection**. Die anderen 
 - Deck-Konventionen: ../README.md und ../../CONTRIBUTING.md
 
 Die Repository-CI prüft Struktur, Gesamtzahl, Singleton und README-Scope, ersetzt aber keine Oracle- oder Spielprüfung. Die gesamte überarbeitete Liste wurde am 2026-11-05 über Scryfall `cards/collection` erneut gegen Live-Oracledaten validiert: 100/100 Karten erkannt und Commander-legal, keine fremden Farbidentitäten; exakt drei Game Changer (Gaea's Cradle, Aura Shards, Teferi's Protection). Es sind 35 Länder enthalten; bei der Kartenbankzählung ist die Vorderseite `Branchloft Pathway` derselbe Karteneintrag wie `Branchloft Pathway // Boulderloft Pathway`. Die obigen Starthandwerte prüfen nur Kategorien und sind kein Gameplay-Test. Ein tatsächlicher Multiplayer-Spieltest wurde nicht durchgeführt.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Gaea's Cradle → Gavony Township: Endlicher Mana-Sink fürs breite Katzenboard, Landzahl bleibt.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

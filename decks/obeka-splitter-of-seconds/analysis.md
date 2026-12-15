@@ -165,3 +165,15 @@ Die README präzisiert Mirkwood Bats als Lebensverlust und den legalen Eintritt
 von Aura-Kopien ohne Zielwahl nach [CR 303.4f–g](https://magic.wizards.com/en/rules).
 Oracle-Belege: [Mirkwood Bats](https://scryfall.com/card/ltr/95/mirkwood-bats),
 [Court of Vantress](https://scryfall.com/search?q=%21%22Court+of+Vantress%22).
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Ancient Tomb → Reflecting Pool: Farbfixing für dreifarbigen Commander.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
+
+
+## Clash-Nachprüfung: konkrete Zweikartenkombos (2026-12-14)
+
+Mechanized Production → Dragonmaster Outcast. Entfernt den geplanten Alternate-Win mit Obeka (2047-5471). Outcast erzeugt bei mindestens sechs Ländern Drachen in zusätzlichen Upkeeps, kein unmittelbarer Zwei-Karten-Sieg. Historischer Befund und Zwischenversion bleiben unverändert archiviert. Finale erneute Spellbook-Prüfung anhand des neuen Listenhashs erforderlich.

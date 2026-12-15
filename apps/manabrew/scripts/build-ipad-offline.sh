@@ -8,6 +8,19 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ./scripts/bootstrap-forge.sh
 corepack_bin="${COREPACK:-corepack}"
 "$corepack_bin" yarn install --frozen-lockfile --ignore-scripts --non-interactive
+# PixiJS #12095, #12140 and #12551. Reassess all three before changing the lock.
+pixi=node_modules/pixi.js
+if [[ -L node_modules || -L "$pixi" || "$(node -p "require('./$pixi/package.json').version")" != 8.18.1 ]]; then
+  echo "Expected a private PixiJS 8.18.1 install for the PWA backport" >&2
+  exit 1
+fi
+pixi_patch="$PWD/patches/pixi-8.18.1-lifetime.patch"
+apply_pixi=(git -C "$(git rev-parse --show-toplevel)" apply --no-index --directory="$(git rev-parse --show-prefix)$pixi")
+if ! "${apply_pixi[@]}" --reverse --check "$pixi_patch" 2>/dev/null; then
+  "${apply_pixi[@]}" "$pixi_patch"
+fi
+"${apply_pixi[@]}" --reverse --check "$pixi_patch"
+
 "$corepack_bin" yarn gen:types
 
 if [[ -n "${MANABREW_FORGE_WEBIMAGE_DIR:-}" ]]; then

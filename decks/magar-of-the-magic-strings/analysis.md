@@ -753,3 +753,10 @@ Mit `Stinkweed Imp` im Friedhof kann eines der tatsächlichen Kartenziehen durch
 **Offizielle Formatquelle:** [Commander und Game Changers](https://magic.wizards.com/en/formats/commander). **Kartentexte:** [Liliana's Caress](https://mtg.wtf/card/m11/103/Lilianas-Caress), [Incendiary Command](https://mtg.wtf/card/lrw/179/Incendiary-Command), [Bloodchief Ascension](https://mtg.wtf/card/zen/82/Bloodchief-Ascension).
 
 Die GitHub-CI überprüft Struktur und Index-Links, **nicht** die komplette Oracle-Legalität aller 100 Karten oder reale Mehrspielersiege. Es werden keine Playtests/Winrates behauptet.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Demonic Tutor → Diabolic Tutor: Universelle Suche ohne GC; Entomb/Gamble als spezifischer Friedhofszugang, Jeska's Will als Motor.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

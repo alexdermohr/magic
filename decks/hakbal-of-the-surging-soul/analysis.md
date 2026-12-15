@@ -32,3 +32,10 @@ Kein Budgetlimit vorgegeben; Tropical Island und Gaea's Cradle sind entsprechend
 - https://magic.wizards.com/en/formats/commander
 - https://edhrec.com/commanders/hakbal-of-the-surging-soul
 - https://edhrec.com/commanders/hakbal-of-the-surging-soul/merfolk
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+Gaea's Cradle entfällt wegen Permanent Fast Mana. Barkchannel Pathway erhält den Landcount und frühes farbiges Mana; Mana Drain ersetzt Counterspell und nutzt das freie dritte Game-Changer-Feld mit zusätzlichem Ramp. Verlust: explosives grünes Mana im breiten Board.
+
+Prüfung: 100 Karten, alle Namen und Farbidentitäten via Scryfall auf Commander-Legalität geprüft (mehrseitige Karten separat per Vorderseitenname aufgelöst); Commander Spellbook find-my-combos meldete keine enthaltenen Kombinationen. Keine Garantie für unbekannte Kombos oder tatsächliche Spielstärke. Produktive Lobby-/Spielabnahme ausstehend; Vorgängerversion unverändert archiviert.

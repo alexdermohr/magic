@@ -60,13 +60,13 @@
 1 Swords to Plowshares
 1 Grasp of Fate
 1 Replenish
-1 Clockspinning
+1 Evolution Sage
 1 Command Tower
 1 City of Brass
 1 Mana Confluence
 1 Exotic Orchard
 1 The World Tree
-1 Serra's Sanctum
+1 Reflecting Pool
 1 Hall of Heliod's Generosity
 1 Karn's Bastion
 1 Boseiju, Who Endures

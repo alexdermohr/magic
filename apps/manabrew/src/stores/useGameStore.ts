@@ -965,7 +965,11 @@ export const useGameStore = create<GameState>()(
             isPrefetchingCards: false,
             gameDecks: {},
           });
-          clearActiveGameSession();
+          // A failed board attachment is not a terminal game event on a
+          // remote Forge engine. Keep the exact room/game marker for resume.
+          if ((engine ?? server.currentRoom?.engine) !== "Forge" || localIsHost) {
+            clearActiveGameSession();
+          }
           console.error("[store] Failed to start multiplayer game:", e);
           if (e instanceof IronsmithUnsupportedDeckError) {
             set({ ironsmithDeckError: e.issues });

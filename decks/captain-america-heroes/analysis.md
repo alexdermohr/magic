@@ -66,3 +66,10 @@ Live-Abgleich gegen **Scryfall `/cards/collection`** für alle Karten aus v2 und
 - [Wizards – Game-Changer-Update Februar 2026](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026)
 - [Scryfall – Kartentexte und Legalität](https://scryfall.com/)
 - [EDHREC – Captain America, Team Leader / Upgraded Heroes](https://edhrec.com/commanders/captain-america-team-leader/upgraded/heroes) (niedrige Stichprobe; Anregung, kein Spielstärkenbeweis)
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mana Drain → Dovin's Veto: Schützt das breite Heldenboard vor Wipes; Draw, Tithe, Schutz bleiben.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

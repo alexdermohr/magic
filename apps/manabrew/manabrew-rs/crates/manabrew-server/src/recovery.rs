@@ -437,10 +437,21 @@ pub(crate) fn remove_before_room_loss(state: &ServerState, room: &Room) -> Resul
 /// Serialize identity changes with start and terminal room operations. Existing
 /// session reclaim still verifies ownership before invoking this function.
 pub(crate) fn before_reclaim(state: &ServerState, player_id: &str, room_id: Option<&str>,
-    identities: &[SessionIdentity], name_verified: bool, service: bool) -> Result<(), ServerError>
+    identities: &[SessionIdentity], name_verified: bool, service: bool, claimed: bool) -> Result<(), ServerError>
 {
     let mut room = room_id.and_then(|rid| state.rooms.get_mut(rid));
     if let Some(room) = &mut room {
+        // A shared server key or a matching display name cannot establish
+        // ownership of an already committed hosted seat. Check under the
+        // same room guard as the durable start snapshot, even if the old
+        // client never supplied a proof or persistence is disabled.
+        if ordinary_hosted_forge(room)
+            && matches!(room.status, RoomStatus::InGame | RoomStatus::Finished)
+            && (room.is_host(player_id) || room.players.iter().any(|s| s.player_id == player_id))
+            && (!claimed || !state.players.get(player_id).is_some_and(|p| p.is_service == service))
+        {
+            return Err(ServerError::InvalidResumeToken);
+        }
         if room.recovery_until.is_some() && (room.is_host(player_id)
             || room.players.iter().any(|s| s.player_id == player_id))
         {
@@ -612,9 +623,9 @@ mod tests {
         let relay = state().with_recovery_store(scratch.0.clone()).unwrap();
         let id = &record.seats[0].owner.player_id;
         let new_proof = [SessionIdentity::Account("account".into()), device('d')];
-        assert!(before_reclaim(&relay, id, Some(&record.room_id), &[device('e')], false, false).is_err());
-        assert!(before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, true).is_err());
-        before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, false).unwrap();
+        assert!(before_reclaim(&relay, id, Some(&record.room_id), &[device('e')], false, false, false).is_err());
+        assert!(before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, true, true).is_err());
+        before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, false, true).unwrap();
         let persisted = relay.recovery.as_ref().unwrap().read(&record.room_id).unwrap();
         assert_eq!(persisted.seats[0].owner.reconnect_until, None);
         assert!(persisted.host.reconnect_until.is_some());

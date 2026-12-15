@@ -81,3 +81,16 @@ Die Liste enthält **keine bewusst eingebauten frühen Zweikarten-Endloskombinat
 - Idol of Oblivion: https://mtg.wtf/card/tdc/319/Idol-of-Oblivion
 - Myr-Engine-Vergleich und Kombinationsbelege: https://edhrec.com/commanders/urtet-remnant-of-memnarch/optimized/control/combos
 - Deck-Konventionen: [../README.md](../README.md)
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mox Opal → Moonsnare Prototype: Artefakt-Manaquelle nutzt Myr/Artefakte.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
+
+## Aktueller Clash-Review-Nachtrag (15.12.2026)
+
+Mox Opal ist seit Clash-Migration entfernt (Moonsnare Prototype); frühere Mox-Verweise sind historisch. Clock of Omens ist gemeinsamer Hub der neun gemeldeten Mehrkartenlinien. Hohe Myr-Dichte reduziert die Aufbaukosten.
+
+Fachreview e20b04fe50fa40a5baca3dc5 / PR #337, HEAD fbc911aa. Frühere Versionsabschnitte dokumentieren historische Listen. Keine neue Kartenänderung oder empirische Tempoabnahme in diesem Nachtrag.

@@ -1421,17 +1421,16 @@ async fn authenticate(
                     return Err(ServerError::DuplicateUsername(username));
                 }
 
-                if state.recovery.is_some() {
-                    if let Err(error) = crate::recovery::before_reclaim(state, &session.player_id,
-                        session.room_id.as_deref(), &identities, name_verified, service)
-                    {
-                        send_msg(sender, &ServerMessage::AuthResult {
-                            success: false, player_id: None, reconnected: None,
-                            error: Some(error.to_string()), features: advertised_features(state),
-                            art_base_url: state.art_base_url.clone(),
-                        });
-                        return Err(error);
-                    }
+                if let Err(error) = crate::recovery::before_reclaim(
+                    state, &session.player_id, session.room_id.as_deref(),
+                    &identities, name_verified, service, claimed,
+                ) {
+                    send_msg(sender, &ServerMessage::AuthResult {
+                        success: false, player_id: None, reconnected: None,
+                        error: Some(error.to_string()), features: advertised_features(state),
+                        art_base_url: state.art_base_url.clone(),
+                    });
+                    return Err(error);
                 }
                 if session.connected {
                     if session.sender_closed {

@@ -67,6 +67,7 @@ import type {
 import { APP_VERSION } from "@/lib/constants";
 import { logComms } from "@/lib/commsLog";
 import { resolveRelayIdentity, type RelayIdentity } from "@/lib/relayIdentity";
+import { browserBotDevice, bindBrowserBotAuthentication } from "@/lib/browserBotIdentity";
 import { getAcquisitionSource, getClientPlatform } from "./clientPlatform";
 import {
   rememberSpawnedBot,
@@ -2220,7 +2221,21 @@ class WebServerApi implements IServerApi {
     this.bots.set(params.username, entry);
     rememberSpawnedBot(params, ("deckSelectionPending" in params && params.deckSelectionPending === true));
     let wasm: typeof WasmModule;
+    let device: string | undefined;
     try {
+      device = await browserBotDevice(this.sessionIdentity?.proof.device, roomId, params.username);
+      const { currentRoom, relayFeatures } = useServerStore.getState();
+      if (
+        currentRoom?.room_id === roomId &&
+        currentRoom.hosted &&
+        currentRoom.engine === "Forge" &&
+        !currentRoom.draft_config &&
+        !currentRoom.sealed_config &&
+        relayFeatures.includes(RELAY_FEATURE.DurableHostedRelay) &&
+        !device
+      ) {
+        throw new Error("Durable hosted bots require browser device storage and Web Crypto.");
+      }
       wasm = await loadWasm();
     } catch (error) {
       if (this.bots.get(params.username) === entry) {
@@ -2264,8 +2279,10 @@ class WebServerApi implements IServerApi {
         if (entry.stopped || this.bots.get(params.username) !== entry || entry.ws !== ws) return;
         dlog(`[bot-life ${params.username}] socket open → authenticating`);
         for (const msg of bot.on_open()) {
-          logComms("bot-send", `[${params.username}] ${msg}`);
-          ws.send(msg);
+          // The device proof belongs only on the authentication wire, not
+          // in the browser's diagnostic ring or a submitted bug report.
+          logComms("bot-send", `[${params.username}] ${describeBotFrame(msg)}`);
+          ws.send(bindBrowserBotAuthentication(msg, device));
         }
       };
       ws.onmessage = (e: MessageEvent) => {

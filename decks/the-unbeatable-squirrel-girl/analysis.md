@@ -82,3 +82,10 @@ Vergleich ausschließlich im vorhandenen Commander-Labor mit festem Engine-/Bot-
 - https://commanderspellbook.com/find-my-combos/ ; API https://backend.commanderspellbook.com/find-my-combos
 - https://commanderspellbook.com/card/7686/ ; https://commanderspellbook.com/combo/2757-7686/ ; https://commanderspellbook.com/combo/4050-7686/ ; https://commanderspellbook.com/combo/7647-7686/
 - https://edhrec.com/commanders/the-unbeatable-squirrel-girl (Kandidaten, keine Erfolgsstatistik)
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+Gaea's Cradle entfällt wegen Permanent Fast Mana. Ein weiterer Forest bewahrt Landcount, ungetapptes grünes Mana und Synergie mit Arbor Elf, Utopia Sprawl und Wild Growth. Three Tree City, Nykthos und Growing Rites of Itlimoc erhalten Skalierung. Der dritte GC-Slot bleibt zunächst frei statt ohne belegten Zusatznutzen eine Karte zu opfern.
+
+Prüfung: 100 Karten, alle Namen und Farbidentitäten via Scryfall auf Commander-Legalität geprüft (mehrseitige Karten separat per Vorderseitenname aufgelöst); Commander Spellbook find-my-combos meldete keine enthaltenen Kombinationen. Keine Garantie für unbekannte Kombos oder tatsächliche Spielstärke. Produktive Lobby-/Spielabnahme ausstehend; Vorgängerversion unverändert archiviert.

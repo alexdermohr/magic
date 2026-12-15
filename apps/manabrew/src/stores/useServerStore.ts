@@ -21,6 +21,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import {
   isActiveGameSessionAbandonmentPending,
   peekActiveGameSession,
+  remoteGuestResumeAtPageLoad,
 } from "@/lib/activeGameSession";
 import {
   claimTabSession,
@@ -315,6 +316,20 @@ export const useServerStore = create<ServerState>()(
       // after that, when there was nothing left to decide.
       async connectPreferred(username) {
         if (get().connected || get().connecting || get().switchingRelay) return;
+        // A route's effect can run before AppShell's resume hook. Its
+        // automatic connection must nevertheless use the retained seat,
+        // not a newly generated guest name or a discovered LAN relay.
+        const retained = remoteGuestResumeAtPageLoad();
+        if (retained) {
+          const prefs = usePreferencesStore.getState();
+          await get().connect(
+            prefs.serverHost,
+            retained.relayPort ?? prefs.serverPort,
+            retained.username || username,
+            retained.relayPassword ?? prefs.serverPassword,
+          );
+          return;
+        }
         const generation = ++connectGeneration;
         set({ connecting: true, error: null });
         const found = await findLanRelay();

@@ -70,3 +70,10 @@ Hybrid aus aggressivem Katzen-Tribal, punktueller Kampfsperre, Token-Motoren und
 - [Offizielles Commander-Bracket-Update Februar 2026](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026)
 - [Scryfall API, Karten-/Game-Changer-Daten](https://scryfall.com/docs/api)
 - [Mirri bei Scryfall](https://scryfall.com/search?q=%21%22Mirri%2C+Weatherlight+Duelist%22)
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Gaea's Cradle → Gavony Township: Breites Katzenboard erhält endliche Marken.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

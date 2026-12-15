@@ -98,6 +98,9 @@ export default function Play() {
     [routeState],
   );
   useEffect(() => cancelPendingGameLaunch, []);
+  // A remote Forge engine survives a failed local launch. Neither a stale
+  // route nor a rejected client start authorizes leaving the relay seat.
+  const remoteForgeGuest = mpState?.engine === "Forge" && !mpState.isHost;
   // Route state outlives the game; without this, ending a multiplayer game
   // falls back to the "Starting multiplayer game..." waiting screen.
   useEffect(() => {
@@ -138,9 +141,10 @@ export default function Play() {
       gameWasActive.current = false;
       multiplayerStarted.current = false;
       const server = useServerStore.getState();
-      const cleanup = server.currentRoom?.matchmade_bracket
-        ? server.leaveRoom()
-        : Promise.resolve();
+      const cleanup =
+        !remoteForgeGuest && server.currentRoom?.matchmade_bracket
+          ? server.leaveRoom()
+          : Promise.resolve();
       void cleanup.finally(() => {
         navigate(ROUTES.LOBBY, {
           replace: true,
@@ -151,7 +155,11 @@ export default function Play() {
     if (mpState?.multiplayer && multiplayerStarted.current) {
       multiplayerStarted.current = false;
       const server = useServerStore.getState();
-      const cleanup = mpState.isHost ? server.endGame().catch(() => undefined) : server.leaveRoom();
+      const cleanup = remoteForgeGuest
+        ? Promise.resolve()
+        : mpState.isHost
+          ? server.endGame().catch(() => undefined)
+          : server.leaveRoom();
       void cleanup.finally(() => {
         if (
           routeKey.current !== location.key ||
@@ -178,6 +186,7 @@ export default function Play() {
     exitTo,
     location.key,
     isRestartingGame,
+    remoteForgeGuest,
   ]);
   useEffect(() => {
     const active = useGameStore.getState().isGameActive;
@@ -228,7 +237,7 @@ export default function Play() {
       }
       const server = useServerStore.getState();
       if (isHost) await server.endGame().catch(() => undefined);
-      else await server.leaveRoom();
+      else if (!remoteForgeGuest) await server.leaveRoom();
       navigate(ROUTES.LOBBY, {
         replace: true,
       });
@@ -265,7 +274,14 @@ export default function Play() {
     ).then((started) => {
       if (!started) void recoverFromFailedStart();
     });
-  }, [mpState, navigate, setMultiplayerState, startMultiplayerGame, location.key]);
+  }, [
+    mpState,
+    navigate,
+    setMultiplayerState,
+    startMultiplayerGame,
+    location.key,
+    remoteForgeGuest,
+  ]);
   if (isGameActive || isRestartingGame) {
     return (
       <div className="h-full min-h-0 no-scrollbar">
