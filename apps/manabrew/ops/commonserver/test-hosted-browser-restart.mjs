@@ -111,7 +111,7 @@ function observe(p){
   });
 }
 async function browser(origin){
-  const c=await chromium.launchPersistentContext(profile,{...launchOpts(),viewport:{width:1300,height:850},serviceWorkers:"allow"});
+  const c=await chromium.launchPersistentContext(profile,{...launchOpts(),headless:false,viewport:{width:1300,height:850},serviceWorkers:"allow"});
   await c.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   await c.routeWebSocket(/.*/,socket=>{if(new URL(socket.url()).origin==="ws://127.0.0.1:"+rp)socket.connectToServer();else socket.close();});
   await c.addInitScript(()=>{localStorage.setItem("manabrew.debugPrompts","1");localStorage.setItem("manabrew.promptPreferences",JSON.stringify({state:{show:{diceRolled:false,revealCards:false},fullControl:true},version:0}));});
