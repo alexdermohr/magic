@@ -1,6 +1,6 @@
 {
   "repository": "witchesofthehill/manabrew",
-  "tag": "v3.102.4",
-  "commit": "903810de8ef1ef95830ca417f986da83733f08e6",
+  "tag": "v3.104.0",
+  "commit": "ceca357e04e3b613e98732af4dff1a731f8b65ee",
   "note": "Last complete upstream base; selective backports do not advance it. Update only with reviewed integration."
 }
