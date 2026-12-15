@@ -15,3 +15,4 @@ b63f7f04d6d833fb6d753f90b484cb505b30e04220af5b9b906e0f2ebd0ffe0b  forge-game/src
 baf6b6d7ab95a36d3af8118c5ccac1822d28c608e6e7a2949c07a18bd1b4d6e6  forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java
 681e7d0f8c557d391c2b425aeea0047bf7262a23fde6d9e72e71a870b52b0534  forge-game/src/main/java/forge/game/player/Player.java
 1aa1a654ecbb0d0f29001be50704038b3307c5d7ca0847d153a3ca1d15da43eb  forge-game/src/main/java/forge/game/staticability/StaticAbilityDevotion.java
+843a35b7b4ae9e1e5a49e4b72419ade3dc87e84cce7ad17cc81525bd346b860f  forge-ai/src/main/java/forge/ai/ComputerUtilCard.java

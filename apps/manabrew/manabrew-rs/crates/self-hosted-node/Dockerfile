@@ -97,12 +97,13 @@ COPY --from=protocol-builder /generated/forge/harness/protocol/ \
 
 # The Docker context has no Forge Git metadata. Check the exact pinned
 # preimages before applying the same default Forge patches as WebImage.
-COPY patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/forge-mana-probe-scope.patch patches/forge-second-real-etb.patch patches/forge-token-remaining-budget.patch patches/
+COPY patches/forge-upkeep-win.patch patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/forge-mana-probe-scope.patch patches/forge-second-real-etb.patch patches/forge-token-remaining-budget.patch patches/
 RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
     git apply --check ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
     git apply ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
     git apply --check ../patches/forge-ai-commander-lethal.patch ../patches/forge-card-property-fastpath.patch ../patches/forge-inert-immediate-guard.patch ../patches/forge-x-eligibility.patch ../patches/forge-target-exception-order.patch ../patches/forge-pumpall-targetability.patch && \
     git apply ../patches/forge-ai-commander-lethal.patch ../patches/forge-card-property-fastpath.patch ../patches/forge-inert-immediate-guard.patch ../patches/forge-x-eligibility.patch ../patches/forge-target-exception-order.patch ../patches/forge-pumpall-targetability.patch && \
+    git apply ../patches/forge-upkeep-win.patch && \
     git apply --check ../patches/forge-mana-probe-scope.patch && \
     git apply ../patches/forge-mana-probe-scope.patch && \
     git apply --check ../patches/forge-second-real-etb.patch && \
@@ -122,6 +123,7 @@ RUN set -eu; \
     probe="$(mktemp -d)"; \
     javac -cp "$jar" -d "$probe" \
         forge-harness/src/test/java/forge/harness/common/ForcedAttackProbe.java \
+        forge-harness/src/test/java/forge/harness/common/OloroProbe.java \
         forge-harness/src/test/java/forge/harness/common/CommanderBlockThreatProbe.java \
         forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java \
         forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java \
@@ -139,6 +141,8 @@ RUN set -eu; \
     cd "$probe"; \
     java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.ForcedAttackProbe /build/forge/forge-gui; \
+    java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
+        forge.harness.common.OloroProbe /build/forge/forge-gui; \
     block_result="$(java -Duser.home="$probe" -Dforge.synchronous=true -cp "$probe:$jar" \
         forge.harness.common.CommanderBlockThreatProbe /build/forge/forge-gui)"; \
     printf '%s\n' "$block_result"; \
