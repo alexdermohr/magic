@@ -30,3 +30,10 @@ Original-Duals (soweit farblich passend) und relevante legendäre Utility-Lände
 - Commander Spellbook (14.12.2026, vollständige aktive Liste): 0 enthaltene Kombinationen, 28 fast enthaltene; Datenbankabgleich, kein mathematischer Ausschluss unbekannter Kombinationen.
 - Strukturelle Repository- und tatsächliche Spiel-/Auslieferungsabnahme sind separat nachzuweisen. Kein behaupteter Spielnachweis oder statistischer Siegquotenvorteil.
 - Quellen: https://api.scryfall.com/bulk-data/oracle-cards ; https://magic.wizards.com/en/formats/commander ; https://magic.wizards.com/en/banned-restricted-list ; https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026 .
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- The One Ring → Griselbrand: Blitzbarer reanimierbarer Dämon mit unmittelbarem Draw, Lifelink und Angriffsdruck; behält Jeska's Will und Demonic Tutor. Verlust des Ring-Schutzes und der wiederholten Kartenquelle, Lebensbudget beachten. Kein Combo-Plan.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

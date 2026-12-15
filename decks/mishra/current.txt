@@ -35,7 +35,7 @@
 1 Idol of Oblivion
 1 Strionic Resonator
 1 Spine of Ish Sah
-1 Mox Opal
+1 Moonsnare Prototype
 1 Mephitic Draught
 1 Panharmonicon
 1 Scrap Trawler
@@ -76,7 +76,7 @@
 1 Flooded Strand
 1 Marsh Flats
 1 Academy Ruins
-1 Mishra's Workshop
+1 Drossforge Bridge
 1 Inventors' Fair
 1 Urza's Saga
 1 Otawara, Soaring City

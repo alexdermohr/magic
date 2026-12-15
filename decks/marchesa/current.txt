@@ -48,7 +48,7 @@
 1 Rhystic Study
 1 Plumb the Forbidden
 1 Cyclonic Rift
-1 Mana Drain
+1 Counterspell
 1 Swan Song
 1 Deflecting Swat
 1 Chaos Warp

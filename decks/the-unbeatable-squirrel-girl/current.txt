@@ -62,7 +62,6 @@
 1 Natural Order
 1 Chord of Calling
 1 Green Sun's Zenith
-1 Gaea's Cradle
 1 Boseiju, Who Endures
 1 Yavimaya, Cradle of Growth
 1 Three Tree City
@@ -73,4 +72,4 @@
 1 Dryad Arbor
 1 Mosswort Bridge
 1 Bala Ged Recovery
-25 Forest
+26 Forest

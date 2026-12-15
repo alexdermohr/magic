@@ -30,3 +30,9 @@ Original-Duals (soweit farblich passend) und relevante legendäre Utility-Lände
 - Commander Spellbook (14.12.2026, vollständige aktive Liste): 2 enthaltene Kombinationen, 37 fast enthaltene; Datenbankabgleich, kein mathematischer Ausschluss unbekannter Kombinationen. Die beiden Treffer 2488-3614-7167 und 2488-6338-7167 bestehen aus Apex Altisaur (MV 9), Wrathful Raptors und Heroic Intervention bzw. Flawless Maneuver. Endliche gegnerische Kreaturenzahl, abhängig von gegnerischem Board und Kampfschaden; kein reproduzierbarer früher Zwei-Karten-Loop. Als bewusst teurer, interaktiver Abschluss behalten.
 - Strukturelle Repository- und tatsächliche Spiel-/Auslieferungsabnahme sind separat nachzuweisen. Kein behaupteter Spielnachweis oder statistischer Siegquotenvorteil.
 - Quellen: https://api.scryfall.com/bulk-data/oracle-cards ; https://magic.wizards.com/en/formats/commander ; https://magic.wizards.com/en/banned-restricted-list ; https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026 .
+
+## Aktueller Clash-Review-Nachtrag (15.12.2026)
+
+Apex Altisaur + Wrathful Raptors + Heroic Intervention oder Flawless Maneuver: endliche Schadens-/Removal-Interaktion, kein pauschaler Infinite-Nachweis.
+
+Fachreview e20b04fe50fa40a5baca3dc5 / PR #337, HEAD fbc911aa. Frühere Versionsabschnitte dokumentieren historische Listen. Keine neue Kartenänderung oder empirische Tempoabnahme in diesem Nachtrag.

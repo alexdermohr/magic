@@ -74,3 +74,9 @@ Der Scryfall-`/cards/collection`-Datensatz wählt für `Underground Sea` mitunte
 **Die Deckstärke ist eine begründete Erwartung, keine gemessene Siegrate.** Es wurden keine echten Partien durchgeführt. Die Bracket-Einstufung bezieht sich auf die aktuellen offiziellen Commander-Bracket-Empfehlungen und die Scryfall-Kartenflags, nicht auf eine Spielstärken-Garantie.
 
 **Primärquellen:** [Wizards Commander & Brackets](https://magic.wizards.com/en/formats/commander) · [Scryfall Oracle & Legalities](https://scryfall.com) · [Aktuelle Deckliste](current.txt).
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Notion Thief → Consecrated Sphinx: Entfernt asymmetrischen Wheel-Handverlust, Sphinx skaliert eigenen Draw ohne GC.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

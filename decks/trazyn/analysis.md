@@ -80,3 +80,15 @@ Keine massenhafte Landverwehrung, keine Extra-Turn-Kette und keine gezielt früh
 - https://magic.wizards.com/en/news/feature/warhammer-40000-commander-release-notes-2022-09-19
 - https://commanderspellbook.com/combo/3693-3918-4899/
 - https://commanderspellbook.com/combo/1495-3918-4899/
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Ancient Tomb → Swamp: Schwarzes Mana für Coffers und frühe Zauber.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
+
+## Aktueller Clash-Review-Nachtrag (15.12.2026)
+
+Devourer + Ballista/Triskelion mit Trazyn bzw. Marvin; Friedhofstutoren reduzieren Aufbaukosten. Tempo und tatsächlicher Abschluss bleiben zu prüfen.
+
+Fachreview e20b04fe50fa40a5baca3dc5 / PR #337, HEAD fbc911aa. Frühere Versionsabschnitte dokumentieren historische Listen. Keine neue Kartenänderung oder empirische Tempoabnahme in diesem Nachtrag.

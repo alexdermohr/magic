@@ -19,7 +19,7 @@
 1 Nighthawk Scavenger
 1 Stinkdrinker Bandit
 1 Opposition Agent
-1 Notion Thief
+1 Consecrated Sphinx
 1 Zareth San, the Trickster
 1 Gonti, Night Minister
 1 Grim Hireling

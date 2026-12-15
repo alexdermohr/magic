@@ -53,3 +53,10 @@ Die V3-Verbesserung ist aus aktuellen Kartentexten, struktureller Prüfung, Kost
 - Offizielle Commander-Brackets und Game-Changer-Liste: https://magic.wizards.com/en/formats/commander
 - Oracle und dynamische Game-Changer-Flags: https://scryfall.com
 - Vergleichbare Ritterdecks: https://edhrec.com/commanders/sidar-jabari-of-zhalfir/knights
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Demonic Tutor → Unmarked Grave: Gezielter Friedhofszugang für nichtlegendäre Knights; Entomb für Haakon.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

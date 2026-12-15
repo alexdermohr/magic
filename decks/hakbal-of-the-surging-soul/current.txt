@@ -45,7 +45,7 @@ Deck
 1 An Offer You Can't Refuse
 1 Arcane Signet
 1 Beast Within
-1 Counterspell
+1 Mana Drain
 1 Cyclonic Rift
 1 Deeproot Pilgrimage
 1 Deeproot Waters
@@ -72,7 +72,7 @@ Deck
 1 Command Tower
 1 Dreamroot Cascade
 1 Flooded Strand
-1 Gaea's Cradle
+1 Barkchannel Pathway // Tidechannel Pathway
 1 Hedge Maze
 1 Hinterland Harbor
 1 Mana Confluence

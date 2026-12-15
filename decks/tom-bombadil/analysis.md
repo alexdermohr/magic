@@ -57,3 +57,14 @@ Frischer Abgleich mit **Scryfall Cards/Collection** am 13.10.2026: **100/100 Nam
 - Commander-Brackets/Bannliste: https://magic.wizards.com/en/formats/commander
 - Karten-/Game-Changer-Daten: https://scryfall.com/search?q=is%3Agamechanger
 - Importierbare Referenz: `current.txt` (100 Zeilen, 100 Karten).
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Serra's Sanctum → Reflecting Pool: Fünffarben-Fixing; Sanctum Weaver bleibt.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
+
+
+## Clash-Nachprüfung: konkrete Zweikartenkombos (2026-12-14)
+
+Clockspinning → Evolution Sage. Entfernt die exakte Endlosschleife 112-974 mit There and Back Again. Evolution Sage beschleunigt Sagen durch Landfall, keine wiederholbare Buyback-Zweikarten-Schleife. Historischer Befund und Zwischenversion bleiben unverändert archiviert. Finale erneute Spellbook-Prüfung anhand des neuen Listenhashs erforderlich.

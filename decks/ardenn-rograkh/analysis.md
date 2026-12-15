@@ -100,3 +100,11 @@ Den Ranger-Captain kann man ohne Tappen opfern, auch im Zug, in dem er ins Spiel
 **Quellen und aktuelle Geltung:** [Wizards Commander/Bracket](https://magic.wizards.com/en/formats/commander), [Wizards Game Changers Oktober 2025](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-october-21-2025), [Wizards Game Changers Februar 2026](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026), [Wizards Commander Bannliste](https://magic.wizards.com/en/banned-restricted-list), [offizielle Erklärung zu Schutz vor Kreaturen](https://magic.wizards.com/en/news/feature/saturday-school-2-2002-11-02). Kartentexte anhand öffentlicher Oracle-Spiegel abgeglichen, darunter [mtg.wtf](https://mtg.wtf/). Repo-Konventionen: [CONTRIBUTING](../../CONTRIBUTING.md).
 
 **Noch nicht belegt:** reale Gewinnrate, mittlerer Turn bis 21 Commander-Schaden, Häufigkeit von aktivem Mox Opal, Stärke gegenüber Mass-Exil und frühen Counter/Removal-Händen. Validator und GitHub-CI prüfen **Kartenanzahl, Singleton und Struktur**, keine vollständige Live-Partie. Änderungen ausschließlich an dieser aktuellen Deckliste und der Analyse.
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mox Opal → Fellwar Stone: Farbiges Ramp ohne Metalcraft-Schwelle.
+- Mox Amber → Paradise Mantle: Rograkh als kostenloser Ausrüstungsträger für Mana.
+- Ancient Tomb → Sunbillow Verge: Frühe farbige Manaquelle für Schutz/Ausrüstung.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

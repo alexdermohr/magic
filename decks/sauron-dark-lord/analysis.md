@@ -213,3 +213,10 @@ Belege: [Birthday Escape](https://scryfall.com/card/ltr/43/birthday-escape),
 [Teferi's Ageless Insight](https://scryfall.com/card/mkc/119/teferis-ageless-insight),
 [Monument to Endurance](https://scryfall.com/card/dft/237/monument-to-endurance),
 [Dauthi Voidwalker](https://scryfall.com/card/tdc/176/dauthi-voidwalker).
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mana Drain → Counterspell: Schutz; Bowmasters, Tutor und Rhystic bleiben.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

@@ -96,3 +96,10 @@ Ancient Cellarspawn löst für jeden unter MV bezahlten gewirkten Zauber aus, au
 Live Scryfall: 92 eindeutige Namen, alle Commander-legal, Farbidentität UB, Singleton außer Basic Lands; 53 Game Changer insgesamt, Schnittmenge unverändert genau drei. SHA256 beider Listen: `27062d4f5c2b8b06623988add1a3ee1560fd4a200cc04de32863a2bcb72506dd`. Task `021213691eff4058ba8a7451`: Oracle-/GC-Teil erfolgreich, nachgelagerte Spellbook-Auswertung zunächst wegen API-Pagination abgebrochen. Korrigierter Task `82fe5215447440468e911485`, Terminalisierung `4f8689bbc7b698a21ab49427dd1076384ed4222ba4466ad4238d2c06edd670de`: Spellbook included=[] und includedByChangingCommanders=[], Repo-Validator PASS, 84 Unit-Tests OK. Kein Beweis der Abwesenheit sämtlicher unbekannter Kombos.
 
 MV-Histogramm 0..10: [36,13,17,5,8,6,5,3,5,0,1], Mittel 2,273; 37 mögliche Landkarten. Mit unveränderten hypothetischen Gegnerprofilen aus V1: blind 44,76 / 41,85 / 38,17 %; Gleichstand 20,40 / 19,86 / 18,85 %; beste aus drei 78,39 / 74,03 / 67,24 %. Rückgang der blinden Gewinnchance <0,52 Prozentpunkte, bewusst gegen zusätzliche Kontrolle und flexibles Mana eingetauscht. Keine gemessenen Winrates. V1-Opening-Simulation nicht als V2-Nachweis übernehmen. Produktiver Manabrew-Import und konkrete Clash-/Gewinntrigger-Partietests weiterhin offen (#207).
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+Griselbrand nutzt den durch Consecrated Sphinx frei gewordenen dritten GC-Slot. MV 8 bleibt für Marvos Clash-Gewinn kostenlos wirkbar; sofortiges Ziehen und Lifelink statt eines zweiten Free-Cast-Motors. Consecrated Sphinx bleibt enthalten. Die höhere Lebenszahlung und der Verlust des wiederholten Gratiszaubers sind echte Trade-offs.
+
+Prüfung: 100 Karten, alle Namen und Farbidentitäten via Scryfall auf Commander-Legalität geprüft (mehrseitige Karten separat per Vorderseitenname aufgelöst); Commander Spellbook find-my-combos meldete keine enthaltenen Kombinationen. Keine Garantie für unbekannte Kombos oder tatsächliche Spielstärke. Produktive Lobby-/Spielabnahme ausstehend; Vorgängerversion unverändert archiviert.

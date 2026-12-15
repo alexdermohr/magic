@@ -85,3 +85,10 @@ Die folgenden Änderungen beschreiben die vorherige Version; *Stormsplitter* und
 Die bisherige 100-Karten-Struktur und alle Karten wurden per Scryfall-Oracle auf Commander-Legalität und Jeskai-Farbidentität geprüft. Die drei neuen Karten sind nach Scryfall kein Game Changer; die bisherige Dreierkombination (Rhystic Study, Jeska's Will, Underworld Breach) bleibt auf der Game-Changer-Liste. Nach jeder Änderung ist derselbe Oracle-Abgleich gegen die **aktuelle** Version erneut erforderlich. Die festgehaltene Stärke ist eine **Designbewertung**, kein empirisch nachgewiesener Vorteil durch Testpartien. Ohne Tests gegen tatsächliche Gegner bleiben Häufigkeit der T3/T4-Narset-Eröffnung, Manaprobleme, Board-Wipe-Resilienz und durchschnittlicher Zug des Sieges offen.
 
 **Deckliste:** `decks/narset-enlightened-exile/current.txt`.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Underworld Breach → Past in Flames: Endliche Flashback-Nutzung und Prowess statt Escape-Loop.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
