@@ -623,9 +623,9 @@ mod tests {
         let relay = state().with_recovery_store(scratch.0.clone()).unwrap();
         let id = &record.seats[0].owner.player_id;
         let new_proof = [SessionIdentity::Account("account".into()), device('d')];
-        assert!(before_reclaim(&relay, id, Some(&record.room_id), &[device('e')], false, false).is_err());
-        assert!(before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, true).is_err());
-        before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, false).unwrap();
+        assert!(before_reclaim(&relay, id, Some(&record.room_id), &[device('e')], false, false, false).is_err());
+        assert!(before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, true, true).is_err());
+        before_reclaim(&relay, id, Some(&record.room_id), &new_proof, true, false, true).unwrap();
         let persisted = relay.recovery.as_ref().unwrap().read(&record.room_id).unwrap();
         assert_eq!(persisted.seats[0].owner.reconnect_until, None);
         assert!(persisted.host.reconnect_until.is_some());
