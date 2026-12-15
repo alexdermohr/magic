@@ -63033,49 +63033,10 @@
         "2034-2751-5159"
       ],
       "paths": [
-        "decks/mishra/current.txt",
-        "decks/mishra/versions/2026-12-14-clash-v1.txt"
+        "decks/mishra/current.txt"
       ],
       "permanent_fast_mana": 0,
       "sha256": "9a32166c40012c7f65c5f6d11954c55da3bd0d5dafb50e29e5d67d3eb4dfda89",
-      "two_card_combo_ids": []
-    },
-    {
-      "b3_gc_conflicts": [
-        "game_changer_budget",
-        "permanent_fast_mana"
-      ],
-      "combo_status": "queried",
-      "commander_identity": [
-        "B",
-        "R",
-        "U"
-      ],
-      "extra_turn_cards": [],
-      "game_changers": 4,
-      "land_review_cards": [
-        "Bloodstained Mire",
-        "Flooded Strand",
-        "Marsh Flats",
-        "Mishra, Tamer of Mak Fawa",
-        "Misty Rainforest",
-        "Polluted Delta",
-        "Scalding Tarn",
-        "Spine of Ish Sah"
-      ],
-      "missing_oracle": [],
-      "named_format_bans": [],
-      "oracle_problems": [],
-      "other_combo_ids": [
-        "985-1976-5078",
-        "985-4908-5078",
-        "2034-2751-5159"
-      ],
-      "paths": [
-        "decks/mishra/versions/2026-12-14-pre-clash.txt"
-      ],
-      "permanent_fast_mana": 2,
-      "sha256": "d5795dc9a4f3eab61f0a6d7d051cf92be07774c47d22338357d1146a1a6f71a6",
       "two_card_combo_ids": []
     },
     {
