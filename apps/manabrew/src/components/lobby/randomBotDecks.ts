@@ -5,7 +5,7 @@ import { STORAGE_KEYS } from "@/lib/constants";
 export const BOT_BRACKET_FILTERS = [
   { value: "all", label: "Any bracket" },
   { value: "low", label: "1–2 · Casual" },
-  { value: "3", label: "3 · Upgraded" },
+  { value: "3", label: "3 · Clash" },
   { value: "high", label: "4–5 · High power" },
 ] as const;
 
