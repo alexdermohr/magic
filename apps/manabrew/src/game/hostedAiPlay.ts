@@ -373,6 +373,8 @@ function serverFormatFromId(formatId: string): GameFormat {
       return "DuelCommander";
     case "paupercommander":
       return "PauperCommander";
+    case "centurion":
+      return "Centurion";
     case "brawl":
       return "Brawl";
     case "oathbreaker":

@@ -14,6 +14,8 @@ vi.mock("@/lib/platformFetch", () => ({ platformFetch: fixture.fetch }));
 vi.mock("@/platform", () => ({ getPlatformType: () => "web" }));
 vi.mock("@/lib/gameChangers", () => ({
   normalizeCardName: (name: string) => name.toLowerCase(),
+  PERMANENT_FAST_MANA: new Set<string>(),
+  fetchExtraTurnCards: async () => new Set<string>(),
   fetchGameChangers: async () => new Set(["seedborn muse"]),
 }));
 
@@ -88,17 +90,17 @@ describe("actual Spellbook combo requirements", () => {
   });
 
   it("does not treat a three- or four-piece variant as an early two-card combo", () => {
-    const result = assessBracket(deck, gameChangers, [baba, krark]);
+    const result = assessBracket(deck, gameChangers, new Set(), [baba, krark]);
     expect(result.bracket).toBe(3);
-    expect(result.earlyCombos).toBe(0);
-    expect(assessBracket(deck, gameChangers, [wildcardPair]).bracket).toBe(4);
-    expect(assessBracket(deck, gameChangers, [actualPair]).bracket).toBe(4);
+    expect(result.twoCardCombos).toBe(0);
+    expect(assessBracket(deck, gameChangers, new Set(), [wildcardPair]).bracket).toBe(4);
+    expect(assessBracket(deck, gameChangers, new Set(), [actualPair]).bracket).toBe(4);
   });
 
   it("rejects malformed or missing template metadata instead of lowering a bracket", async () => {
     const malformed = { ...baba, requires: undefined };
     expect(() => comboCardCount(malformed)).toThrow("Missing required cards");
-    expect(() => assessBracket(deck, gameChangers, [malformed])).toThrow();
+    expect(() => assessBracket(deck, gameChangers, new Set(), [malformed])).toThrow();
     await expect(fetchComboVotes([malformed])).rejects.toThrow();
     expect(fixture.fetch).not.toHaveBeenCalled();
   });
@@ -119,7 +121,7 @@ describe("actual Spellbook combo requirements", () => {
     expect(fixture.fetch).toHaveBeenCalledTimes(1);
     expect(fixture.fetch.mock.calls[0][0]).toBe("/edhrec-api/combos/mono-green/1-2.json");
     expect(result.unavailable).toBe(false);
-    expect(assessBracket(deck, gameChangers, [actualPair, baba], result.votes).bracket).toBe(4);
+    expect(assessBracket(deck, gameChangers, new Set(), [actualPair, baba], result.votes).bracket).toBe(4);
 
     fixture.fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
     const failure = await fetchComboVotes([combo("10-11", ["Other A", "Other B"])]);
