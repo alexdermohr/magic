@@ -30,6 +30,7 @@ export interface GameOverPromptSpec {
   busy: boolean;
   onPlayAgain: (() => void) | null;
   onChangeDeck: (() => void) | null;
+  onReportBug: () => void;
   onHome: () => void;
 }
 

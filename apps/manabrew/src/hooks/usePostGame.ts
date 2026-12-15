@@ -131,6 +131,7 @@ export function usePostGame(completed: boolean, managedReturn: boolean) {
       await server.setRematchIntent("Ready");
     });
   return {
+    multiplayer,
     busy,
     ready: multiplayer && status.ready,
     playerStatuses: multiplayer ? status.playerStatuses : EMPTY_PLAYER_STATUSES,

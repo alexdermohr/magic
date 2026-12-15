@@ -1,0 +1,12 @@
+[Unit]
+Description=Private ManaBrew report inbox
+
+[Socket]
+ListenStream=/var/lib/manabrew-frontdoor/reports.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
