@@ -61,7 +61,10 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { findOrHostLanRelay, isUnreachable } from "@/lib/lanRelay";
 import { useTableAutoStart } from "@/components/lobby/useTableAutoStart";
 import { canResumeHostedGame, tableController } from "@/components/lobby/tables.utils";
-import { isActiveGameSessionAbandonmentPending } from "@/lib/activeGameSession";
+import {
+  isActiveGameSessionAbandonmentPending,
+  remoteGuestResumeAtPageLoad,
+} from "@/lib/activeGameSession";
 import { ANALYSIS_CONCURRENCY, commanderQueueDecks, completeDeckBracket } from "@/lib/queueDecks";
 import { trackClientUiAction } from "@/lib/clientAnalyticsFunnel";
 
@@ -249,6 +252,9 @@ export default function Lobby() {
   // relay and the rest of the lobby never learns which one it got.
   useEffect(() => {
     if (connected || connecting || !isUnreachable(error) || lanTried.current) return;
+    // The retained remote match belongs to its original relay. A temporary
+    // outage must not replace its identity/endpoint with a LAN lobby.
+    if (remoteGuestResumeAtPageLoad()) return;
     const name = relayUsername();
     if (!name) return;
     lanTried.current = true;
