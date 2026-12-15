@@ -37,6 +37,11 @@ export function useGameSessionResume() {
   const resyncRequested = useRef(false);
   const respawnedBots = useRef(new Map<string, { pending: boolean; retryAt: number }>());
   const cancellationHandled = useRef(false);
+  // A guest's engine lives outside this document. Losing a local marker,
+  // failing to construct the board, or timing out on a room list is not
+  // authorization to abandon the seat on the relay.
+  const remoteGuest =
+    session != null && !session.isHost && !session.ownsForgeHost && !session.relayHost;
   // AppShell owns this subscription even before the game view mounts.
   // Read live state synchronously: a late relay error must not terminate
   // a local game, while an active multiplayer game still loses its room.
@@ -122,14 +127,16 @@ export function useGameSessionResume() {
     if (!cancellationHandled.current && !settled.current) {
       cancellationHandled.current = true;
       settled.current = true;
-      if (currentRoom?.room_id === session.roomId) {
+      // Explicit abandonment owns its own LeaveRoom. A marker can also be
+      // replaced by another tab or cleared by a failed local launch.
+      if (!remoteGuest && currentRoom?.room_id === session.roomId) {
         void useServerStore.getState().leaveRoom();
       }
     }
     if (gameStarted && useServerStore.getState().gameId === session.gameId) {
       useServerStore.setState({ gameStarted: false });
     }
-  }, [session, connected, currentRoom, gameStarted]);
+  }, [session, connected, currentRoom, gameStarted, remoteGuest]);
   useEffect(() => {
     if (!session || recoveringLimitedMatch || settled.current || !connected || !currentRoom) return;
     if (isActiveGameSessionAbandonmentPending()) return;
@@ -167,6 +174,7 @@ export function useGameSessionResume() {
   useEffect(() => {
     if (!connected) {
       respawnedBots.current.clear();
+      resyncRequested.current = false;
       return;
     }
     if (!session || recoveringLegacyLimited) return;
@@ -176,7 +184,8 @@ export function useGameSessionResume() {
     const server = getPlatform().server;
     if (!server) return;
     const respawn = () => {
-      if (isActiveGameSessionAbandonmentPending() || !isActiveGameSessionAtPageLoadCurrent()) return;
+      if (isActiveGameSessionAbandonmentPending() || !isActiveGameSessionAtPageLoadCurrent())
+        return;
       const live = useServerStore.getState();
       const room = live.currentRoom;
       if (!live.connected || room?.room_id !== session.roomId || room.status !== "InGame") return;
@@ -184,21 +193,25 @@ export function useGameSessionResume() {
       if (session.isHost && room.host === me) return;
       if (!room.players.some((player) => player.username === me && player.connected)) return;
       for (const bot of peekSpawnedBots(room.room_id)) {
-        if (!room.players.some((p) => p.is_bot && p.username === bot.username && !p.connected)) continue;
+        if (!room.players.some((p) => p.is_bot && p.username === bot.username && !p.connected))
+          continue;
         const previous = respawnedBots.current.get(bot.username);
         if (previous?.pending || (previous && previous.retryAt > Date.now())) continue;
         const attempt = { pending: true, retryAt: 0 };
         respawnedBots.current.set(bot.username, attempt);
         rlog(`bot-respawn-effect: spawning '${bot.username}'`);
-        void server.spawnAiBot(bot).then(() => {
-          // A successfully started bot owns its socket reconnect loop.
-          attempt.pending = false;
-          attempt.retryAt = Infinity;
-        }).catch((error) => {
-          attempt.pending = false;
-          attempt.retryAt = Date.now() + 2000;
-          console.warn(`[resume] failed to respawn bot '${bot.username}':`, error);
-        });
+        void server
+          .spawnAiBot(bot)
+          .then(() => {
+            // A successfully started bot owns its socket reconnect loop.
+            attempt.pending = false;
+            attempt.retryAt = Infinity;
+          })
+          .catch((error) => {
+            attempt.pending = false;
+            attempt.retryAt = Date.now() + 2000;
+            console.warn(`[resume] failed to respawn bot '${bot.username}':`, error);
+          });
       }
     };
     respawn();
@@ -227,18 +240,33 @@ export function useGameSessionResume() {
       server.startingLife,
     );
     useServerStore.setState({ gameStarted: false });
-    settled.current = true;
     if (launch.error) {
       rlog(`gameStarted-effect: launch build failed — ${launch.error}; kicking to lobby`);
-      clearActiveGameSession();
-      void teardownForgeAiSession(session);
+      if (remoteGuest) {
+        // A partial/stale resync must not discard the remote match. Keep the
+        // marker so the user can retry in the lobby after the next update.
+        resyncRequested.current = false;
+      } else {
+        settled.current = true;
+        clearActiveGameSession();
+        void teardownForgeAiSession(session);
+      }
       toast.error(launch.error);
       navigate("/lobby", { replace: true });
       return;
     }
+    settled.current = true;
     rlog("gameStarted-effect: navigating to /play");
     navigate("/play", { state: launch.state });
-  }, [session, gameStarted, gameRoomId, currentRoom, navigate, recoveringLegacyLimited]);
+  }, [
+    session,
+    gameStarted,
+    gameRoomId,
+    currentRoom,
+    navigate,
+    recoveringLegacyLimited,
+    remoteGuest,
+  ]);
   useEffect(() => {
     if (!session || recoveringLimitedMatch || settled.current || !connected) return;
     if (isActiveGameSessionAbandonmentPending()) return;
@@ -254,16 +282,29 @@ export function useGameSessionResume() {
       const server = useServerStore.getState();
       const me = server.username ?? session.username;
       const inGame =
-        server.currentRoom?.status === "InGame" &&
+        server.currentRoom?.room_id === session.roomId &&
+        server.currentRoom.status === "InGame" &&
         server.currentRoom.players.some((p) => p.username === me);
       if (inGame) {
-        rlog("fallback-timer: fired but still in InGame room — no kick");
+        rlog("fallback-timer: matching InGame room retained — no leave");
+        // The first resync may have arrived before all launch data, or
+        // been lost during the socket transition. Retry the same seat.
+        if (remoteGuest) void getPlatform().server?.requestResync();
         return;
       }
       rlog(
-        `fallback-timer: KICKING — gameActive=false, inGame=false` +
+        `fallback-timer: gameActive=false, matchingInGame=false` +
           ` (me='${me}', room=${server.currentRoom ? `{status:'${server.currentRoom.status}', players:[${server.currentRoom.players.map((p) => p.username).join(", ")}]}` : "null"})`,
       );
+      if (remoteGuest) {
+        // Auth success can precede player/room lists or a reconstructed
+        // room by more than five seconds. Absence is not a terminal event.
+        void server.listRooms().catch(() => undefined);
+        void server.listPlayers().catch(() => undefined);
+        toast.info(`Your previous game is not available yet. You can retry from the lobby.`);
+        navigate("/lobby", { replace: true });
+        return;
+      }
       settled.current = true;
       clearActiveGameSession();
       void teardownForgeAiSession(session);
@@ -271,5 +312,5 @@ export function useGameSessionResume() {
       navigate("/lobby", { replace: true });
     }, NO_GAME_FOUND_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [session, connected, navigate, recoveringLimitedMatch]);
+  }, [session, connected, navigate, recoveringLimitedMatch, remoteGuest]);
 }

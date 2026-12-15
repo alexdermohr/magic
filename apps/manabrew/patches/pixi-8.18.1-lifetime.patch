@@ -1,0 +1,130 @@
+--- a/lib/scene/graphics/shared/Graphics.js
++++ b/lib/scene/graphics/shared/Graphics.js
+@@ -145,11 +145,13 @@
+    * ```
+    */
+   destroy(options) {
+-    if (this._ownedContext && !options) {
+-      this._ownedContext.destroy(options);
+-    } else if (options === true || options?.context === true) {
++    if (options === true || options?.context === true) {
+       this._context.destroy(options);
++    } else if (options?.context !== false) {
++      this._ownedContext?.destroy(options);
+     }
++    this._context?.off("update", this.onViewUpdate, this);
++    this._context?.off("unload", this.unload, this);
+     this._ownedContext = null;
+     this._context = null;
+     super.destroy(options);
+--- a/lib/scene/graphics/shared/Graphics.mjs
++++ b/lib/scene/graphics/shared/Graphics.mjs
+@@ -143,11 +143,13 @@
+    * ```
+    */
+   destroy(options) {
+-    if (this._ownedContext && !options) {
+-      this._ownedContext.destroy(options);
+-    } else if (options === true || options?.context === true) {
++    if (options === true || options?.context === true) {
+       this._context.destroy(options);
++    } else if (options?.context !== false) {
++      this._ownedContext?.destroy(options);
+     }
++    this._context?.off("update", this.onViewUpdate, this);
++    this._context?.off("unload", this.unload, this);
+     this._ownedContext = null;
+     this._context = null;
+     super.destroy(options);
+--- a/lib/rendering/renderers/shared/renderTarget/RenderTargetSystem.js
++++ b/lib/rendering/renderers/shared/renderTarget/RenderTargetSystem.js
+@@ -318,7 +318,7 @@
+     this._renderer = null;
+     this._renderSurfaceToRenderTargetHash.forEach((renderTarget, key) => {
+       if (renderTarget !== key) {
+-        renderTarget.destroy();
++        this._releaseRenderTarget(key, renderTarget);
+       }
+     });
+     this._renderSurfaceToRenderTargetHash.clear();
+@@ -338,19 +338,25 @@
+       if (renderSurface.source instanceof CanvasSource.CanvasSource) {
+         renderTarget.isRoot = true;
+       }
+-      renderSurface.once("destroy", () => {
+-        renderTarget.destroy();
+-        this._renderSurfaceToRenderTargetHash.delete(renderSurface);
+-        const gpuRenderTarget = this._gpuRenderTargetHash[renderTarget.uid];
+-        if (gpuRenderTarget) {
+-          this._gpuRenderTargetHash[renderTarget.uid] = null;
+-          this.adaptor.destroyGpuRenderTarget(gpuRenderTarget);
+-        }
+-      });
++      renderSurface.once("destroy", this._onRenderSurfaceDestroy, this);
+     }
+     this._renderSurfaceToRenderTargetHash.set(renderSurface, renderTarget);
+     return renderTarget;
+   }
++  _onRenderSurfaceDestroy(renderSurface) {
++    const renderTarget = this._renderSurfaceToRenderTargetHash.get(renderSurface);
++    if (renderTarget) this._releaseRenderTarget(renderSurface, renderTarget);
++  }
++  _releaseRenderTarget(renderSurface, renderTarget) {
++    renderTarget.destroy();
++    this._renderSurfaceToRenderTargetHash.delete(renderSurface);
++    renderSurface.off("destroy", this._onRenderSurfaceDestroy, this);
++    const gpuRenderTarget = this._gpuRenderTargetHash[renderTarget.uid];
++    if (gpuRenderTarget) {
++      this._gpuRenderTargetHash[renderTarget.uid] = null;
++      this.adaptor.destroyGpuRenderTarget(gpuRenderTarget);
++    }
++  }
+   getGpuRenderTarget(renderTarget) {
+     return this._gpuRenderTargetHash[renderTarget.uid] || (this._gpuRenderTargetHash[renderTarget.uid] = this.adaptor.initGpuRenderTarget(renderTarget));
+   }
+--- a/lib/rendering/renderers/shared/renderTarget/RenderTargetSystem.mjs
++++ b/lib/rendering/renderers/shared/renderTarget/RenderTargetSystem.mjs
+@@ -316,7 +316,7 @@
+     this._renderer = null;
+     this._renderSurfaceToRenderTargetHash.forEach((renderTarget, key) => {
+       if (renderTarget !== key) {
+-        renderTarget.destroy();
++        this._releaseRenderTarget(key, renderTarget);
+       }
+     });
+     this._renderSurfaceToRenderTargetHash.clear();
+@@ -336,19 +336,25 @@
+       if (renderSurface.source instanceof CanvasSource) {
+         renderTarget.isRoot = true;
+       }
+-      renderSurface.once("destroy", () => {
+-        renderTarget.destroy();
+-        this._renderSurfaceToRenderTargetHash.delete(renderSurface);
+-        const gpuRenderTarget = this._gpuRenderTargetHash[renderTarget.uid];
+-        if (gpuRenderTarget) {
+-          this._gpuRenderTargetHash[renderTarget.uid] = null;
+-          this.adaptor.destroyGpuRenderTarget(gpuRenderTarget);
+-        }
+-      });
++      renderSurface.once("destroy", this._onRenderSurfaceDestroy, this);
+     }
+     this._renderSurfaceToRenderTargetHash.set(renderSurface, renderTarget);
+     return renderTarget;
+   }
++  _onRenderSurfaceDestroy(renderSurface) {
++    const renderTarget = this._renderSurfaceToRenderTargetHash.get(renderSurface);
++    if (renderTarget) this._releaseRenderTarget(renderSurface, renderTarget);
++  }
++  _releaseRenderTarget(renderSurface, renderTarget) {
++    renderTarget.destroy();
++    this._renderSurfaceToRenderTargetHash.delete(renderSurface);
++    renderSurface.off("destroy", this._onRenderSurfaceDestroy, this);
++    const gpuRenderTarget = this._gpuRenderTargetHash[renderTarget.uid];
++    if (gpuRenderTarget) {
++      this._gpuRenderTargetHash[renderTarget.uid] = null;
++      this.adaptor.destroyGpuRenderTarget(gpuRenderTarget);
++    }
++  }
+   getGpuRenderTarget(renderTarget) {
+     return this._gpuRenderTargetHash[renderTarget.uid] || (this._gpuRenderTargetHash[renderTarget.uid] = this.adaptor.initGpuRenderTarget(renderTarget));
+   }

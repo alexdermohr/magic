@@ -883,3 +883,78 @@ async fn retained_host_recovery_requires_original_session_game_and_roster() {
         foreign_task.await.unwrap().unwrap();
     }).await.unwrap();
 }
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unbound_hosted_seat_cannot_be_reclaimed() {
+    use manabrew_server::{
+        lobby,
+        protocol::{EngineKind, GameFormat, RoomStatus},
+        replay::GameReplayCache,
+    };
+
+    let state = Arc::new(ServerState::new(
+        "test-key".into(), 4, None, analytics::AnalyticsHandle::disabled(), None, None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut host, host_task, host_id) = named_client(&listener, state.clone(), "host").await;
+    let (mut human, human_task, human_id) =
+        named_client(&listener, state.clone(), "human").await;
+    let (mut legacy, legacy_task) = test_client(&listener, state.clone()).await;
+    let auth = authenticate_test_client(&mut legacy).await;
+    let legacy_id = auth["player_id"].as_str().unwrap().to_owned();
+
+    let (info, _) = lobby::create_room_sync(
+        &state, &host_id, "Hosted seat ownership".into(), 4,
+        GameFormat::Commander, manabrew_server::protocol::PROTOCOL_VERSION, true,
+        EngineKind::Forge, None, None, None, None, Some(90), None,
+    ).unwrap();
+    let room_id = info.room_id;
+    lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();
+    lobby::join_room_sync(&state, &legacy_id, &room_id, false, false, None, Some(2)).unwrap();
+
+    // Model a retained legacy session that never supplied durable proof.
+    state.players.get_mut(&legacy_id).unwrap().identity.clear();
+    {
+        let mut room = state.rooms.get_mut(&room_id).unwrap();
+        room.status = RoomStatus::InGame;
+        room.game_started = true;
+        room.replay = Some(GameReplayCache::new(
+            "ownership-guard-game".into(),
+            vec!["human".into(), "session-fence-test".into()],
+            vec![], vec!["human".into(), "session-fence-test".into()], 40,
+        ));
+    }
+    legacy.close(None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), legacy_task)
+        .await.unwrap().unwrap().unwrap();
+    assert!(!state.players.get(&legacy_id).unwrap().connected);
+
+    for status in [RoomStatus::InGame, RoomStatus::Finished] {
+        state.rooms.get_mut(&room_id).unwrap().status = status;
+        let (mut replacement, replacement_task) = test_client(&listener, state.clone()).await;
+        let rejected = authenticate_identity(
+            &mut replacement, None, "synthetic-other-device",
+        ).await;
+        assert_eq!(rejected["success"], false);
+        assert!(rejected["player_id"].is_null());
+        let _ = replacement.close(None).await;
+        tokio::time::timeout(Duration::from_secs(5), replacement_task)
+            .await.unwrap().unwrap().unwrap();
+        let player = state.players.get(&legacy_id).unwrap();
+        assert!(!player.connected);
+        assert!(player.identity.is_empty());
+        assert_eq!(player.generation, 0);
+        drop(player);
+        let room = state.rooms.get(&room_id).unwrap();
+        assert_eq!(room.replay.as_ref().unwrap().game_id, "ownership-guard-game");
+        assert!(room.players.iter().any(|p| p.player_id == legacy_id && p.seat_index == 2));
+    }
+
+    let _ = human.close(None).await;
+    let _ = host.close(None).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        human_task.await.unwrap().unwrap();
+        host_task.await.unwrap().unwrap();
+    }).await.unwrap();
+}

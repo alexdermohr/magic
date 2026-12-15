@@ -56,6 +56,16 @@ export function isActiveGameSessionAtPageLoadCurrent(): boolean {
   );
 }
 
+// A remote guest's original seat is the first connection target after a
+// reload. Do not apply a stale marker to a replacement game or to an explicit
+// abandonment, and leave desktop-owned and host recovery to their own paths.
+export function remoteGuestResumeAtPageLoad(): ActiveGameSession | null {
+  const session = sessionAtPageLoad;
+  if (!session || abandonmentPending || !isActiveGameSessionAtPageLoadCurrent()) return null;
+  if (session.isHost || session.ownsForgeHost || session.relayHost) return null;
+  return session;
+}
+
 export function beginActiveGameSessionAbandonment(): void {
   abandonmentPending = true;
 }
