@@ -6,12 +6,11 @@
 
 **Ersetzbarkeitsmatrix (100 aktuelle Einzelurteile und dokumentierte historische Tauschhypothesen):** [replaceability.md](replaceability.md)
 **Erweiterter Kreis (45 historische Cuts, 99 zurückgestellte Karten):** [erweiterter-kreis.md](erweiterter-kreis.md)
-**Separate B4-Liste:** [versions/2026-10-07-optimized-b4-v1.txt](versions/2026-10-07-optimized-b4-v1.txt)
 
 
 ## Aktuelle Optimierung: Mystic Forge und Whir of Invention (20.11.2026)
 
-**Verbindlicher Nutzerwunsch:** **Mana Vault → Mystic Forge**, **Manifold Key → Whir of Invention**. Beide abgegebenen Artefakte sind aus [current.txt](current.txt) entfernt. Die separate Bracket-4-Version bleibt unverändert; Lightning Greaves, Sensei's Divining Top, Sculpting Steel, Brudiclad, Ashnod's Altar, Nautiloid Ship und Spine of Ish Sah bleiben.
+**Verbindlicher Nutzerwunsch:** **Mana Vault → Mystic Forge**, **Manifold Key → Whir of Invention**. Beide abgegebenen Artefakte sind aus [current.txt](current.txt) entfernt. Lightning Greaves, Sensei's Divining Top, Sculpting Steel, Brudiclad, Ashnod's Altar, Nautiloid Ship und Spine of Ish Sah bleiben.
 
 **Warum Manifold Key geht:** Ohne Mana Vault entfällt seine stärkste Enttapp-Manaexplosion. **Key ist nicht funktionslos**: Er könnte weiterhin Sol Ring, Strionic Resonator oder Machine God's Effigy enttappen und eine Nautiloid-Warform für {3},{T} unblockbar machen. Diese verbleibenden situativen Anwendungen rechtfertigen den Slot gegenüber einem direkten Artefakttutor nicht.
 
@@ -19,7 +18,7 @@
 
 **Kosten und Komborisiko:** Der frühe {1}→{C}{C}{C}-Impuls, Mishras Mana-Vault-Warforms und beide über Urza's Saga auffindbaren günstigen Artefakte entfallen. Die Starthände können langsamer sein; die neuen Karten stärken längere Partien. **Mystic Forge + Sensei's Divining Top + Etherium Sculptor** (alternativ Enthusiastic Mechanaut) kann Top durch Kostenreduktion auf null wiederholt vom Deck wirken und dabei Karten ziehen. Diese **Drei-Karten-Engine** sollte vor dem Spiel kommuniziert werden; eine verbesserte Siegquote oder korrekte Manabrew-Ausführung ist bislang nicht belegt.
 
-**Struktur:** 100 Singleton-Karten mit Mishra, 35 Länder, **47 Artefaktkarten**, **12 benannte Mana-Artefakte**, **zwei Game Changer** (Demonic Tutor und Mishra's Workshop; B3 erlaubt höchstens drei). Im Erweiterten Kreis sind **46 historische Cuts + 98 andere Alternativen = 144 derzeit ausgeschlossene Karten** dokumentiert. Alle historischen B3-Snapshots und die separate B4-Datei bleiben unverändert.
+**Struktur:** 100 Singleton-Karten mit Mishra, 35 Länder, **47 Artefaktkarten**, **12 benannte Mana-Artefakte**, **zwei Game Changer** (Demonic Tutor und Mishra's Workshop; B3 erlaubt höchstens drei). Im Erweiterten Kreis sind **46 historische Cuts + 98 andere Alternativen = 144 derzeit ausgeschlossene Karten** dokumentiert. Alle historischen B3-Snapshots bleiben unverändert.
 
 ---
 
@@ -33,7 +32,7 @@
 
 **Regel- und Einsatzgrenzen:** Machine God's Effigy ist als Kopie typischerweise keine Kreatur, erbt aber gegebenenfalls den Namen und die Legendeneigenschaft ihres Vorbilds. Kopiert sie den eigenen legendären Arcum Dagsson, greift die Legendenregel; als nichtkreaturisches Artefakt kann sie gleichwohl eine übernommene Tap-Fähigkeit unmittelbar benutzen. Manifold Key enttappt **ein anderes Artefakt**, nicht sich selbst. Lightning Greaves verleihen Shroud und blockieren damit auch eigene zielende Zauber und Fähigkeiten, bis man die Ausrüstung gegebenenfalls umlegt.
 
-**Aktueller Strukturstand:** 100 Singleton einschließlich Mishra; **35 Länder, 48 Artefaktkarten und 13 definierte Mana-Artefakte**; genau drei Game Changer **Demonic Tutor, Mana Vault, Mishra's Workshop**. Im [Erweiterten Kreis](erweiterter-kreis.md) **45 historische Cuts und 99 weitere Kandidaten = 144 disjunkte derzeit ausgeschlossene Karten**. B4 bleibt bytegleich. Die tatsächliche Ausführung der neuen Interaktionen in Manabrew und eine Siegquotensteigerung sind nicht durch Partien belegt.
+**Aktueller Strukturstand:** 100 Singleton einschließlich Mishra; **35 Länder, 48 Artefaktkarten und 13 definierte Mana-Artefakte**; genau drei Game Changer **Demonic Tutor, Mana Vault, Mishra's Workshop**. Im [Erweiterten Kreis](erweiterter-kreis.md) **45 historische Cuts und 99 weitere Kandidaten = 144 disjunkte derzeit ausgeschlossene Karten**. Die tatsächliche Ausführung der neuen Interaktionen in Manabrew und eine Siegquotensteigerung sind nicht durch Partien belegt.
 
 ---
 
@@ -49,7 +48,7 @@
 
 **Synergien:** Determined Iteration erzeugt weiterhin bei korrekter Triggerreihenfolge eine zusätzliche Warform, sodass man eine für Angriff/ETB und eine andere für Intent oder Ashnod nutzen kann. Mit Esoteric Duplicator sind die Opferfolgen gesondert zu prüfen; das Zusatztutoring ist eigenständig, nicht unbegrenzt. Der Tutor kann auch eine Nichtartefaktkarte wie ein Land finden, die Arcum Dagsson und Whir of Invention nicht direkt suchen.
 
-**Struktur/Evidenz:** Unverändert 100 Singleton-Karten, **35 Länder, 47 Artefakte, 13 Mana-Artefakte, drei Game Changer (Demonic Tutor, Mana Vault, Mishra's Workshop)**. Aktueller [Erweiterter Kreis](erweiterter-kreis.md): **43 historische + 99 andere Kandidaten = 142 disjunkte ausgeschlossene Karten**. Bracket-4-Datei unverändert. **Keine realen Manabrew-Partien mit Diabolic Intent nachgewiesen**; Regel- und Strukturprüfung sind getrennt von tatsächlicher Engine-Funktion.
+**Struktur/Evidenz:** Unverändert 100 Singleton-Karten, **35 Länder, 47 Artefakte, 13 Mana-Artefakte, drei Game Changer (Demonic Tutor, Mana Vault, Mishra's Workshop)**. Aktueller [Erweiterter Kreis](erweiterter-kreis.md): **43 historische + 99 andere Kandidaten = 142 disjunkte ausgeschlossene Karten**. **Keine realen Manabrew-Partien mit Diabolic Intent nachgewiesen**; Regel- und Strukturprüfung sind getrennt von tatsächlicher Engine-Funktion.
 
 ---
 
@@ -85,7 +84,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **Sensei's Divining Top** bleibt aus eigenem Nutzen: Urza's Saga findet sie, Fetch-/Tutor-Effekte mischen neu, und eine Top-Warform darf für eine Karte getappt werden. Der alte Citadel/Top-Loop entfällt. **Buried Ruin** ist draußen; Academy Ruins, Goblin Welder, Goblin Engineer, Emry und Scrap Trawler bieten weiterhin Artefaktrückholung. 35 Länder und 47 Artefakte bleiben, 13 benannte Mana-Artefakte ebenfalls.
 
-**Stand:** 100 Singleton-Karten, genau drei Game Changer, 42 historische ausgeschlossene Karten sowie 99 weitere Alternativen (141 disjunkt), keine neuen Kreaturenwipes und keine absichtlich frühe Zwei-Karten-Endloskombination. Die B4-Liste bleibt unverändert. **Oracle-/Bracket-Regeln sind überprüfbar; tatsächliche Manabrew-Jar-/Workshop-Ergebnisse und bessere Siegquoten sind nicht belegt.** Vor Spielbeginn die wiederholte Jar-Wheel-Linie als möglichen starken Effekt ankündigen.
+**Stand:** 100 Singleton-Karten, genau drei Game Changer, 42 historische ausgeschlossene Karten sowie 99 weitere Alternativen (141 disjunkt), keine neuen Kreaturenwipes und keine absichtlich frühe Zwei-Karten-Endloskombination. **Oracle-/Bracket-Regeln sind überprüfbar; tatsächliche Manabrew-Jar-/Workshop-Ergebnisse und bessere Siegquoten sind nicht belegt.** Vor Spielbeginn die wiederholte Jar-Wheel-Linie als möglichen starken Effekt ankündigen.
 
 ---
 
@@ -101,7 +100,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **Weitere Kandidaten geprüft, nicht eingebaut:** The Master, Multiplied (sechs Mana und nicht getestet), Fateful Discovery (fünf Mana, UU), Repurposing Bay (exakte Manawertstufe), Skullclamp (mehr kleine Opfer-Tokens erforderlich). Kein belegter Nettonutzen eines zusätzlichen Tauschs gegenüber dem bewährten Kern.
 
-**Struktur:** 100 Singleton-Karten, 35 Länder, 47 Artefakte, 13 reguläre Mana-Artefakte, genau drei Game Changer. Erweiterter Kreis: 40 historische Cuts und 96 Alternativen = 136 ausgeschlossene Karten. Keine absichtlich frühe Zweikarten-Endloskombo, kein neuer Kreaturenwipe. B4 unverändert. Gewinnraten und Manabrew-Spielzüge nicht empirisch bestätigt.
+**Struktur:** 100 Singleton-Karten, 35 Länder, 47 Artefakte, 13 reguläre Mana-Artefakte, genau drei Game Changer. Erweiterter Kreis: 40 historische Cuts und 96 Alternativen = 136 ausgeschlossene Karten. Keine absichtlich frühe Zweikarten-Endloskombo, kein neuer Kreaturenwipe. Gewinnraten und Manabrew-Spielzüge nicht empirisch bestätigt.
 
 ---
 
@@ -119,7 +118,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **Verlässlichkeit gegenüber dem bisherigen Build:** Es entfallen die beste passive Multiplayer-Draw-Engine und die asymmetrische Notbremse. Die neuen GC erhöhen den Artefakt- und Rampanteil sowie die Chance auf einen explosiven Siegzug. Dieser Nettowert ist eine **begründete Deckbauannahme**, kein nachgewiesener Gewinnrateneffekt; ohne Kontrollpartien können die stärksten Gegenargumente nicht entkräftet werden. **Mephitic Draught und Citadel kosten Leben, während Tezzeret diese erst bei seiner erfolgreichen Fähigkeit zurückgibt.** Die farbigen BBB-Kosten für Citadel bleiben trotz Mana Vault anspruchsvoll, werden jedoch durch Tutor-/Welder-/Transmuter-Möglichkeiten abgemildert.
 
-**Aktuelle Struktur nach dem Tausch:** 100 verschiedene Karten inkl. Commander, **35 Länder**, **47 Artefakte**, **13 Mana-Artefakte** einschließlich Mana Vault, genau drei Game Changer (**Demonic Tutor, Mana Vault, Bolas's Citadel**). Kein neuer Kreaturenwipe, keine absichtliche frühe Zweikarten-Endloskombo. Der [Erweiterte Kreis](erweiterter-kreis.md) enthält **40 historische Cuts und 95 weitere geprüfte, aktuell nicht aktive Alternativen**, insgesamt **135** und disjunkt zu den 100. [Ersetzbarkeitsmatrix](replaceability.md) enthält die aktuellen 100, [Manabrew-Testfälle F1–F6](manabrew-tests.md) unterscheiden bestätigte Oracle-Regeln von **weiterhin ungetesteten** Engine-Sequenzen. Die separate Bracket-4-Liste bleibt unverändert.
+**Aktuelle Struktur nach dem Tausch:** 100 verschiedene Karten inkl. Commander, **35 Länder**, **47 Artefakte**, **13 Mana-Artefakte** einschließlich Mana Vault, genau drei Game Changer (**Demonic Tutor, Mana Vault, Bolas's Citadel**). Kein neuer Kreaturenwipe, keine absichtliche frühe Zweikarten-Endloskombo. Der [Erweiterte Kreis](erweiterter-kreis.md) enthält **40 historische Cuts und 95 weitere geprüfte, aktuell nicht aktive Alternativen**, insgesamt **135** und disjunkt zu den 100. [Ersetzbarkeitsmatrix](replaceability.md) enthält die aktuellen 100, [Manabrew-Testfälle F1–F6](manabrew-tests.md) unterscheiden bestätigte Oracle-Regeln von **weiterhin ungetesteten** Engine-Sequenzen.
 
 **Historischer Schnitt:** Alle folgenden älteren Deckrevisionen samt früheren 12/13 Mana-Artefakten und Rhystic/Cyclonic-GC-Zuordnungen dokumentieren ausschließlich ihre jeweiligen alten Deckstände, nicht das aktuell veröffentlichte `current.txt`.
 
@@ -134,7 +133,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 | **Chromatic Lantern** ({3}, Artefakt) | **Mephitic Draught** ({1}{B}, Artefakt) | Billiges Nichtkreatur-Artefakt: ETB Draw 1/Lose 1, beim Gang vom Feld in den Friedhof erneut Draw 1/Lose 1. Original + Mishra-Warform unterstützt frühes Metalcraft, Kartenzufuhr, Goblin Welder, Emry und Panharmonicon (nur ETB-Verdopplung). | Lantern produzierte beliebiges Farbmana und gab den Ländern universelle Farbaktivierung. Der Draught-Motor kostet bei jeder erfolgreichen ETB-/Sterbe-Schleife Lebenspunkte; trotz 12 übrigen Rocks können Doppel-/Dreifachfarben gelegentlich fehlen. |
 | **Reckless Fireweaver** ({1}{R}, Nichtartefaktkreatur) | **Tezzeret, Master of the Bridge** ({4}{U}{B}, legendärer Planeswalker) | **+2:** JEDER Gegner erhält X Schaden bei X eigenen Artefakten; du erhältst einmal X Lebenspunkte (nicht pro Gegner!). **−3:** Artefaktkarte aus Friedhof auf Hand. Statisch erhalten eigene Kreaturen- und Planeswalker-Spells Affinity for Artifacts. Der Schaden funktioniert **auch ohne lebenden Mishra** und ohne weitere Artefakt-ETBs. | Sechs statt zwei Mana; Tezzeret selbst kostet {4}{U}{B}, ist kein Nichtkreatur-Artefakt für Mishra und kein Arcum-Suchziel, wird angegriffen und benötigt einen großen Artefaktbestand, um sofort spielentscheidend zu sein. Fireweaver konnte früher schon mit kleinsten Artefakt-Tokens Schaden verteilen. |
 
-**Ergebnis:** **100 Singleton-Karten inkl. Commander, 35 Länder, 45 Artefakte, 12 Mana-Artefakte** (ein Mana-Artefakt weniger), exakt **Demonic Tutor, Rhystic Study, Cyclonic Rift** als Game Changer. Weder Wipes noch bewusste frühe Zweikarten-Endloskombination aufgenommen. Der Erweitere Kreis zählt **38 historische Cuts + 95 weitere = 133** aktuell ausgeschlossene Namen, die Ratingmatrix weiterhin genau 100 aktive Karten. Die separate Bracket-4-Datei ist unverändert.
+**Ergebnis:** **100 Singleton-Karten inkl. Commander, 35 Länder, 45 Artefakte, 12 Mana-Artefakte** (ein Mana-Artefakt weniger), exakt **Demonic Tutor, Rhystic Study, Cyclonic Rift** als Game Changer. Weder Wipes noch bewusste frühe Zweikarten-Endloskombination aufgenommen. Der Erweitere Kreis zählt **38 historische Cuts + 95 weitere = 133** aktuell ausgeschlossene Namen, die Ratingmatrix weiterhin genau 100 aktive Karten.
 
 **Warum nicht stattdessen Mirkwood Bats?** Das {3}{B}-Bat bewirkt bei *Erzeugen oder Opfern* eines Tokens 1 Lebenspunktverlust bei jedem Gegner, also gute wiederholbare Warform-/Helm-Synergien. Nutzerpräferenz und klare Siegbedingung sprechen eher für Tezzerets sofortigen massiven Artefakt-basierten Gruppenschaden, der auch bei ruhender Warform-Engine funktioniert. **Warum nicht Unwinding Clock?** Vier Mana für wiederholte Aktivierungen/Enttappen von Elixir, Helm, Idol und Rocks ist mächtig, aber ohne weiteren Payoff bloß Setup. **Warum nicht Reaver Titan?** Kopierbarer {7}-Warform-Angriffsfinisher mit 5 Schaden an allen Gegnern, aber teurer und stärker von erfolgreichem Angriff/Commander abhängig. **Warum nicht The Everflowing Well?** {2}{U} ETB-Mill zwei/Draw zwei ist stark, transformiert aber bei Descend 8 in ein Artefaktland; die doppelseitige Manabrew-Funktion ist nicht validiert, während Draughts simpler ETB-/Tod-Draw leichter reproduzierbar ist.
 
@@ -155,7 +154,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 | **Mishra-Ziel** | Thousand-Year Elixir ist ein **Nichtkreatur-Artefakt** und damit ein legales Warform-Ziel. Seine Warform-Kopie hat Eile und kann ihre Tap-Enttappfähigkeit bis zum Endsegment benutzen, benötigt dafür allerdings eine andere relevante Kreatur und Mana; die eigene Eile wird durch Mishra erzeugt. |
 | **Verlust** | Thought Monitor brachte dank Affinity häufig schon beim Wirken für wenig Mana **zwei Karten**, außerdem einen fliegenden Artefaktkreatur-Blocker und ein Artefaktkreatur-Opferziel für Arcum. Gerade ohne geeignete Tap-Kreatur ist der Elixir-Slot langsamer und ohne direkte Kartenzufuhr. |
 | **Warum kein anderer Cut?** | Reckless Fireweaver verwandelt Artefakt-ETBs direkt in Schaden an jeden Gegner, also einen Siegweg. Strionic Resonator kopiert Mishras Kampfauslöser; Whir of Invention ist auch ohne überlebenden Arcum ein unabhängiger Sofortzugriff. Der Monitor ist bei bereits vorhandenen Ziehquellen der am ehesten verzichtbare einzelne Draw-ETB. |
-| **Struktur** | 100 Singleton, **35 Länder**, **45 Artefakte**, **13 Mana-Artefakte**. Drei Game Changer (**Demonic Tutor, Rhystic Study, Cyclonic Rift**), **keine absichtliche frühe Zweikarten-Endloskombo**, keine Kreaturenwipes, Bracket 4 unverändert. |
+| **Struktur** | 100 Singleton, **35 Länder**, **45 Artefakte**, **13 Mana-Artefakte**. Drei Game Changer (**Demonic Tutor, Rhystic Study, Cyclonic Rift**), **keine absichtliche frühe Zweikarten-Endloskombo**, keine Kreaturenwipes. |
 
 **Erweiterter Kreis:** Thought Monitor wechselte mit **Streichgrund, Gegenargument und Rückkehrbedingung** in die historischen Cuts; Thousand-Year Elixir wurde aus den geprüften, nicht aktiven Kandidaten herausgenommen. Aktuelle Summen: **37 historische + 95 weitere = 132 nicht aktive** Karten. Die Ersetzbarkeitsmatrix listet weiterhin **nur die aktuellen 100**.
 
@@ -171,7 +170,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 ### Tatsächliche Prüfung und Erkenntnisgrenze
 
-- **Reproduzierbare Vollvalidierung:** [validate.py](validate.py) wurde mit `--oracle` ausgeführt; Ergebnis `PASS` für 100 Commander-legale Grixis-Karten, 35 Länder, 45 Artefakte, 13 Mana-Artefakte und genau drei Scryfall-Game-Changer. Die **100** Bewertungszeilen und **132** außerhalb geführten Karten sind konsistent, die B4-Git-Blob-SHA entspricht dem Ausgangsstand. Die Bracket-Einschätzung umfasst darüber hinaus strategische Konventionen, die kein einfacher Kartencheck beweist.
+- **Reproduzierbare Vollvalidierung:** [validate.py](validate.py) wurde mit `--oracle` ausgeführt; Ergebnis `PASS` für 100 Commander-legale Grixis-Karten, 35 Länder, 45 Artefakte, 13 Mana-Artefakte und genau drei Scryfall-Game-Changer. Die **100** Bewertungszeilen und **132** außerhalb geführten Karten sind konsistent. Die Bracket-Einschätzung umfasst darüber hinaus strategische Konventionen, die kein einfacher Kartencheck beweist.
 - Die Manabrew-Weboberfläche `https://play.manabrew.app` wurde in isolierter Chrome-Sitzung geladen; `Build / Import` und `Play Offline` waren auf der Startseite sichtbar. **Wegen begrenzter semantischer UI-Interaktion wurde weder das Deck importiert noch ein Spielfeldzustand erreicht.** Es liegen **keine** PASS-Nachweise für Nautiloid, Arcum, Worldwalker Helm, Brudiclad, Esoteric Duplicator, Panharmonicon, Roaming Throne oder The Master, Multiplied vor.
 - Bestätigt sind die **Papierregeln/Oracle-Ziele**: Nautiloid Ships ETB exiliert einen Spielerfriedhof; die Schadenstrigger jeder einzelnen Warform dürfen nur deren **eigene** exilierte Kreaturenkarte zurückholen. Arcum Dagsson sucht bei Auflösung nach Opferung einer eigenen Artefaktkreatur ein **Nichtkreatur-Artefakt beliebigen Manawerts direkt ins Feld**; an einer gegnerischen Artefaktkreatur würde **deren Beherrscher** suchen. Arcum muss selbst ohne Einsatzverzögerung tappen können. Nach dem Angriff ist die **getappte, überlebende Warform** im zweiten Hauptsegment weiterhin Arcums legales Ziel.
 - **Echter ETB versus reine Kopie:** Mishra, die Helm-Aktivierung und Duplicator erzeugen neue Spielsteine und lösen ETBs aus; **Brudiclads Umwandlung bereits liegender Tokens** tut dies nicht. Worldwalker Helm erzeugt bei Artefakttoken-Ereignissen zusätzliche Maps über eine **Ersatzwirkung**, keinen weiteren Warform-Tokentrigger. Die eigene Tap-Kopierfähigkeit des Helms erzeugt einen separaten neuen Token, der **keinen** Mishra-Opfer-Trigger erbt und die der Vorlage nur temporär gewährte Eile **nicht** kopiert.
@@ -190,7 +189,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 | **4** | **The Mycosynth Gardens** gegen **Darksteel Citadel** oder ein anderes farbloses Nutzland | Ein Land kann gegen {X}, {T} **selbst** zu einer Kopie eines eigenen **Nichttoken**-Artefakts werden, nachdem es zunächst als Land Mana lieferte; bis dahin zusätzliche Farboption gegen {1}. | Verliert ein früh kostenlos zählendes, unzerstörbares **Artefaktland** (Metalcraft, Affinity, Synthesizer/Urza) und hat keine ETBs durch das Umkopieren. **Rückkehr**, wenn tatsächliche Kopierziele und frühes Mana verifiziert mehr wert sind. |
 | **5** | **Repurposing Bay** gegen **Strionic Resonator**, **Fateful Discovery** gegen **Jhoira**, **Shuri** gegen einen der Artefaktkostenreduzierer | Zusätzlicher Bibliothekszugriff / jede Artefakt-ETB zieht / Kostenreduktion plus **bis Zugende begrenztes** Umkopieren. | Bay tutort **nur genau Manawert +1**, braucht Sorcery-Timing und Opfer; Fateful kostet fünf plus UU und konkurriert mit bestehenden Drawengines; Shuri ist selbst **keine Artefaktkarte** und macht ein vorhandenes Artefakt **nur bis Zugende** zu einer Kopie eines anderen Artefakts (**ohne ETB**). Ohne konkrete Zugsequenzen derzeit **kein belegter Nettogewinn**. |
 
-**Entscheidung:** **Keine Änderung an `current.txt`**. Keine Karte aus dem Erweiterten Kreis wurde aktiviert; die 132 ausgeschlossen geführten Karten bleiben korrekt dort. Die Matrix bewertet unverändert exakt die 100 aktiven Karten. Diese bewusste Nichtänderung ist keine Behauptung, das absolute Optimum bewiesen zu haben: Für einen belastbaren Tausch fehlt insbesondere die praktische Manabrew-Bestätigung von Arcum-/Nautiloid-/Master-Ketten. **Demonic Junker, The Mightstone and Weakstone, Whir of Invention** sowie die 13 Mana-Artefakte bleiben; keine Kreaturenwipes. **Bracket 4 ausdrücklich unverändert.**
+**Entscheidung:** **Keine Änderung an `current.txt`**. Keine Karte aus dem Erweiterten Kreis wurde aktiviert; die 132 ausgeschlossen geführten Karten bleiben korrekt dort. Die Matrix bewertet unverändert exakt die 100 aktiven Karten. Diese bewusste Nichtänderung ist keine Behauptung, das absolute Optimum bewiesen zu haben: Für einen belastbaren Tausch fehlt insbesondere die praktische Manabrew-Bestätigung von Arcum-/Nautiloid-/Master-Ketten. **Demonic Junker, The Mightstone and Weakstone, Whir of Invention** sowie die 13 Mana-Artefakte bleiben; keine Kreaturenwipes.
 
 ### Quellen
 
@@ -211,7 +210,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **Weiterhin im Deck:** **The Mightstone and Weakstone**, **Demonic Junker**, **Whir of Invention**, Master Transmuter, Tithing Blade und die 13 vereinbarten Mana-Artefakte. Kein klassischer Kreaturenwipe, Sundial/Coveted Jewel weiterhin draußen.
 
-**Bestätigte Struktur:** 100 verschiedene Karten inklusive Commander, 35 Länder, 45 Artefaktkarten, 13 Mana-Artefakte und exakt drei Game Changer (Rhystic Study, Cyclonic Rift, Demonic Tutor). Alle 100 Namen bei Scryfall aufgelöst, Commander-legal und mit Grixis-Farbidentität; B4-Deckdatei nicht verändert.
+**Bestätigte Struktur:** 100 verschiedene Karten inklusive Commander, 35 Länder, 45 Artefaktkarten, 13 Mana-Artefakte und exakt drei Game Changer (Rhystic Study, Cyclonic Rift, Demonic Tutor). Alle 100 Namen bei Scryfall aufgelöst, Commander-legal und mit Grixis-Farbidentität.
 
 **Erweiterter Kreis als verbindliche Pflege:** Aus allen 22 früheren B3-Revisionen stammen **36 derzeit gestrichene Karten**. Weitere **96 geprüfte, nicht aufgenommene Karten** ergeben zusammen **132 aktuell ausgeschlossene Kandidaten** in [erweiterter-kreis.md](erweiterter-kreis.md). Darunter Spine, Fabricate, The Master, Multiplied, Fateful Discovery, Repurposing Bay, Sundial und Coveted Jewel. Neue Cuts und abgelehnte Kandidaten gehören künftig in diese Datei; wieder aufgenommene Karten verschwinden aus der Ausgeschlossenen-Tabelle.
 
@@ -227,7 +226,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **Gegenargument:** Meathooks passiver Lebensverlust bei eigenen Kreaturentoden entfällt. Anvil muss bereits liegen, braucht {B}{R} und Opfermaterial, und seine Construct-Erzeugung triggert höchstens einmal pro eigenem Zug pro Exemplar. Wenn eine Warform-Anvil im Kampf angreift und dabei getappt wird, kann sie nicht anschließend noch ihre Tap-Fähigkeit aktivieren; ein nicht angreifendes Exemplar hat dank Eile hingegen ein Aktivierungsfenster.
 
-**Struktur:** 100 Singleton-Karten, 35 Länder, **45 Artefakte** statt 44 und unverändert 13 Mana-Artefakte. Die drei Game Changer sind Rhystic Study, Cyclonic Rift und Demonic Tutor. Tithing Blade, Lich's Relic, Demonic Junker, Portal to Phyrexia und Deadly Rollick bieten bereits reichlich Kreatureninteraktion. Die separate Bracket-4-Datei bleibt unverändert.
+**Struktur:** 100 Singleton-Karten, 35 Länder, **45 Artefakte** statt 44 und unverändert 13 Mana-Artefakte. Die drei Game Changer sind Rhystic Study, Cyclonic Rift und Demonic Tutor. Tithing Blade, Lich's Relic, Demonic Junker, Portal to Phyrexia und Deadly Rollick bieten bereits reichlich Kreatureninteraktion.
 
 **Offen:** Es fehlt weiterhin dedizierter Friedhofshass, da Nihil Spellbomb auf Wunsch entfernt wurde. Die neue Interaktion wurde anhand des Oracle-Texts geprüft, aber noch nicht in einer realen Manabrew-Partie getestet. [Oni-Cult Anvil – Oracle](https://scryfall.com/card/neo/230/oni-cult-anvil).
 
@@ -243,7 +242,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 | **Nihil Spellbomb** (Artefakt) | **Mishra, Tamer of Mak Fawa** | Ward—Sacrifice a permanent für **alle eigenen Permanents** und Artefakt-Un­earth {1}{B}{R} aus dem Friedhof, darunter Portal. | Verliert den einzigen unmittelbaren Friedhofshass, eine Artefaktkarte und ein weiteres Saga-Ziel; Tamer kostet fünf und ist kein Artefakt. |
 | **Blasphemous Act** (Sorcery) | **The Meathook Massacre** | Dosierbarer {X}{B}{B}-Boardwipe plus permanenter Drain bei jedem eigenen Kreaturentod, insbesondere Warform + Marionette Apprentice. | Höhere schwarze Manakosten, für großen X teurer als Blasphemous Act bei vollem Feld; auch Mishra kann sterben. |
 
-**Struktur (Oracle- und veröffentlichter Deckstand):** 100 verschiedene Karten einschließlich Commander; 35 Länder, **44 Artefakte** (zuvor 46), **13 Mana-Artefakte des Ramp-Kerns** und unverändert drei Game Changer **Rhystic Study, Cyclonic Rift, Demonic Tutor**. Die drei neuen Karten sind Commander-legal mit passender Farbidentität und sind keine Game Changer. Die separate Bracket-4-Version blieb unverändert. Keine neue bewusst eingeführte frühe Zweikarten-Endloskombo.
+**Struktur (Oracle- und veröffentlichter Deckstand):** 100 verschiedene Karten einschließlich Commander; 35 Länder, **44 Artefakte** (zuvor 46), **13 Mana-Artefakte des Ramp-Kerns** und unverändert drei Game Changer **Rhystic Study, Cyclonic Rift, Demonic Tutor**. Die drei neuen Karten sind Commander-legal mit passender Farbidentität und sind keine Game Changer. Keine neue bewusst eingeführte frühe Zweikarten-Endloskombo.
 
 **Drei geprüfte, unveränderte Karten:** **The Mightstone and Weakstone** bleibt als fünf-Mana-Artefakt mit wiederholbarem ETB-Draw/−5/−5 und Artefaktmana. **Fabricate** bleibt als gezielter Portal-to-Phyrexia-Zugriff **auf die Hand**, der Master Transmuter direkt nutzen kann. **Darksteel Citadel** bleibt als frühes unzerstörbares Artefaktland für Affinity und Mox Opals Metalcraft, gerade weil sonst zwei Artefaktkarten entfallen.
 
@@ -255,7 +254,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **Deck-Commit:** [41db0ae](https://github.com/alexdermohr/magic/commit/41db0aec5dc14401b22ca5d4f96ab83dc036ea8f) · **Neue Ersetzbarkeitsmatrix:** [replaceability.md](replaceability.md), commit [addefa9](https://github.com/alexdermohr/magic/commit/addefa9535e34892d54ffcb5b5a5d090ac3a8bba).
 
-**Zwei tatsächlich veröffentlichte Kartenwechsel:** `Basalt Monolith → Chromatic Lantern` (dauerhaftes U/B/R-Fixing statt einmaligem farblosem Burst), `Cyberdrive Awakener → Master Transmuter` (billigerer Artefakt-ETB-Cheat aus der Hand statt einmaligem Flieger-Alpha-Schlag). Beide Artefakt-gegen-Artefakt; nach frischer Oracle-Prüfung weiterhin **100 Singleton-Karten, 35 Länder, 46 Artefakte, 13 reguläre Mana-Artefakte**, genau drei Game Changer (**Rhystic Study**, **Cyclonic Rift**, **Demonic Tutor**), Commander-legal, Grixis-identisch. Bracket-4-Datei unverändert.
+**Zwei tatsächlich veröffentlichte Kartenwechsel:** `Basalt Monolith → Chromatic Lantern` (dauerhaftes U/B/R-Fixing statt einmaligem farblosem Burst), `Cyberdrive Awakener → Master Transmuter` (billigerer Artefakt-ETB-Cheat aus der Hand statt einmaligem Flieger-Alpha-Schlag). Beide Artefakt-gegen-Artefakt; nach frischer Oracle-Prüfung weiterhin **100 Singleton-Karten, 35 Länder, 46 Artefakte, 13 reguläre Mana-Artefakte**, genau drei Game Changer (**Rhystic Study**, **Cyclonic Rift**, **Demonic Tutor**), Commander-legal, Grixis-identisch.
 
 **Bewertung ohne alte Präferenzen:** Auch Jhoira, Kappa, Demonic Junker, Fabricate, Whir of Invention, Mind Stone, Mox Opal und Tithing Blade sind frei eingestuft. Die aktuelle Matrix enthält **100 Einzelbegründungen**, acht Stufe-4-Cut-Kandidaten und 14 konkrete alternative Tauschhypothesen, jeweils mit Gegenargument und Strukturauswirkung. Die sechs speziell geprüften Karten **Master Transmuter**, **Mishra, Tamer of Mak Fawa**, **The Master, Multiplied**, **Reckless Fireweaver**, **Repurposing Bay** und **Fateful Discovery** stehen dort im direkten Kontext. **Fateful Discovery wurde bereits am 14.08.2026 in The Hobbit veröffentlicht**; die frühere Zuordnung zu Reality Fracture war falsch.
 
@@ -265,7 +264,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 ## Frühere Neubewertung: Knight Paladin statt Marionette Master (2026-10-10)
 
-**Aktiver Deck-Commit:** [3ee616d](https://github.com/alexdermohr/magic/commit/3ee616dd8e05ef0e966ac8d146af4740dd2a20b9). **Nur eine aktive B3-Liste:** [current.txt](current.txt). Die separate B4-Datei bleibt unverändert.
+**Aktiver Deck-Commit:** [3ee616d](https://github.com/alexdermohr/magic/commit/3ee616dd8e05ef0e966ac8d146af4740dd2a20b9). **Nur eine aktive B3-Liste:** [current.txt](current.txt).
 
 | Raus | Rein | Eindeutiger Mechanikgewinn | Stärkstes Gegenargument |
 |---|---|---|---|
@@ -303,7 +302,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **Regel-/Timinghinweise:** Ashnod's Altar ist eine manafähige, *nicht auf Tappen beschränkte* Opferquelle. Wenn Mishras Warform zuvor im Kampf angreifen soll, kann sie **nach dem Kampf vor dem eigenen Endsegment** geopfert werden; die Ashnod-Mana können den auf das Opfer folgenden Trigger des Esoteric Duplicator bezahlen. Dessen neuer Token erscheint zu Beginn des nächsten Endsegments und erbt **nicht** den separat von Mishra erzeugten verzögerten Opfer-Trigger. Ashnod's Altar produziert ohne Opferkreatur kein Mana: Es wird **nicht** als vierzehntes verlässliches Ramp-Artefakt des bisherigen 13er-Ramp-Kerns gezählt. Sculpting Steels Eintritt-als-Kopie ist eine **Ersatzwirkung**, kein ETB-Auslöser der Steel selbst; die kopierte Artefakt-Fähigkeit kann beim Eintritt auslösen. Beim Warform-Kopieren einer Sculpting-Steel-Kopie zählen deren zu diesem Zeitpunkt kopierbare Werte, nicht automatisch Sculpting Steels ursprüngliche Manakosten.
 
-**Strukturelle Live-Prüfung nach Veröffentlichung:** 100 Karten, 100 verschieden; **35 Länder**, **45 Artefakte**, **13 bisherige Mana-Artefakte**, genau drei Game Changer (**Rhystic Study, Cyclonic Rift, Demonic Tutor**); alle 100 Namen wurden nach der Änderung in Scryfall gefunden und als **Commander-legal** mit Grixis-Farbidentität bestätigt. Die B4-Datei blieb unverändert (Blob `bab5a7b03416b77112c0ccaeec7aa3297fbd9a4d`). Tithing Blade, Scrap Trawler, Worldwalker Helm, Esoteric Duplicator, die fixen Ramp-Karten und beide Artefakt-Tutoren bleiben. **Nicht getestet:** reale Spielsitzungen mit den beiden neuen Karten auf manabrew.app; mögliche unvollständige Engine-Unterstützung oder tatsächliche Winrate-Unterschiede sind offen.
+**Strukturelle Live-Prüfung nach Veröffentlichung:** 100 Karten, 100 verschieden; **35 Länder**, **45 Artefakte**, **13 bisherige Mana-Artefakte**, genau drei Game Changer (**Rhystic Study, Cyclonic Rift, Demonic Tutor**); alle 100 Namen wurden nach der Änderung in Scryfall gefunden und als **Commander-legal** mit Grixis-Farbidentität bestätigt. Tithing Blade, Scrap Trawler, Worldwalker Helm, Esoteric Duplicator, die fixen Ramp-Karten und beide Artefakt-Tutoren bleiben. **Nicht getestet:** reale Spielsitzungen mit den beiden neuen Karten auf manabrew.app; mögliche unvollständige Engine-Unterstützung oder tatsächliche Winrate-Unterschiede sind offen.
 
 **Regel- und Kartengrundlagen:** [Wizards zu Mishra](https://magic.wizards.com/en/news/feature/the-brothers-war-release-notes), [Wizards zu Esoteric Duplicator](https://magic.wizards.com/en/news/feature/outlaws-of-thunder-junction-release-notes), [Wizards zu Coveted Jewel](https://magic.wizards.com/en/news/feature/commander-2018-edition-release-notes-2018-07-27), [Ashnod's Altar – Oracle](https://scryfall.com/card/cmm/368/ashnods-altar), [Sculpting Steel – Oracle](https://scryfall.com/card/brr/50/sculpting-steel), [Wizards Commander-Brackets](https://magic.wizards.com/en/formats/commander).
 
@@ -313,7 +312,7 @@ Memory Jar kostet **{5}** und ist eine **Nichtkreatur-Artefaktkarte**, also per 
 
 **GitHub-Commit:** [d97257f](https://github.com/alexdermohr/magic/commit/d97257fd20b2b60e0eda80a2d0a8444b2833d85c)
 
-**Raus: Oni-Cult Anvil → Rein: Tithing Blade.** Der bisherige Tausch Sundial gegen Tithing Blade wird damit korrigiert, **ohne Sundial of the Infinite oder Scrap Trawler wieder zu streichen**. Unverändert: 100 Karten, 35 Länder, 13 Mana-Artefakte im Ramp-Kern, 45 Artefaktkarten und drei Game Changer (**Demonic Tutor**, **Rhystic Study**, **Cyclonic Rift**). Alle fest zugesagten Keep-/Out-Karten bleiben unverändert; das separate Bracket-4-Deck wird nicht verändert.
+**Raus: Oni-Cult Anvil → Rein: Tithing Blade.** Der bisherige Tausch Sundial gegen Tithing Blade wird damit korrigiert, **ohne Sundial of the Infinite oder Scrap Trawler wieder zu streichen**. Unverändert: 100 Karten, 35 Länder, 13 Mana-Artefakte im Ramp-Kern, 45 Artefaktkarten und drei Game Changer (**Demonic Tutor**, **Rhystic Study**, **Cyclonic Rift**). Alle fest zugesagten Keep-/Out-Karten bleiben unverändert.
 
 | Alt → Neu | Erwarteter Vorteil | Wichtigstes Gegenargument und Strukturwirkung |
 |---|---|---|
@@ -351,7 +350,7 @@ Quellen: [Offizielle Wizards-Regelhinweise zu Sundial](https://media.wizards.com
 
 ## Vorheriger Audit vom 10. Oktober 2026 (historisch, vor Sundials Rückkehr)
 
-**Entscheidung:** **Sundial of the Infinite raus → Scrap Trawler rein**; veröffentlicht unter [Commit c97482d](https://github.com/alexdermohr/magic/commit/c97482da11d4d92d7c2c2b15cc67e471e97f9de9). Keine weiteren Kartenänderungen: alle vorgegebenen Keep-/Out-Karten, 35 Länder und 13 Ramp-Artefakte bleiben unverändert. **45 Artefakte einschließlich Kreaturen und Artefaktländern**, 100 verschiedene Karten einschließlich Commander, 3 Game Changer (Rhystic Study, Cyclonic Rift, Demonic Tutor), keine bewusste frühe Zwei-Karten-Endloskombo. Die Bracket-4-Datei bleibt unverändert.
+**Entscheidung:** **Sundial of the Infinite raus → Scrap Trawler rein**; veröffentlicht unter [Commit c97482d](https://github.com/alexdermohr/magic/commit/c97482da11d4d92d7c2c2b15cc67e471e97f9de9). Keine weiteren Kartenänderungen: alle vorgegebenen Keep-/Out-Karten, 35 Länder und 13 Ramp-Artefakte bleiben unverändert. **45 Artefakte einschließlich Kreaturen und Artefaktländern**, 100 verschiedene Karten einschließlich Commander, 3 Game Changer (Rhystic Study, Cyclonic Rift, Demonic Tutor), keine bewusste frühe Zwei-Karten-Endloskombo.
 
 **Wichtigste verbleibende Schwächen:** (1) Mishra muss oft bis zum Kampfbeginn überleben; (2) eine relevante Anzahl günstiger Artefakte nach Boardwipe wiederaufbauen, speziell nach Exil statt Zerstörung; (3) `Whir of Invention` verlangt trotz Improvise **UUU**; (4) mehrfach sieben- bis neunmana-teure Payoffs können ohne Mishra/Welder im Opening Hand verklumpen; (5) einige Value-Engines sind Nicht-Artefaktkreaturen und werden nicht von Mishra kopiert. Nach der gezielten Änderung sind **13 Mana-Artefakte und alle 35 Länder erhalten**.
 
@@ -488,7 +487,7 @@ Quellen: [Offizielle Wizards-Regelhinweise zu Sundial](https://media.wizards.com
 | Swamp | Standardland | Basics für Fetch, Nichtbasisland-Hate und stabile einzelne Farbe. |
 | Mountain | Standardland | Basics für Fetch, Nichtbasisland-Hate und stabile einzelne Farbe. |
 
-**Frisch geprüfter GitHub- und Oracle-Stand (2026-10-10):** Alle 100 Einträge aus der veröffentlichten `current.txt` in zwei aktuellen Scryfall-Collection-Abfragen gefunden, **100/100 in Commander legal**, bei **100/100 die Farbidentität innerhalb Blau/Schwarz/Rot**, **35 Länder**, **45 Artefakte** nach Scryfall-Kartentypen, **13 vereinbarte Mana-Artefakte**. Die **drei Game Changer** wurden gegen die Wizards-B3-Liste geprüft. Der Blob-SHA der B4-Datei `versions/2026-10-07-optimized-b4-v1.txt` blieb **`bab5a7b03416b77112c0ccaeec7aa3297fbd9a4d`**. Der Deck-Commit änderte nur `decks/mishra/current.txt`, der Audit-Commit nur `decks/mishra/analysis.md`. **Grenze:** Kein vollständiger Match-/Goldfish-Test und keine reproduzierte Manabrew-Sitzung; ein Siegquotenvorteil gegenüber Sundial ist nicht nachgewiesen. Quelle der strukturierten Kartenverifikation: [Scryfall Cards Collection API](https://scryfall.com/docs/api/cards/collection); für Bannliste, Brackets und Regelfragen sind die oben verlinkten Wizards-Primärquellen maßgeblich.
+**Frisch geprüfter GitHub- und Oracle-Stand (2026-10-10):** Alle 100 Einträge aus der veröffentlichten `current.txt` in zwei aktuellen Scryfall-Collection-Abfragen gefunden, **100/100 in Commander legal**, bei **100/100 die Farbidentität innerhalb Blau/Schwarz/Rot**, **35 Länder**, **45 Artefakte** nach Scryfall-Kartentypen, **13 vereinbarte Mana-Artefakte**. Die **drei Game Changer** wurden gegen die Wizards-B3-Liste geprüft. Der Deck-Commit änderte nur `decks/mishra/current.txt`, der Audit-Commit nur `decks/mishra/analysis.md`. **Grenze:** Kein vollständiger Match-/Goldfish-Test und keine reproduzierte Manabrew-Sitzung; ein Siegquotenvorteil gegenüber Sundial ist nicht nachgewiesen. Quelle der strukturierten Kartenverifikation: [Scryfall Cards Collection API](https://scryfall.com/docs/api/cards/collection); für Bannliste, Brackets und Regelfragen sind die oben verlinkten Wizards-Primärquellen maßgeblich.
 
 ---
 
@@ -496,7 +495,7 @@ Quellen: [Offizielle Wizards-Regelhinweise zu Sundial](https://media.wizards.com
 
 Eine einzelne, deutlich farbstabilere **Upper-Bracket-3**-Version. Das Deck behält seinen bestehenden Artefakt-Value-/Token-Plan bei. Eine weitere B3-Version wird nicht gepflegt.
 
-Die zuvor vorhandenen Konzept- und B3-Snapshots wurden auf ausdrücklichen Wunsch aus dem aktuellen Verzeichnis entfernt; die Historie bleibt über Git erhalten. Es handelt sich **nicht** um den Wechsel zum separaten Bracket-4-Combo-Deck.
+Die zuvor vorhandenen Konzept- und B3-Snapshots wurden auf ausdrücklichen Wunsch aus dem aktuellen Verzeichnis entfernt; die Historie bleibt über Git erhalten.
 
 ## Frühere Revision: Scrap Mastery durch Oni-Cult Anvil ersetzt (2026-10-10)
 
@@ -508,7 +507,7 @@ Die zuvor vorhandenen Konzept- und B3-Snapshots wurden auf ausdrücklichen Wunsc
 
 **Mishra-Interaktion:** Oni-Cult Anvil ist ein reguläres Mishra-Kopierziel (Nichtkreatur-Artefakt); die Warform-Kopie ist eine Artefaktkreatur und dank Eile sofort für ihre Tapp-Fähigkeit nutzbar. Mishras geplantes Warform-Opfer im Endsegment kann die Construct-Erzeugung des ursprünglichen Anvils auslösen. Die dadurch entstandenen 1/1-Artefaktkreaturen sind wiederum Futter für Skullclamp, Marionette Master und Marionette Apprentice. Als Quelle eigener Tokens und Opfer-Effekte ergänzt Anvil die Schadenspläne, ohne Mirkwood Bats zu benötigen.
 
-**Aktuelle Struktur nach dem Tausch:** genau 100 Singleton-Karten inklusive Commander; **35 Länder**, **13 Mana-Artefakte im Ramp-Kern**, **45 Artefaktkarten** (vorher 44), unverändert die drei Game Changer **Rhystic Study, Cyclonic Rift und Demonic Tutor**. Jhoira, Weatherlight Captain; Kappa Cannoneer; Demonic Junker; Skullclamp; Lich's Relic; Esoteric Duplicator; Fabricate; Whir of Invention und alle Mana-Artefakte bleiben enthalten. Die separate Bracket-4-Version bleibt unverändert.
+**Aktuelle Struktur nach dem Tausch:** genau 100 Singleton-Karten inklusive Commander; **35 Länder**, **13 Mana-Artefakte im Ramp-Kern**, **45 Artefaktkarten** (vorher 44), unverändert die drei Game Changer **Rhystic Study, Cyclonic Rift und Demonic Tutor**. Jhoira, Weatherlight Captain; Kappa Cannoneer; Demonic Junker; Skullclamp; Lich's Relic; Esoteric Duplicator; Fabricate; Whir of Invention und alle Mana-Artefakte bleiben enthalten.
 
 **Bewusst akzeptierte Schwäche:** Nach massenhaftem Artefakt-Exil oder Zerstörung ist die Wiederherstellung schwieriger. Einzelne Rückholwege sind weiterhin Goblin Welder, Goblin Engineer, Emry, Academy Ruins und Buried Ruin. Ob der frühere Aufbau mit Anvil die geringere Resilienz insgesamt kompensiert, wurde nicht durch Spiele getestet. Ältere Abschnitte weiter unten beschreiben jeweils historische Deckzwischenstände, auch wo Scrap Mastery noch als enthalten bezeichnet wird.
 
@@ -525,7 +524,7 @@ Die zuvor vorhandenen Konzept- und B3-Snapshots wurden auf ausdrücklichen Wunsc
 
 **Warum keine Mirkwood Bats?** Die Karte ist legitim und trifft mit Mishras Warforms alle Gegner, reduziert aber beim direkten Tausch gegen ein Artefakt die Artefaktdichte und konkurriert mit der bereits vorhandenen Schadensstrategie (Marionette Master/Apprentice). Nachdem sie nur optional gewünscht wurde, bleibt sie draußen. Repurposing Bay wurde als alternatives Artefakt geprüft, ist aber neben Demonic Tutor, Fabricate und Whir of Invention ein weiterer kostenpflichtiger Tutor und verlangt {2}, Tappen, Opfer sowie Sorcery-Timing; Skullclamp ergänzt eher die entfallenen Mephitic-Draught-Karten.
 
-**Unverändert und überprüfbar:** Jhoira, Weatherlight Captain; Kappa Cannoneer; Lich's Relic; Esoteric Duplicator; Fabricate und Whir of Invention; 35 Länder; 13 Mana-Artefakte einschließlich Mind Stone, Mox Opal und Basalt Monolith; **44 Artefaktkarten insgesamt** inklusive Artefaktkreaturen und -ländern; 100 eindeutige Karten. Offizielle Game Changer weiterhin **Rhystic Study, Cyclonic Rift und Demonic Tutor (3/3)**. Die separate Bracket-4-Datei bleibt unangetastet.
+**Unverändert und überprüfbar:** Jhoira, Weatherlight Captain; Kappa Cannoneer; Lich's Relic; Esoteric Duplicator; Fabricate und Whir of Invention; 35 Länder; 13 Mana-Artefakte einschließlich Mind Stone, Mox Opal und Basalt Monolith; **44 Artefaktkarten insgesamt** inklusive Artefaktkreaturen und -ländern; 100 eindeutige Karten. Offizielle Game Changer weiterhin **Rhystic Study, Cyclonic Rift und Demonic Tutor (3/3)**.
 
 **Nicht nachgewiesen:** Mehr Siege oder eine schnellere Durchschnittspartie sind ohne getestete Partien nicht belegt. Durch die Streichung von Servo Schematic hat das Deck weniger eigene, sichere 1/1-Quellen als zuvor; Skullclamp soll deshalb erst anhand realer Token-Entwicklung bewertet werden.
 
@@ -549,7 +548,7 @@ Die zuvor vorhandenen Konzept- und B3-Snapshots wurden auf ausdrücklichen Wunsc
 
 **Regel- und Timingdetails:** Mishra kann weiterhin nur ein *Nichtkreatur-Artefakt* kontrollieren und kopieren. Duplicators spätere Kopie einer geopferten Warform ist selbst eine 4/4-Artefaktkreatur und kein weiteres Mishra-Ziel; die durch Mishra verliehene Eile ist nicht Teil der kopierbaren Eigenschaften. Wird die Warform in unserem Endsegment geopfert, ist das **nächste Endsegment** normalerweise das des nächsten Spielers. Sundial of the Infinite kann den Warform-Opfer-Trigger entfernen, aber verhindert damit auch die Opferauslösung, die Duplicator verwerten würde: pro Warform eine bewusste Entscheidung. Lich's Relic benötigt das zusätzliche {2} bei jedem ETB, auch wenn eine Warform das Relikt kopiert; es ist kein kostenloser Wiederholungs-Boardwipe.
 
-**Bewahrte Deckstruktur:** 100 Singleton-Karten inklusive Commander, **35 Länder, 13 Mana-Artefakte des bisherigen Ramp-Kerns und 44 Artefaktkarten** (inklusive Artefaktkreaturen und -ländern). Beide Artefakt-Tutoren **Fabricate und Whir of Invention**, sämtliche bisherigen Mana-Artefakte, Jhoira, Kappa Cannoneer und die separate B4-Datei bleiben erhalten. Nach der offiziellen Bracket-3-Game-Changer-Liste weiterhin genau **Demonic Tutor, Rhystic Study, Cyclonic Rift (3/3)**. Keine neue absichtliche frühe Zwei-Karten-Endloskombo oder Extra-Turn-Schleife.
+**Bewahrte Deckstruktur:** 100 Singleton-Karten inklusive Commander, **35 Länder, 13 Mana-Artefakte des bisherigen Ramp-Kerns und 44 Artefaktkarten** (inklusive Artefaktkreaturen und -ländern). Beide Artefakt-Tutoren **Fabricate und Whir of Invention**, sämtliche bisherigen Mana-Artefakte, Jhoira, Kappa Cannoneer bleiben erhalten. Nach der offiziellen Bracket-3-Game-Changer-Liste weiterhin genau **Demonic Tutor, Rhystic Study, Cyclonic Rift (3/3)**. Keine neue absichtliche frühe Zwei-Karten-Endloskombo oder Extra-Turn-Schleife.
 
 **Offen:** Die höhere Gewinnrate gegenüber der vorigen Version ist nicht empirisch nachgewiesen. Gegen viele breite Boardwipes ohne einzelne relevante gegnerische Ziele kann Demonic Junker beziehungsweise der zusätzliche sofortige Kartennachschub durch Mephitic Draught vermisst werden. Ein nächster Slot für Skullclamp oder Repurposing Bay sollte erst mit einem begründeten Austausch geprüft werden und weder Artefaktdichte noch frühen Manazugang blind verschlechtern.
 
@@ -576,12 +575,12 @@ Die zuvor vorhandenen Konzept- und B3-Snapshots wurden auf ausdrücklichen Wunsc
 
 - **Vorteil:** Whir of Invention kann als Instant direkt ein Artefakt mit Manawert bis X ins Spiel bringen. Mit *Improvise* können eigene Artefakte die **generischen X-Kosten** bezahlen; die erforderlichen **{U}{U}{U}** bleiben tatsächlich zu bezahlen. Whir ist besonders gut für ein situativ benötigtes günstiges bis mittelgroßes Artefakt oder eine Reaktion vor dem eigenen Zug.
 - **Preis:** Fabricate konnte für nur {2}{U} **jedes** Artefakt unabhängig von seinem Manawert auf die Hand suchen, darunter auch ein teures Portal to Phyrexia. Whir muss für ein Artefakt mit Manawert neun tatsächlich X=9 erreichen; dieser Tausch schwächt deshalb den verlässlichen Zugang zu großen Artefakten. Weitere Suchwege bleiben Demonic Tutor, Goblin Engineer, Inventors' Fair und Urza's Saga – mit jeweils unterschiedlichen Einschränkungen.
-- **Konstanz:** Mind Stone, sämtliche anderen zwölf Mana-Artefakte einschließlich Basalt Monolith, alle 35 Länder, Scrap Mastery, Marionette Master und die anderen Finisher bleiben unberührt. Weiterhin 100 Singleton-Karten, 13 Mana-Artefakte des Ramp-Kerns, 3 Game Changer (**Rhystic Study, Cyclonic Rift, Demonic Tutor**). Die separate B4-Datei bleibt unverändert.
+- **Konstanz:** Mind Stone, sämtliche anderen zwölf Mana-Artefakte einschließlich Basalt Monolith, alle 35 Länder, Scrap Mastery, Marionette Master und die anderen Finisher bleiben unberührt. Weiterhin 100 Singleton-Karten, 13 Mana-Artefakte des Ramp-Kerns, 3 Game Changer (**Rhystic Study, Cyclonic Rift, Demonic Tutor**).
 - **Nicht empirisch bewiesen:** Ob Whirs Reaktionsmöglichkeiten und direkter Spielfeldzugriff die billigere universelle Suche mit Fabricate im konkreten Metagame übertreffen, erfordert Partien. Die Wahl erhält bewusst den vom Nutzer gewünschten flexiblen Toolbox-Ansatz und verzichtet auf eine zusätzliche nichtartefaktbasierte Suchkarte.
 
 ## Vorherige Revision: Basalt-Monolith-Beschleunigung (2026-10-10)
 
-**In diesem Zwischenstand: Whir of Invention raus, Basalt Monolith rein.** Die einzige aktive Bracket-3-Liste in `current.txt` erhielt ein zusätzliches Mana-Artefakt. Whir of Invention wurde in der oben beschriebenen neuesten Revision wieder aufgenommen; Fabricate musste dafür weichen. Alle bisherigen Länder und Mana-Artefakte bleiben vorhanden, insbesondere Mind Stone und Mox Opal. Die separate Bracket-4-Version und historische Git-Commits bleiben erhalten.
+**In diesem Zwischenstand: Whir of Invention raus, Basalt Monolith rein.** Die einzige aktive Bracket-3-Liste in `current.txt` erhielt ein zusätzliches Mana-Artefakt. Whir of Invention wurde in der oben beschriebenen neuesten Revision wieder aufgenommen; Fabricate musste dafür weichen. Alle bisherigen Länder und Mana-Artefakte bleiben vorhanden, insbesondere Mind Stone und Mox Opal. Historische Git-Commits bleiben erhalten.
 
 - **Mana und Artefaktdichte:** 35 Länder, **13 Mana-Artefakte im günstigen/mittleren Ramp-Kern** (zuvor 12) und genau 100 Singleton-Karten inklusive Commander. Die absolute Anzahl an Artefaktkarten im Deck steigt um **eins**, da ein Nichtartefakt-Spontanzauber durch ein Artefakt ersetzt wurde. The Mightstone and Weakstone liefert darüber hinaus eingeschränktes Mana für Artefaktzauber und wird wie zuvor nicht in der 13er-Ramp-Kernzahl mitgezählt.
 - **Vorteil:** Basalt Monolith kostet {3} und kann durch Tappen {C}{C}{C} produzieren. Für {3} lässt er sich enttappen, aber nicht automatisch in der Enttapp-Phase. Das Artefakt fördert frühe generische Manaentwicklung und hilft insbesondere bei größeren Artefaktzaubern. Mishras Warform-Kopie eines Monoliths kommt ungetappt ins Spiel und kann dank Eile nach dem Kampf, sofern sie nicht angegriffen hat, im zweiten Hauptsegment drei farblose Mana erzeugen.
@@ -600,7 +599,7 @@ Der aktuelle Bracket-3-Stand ersetzt zwei Karten, ohne den Artefakt-Value-Plan z
 
 Mox Opal **zählt selbst** zu den für Metalcraft benötigten drei Artefakten; zwei weitere eigene Artefakte genügen. Artefaktländer und günstige Mana-Artefakte helfen beim frühen Aktivieren. Die Lithoform-Engine-Funktion wird teilweise durch Strionic Resonator und Roaming Throne aufgefangen, aber deren Einsatzmöglichkeiten sind nicht deckungsgleich. Mystic Remora ist gegen Decks mit vielen Nichtkreatur-Zaubern besonders stark; bei kreaturenlastigen Gegnern ist der Tausch nicht zwingend besser.
 
-**Kennzahlen nach dieser früheren Revision:** 100 Einzelkarten inklusive Commander; **35 Länder**, **12 Mana-Artefakte** einschließlich des bedingten Metalcraft-Mana-Artefakts Mox Opal (mit dem neueren Monolith-Tausch nun 13). Weiterhin **genau drei Game Changer:** Rhystic Study, Cyclonic Rift und Demonic Tutor. Mystic Remora und Mox Opal sind nach der offiziellen Game-Changer-Liste (Stand Oktober 2025 einschließlich Februar-2026-Ergänzungen) keine Game Changer. Bracket 4 bleibt separat und unverändert. Die ältere B3-Fassung ist über den Git-Verlauf rekonstruierbar; es wird keine zweite aktive B3-Datei angelegt.
+**Kennzahlen nach dieser früheren Revision:** 100 Einzelkarten inklusive Commander; **35 Länder**, **12 Mana-Artefakte** einschließlich des bedingten Metalcraft-Mana-Artefakts Mox Opal (mit dem neueren Monolith-Tausch nun 13). Weiterhin **genau drei Game Changer:** Rhystic Study, Cyclonic Rift und Demonic Tutor. Mystic Remora und Mox Opal sind nach der offiziellen Game-Changer-Liste (Stand Oktober 2025 einschließlich Februar-2026-Ergänzungen) keine Game Changer. Die ältere B3-Fassung ist über den Git-Verlauf rekonstruierbar; es wird keine zweite aktive B3-Datei angelegt.
 
 Eine höhere tatsächliche Gewinnrate ist **nicht gemessen**. Ohne Spieltests sind höhere Ramp-Geschwindigkeit und Kartenzufuhr plausible Vorteile, aber keine Garantie.
 
@@ -618,7 +617,7 @@ Eine höhere tatsächliche Gewinnrate ist **nicht gemessen**. Ohne Spieltests si
 
 **Warum dieser Tausch?** Dass diese Wahl in realen Vierer-Partien die höchste Gewinnrate ergibt, ist ohne Spieltests und Metagame-Daten nicht belegt.
 
-**Bei jenem früheren Schritt unverändert:** 35 Länder, 11 Mana-Artefakte, genau 100 Singleton-Karten einschließlich Commander, Rhystic Study und Cyclonic Rift. Das neuere Mox-Opal-Update erhöht die aktuelle Zahl der Mana-Artefakte auf 12. Die separate Bracket-4-Liste wurde nicht bearbeitet. Keine absichtliche frühe Zwei-Karten-Endlos-Kombination und kein Extra-Turn-Loop im B3-Plan.
+**Bei jenem früheren Schritt unverändert:** 35 Länder, 11 Mana-Artefakte, genau 100 Singleton-Karten einschließlich Commander, Rhystic Study und Cyclonic Rift. Das neuere Mox-Opal-Update erhöht die aktuelle Zahl der Mana-Artefakte auf 12. Keine absichtliche frühe Zwei-Karten-Endlos-Kombination und kein Extra-Turn-Loop im B3-Plan.
 
 ## Vorheriger Game-Changer-Tausch vom 2026-10-09
 
@@ -627,7 +626,7 @@ Eine höhere tatsächliche Gewinnrate ist **nicht gemessen**. Ohne Spieltests si
 - **Grund:** Rhystic Study kann insbesondere in Multiplayer-Partien wiederholt Karten nachziehen, ohne durch Bürdemarken wachsenden Lebenspunktverlust zu erzeugen. Das ist eine bewusste Abwägung, keine garantierte Verbesserung jeder Starthand und jeder Partie.
 - **Nachteil:** Die Verzauberung kann von Mishra nicht zu einer Warform kopiert werden; Gegner können zusätzlich {1} bezahlen und damit den Kartennachschub verhindern. Der einmalige Schutz von The One Ring beim Wirken entfällt ebenfalls.
 - **Bracket:** Rhystic Study ist selbst ein Game Changer und ersetzt genau den Game-Changer-Slot von The One Ring. Damals waren Ancient Tomb und Cyclonic Rift die anderen beiden Game Changer. Nach der oben beschriebenen Folgeänderung ersetzt Demonic Tutor den Ancient-Tomb-Slot; es bleiben drei.
-- **In diesem damaligen Einzelschritt** keine weiteren Änderungen an B4, Ramp, Ländern oder sonstigen B3-Karten. Der anschließende Optimierungsschritt ist oben dokumentiert.
+- **In diesem damaligen Einzelschritt** keine weiteren Änderungen an Ramp, Ländern oder sonstigen B3-Karten. Der anschließende Optimierungsschritt ist oben dokumentiert.
 
 ## Vorherige Mana-Optimierung: drei gezielte Verbesserungen
 
@@ -675,7 +674,7 @@ Die offiziellen Brackets sehen in **Bracket 3 (Upgraded)** bis zu drei Game Chan
 
 - 100 Karten einschließlich Mishra, Singleton
 - drei Game Changer; keine offensichtliche Commander-Bannkarte
-- keine Gonti's-Aether-Heart-Extra-Turn-Combo und keine entsprechende B4-Tutoren-/Fast-Mana-Dichte
+- keine Gonti's-Aether-Heart-Extra-Turn-Combo und keine entsprechende Tutoren-/Fast-Mana-Dichte
 
 Es wurden die veränderten Länder, Deckanzahl und relevante Bann-/Bracket-Vorgaben geprüft. Ein vollständiges Re-Scannen jedes Oracle-Texts, aller theoretischen Kartenkombinationen und reale Gewinnraten wurden nicht durchgeführt. Der Begriff „optimiert“ beschreibt eine begründete Entscheidung über den konkreten Mana-Engpass, nicht einen mathematischen Beweis absoluter Maximalleistung.
 

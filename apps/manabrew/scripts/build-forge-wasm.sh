@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 
 # Keep the pinned Forge checkout clean. Compile the WebImage overlays into a
 # disposable copy of the harness jar.
-patch_kinds=(forced-attacks commander-lethal commander-block card-property-fastpath inert-immediate-guard x-eligibility target-exception-order pumpall-targetability mana-probe-scope second-real-etb token-remaining-budget)
+patch_kinds=(forced-attacks commander-lethal upkeep-win commander-block card-property-fastpath inert-immediate-guard x-eligibility target-exception-order pumpall-targetability mana-probe-scope second-real-etb token-remaining-budget)
 if [[ -n "${MANABREW_FORGE_AI_PATCH:-}" ]]; then
   case "$MANABREW_FORGE_AI_PATCH" in
     commander-block) ;;
@@ -60,6 +60,10 @@ for kind in "${patch_kinds[@]}"; do
     forced-attacks)
       source_paths=(forge-ai/src/main/java/forge/ai/AiAttackController.java)
       patch="$REPO_ROOT/patches/forge-ai-forced-attacks.patch"
+      ;;
+    upkeep-win)
+      source_paths=(forge-ai/src/main/java/forge/ai/AiAttackController.java forge-ai/src/main/java/forge/ai/ComputerUtilCard.java)
+      patch="$REPO_ROOT/patches/forge-upkeep-win.patch"
       ;;
     commander-lethal)
       source_paths=(forge-ai/src/main/java/forge/ai/AiAttackController.java)
@@ -120,6 +124,7 @@ mkdir -p "$scratch/probe"
 "$JAVA_HOME/bin/javac" -cp "$HARNESS_JAR" -d "$scratch/probe" \
   forge-harness/src/test/java/forge/harness/common/ReplayAiBudgetProbe.java \
   forge-harness/src/test/java/forge/harness/common/ForcedAttackProbe.java \
+  forge-harness/src/test/java/forge/harness/common/OloroProbe.java \
   forge-harness/src/test/java/forge/harness/common/CommanderBlockThreatProbe.java \
   forge-harness/src/test/java/forge/harness/common/CommanderLethalAttackProbe.java \
   forge-harness/src/test/java/forge/harness/common/CardPropertyFastpathProbe.java \
@@ -137,6 +142,8 @@ mkdir -p "$scratch/probe"
 "$JAVA_HOME/bin/java" -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ReplayAiBudgetProbe
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ForcedAttackProbe "$forge/forge-gui")
+(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
+  -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.OloroProbe "$forge/forge-gui")
 block_result="$(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.CommanderBlockThreatProbe "$forge/forge-gui")"
 printf '%s\n' "$block_result"

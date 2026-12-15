@@ -111,6 +111,80 @@ else:
                                   components, str(self.container), reuse, info_sha,
                                   reuse_native)
 
+    def dependency_fixture(self, extra=""):
+        (self.app / "package.json").write_text("{}\n")
+        (self.app / "yarn.lock").write_text("# fixture lock\n")
+        script = self.app / "scripts/build-ipad-offline.sh"
+        script.write_text(script.read_text().replace(
+            'wasm = Path("packages/forge-wasm/forgeharness.js.wasm")',
+            'Path("node_modules").mkdir(exist_ok=True)\n'
+            'Path("node_modules/installed").write_text("dependency")\n'
+            + extra + '\n'
+            'wasm = Path("packages/forge-wasm/forgeharness.js.wasm")'))
+        self.git("add", "apps/manabrew/package.json", "apps/manabrew/yarn.lock",
+                 "apps/manabrew/scripts/build-ipad-offline.sh")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "dependency fixture")
+        self.commit = self.git("rev-parse", "HEAD")
+
+    def test_completed_candidate_marks_only_fresh_dependencies(self):
+        self.dependency_fixture()
+        result = self.prepare("tagged", "both")
+        app = self.root / "tagged/source/apps/manabrew"
+        cache = app / "node_modules"
+        self.assertEqual((cache / "CACHEDIR.TAG").read_bytes(),
+                         b"Signature: 8a477f597d28d172789f06886806bc55\n")
+        self.assertEqual((cache / "installed").read_text(), "dependency")
+        self.assertEqual(hashlib.sha256((app / "dist/offline-assets.json").read_bytes()).hexdigest(),
+                         result["webManifestSha256"])
+        self.assertTrue((app / "yarn.lock").is_file())
+        self.assertFalse((app / "CACHEDIR.TAG").exists())
+        self.assertFalse((app / "dist/CACHEDIR.TAG").exists())
+        self.assertFalse((self.root / "tagged/CACHEDIR.TAG").exists())
+        self.assertTrue((self.root / "tagged/native-image.id").is_file())
+        self.assertFalse((self.app / "node_modules").exists())
+
+    def test_failed_candidate_keeps_dependencies_in_backup(self):
+        self.dependency_fixture()
+        self.env["FAIL_WEB"] = "1"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.prepare("failed-deps", "web")
+        self.assertFalse((self.root / "failed-deps/source/apps/manabrew/node_modules/CACHEDIR.TAG").exists())
+
+    def test_changed_lock_keeps_dependencies_in_backup(self):
+        self.dependency_fixture('Path("yarn.lock").write_text("changed")')
+        self.prepare("changed-lock", "web")
+        self.assertFalse((self.root / "changed-lock/source/apps/manabrew/node_modules/CACHEDIR.TAG").exists())
+
+    def test_existing_marker_is_not_overwritten(self):
+        self.dependency_fixture('Path("node_modules/CACHEDIR.TAG").write_text("existing")')
+        self.prepare("existing-marker", "web")
+        self.assertEqual((self.root / "existing-marker/source/apps/manabrew/node_modules/CACHEDIR.TAG").read_text(),
+                         "existing")
+
+    def test_symlink_cache_is_not_marked(self):
+        self.dependency_fixture(
+            'Path("node_modules/installed").unlink()\n'
+            'Path("node_modules").rmdir()\n'
+            'Path("dist-target").mkdir()\n'
+            'Path("node_modules").symlink_to("dist-target", target_is_directory=True)')
+        self.prepare("linked-cache", "web")
+        self.assertFalse((self.root / "linked-cache/source/apps/manabrew/dist-target/CACHEDIR.TAG").exists())
+
+    def test_preexisting_tracked_dependencies_are_not_marked(self):
+        self.dependency_fixture()
+        cache = self.app / "node_modules"
+        cache.mkdir()
+        (cache / "unique").write_text("retained")
+        self.git("add", "apps/manabrew/node_modules/unique")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "tracked dependency fixture")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.prepare("tracked-cache", "web")
+        candidate_cache = self.root / "tracked-cache/source/apps/manabrew/node_modules"
+        self.assertEqual((candidate_cache / "unique").read_text(), "retained")
+        self.assertFalse((candidate_cache / "CACHEDIR.TAG").exists())
+
     def test_reviewed_regressions_do_not_require_new_runtime_artifacts(self):
         for rel in (
             "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
@@ -216,6 +290,88 @@ else:
             plan = module.source_plan(self.source, base, target)
             self.assertEqual(plan["components"], "both")
             self.assertTrue(plan["relayCompatibilityReview"])
+
+    def test_node_release_versions_preserve_build_impact_without_relay_review(self):
+        for rel, old, new, components in [
+            ("Cargo.lock",
+             '[[package]]\nname="manabrew"\nversion="1.0.0"\n'
+             '[[package]]\nname="self-hosted-node"\nversion="0.57.0"\n',
+             '[[package]]\nname="manabrew"\nversion="1.0.2"\n'
+             '[[package]]\nname="self-hosted-node"\nversion="0.57.2"\n', "both"),
+            ("ops/manifest.json",
+             '{"version":370,"packages":{"manabrew":"1.0.0","self-hosted-node":"0.57.0","other":"1.0.0"}}',
+             '{"version":373,"packages":{"manabrew":"1.0.2","self-hosted-node":"0.57.2","other":"1.0.0"}}',
+             "both"),
+            (module.NATIVE_NODE + "Cargo.toml",
+             '[package]\nname="self-hosted-node"\nversion="0.57.0"\n[dependencies]\nfoo="1"',
+             '[package]\nname="self-hosted-node"\nversion="0.57.2"\n[dependencies]\nfoo="1"',
+             "native"),
+        ]:
+            with self.subTest(path=rel):
+                path = module.APP + rel
+                base = self.commit_path(path, old)
+                target = self.commit_path(path, new)
+                plan = module.source_plan(self.source, base, target)
+                self.assertEqual(plan["components"], components)
+                self.assertFalse(plan["relayCompatibilityReview"])
+                self.assertFalse(plan["webImageSourceChanged"])
+                self.assertIn("relay-review", module.impact(path))
+                self.assertIn("relay-review", module.impact(path, self.source, self.commit, target))
+
+    def test_node_metadata_drift_keeps_conservative_impact(self):
+        lock = ('[[package]]\nname="manabrew"\nversion="1.0.0"\n'
+                '[[package]]\nname="self-hosted-node"\nversion="0.57.0"\n')
+        manifest = '{"version":1,"packages":{"manabrew":"1.0.0","self-hosted-node":"0.57.0","other":"1.0.0"}}'
+        cargo = '[package]\nname="self-hosted-node"\nversion="0.57.0"\n[dependencies]\nfoo="1"'
+        for rel, old, changed in [
+            ("Cargo.lock", lock, lock.replace("0.57.0", "0.57.1")
+             + '[[package]]\nname="new-dependency"\nversion="1.0.0"\n'),
+            ("Cargo.lock", lock, lock + '[[package]]\nname="self-hosted-node"\nversion="0.57.1"\n'),
+            ("Cargo.lock", lock, lock.replace("0.57.0", "0.57.1")
+             + 'source="registry+https://example.invalid"\n'),
+            ("ops/manifest.json", manifest, manifest.replace('"other":"1.0.0"', '"other":"2.0.0"')),
+            ("ops/manifest.json", manifest, manifest.replace('"version":1', '"version":true')),
+            ("ops/manifest.json", manifest, manifest.replace('"version":1', '"version":1,"version":2')),
+            ("ops/manifest.json", manifest, manifest.replace(',"self-hosted-node":"0.57.0"', '')),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, cargo.replace('foo="1"', 'foo="2"')),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, cargo.replace('name="self-hosted-node"', 'name="other"')),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, cargo.replace("0.57.0", "0.57.1-dev")),
+            (module.NATIVE_NODE + "Cargo.toml", cargo, "not valid toml"),
+        ]:
+            with self.subTest(path=rel, changed=changed):
+                path = module.APP + rel
+                base = self.commit_path(path, old)
+                target = self.commit_path(path, changed)
+                self.assertEqual(module.impact(path, self.source, base, target),
+                                 {"native", "web", "webimage", "relay-review"})
+
+    def test_ai_notice_review_applies_only_to_exact_client_transition(self):
+        before, after = "old reviewed client\n", "new reviewed client\n"
+        for path in module.REVIEWED_AI_NOTICE:
+            baseline = self.commit_path(path, before)
+        for path in module.REVIEWED_AI_NOTICE:
+            target = self.commit_path(path, after)
+        fixture = {path: tuple(hashlib.sha256(value.encode()).hexdigest()
+                              for value in (before, after))
+                   for path in module.REVIEWED_AI_NOTICE}
+        with patch.object(module, "REVIEWED_AI_NOTICE", fixture):
+            for path in fixture:
+                self.assertEqual(module.impact(path, self.source, baseline, target), {"web"})
+                for start, end in ((target, baseline), (self.commit, target)):
+                    self.assertIn("relay-review", module.impact(path, self.source, start, end))
+                self.assertIn("relay-review", module.impact(path))
+            plan = module.source_plan(self.source, baseline, target)
+            self.assertEqual(plan["components"], "web")
+            self.assertFalse(plan["webImageSourceChanged"])
+            self.assertFalse(plan["relayCompatibilityReview"])
+            for path in fixture:
+                drift = self.commit_path(path, after + "unknown change\n")
+                self.assertIn("relay-review", module.impact(path, self.source, baseline, drift))
+            protocol = self.commit_path(module.APP + "src/protocol/messages.ts")
+            self.assertTrue(module.source_plan(self.source, baseline, protocol)["relayCompatibilityReview"])
+        test_path = module.APP + "src/components/prompts/internal/informational.test.ts"
+        self.assertEqual(module.impact(test_path), set())
+        self.assertIn("relay-review", module.impact(test_path.replace("informational", "other")))
 
     def test_reviewed_render_paths_keep_protocol_gate_for_other_ui(self):
         for path in module.RENDER_FILES:
@@ -575,6 +731,34 @@ else:
             self.assertFalse(plan["relayCompatibilityReview"])
             extra = self.commit_path(module.HOSTED_BACKEND + "another.rs")
             self.assertTrue(module.source_plan(self.source, base, extra)["relayCompatibilityReview"])
+
+    def test_reviewed_upstream_v31023_requires_exact_committed_transitions(self):
+        transitions = module.REVIEWED_UPSTREAM_V31023
+        before = "old reviewed source\n"
+        after = "new reviewed source\n"
+        for path in transitions:
+            baseline = self.commit_path(path, before)
+        for path in transitions:
+            target = self.commit_path(path, after)
+        fixture = {path: (tuple(hashlib.sha256(value.encode()).hexdigest()
+                                 for value in (before, after)), effects)
+                   for path, (_, effects) in transitions.items()}
+        for path in transitions:
+            self.assertIn("relay-review", module.impact(path, self.source, baseline, target))
+        with patch.object(module, "REVIEWED_UPSTREAM_V31023", fixture):
+            for path, (_, effects) in fixture.items():
+                self.assertIn("relay-review", module.impact(path))
+                self.assertIn("relay-review", module.impact(path, self.source, target, baseline))
+                self.assertEqual(module.impact(path, self.source, baseline, target), set(effects))
+            plan = module.source_plan(self.source, baseline, target)
+            self.assertEqual(plan["components"], "both")
+            self.assertTrue(plan["webImageSourceChanged"])
+            self.assertFalse(plan["relayCompatibilityReview"])
+            for path in fixture:
+                drift = self.commit_path(path, after + "unknown change\n")
+                self.assertIn("relay-review", module.impact(path, self.source, baseline, drift))
+            unknown = self.commit_path("apps/manabrew/manabrew-rs/crates/manabrew-server/src/new.rs")
+            self.assertTrue(module.source_plan(self.source, baseline, unknown)["relayCompatibilityReview"])
 
     def test_reviewed_checkpoint_serialization_requires_exact_committed_transition(self):
         path = ("apps/manabrew/forge-harness/src/main/java/forge/harness/host/"
