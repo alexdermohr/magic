@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
+import sys
+from uuid import uuid4
 import subprocess
 import tempfile
 import threading
@@ -71,6 +74,64 @@ def request(sock, path, headers=None):
         return response.status, dict(response.getheaders()), response.read()
     finally:
         connection.close()
+
+
+def check_reports(directory, gateway=None, session=None):
+    private = directory / ".local/share/manabrew-commonserver/report-inbox"
+    private.mkdir(parents=True, mode=0o700)
+    endpoint = directory / "socket/reports.sock"
+    request_id = str(uuid4())
+    data = "Test – Runde 20 🃏".encode()
+    origin = "https://magic.commonthing.net"
+
+    def post(body, key=request_id, cookie=session, site=origin):
+        client = UnixHTTP(gateway or endpoint)
+        headers = {"Content-Type": "text/plain;charset=UTF-8", "Origin": site,
+                   "X-Report-Id": key}
+        if cookie:
+            headers["Cookie"] = cookie
+        try:
+            client.request("POST", "/__bug-report", body=body, headers=headers)
+            response = client.getresponse()
+            return response.status, response.read()
+        finally:
+            client.close()
+
+    if gateway:
+        assert post(data, cookie=None)[0] == 401
+        assert post(data, site="https://other.commonthing.net")[0] == 403
+        assert request(gateway, "/__bug-report", {"Cookie": session})[0] == 405
+
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(endpoint))
+        listener.listen()
+        listener.settimeout(8)
+
+        def serve():
+            for _ in range(6):
+                connection, _ = listener.accept()
+                with connection:
+                    subprocess.run([sys.executable, "-IB", str(ROOT / "bug-report.py")],
+                                   stdin=connection, env={**os.environ, "HOME": str(directory)},
+                                   check=True, timeout=10)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(serve)
+            assert post(data) == (201, request_id.encode())
+            assert post(data) == (200, request_id.encode())
+            assert post(b"different")[0] == 409
+            assert post(data, key="invalid")[0] == 400
+            assert post(b"  ")[0] == 400
+            assert post(b"bad-utf8-\xff")[0] == 400
+            worker.result(timeout=12)
+    db_path = private / "reports.sqlite3"
+    assert db_path.stat().st_mode & 0o777 == 0o600
+    db = sqlite3.connect(db_path)
+    try:
+        assert db.execute("SELECT id, report FROM reports").fetchall() == [(request_id, data.decode())]
+    finally:
+        db.close()
+    print("PASS: private report write, retry, conflict, input validation and durable readback")
 
 
 def run():
@@ -141,6 +202,7 @@ def run():
                 assert all(flag in cookie for flag in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"))
                 session = cookie.split(";", 1)[0]
                 assert session == "__Host-manabrew_access=" + fixture_cookie
+                check_reports(directory, sock, session)
                 for invalid in ("x" + session, session + "x", "__Host-manabrew_access="):
                     assert request(sock, "/offline-assets.json", {"Cookie": invalid})[0] == 401
                 status, headers, body = request(sock, "/offline-setup.html", {
@@ -268,4 +330,10 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    if sys.argv[1:] == ["--reports-only"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "socket").mkdir()
+            check_reports(directory)
+    else:
+        run()

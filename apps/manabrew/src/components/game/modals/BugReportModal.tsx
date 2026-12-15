@@ -11,6 +11,7 @@ interface BugReportModalProps {
   crashed: boolean;
 }
 
+const privateInbox = window.location.origin === "https://magic.commonthing.net";
 const NEW_ISSUE = "https://github.com/alexdermohr/magic/issues/new";
 const COPY_FAILED = "Could not copy. Select the report below and copy it manually.";
 
@@ -18,6 +19,10 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
   const [open, setOpen] = useState(false);
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState("");
+  const [delivery, setDelivery] = useState<{
+    id: string;
+    state: "sending" | "sent" | "retry";
+  } | null>(null);
   useImperativeHandle(ref, () => () => setOpen(true), []);
 
   if (!open) return null;
@@ -37,10 +42,39 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
   const report = `${description.trim()}\n\n${details}`;
   const empty = !description.trim();
 
+  const locked = delivery?.state === "sending" || delivery?.state === "sent";
+
+  async function send() {
+    if (!privateInbox || empty || locked) return;
+    const id = delivery?.id ?? crypto.randomUUID();
+    setDelivery({ id, state: "sending" });
+    setStatus("");
+    try {
+      const response = await fetch("/__bug-report", {
+        method: "POST",
+        mode: "same-origin",
+        credentials: "same-origin",
+        redirect: "error",
+        referrerPolicy: "origin",
+        headers: { "Content-Type": "text/plain;charset=UTF-8", "X-Report-Id": id },
+        body: report,
+        signal: AbortSignal.timeout(15000),
+      });
+      if ((response.status === 201 || response.status === 200) && (await response.text()) === id) {
+        setDelivery({ id, state: "sent" });
+        return;
+      }
+      if (response.status === 401) setStatus("Sign in to ManaBrew again before retrying.");
+    } catch {
+      // A lost response can follow a successful write. Reuse this ID on retry.
+    }
+    setDelivery({ id, state: "retry" });
+  }
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(report);
-      setStatus("Copied. Paste the report into a message or a new GitHub issue.");
+      setStatus("Report copied.");
     } catch {
       setStatus(COPY_FAILED);
     }
@@ -79,29 +113,38 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
             rows={5}
             maxLength={4000}
             placeholder="Which card or action was involved? What did you expect, and what happened instead?"
+            readOnly={locked}
             value={description}
             onChange={(event) => {
+              setDelivery(null);
               setDescription(event.target.value);
               setStatus("");
             }}
           />
         </label>
         <p className="text-ui-meta text-muted-foreground">{details}</p>
-        <p>Only your text and the details above are included. Leave out personal information.</p>
-        <p className="text-ui-meta">
-          Your draft stays here until you leave the results. To report on GitHub, copy it and paste
-          it into a public issue. Nothing is posted automatically.
+        <p>
+          {privateInbox
+            ? "Send your text and the details above to the private ManaBrew server inbox."
+            : "Only your text and the details above are included."}{" "}
+          Leave out personal information. Save a copy before leaving the results.
+        </p>
+        <p role="status" className="break-all">
+          {delivery?.state === "sent" && `Received privately. Report ID: ${delivery.id}`}
+          {delivery?.state === "retry" && "Delivery unconfirmed. Retry or save a copy."}
         </p>
         <div className="flex flex-wrap gap-3">
-          <Button
-            variant="link"
-            className="px-0"
-            onClick={() =>
-              void openExternal(NEW_ISSUE).catch(() => setStatus("Could not open GitHub."))
-            }
-          >
-            Open public issue form
-          </Button>
+          {!privateInbox && (
+            <Button
+              variant="link"
+              className="px-0"
+              onClick={() =>
+                void openExternal(NEW_ISSUE).catch(() => setStatus("Could not open GitHub."))
+              }
+            >
+              Open public issue form
+            </Button>
+          )}
           <Button variant="link" className="px-0" disabled={empty} onClick={save}>
             Save as text
           </Button>
@@ -127,9 +170,20 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
             Share…
           </Button>
         )}
-        <Button variant="primary" disabled={empty} onClick={copy}>
+        <Button variant={privateInbox ? "outline" : "primary"} disabled={empty} onClick={copy}>
           Copy report
         </Button>
+        {privateInbox && (
+          <Button variant="primary" disabled={empty || locked} onClick={send}>
+            {delivery?.state === "sending"
+              ? "Sending…"
+              : delivery?.state === "sent"
+                ? "Sent"
+                : delivery?.state === "retry"
+                  ? "Retry"
+                  : "Send privately"}
+          </Button>
+        )}
       </Modal.Footer>
     </Modal>
   );

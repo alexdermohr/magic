@@ -1,0 +1,11 @@
+[Unit]
+Description=Store one private ManaBrew report
+
+[Service]
+ExecStart=/usr/bin/python3 -IB %h/.local/share/manabrew-commonserver/report-inbox/bug-report.py
+StandardInput=socket
+StandardOutput=null
+UMask=0077
+NoNewPrivileges=yes
+RuntimeMaxSec=15
+MemoryMax=64M
