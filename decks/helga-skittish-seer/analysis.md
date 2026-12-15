@@ -113,3 +113,9 @@ Die Infinite-Loops bestehen aus mindestens drei unterschiedlichen Karten (einsch
 ## Clash-Nachprüfung: konkrete Zweikartenkombos (2026-12-14)
 
 Intruder Alarm → Kiora, Behemoth Beckoner. Entfernt beide konkreten Zweikarten-Alarm-Varianten 1636-3634 und 2-1636. Kiora liefert Draw bei starken Kreaturen und ein einzelnes Enttappen; die übrigen Helga-Motoren bleiben. Historischer Befund und Zwischenversion bleiben unverändert archiviert. Finale erneute Spellbook-Prüfung anhand des neuen Listenhashs erforderlich.
+
+## Aktueller Clash-Review-Nachtrag (15.12.2026)
+
+Intruder Alarm ist seit Clash-Migration entfernt; die früheren Alarm-Routen sind historisch, nicht aktuell. Chakram Retriever + Venser/Ancestral Statue mit Helga (Power ≥4, tappfähig) sowie Selvala + Temur Sabertooth + Surrak oder Thousand-Year Elixir sind die aktuellen gemeldeten Schleifen. Tutorzugang und Ballista-Finish erhöhen die Priorität der Tempoabnahme.
+
+Fachreview e20b04fe50fa40a5baca3dc5 / PR #337, HEAD fbc911aa. Frühere Versionsabschnitte dokumentieren historische Listen. Keine neue Kartenänderung oder empirische Tempoabnahme in diesem Nachtrag.

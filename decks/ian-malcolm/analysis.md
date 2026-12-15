@@ -62,3 +62,9 @@ Das Bracket ist eine Spielabsprache und nicht automatisch ein Beweis für gleich
 - Howling Golem → Consecrated Sphinx: Starker eigener Draw-Payoff statt symmetrischer langsamer Quelle; höherer MV.
 
 100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
+
+## Aktueller Clash-Review-Nachtrag (15.12.2026)
+
+Sphinx + Psychosis Crawler + Wheel: bei drei Gegnern mit je sieben Draws bis zu 42 zusätzliche eigene Draws und entsprechende Lebensverluste pro Gegner, abhängig von Bibliothek und Triggerauflösung. Kein gesicherter Turn-to-Win; Sphinx-Slot bei zu frühem Abschluss zuerst prüfen.
+
+Fachreview e20b04fe50fa40a5baca3dc5 / PR #337, HEAD fbc911aa. Frühere Versionsabschnitte dokumentieren historische Listen. Keine neue Kartenänderung oder empirische Tempoabnahme in diesem Nachtrag.

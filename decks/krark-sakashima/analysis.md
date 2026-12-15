@@ -95,3 +95,9 @@ Hinweis: Offizielle Bracket- und Oracle-Aussagen werden möglichst an Primärque
 - Mana Drain → Counterspell: Günstiger Schutz und Kopierbarkeit; drei übrige GC bleiben.
 
 100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.
+
+## Aktueller Clash-Review-Nachtrag (15.12.2026)
+
+Sechs gemeldete Mehrkartenlinien nutzen u.a. beide Commander, Irenicus's Vile Duplication und Ritual/Tavern Scoundrel/Storm-Kiln Artist. Command-Zone-Verfügbarkeit senkt die Suchkosten; Coinflips bleiben probabilistisch. Vile Duplication ist ein gezielter Prüfkandidat, kein automatischer Cut.
+
+Fachreview e20b04fe50fa40a5baca3dc5 / PR #337, HEAD fbc911aa. Frühere Versionsabschnitte dokumentieren historische Listen. Keine neue Kartenänderung oder empirische Tempoabnahme in diesem Nachtrag.

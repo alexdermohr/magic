@@ -86,3 +86,9 @@ Die erste volle Baba-Aktivierung möglichst über eine bereits animierte Artefak
 - [Scryfall Karten-Datenbank](https://scryfall.com) für exakte Namen, Oracle-Texte, Commander-Legalität, Farbidentität und Game-Changer-Markierung.
 
 **Grenze:** Statische Kartenlegalitäts- und Regelsynergieprüfung plus Commit-/PR-Abgleich. Kein Simulator- oder Realpartientest; besonders das Verhältnis von frühem Mana zu dauerhaftem Opfermaterial sollte praktisch erprobt werden.
+
+## Aktueller Clash-Review-Nachtrag (15.12.2026)
+
+Springheart Nantuko + Tireless Provisioner + animiertes Land/Earthbend; Nexus und weitere geeignete Manlands berücksichtigen. Crop Rotation/Demonic Tutor erhöhen Konsistenz.
+
+Fachreview e20b04fe50fa40a5baca3dc5 / PR #337, HEAD fbc911aa. Frühere Versionsabschnitte dokumentieren historische Listen. Keine neue Kartenänderung oder empirische Tempoabnahme in diesem Nachtrag.
