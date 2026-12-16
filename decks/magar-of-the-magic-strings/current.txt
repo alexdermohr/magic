@@ -48,7 +48,7 @@
 1 Entomb
 1 Unmarked Grave
 1 Gamble
-1 Demonic Tutor
+1 Diabolic Tutor
 1 Grim Tutor
 1 Final Parting
 1 Ransack the Lab

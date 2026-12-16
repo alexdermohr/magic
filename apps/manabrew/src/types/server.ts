@@ -232,6 +232,7 @@ export const RELAY_FEATURE = {
   Chat: "chat",
   RoomInvites: "room_invites",
   RoomSeats: "room_seats",
+  DurableHostedRelay: "durable_hosted_relay",
   GameOutcome: "game_outcome",
   GameRematch: "game_rematch",
   LimitedSessions: "limited_sessions",

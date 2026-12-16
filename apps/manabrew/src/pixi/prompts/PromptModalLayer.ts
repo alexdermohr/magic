@@ -4412,16 +4412,25 @@ export abstract class PromptModalLayer extends PromptLayerBase {
       },
     );
     changeDeck.y = buttonHeight + buttonGap;
+    const halfWidth = Math.floor((width - ROW_GAP - 4) / 2);
+    const report = this.makeButton("Report a bug", () => this.spec?.gameOver?.onReportBug(), {
+      width: halfWidth,
+      height: buttonHeight,
+      variant: "secondary",
+      outline: true,
+      disabled: gameOver.busy,
+    });
     const home = this.makeButton("Home", () => this.spec?.gameOver?.onHome(), {
-      width,
+      width: halfWidth,
       height: buttonHeight,
       variant: "secondary",
       outline: true,
       disabled: gameOver.busy,
       icon: "lucide-log-out",
     });
-    home.y = (buttonHeight + buttonGap) * 2;
-    footer.addChild(playAgain, changeDeck, home);
+    report.y = (buttonHeight + buttonGap) * 2;
+    home.position.set(width - halfWidth, report.y);
+    footer.addChild(playAgain, changeDeck, report, home);
     this.finalizeModalScroll();
   }
 

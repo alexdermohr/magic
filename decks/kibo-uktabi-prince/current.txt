@@ -86,8 +86,7 @@ Deck
 1 Boseiju, Who Endures
 1 Sokenzan, Crucible of Defiance
 1 Kessig Wolf Run
-1 Gaea's Cradle
 1 Treetop Village
 1 Yavimaya, Cradle of Growth
-8 Forest
+9 Forest
 4 Mountain

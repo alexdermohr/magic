@@ -88,7 +88,7 @@
 1 Toxic Deluge
 1 Blasphemous Act
 1 Monument to Endurance
-1 Mana Drain
+1 Counterspell
 1 Arcane Denial
 1 Swan Song
 1 An Offer You Can't Refuse

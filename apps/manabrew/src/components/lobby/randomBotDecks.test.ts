@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Deck } from "@/protocol/deck";
 import {
+  BOT_BRACKET_FILTERS,
   botUsername,
   chooseRandomBotDecks,
   chooseRandomBracketBotDecks,
@@ -21,6 +22,10 @@ function choice(name: string) {
 }
 
 describe("random bot decks", () => {
+  it("labels the existing bracket 3 bot filter as Clash", () => {
+    expect(BOT_BRACKET_FILTERS.find(({ value }) => value === "3")?.label).toBe("3 · Clash");
+  });
+
   it("fills only from distinct, unoccupied decks without replacement", () => {
     const a = choice("Magar");
     const b = choice("Pirates");

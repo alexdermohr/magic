@@ -253,3 +253,10 @@ A = strategisch tragend, A− = stark bei passendem Board, B+ = situativ nützli
 Die 100-Karten-V7 und sämtliche V1–V6-Snapshots bleiben unverändert. Keine zusätzlichen
 Game Changer, Infinite- oder Extrazug-Linien wurden eingeführt. Die unabhängige
 Nachprüfung beurteilt den belegten Bitterthorn-Widerspruch gesondert.
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mana Drain → Counterspell: Günstige Kontrolle; Tutor, Rift und Draw bleiben.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

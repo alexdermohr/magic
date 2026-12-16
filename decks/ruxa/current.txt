@@ -62,12 +62,11 @@
 1 Force of Vigor
 1 Elemental Bond
 1 Nature's Will
-1 Gaea's Cradle
-1 Ancient Tomb
+1 Oran-Rief, the Vastwood
 1 Nykthos, Shrine to Nyx
 1 Boseiju, Who Endures
 1 Castle Garenbrig
 1 War Room
 1 Yavimaya, Cradle of Growth
 1 Bala Ged Recovery // Bala Ged Sanctuary
-28 Snow-Covered Forest
+29 Snow-Covered Forest

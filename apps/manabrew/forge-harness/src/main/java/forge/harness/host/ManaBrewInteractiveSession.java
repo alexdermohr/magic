@@ -64,6 +64,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 
 public final class ManaBrewInteractiveSession {
@@ -75,7 +76,7 @@ public final class ManaBrewInteractiveSession {
     private HandKnowledge handKnowledge;
     private final BlockingQueue<QueuedAction> actions = new LinkedBlockingQueue<>();
     private record QueuedAction(JsonObject decoded, JsonObject canonical,
-            java.util.concurrent.CompletableFuture<String> snapshot) {
+            CompletableFuture<String> snapshot) {
         QueuedAction(JsonObject decoded, JsonObject canonical) {
             this(decoded, canonical, null);
         }
@@ -95,7 +96,7 @@ public final class ManaBrewInteractiveSession {
     private volatile String latestPromptJson;
     private String openPromptJson;
     private volatile List<String> publishedSnapshots = List.of();
-    private volatile boolean executionFinished;
+    private final CompletableFuture<Void> executionFinished = new CompletableFuture<>();
     private volatile int promptedPlayerIndex = -1;
     private volatile int decidingPlayerIndex = -1;
     private long promptSeq;
@@ -257,7 +258,7 @@ public final class ManaBrewInteractiveSession {
                 } catch (RuntimeException | Error error) {
                     if (!closed && engineError == null) recordEngineError(error);
                 } finally {
-                    executionFinished = true;
+                    executionFinished.complete(null);
                 }
             }
         }, (decisionJournal == null ? "mana-brew-forge-" : "Game-mana-brew-forge-") + sessionId);
@@ -392,7 +393,7 @@ public final class ManaBrewInteractiveSession {
     }
 
     public boolean isGameOver() {
-        return game != null && game.isGameOver() && (gameThread == null || executionFinished);
+        return game != null && game.isGameOver() && (gameThread == null || executionFinished.isDone());
     }
 
     public long getStateRevision() {
@@ -477,9 +478,11 @@ public final class ManaBrewInteractiveSession {
         return decisionJournal != null;
     }
 
+    private static final String NO_LIVE_JOURNAL = "replay snapshots require a live threaded journal session";
+
     public String exportReplaySnapshot(final String history) {
         if (decisionJournal == null || decisionJournal.isAbandoned() || bridge != null || closed || game.isGameOver()) {
-            throw new IllegalStateException("replay snapshots require a live threaded journal session");
+            throw new IllegalStateException(NO_LIVE_JOURNAL);
         }
         return awaitSnapshotRequest(history);
     }
@@ -495,10 +498,19 @@ public final class ManaBrewInteractiveSession {
     }
 
     private String awaitSnapshotRequest(final String history) {
-        final var result = new java.util.concurrent.CompletableFuture<String>();
+        final var result = new CompletableFuture<String>();
         actions.offer(new QueuedAction(null, history == null ? null : JsonParser.parseString(history).getAsJsonObject(), result));
         try {
-            return result.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            // The last human can concede without another prompt to service the queued snapshot.
+            final Object outcome = CompletableFuture.anyOf(result, executionFinished)
+                    .get(30, java.util.concurrent.TimeUnit.SECONDS);
+            if (outcome instanceof String snapshot) {
+                return snapshot;
+            }
+            if (!isGameOver()) {
+                throw new IllegalStateException("game thread stopped before replay snapshot");
+            }
+            throw new IllegalStateException(NO_LIVE_JOURNAL);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("snapshot interrupted", error);

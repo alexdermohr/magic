@@ -39,7 +39,7 @@ Deck
 1 Clock of Omens
 1 Idol of Oblivion
 1 Lightning Greaves
-1 Mox Opal
+1 Moonsnare Prototype
 1 Myr Turbine
 1 Mystic Forge
 1 Patchwork Banner

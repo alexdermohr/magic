@@ -50,7 +50,7 @@
 1 Teferi's Protection
 1 Akroma's Will
 1 Raise the Palisade
-1 Demonic Tutor
+1 Unmarked Grave
 1 Entomb
 1 Buried Alive
 1 Crib Swap

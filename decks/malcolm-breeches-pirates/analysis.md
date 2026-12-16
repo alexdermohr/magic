@@ -933,3 +933,10 @@ Die historischen Kartenstände aus V1 bis V7 bleiben unverändert im Deckordner.
 - Springleaf Drum, Kartentext und Oracle-Regelhinweis vom 07.08.2020: https://mtg.wtf/card/ecl/260/Springleaf-Drum
 - Daring Piracy, Oracle-Text und Commander-Legalität: https://mtg.wtf/card/j22/33/Daring-Piracy
 - Commander-Piraten-Synergien (Nutzerdecks, keine Regelnachweise): https://edhrec.com/commanders/breeches-brazen-plunderer-malcolm-keen-eyed-navigator/pirates
+
+
+## Commander-Update 2026-12-14 (Clash)
+
+- Mana Drain → Counterspell: Universeller Counter; Treasure-Motor liefert Ramp.
+
+100 Karten, Singleton und Game-Changer-Kartengrenzen nach datierter Regelbasis geprüft; die alte Liste bleibt byteidentisch erhalten. Scryfall hat alle neuen Karten am 14.12.2026 als Commander-legal gemeldet, einschließlich Griselbrand und Sylvan Primordial. Vollständige Oracle-/Kombinationsprüfung und Spielabnahme getrennt dokumentieren; kein behaupteter Winrate-Nachweis.

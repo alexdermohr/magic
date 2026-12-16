@@ -91,7 +91,7 @@ Deck
 1 Marsh Flats
 1 Windswept Heath
 1 Wooded Foothills
-1 Ancient Tomb
+1 Seachrome Coast
 1 Otawara, Soaring City
 1 Eiganjo, Seat of the Empire
 1 Arena of Glory

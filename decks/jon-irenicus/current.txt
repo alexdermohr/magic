@@ -55,7 +55,7 @@
 1 Skullclamp
 1 Feed the Swarm
 1 Deadly Rollick
-1 Mana Drain
+1 Counterspell
 1 Arcane Denial
 1 Swan Song
 1 Pongify

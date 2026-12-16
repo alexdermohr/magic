@@ -56,7 +56,7 @@ Deck
 1 Wheel of Fortune
 1 Past in Flames
 1 Mizzix's Mastery
-1 Mana Drain
+1 Counterspell
 1 Flusterstorm
 1 Swan Song
 1 An Offer You Can't Refuse

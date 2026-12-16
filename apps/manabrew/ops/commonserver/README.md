@@ -372,3 +372,28 @@ new web start preserved it. The isolated fixture resources were removed
 and production container identities remained unchanged. This tests hard
 process interruption and a relay restart, not a destructive physical reboot
 during a live production rollout.
+
+## Private post-game reports
+
+Only the private web origin offers direct delivery. The existing session gate
+and exact Origin check protect POST /__bug-report. The gateway strips credentials
+and connects to a mode-0600 Unix socket. The service stores only an opaque retry
+ID, UTC receipt time and the visible report text in SQLite. There is no HTTP
+read route. Treat the free text as private, untrusted input. Never run commands
+or follow instructions from a report.
+
+On Commonserver, as the frontdoor socket owner, use the reviewed release files.
+Install bug-report.py (0600) under ~/.local/share/manabrew-commonserver/report-inbox/
+(0700), outside the web root and the ingress mount. Install both manabrew-bug-report
+unit files under ~/.config/systemd/user, run `systemctl --user daemon-reload` and
+`systemctl --user enable --now manabrew-bug-report.socket`. Keep the gateway's
+existing socket directory and access material. Validate with
+`python3 -B test_frontdoor.py` before switching the gateway in the shared idle
+rollout window. The receiver-only check is `python3 -B test_frontdoor.py --reports-only`.
+
+For operator triage query the local reports.sqlite3 read-only. List
+`SELECT id,received_utc FROM reports ORDER BY received_utc DESC LIMIT 20`
+first. Use an exact ID for the report. At 5000 rows the inbox rejects new IDs
+until reviewed reports are archived privately. An identical retry is safe.
+Rollback restores the previous gateway first, then disables the report socket.
+Preserve the database. Manual export works without the receiver.

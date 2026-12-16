@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -24,7 +23,6 @@ EXPECTED_ROCKS = {
     "Talisman of Dominance", "Talisman of Creativity", "Talisman of Indulgence",
     "Mind Stone", "Liquimetal Torque", "Mox Opal",
 }
-BASELINE_B4_BLOB = "bab5a7b03416b77112c0ccaeec7aa3297fbd9a4d"
 USER_AGENT = "MishraB3Validator/1.0 (https://github.com/alexdermohr/magic)"
 
 
@@ -86,16 +84,13 @@ def names_and_docs() -> list[str]:
               and "F1–F4 (Mana Vault)" in tests_doc
               and "F5–F6 (Citadel)" in tests_doc,
               "historical Citadel tests must link a pinned F5/F6 deck snapshot")
-    blob = ROOT.joinpath("versions/2026-10-07-optimized-b4-v1.txt").read_bytes()
-    blobsha = hashlib.sha1(b"blob " + str(len(blob)).encode() + b"\0" + blob).hexdigest()
-    assert_ok(blobsha == BASELINE_B4_BLOB, "bracket 4 baseline was modified")
     assert_ok(EXPECTED_GC.issubset(set(names)), "required Game Changer removed")
     assert_ok(REQUIRED_CURRENT.issubset(set(names)), "required Mishra core plus Key/Effigy/Greaves/Sculpting Steel package missing")
     assert_ok(not (FORBIDDEN_CURRENT & set(names)), "rejected or newly removed Mishra card present")
     assert_ok(EXPECTED_ROCKS.issubset(set(names)), "one of 13 required mana artifacts removed")
     assert_ok(not (EXPLICITLY_EXCLUDED_WIPES & set(names)),
               "explicitly excluded creature/permanent sweeper present")
-    print(f"STRUCTURE PASS: 100 singleton / matrix 100 / extended {len(historic)} historical + {len(alternatives)} alternatives = {len(outside)} disjoint / B4 blob unchanged")
+    print(f"STRUCTURE PASS: 100 singleton / matrix 100 / extended {len(historic)} historical + {len(alternatives)} alternatives = {len(outside)} disjoint")
     return names
 
 

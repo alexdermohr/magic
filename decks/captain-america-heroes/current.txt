@@ -61,7 +61,7 @@
 1 Ripples of Potential
 1 Akroma's Will
 1 Flawless Maneuver
-1 Mana Drain
+1 Dovin's Veto
 1 Avengers Tower
 1 Command Tower
 1 Exotic Orchard

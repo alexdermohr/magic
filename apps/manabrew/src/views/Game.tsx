@@ -1,3 +1,4 @@
+import { BugReportModal } from "@/components/game/modals/BugReportModal";
 import { CombatBreakdownModal } from "@/components/game/modals/CombatBreakdownModal";
 import { locateVisibleZone, visibleZoneCards, zoneLocationKey } from "@/lib/zoneView";
 import { useGameStore } from "@/stores/useGameStore";
@@ -279,6 +280,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   const relinquishedPriority = useGameStore((s) => s.relinquishedPriority);
   const debugInfo = useGameStore((s) => s.debugInfo);
   const fatalError = useGameStore((s) => s.fatalError);
+  const gameInstanceId = useGameStore((s) => s.gameInstanceId);
   const engineCrash = useGameStore((s) => s.engineCrash);
   const isMultiplayer = useGameStore((s) => s.isMultiplayer);
   const isHost = useGameStore((s) => s.isHost);
@@ -380,6 +382,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   const [restoreTarget, setRestoreTarget] = useState<CheckpointDto | null>(null);
   const closeRestoreModal = useCallback(() => setRestoreTarget(null), []);
   const [repeatModalOpen, setRepeatModalOpen] = useState(false);
+  const bugReport = useRef<(() => void) | null>(null);
   const [combatDetailsOpen, setCombatDetailsOpen] = useState(false);
   const [introDone, setIntroDone] = useState(false);
   const handleLoadingComplete = useCallback(() => setIntroDone(true), []);
@@ -2636,6 +2639,7 @@ export default function Game({ exitTo }: GameProps = {}) {
           busy: postGame.busy,
           onPlayAgain: postGame.onPlayAgain,
           onChangeDeck: postGame.onChangeDeck,
+          onReportBug: () => bugReport.current?.(),
           onHome: postGame.onHome,
         }
       : null,
@@ -2942,6 +2946,16 @@ export default function Game({ exitTo }: GameProps = {}) {
           boardSurfaceEl,
         )}
 
+      {promptOverlaySpec.gameOver && (
+        <BugReportModal
+          key={gameInstanceId}
+          ref={bugReport}
+          round={promptOverlaySpec.gameOver.turn}
+          players={gameView.players.length}
+          multiplayer={postGame.multiplayer}
+          crashed={!!engineCrash}
+        />
+      )}
       {postGame.deckPickerOpen && (
         <CreateGameDialog
           open
