@@ -2,6 +2,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -42,6 +43,53 @@ class ReleaseTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.old, self.old_sha = make_release(self.root, OLD)
         self.new, self.sha = make_release(self.root, NEW)
+
+    def test_completed_diagnostics_are_not_recovery_state(self):
+        node = release.FORGE_NODES[0]
+        folder = self.root / ("recovery-" + node.removeprefix(release.FORGE_NODE_PREFIX))
+        folder.mkdir(mode=0o700)
+        # Model the production uid/gid even on runners with a different login.
+        real_stat = Path.stat
+
+        def owned(path, *args, **kwargs):
+            st = real_stat(path, *args, **kwargs)
+            if folder in path.parents or path == folder:
+                return os.stat_result((*st[:4], 1000, 1000, *st[6:]))
+            return st
+
+        owner = patch.object(Path, "stat", owned)
+        owner.start()
+        self.addCleanup(owner.stop)
+        identity = folder / "host.identity"
+        identity.write_bytes(b"identity")
+        identity.chmod(0o600)
+        audit = folder / "decision-audit-v1"
+        audit.mkdir(mode=0o700)
+        game, segment = OLD[:8] + "-1111-4111-8111-" + OLD[:12], NEW[:8] + "-2222-4222-8222-" + NEW[:12]
+        archive = audit / f"audit-{game}_{segment}.jsonl"
+        header = dict(schema=1, game_id=game, segment=segment, archive_complete=True, records=1)
+        archive.write_text(json.dumps(header) + "\n{}\n")
+        archive.chmod(0o600)
+        with patch.object(release, "docker", return_value="PID COMMAND\n1 node"):
+            self.assertEqual(release.host_identity(self.root, node, True), release.digest(identity))
+        self.assertTrue(archive.exists())
+        for unexpected in [folder / "retained.journal", folder / "unknown", audit / "partial.tmp"]:
+            unexpected.touch()
+            with self.assertRaises(RuntimeError):
+                release.host_identity(self.root, node, False)
+            unexpected.unlink()
+        archive.write_text(json.dumps(dict(header, archive_complete=False)) + "\n")
+        with self.assertRaises(RuntimeError):
+            release.host_identity(self.root, node, False)
+        archive.unlink()
+        archive.symlink_to(identity)
+        with self.assertRaises(RuntimeError):
+            release.host_identity(self.root, node, False)
+        archive.unlink()
+        audit.rmdir()
+        audit.symlink_to(self.root)
+        with self.assertRaises(RuntimeError):
+            release.host_identity(self.root, node, False)
 
     def pending_web(self):
         release.begin_recovery(self.root, {"kind": "web", "oldId": "old",
