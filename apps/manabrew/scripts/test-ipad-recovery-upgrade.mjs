@@ -39,7 +39,7 @@ const filesFor = (release) => ({
     decks: [{
       id: "github:alexdermohr/magic:fixture",
       slug: "fixture",
-      sourceHash: "fixture-revision",
+      sourceHash: "a".repeat(64),
       deck: { name: "Fixture", format: "commander", cards: [], commanders: [] },
     }],
   }),

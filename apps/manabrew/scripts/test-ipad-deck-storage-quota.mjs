@@ -1,13 +1,18 @@
 // node --experimental-strip-types scripts/test-ipad-deck-storage-quota.mjs [personal-decks.json]
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { readDeckStorage, writeDeckStorage } from "../src/lib/deckStorageCodec.ts";
+import { dirname, join } from "node:path";
+import {
+  readDeckStorage,
+  syncPersonalDecks,
+  writeDeckStorage,
+} from "../src/lib/deckStorageCodec.ts";
 
 const path = process.argv[2] ?? "dist/personal-decks.json";
 const personal = JSON.parse(readFileSync(path, "utf8"));
-assert.equal(personal.decks.length, 44, "Exercise the published full collection");
+assert.ok(personal.decks.length >= 44, "Exercise at least the original full collection");
 const decks = personal.decks.map(({ sourceHash, slug, ...entry }) => entry);
-const serial = JSON.stringify({ state: { savedDecks: decks }, version: 8 });
+const serial = JSON.stringify({ state: { savedDecks: decks.slice(0, 44) }, version: 8 });
 assert(serial.length * 2 > 5 * 1024 * 1024, "Fixture must exceed Safari-like quota");
 
 const limit = 5 * 1024 * 1024;
@@ -109,7 +114,7 @@ assert.equal(
 console.log(
   "IPAD_DECK_QUOTA_PASS",
   JSON.stringify({
-    publishedDecks: decks.length,
+    quotaReferenceDecks: 44,
     rawUtf16Bytes: serial.length * 2,
     compactUtf16Bytes: compact.length * 2,
     legacyReadable: true,
@@ -118,3 +123,67 @@ console.log(
     corruptReadProtected: true,
   }),
 );
+
+const key = "manabrew-deck-storage";
+const marker = "manabrew-ipad-imported-version";
+const baseline = "manabrew-github-deck-baselines-v2";
+const manifest = JSON.parse(readFileSync(join(dirname(path), "offline-assets.json"), "utf8"));
+const payload = readFileSync(path);
+const request = () => new Response(payload);
+globalThis.fetch = request;
+const local = { id: "local:unchanged", deck: { name: "Private", cards: [] } };
+const edited = structuredClone(decks[0]);
+edited.deck.description = "edited by owner";
+const partial = JSON.stringify({ state: { savedDecks: [edited, local] }, version: 8 });
+memory.set(key, partial);
+memory.set(marker, manifest.version);
+const original = memory.get(key);
+globalThis.fetch = () => new Response(payload.subarray(0, payload.length - 1));
+await assert.rejects(syncPersonalDecks(manifest), /Version/);
+assert.equal(memory.get(key), original);
+globalThis.fetch = request;
+memory.set("another", "z".repeat(limit / 2));
+await assert.rejects(syncPersonalDecks(manifest));
+assert.equal(memory.get(key), original);
+assert.equal(memory.has(baseline), false);
+memory.delete("another");
+const result = await syncPersonalDecks(manifest);
+assert.equal(result.preserved, 1);
+const saved = JSON.parse(readDeckStorage(key)).state.savedDecks;
+assert.deepEqual(
+  saved.find((entry) => entry.id === local.id),
+  local,
+);
+assert.equal(
+  saved.find((entry) => entry.id.startsWith("local-github:")).deck.description,
+  "edited by owner",
+);
+const hashes = JSON.parse(memory.get(baseline));
+assert.equal(Object.keys(hashes).length, personal.decks.length);
+for (const { id, deck, sourceHash } of personal.decks) {
+  const match = saved.filter((entry) => entry.id === id);
+  assert.equal(match.length, 1);
+  assert.deepEqual(match[0].deck, deck);
+  assert.equal(hashes[id].sourceHash, sourceHash);
+}
+const complete = memory.get(key);
+assert.ok(
+  limit - complete.length * 2 > 2 * 1024 * 1024,
+  "Full catalog and protected local decks leave 2 MiB for edits",
+);
+const again = await syncPersonalDecks(manifest);
+assert.equal(again.added + again.updated + again.preserved, 0);
+assert.equal(memory.get(key), complete);
+const restored = JSON.parse(readDeckStorage(key));
+restored.state.savedDecks.find((entry) => entry.id === decks[1].id).deck.description =
+  "changed despite current baseline";
+restored.state.savedDecks = restored.state.savedDecks.filter((entry) => entry.id !== decks[2].id);
+writeDeckStorage(key, JSON.stringify(restored));
+const repair = await syncPersonalDecks(manifest);
+assert.equal(repair.added, 2);
+assert.equal(repair.preserved, 1);
+const repaired = JSON.parse(readDeckStorage(key)).state.savedDecks;
+assert.ok(repaired.some((entry) => entry.deck.description === "changed despite current baseline"));
+for (const original of decks)
+  assert.deepEqual(repaired.find((entry) => entry.id === original.id).deck, original.deck);
+console.log("GITHUB_DECK_REPAIR_PASS", JSON.stringify({ result, again, repair }));

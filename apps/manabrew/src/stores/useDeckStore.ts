@@ -8,7 +8,7 @@ import type { PlaymatSettings } from "@/protocol/game";
 import type { DeckEditorMetadata, EditorDeck } from "@/types/manabrew";
 import type { ScryfallCard } from "@/types/scryfall";
 import { STORAGE_KEYS, DEFAULT_DECK_NAME, DEFAULT_IMPORT_NAME } from "@/lib/constants";
-import { readDeckStorage, writeDeckStorage } from "@/lib/deckStorageCodec";
+import { readDeckStorage, syncPersonalDecks, writeDeckStorage } from "@/lib/deckStorageCodec";
 import { hasPendingEditorPublication } from "@/lib/authReturn";
 import { migrateDeck, completeDeckMigrations } from "@/migrations/deck";
 import {
@@ -762,7 +762,7 @@ export const useDeckStore = create<DeckState>()(
             { id, deck: normalizeDeck(deck), savedAt: Date.now() },
           ];
           try {
-            localStorage.setItem(
+            writeDeckStorage(
               STORAGE_KEYS.DECK,
               JSON.stringify({
                 state: persistedDeckState({ ...state, savedDecks }),
@@ -1455,3 +1455,51 @@ export const useDeckStore = create<DeckState>()(
     { name: "deck", enabled: import.meta.env.DEV },
   ),
 );
+
+export async function refreshPersonalDecks(active: () => boolean) {
+  if (!deckPersistReady || hasPendingEditorPublication()) return;
+  const snapshot = useDeckStore.getState().savedDecks;
+  const initial = localStorage.getItem(STORAGE_KEYS.DECK);
+  const suffix = "?__offline_fetch=1";
+  let query = suffix;
+  let response: Response;
+  try {
+    response = await fetch("/offline-assets.json" + suffix, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    query = "";
+    response = await fetch("/offline-assets.json", { cache: "no-store" });
+  }
+  if (response.status === 404) return;
+  if (!response.ok) throw new Error("Offline-Manifest nicht erreichbar.");
+  if (!(response.headers.get("content-type") ?? "").includes("json")) return;
+  const manifest = await response.json();
+  if (!manifest.files?.some((file: { url: string }) => file.url === "/personal-decks.json")) {
+    if (localStorage.getItem("manabrew-ipad-imported-version"))
+      throw new Error("Deckkatalog fehlt.");
+    return;
+  }
+  if (!active()) return;
+  await syncPersonalDecks(manifest, query, (entries, write, changed) => {
+    const state = useDeckStore.getState();
+    if (
+      !active() ||
+      state.savedDecks !== snapshot ||
+      state.currentDeckId ||
+      state.migrationError ||
+      !deckPersistReady ||
+      hasPendingEditorPublication() ||
+      localStorage.getItem(STORAGE_KEYS.DECK) !== initial
+    )
+      throw new Error("Deckabgleich wegen zwischenzeitlicher Änderung abgebrochen.");
+    if (!changed) return write();
+    const savedDecks = (entries as unknown as SavedDeck[]).map((entry) => ({
+      ...entry,
+      deck: normalizeDeck(dropInlinePlaymat(migrateDeck(entry.deck))),
+    }));
+    write();
+    publishSavedDecks([...savedDecks, ...snapshot.filter((entry) => entry.accountDeckId)]);
+  });
+}

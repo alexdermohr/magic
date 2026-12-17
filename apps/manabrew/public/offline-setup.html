@@ -71,7 +71,7 @@
   </section>
 </main>
 <script type="module">
-import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
+import * as deckCodec from "/deck-storage-codec.js";
 (() => {
   const $ = (id) => document.getElementById(id);
   const prefix = "manabrew-ipad-offline-";
@@ -466,144 +466,12 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
     return { ready: true, bytes };
   }
 
-  async function deckHash(deck) {
-    const stable = { ...deck };
-    delete stable.version;
-    for (const field of ["attractions", "contraptions", "schemes", "planes"]) {
-      if (Array.isArray(stable[field]) && stable[field].length === 0) delete stable[field];
-    }
-    const editor = stable.editor;
-    if (editor && Object.keys(editor).length === 3 && editor.version === 1 &&
-        Array.isArray(editor.tags) && editor.tags.length === 0 &&
-        Array.isArray(editor.layouts) && editor.layouts.length === 0) {
-      delete stable.editor;
-    }
-    const bytes = new TextEncoder().encode(JSON.stringify(stable));
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  }
-
-  // Older offline releases had full-card scans in art_crop and did not store
-  // GitHub import baselines. Correct only that known metadata defect: a user
-  // edit, changed printing, or any other deck difference must still be kept.
-  function normalizeLegacyArtwork(currentDeck, generatedDeck) {
-    const normalized = JSON.parse(JSON.stringify(currentDeck));
-    let corrected = 0;
-    for (const group of ["cards", "commanders", "sideboard", "maybeboard",
-                         "companions", "attractions", "contraptions", "schemes", "planes"]) {
-      const oldCards = normalized[group];
-      const freshCards = generatedDeck[group];
-      if (!Array.isArray(oldCards) || !Array.isArray(freshCards) ||
-          oldCards.length !== freshCards.length) continue;
-      for (let index = 0; index < oldCards.length; index++) {
-        const oldCard = oldCards[index];
-        const freshCard = freshCards[index];
-        for (const [oldFace, newFace] of [[oldCard, freshCard],
-                                         [oldCard?.backFace, freshCard?.backFace]]) {
-          const oldUris = oldFace?.uris;
-          const freshUris = newFace?.uris;
-          if (!oldUris || !freshUris || !oldUris.normal ||
-              oldUris.normal !== freshUris.normal ||
-              oldUris.art_crop !== oldUris.normal ||
-              typeof freshUris.art_crop !== "string" ||
-              freshUris.art_crop === freshUris.normal) continue;
-          oldUris.art_crop = freshUris.art_crop;
-          corrected++;
-        }
-      }
-    }
-    return corrected ? normalized : null;
-  }
-
-  async function installPersonalDecks() {
-    const response = await fetch("/personal-decks.json");
-    if (!response.ok) throw new Error("Persönliche Deckdatei fehlt (HTTP " + response.status + ")");
-    const personal = await response.json();
-    if (!Array.isArray(personal.decks) || personal.decks.length === 0) {
-      throw new Error("Persönliche Deckdatei ist leer oder fehlerhaft");
-    }
-    const key = "manabrew-deck-storage";
-    const raw = readDeckStorage(key);
-    const persisted = raw ? JSON.parse(raw) : { state: {}, version: 8 };
-    if (!persisted || typeof persisted !== "object" ||
-        !persisted.state || typeof persisted.state !== "object") {
-      throw new Error("Vorhandener Deckspeicher ist nicht lesbar und wurde nicht überschrieben");
-    }
-    const saved = persisted.state.savedDecks ?? [];
-    if (!Array.isArray(saved)) throw new Error("Vorhandener Deckspeicher hat ein unerwartetes Format");
-    const baselineKey = "manabrew-github-deck-baselines-v2";
-    let baselines = {};
-    try {
-      baselines = JSON.parse(localStorage.getItem(baselineKey) || "{}");
-      if (!baselines || typeof baselines !== "object" || Array.isArray(baselines)) baselines = {};
-    } catch {
-      baselines = {};
-    }
-    const existing = new Map(saved.map((entry) => [entry.id, entry]));
-    const replacements = new Map();
-    const additions = [];
-    let protectedCount = 0;
-    for (const { sourceHash, slug, ...entry } of personal.decks) {
-      if (typeof sourceHash !== "string" || !entry.id.startsWith("github:alexdermohr/magic:")) continue;
-      const current = existing.get(entry.id);
-      const sourceDeckHash = await deckHash(entry.deck);
-      if (!current) {
-        additions.push(entry);
-        baselines[entry.id] = { sourceHash, deckHash: sourceDeckHash };
-        continue;
-      }
-      if (current.accountDeckId) continue;
-      const baseline = baselines[entry.id];
-      const currentHash = await deckHash(current.deck);
-      if (!baseline) {
-        if (currentHash === sourceDeckHash) {
-          baselines[entry.id] = { sourceHash, deckHash: sourceDeckHash };
-        } else {
-          // Infer no baseline only when correcting historical full-scan art
-          // makes every other persisted field match the generated source.
-          const normalized = normalizeLegacyArtwork(current.deck, entry.deck);
-          if (normalized && (await deckHash(normalized)) === sourceDeckHash) {
-            replacements.set(entry.id, { ...current, deck: entry.deck, savedAt: Date.now() });
-            baselines[entry.id] = { sourceHash, deckHash: sourceDeckHash };
-          } else {
-            protectedCount++;
-          }
-        }
-        continue;
-      }
-      // An unchanged decklist can still ship corrected card images or metadata.
-      if (baseline.sourceHash === sourceHash && baseline.deckHash === sourceDeckHash) continue;
-      if (currentHash === baseline.deckHash) {
-        replacements.set(entry.id, { ...current, deck: entry.deck, savedAt: Date.now() });
-        baselines[entry.id] = { sourceHash, deckHash: sourceDeckHash };
-      } else {
-        protectedCount++;
-      }
-    }
-    if (additions.length || replacements.size) {
-      const next = {
-        ...persisted,
-        state: {
-          ...persisted.state,
-          savedDecks: [...saved.map((entry) => replacements.get(entry.id) ?? entry), ...additions],
-        },
-      };
-      writeDeckStorage(key, JSON.stringify(next));
-    }
-    localStorage.setItem(baselineKey, JSON.stringify(baselines));
-    const installed = saved.length + additions.length;
-    $("decks").textContent = personal.decks.length + " GitHub-Commander-Decks bereit · " +
-      additions.length + " neu · " + replacements.size + " aus GitHub aktualisiert · " +
-      protectedCount + " lokale Anpassungen geschützt · " + installed + " insgesamt";
-    return true;
-  }
-
   // An offline upgrade may replace repository decks without replacing locally
   // edited decks. Keep their old local /a/ images before deleting older package
   // caches; blindly deleting the caches makes retained cards lose their art.
   async function preserveSavedDeckArtwork(cache, previousCaches, files) {
     if (previousCaches.length === 0) return { copied: 0, missing: 0 };
-    const raw = readDeckStorage("manabrew-deck-storage");
+    const raw = deckCodec.readDeckStorage("manabrew-deck-storage");
     if (!raw) return { copied: 0, missing: 0 };
     const saved = JSON.parse(raw)?.state?.savedDecks;
     if (!Array.isArray(saved)) throw new Error("Bestehende Deckdaten für die Bildmigration ungültig.");
@@ -642,16 +510,15 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
     return { copied, missing };
   }
 
-  async function ensurePersonalDecks(force = false) {
-    const importKey = "manabrew-ipad-imported-version";
-    if (!force && localStorage.getItem(importKey) === manifest.version &&
-        localStorage.getItem("manabrew-deck-storage")) {
-      $("decks").textContent = "Persönliche GitHub-Decks für diese Version bereits installiert.";
-      return true;
-    }
-    const installed = await installPersonalDecks();
-    if (installed) localStorage.setItem(importKey, manifest.version);
-    return installed;
+  async function ensurePersonalDecks() {
+    // An older service worker may still serve its original bootstrap module.
+    const codec = deckCodec.syncPersonalDecks ? deckCodec :
+      await import("/deck-storage-codec.js?__offline_fetch=1");
+    const {count, added, updated, preserved, total} = await codec.syncPersonalDecks(manifest);
+    $("decks").textContent = count + " GitHub-Commander-Decks bereit · " +
+      added + " neu · " + updated + " aus GitHub aktualisiert · " +
+      preserved + " lokale Anpassungen geschützt · " + total + " insgesamt";
+    return true;
   }
 
   async function testForge() {
@@ -908,7 +775,7 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
         report("Programmdateien vollständig offline gespeichert", fmt(total) + " in " + manifest.files.length + " Dateien. Dies bestätigt noch kein erfolgreiches Forge-Spiel auf iPadOS.");
         let personalReady = false;
         try {
-          personalReady = await ensurePersonalDecks(forceVerification);
+          personalReady = await ensurePersonalDecks();
         } catch (error) {
           $("decks").textContent = "Deckimport fehlgeschlagen: " + String(error) +
             ". Vorhandene Decks wurden nicht verändert.";
@@ -1050,7 +917,7 @@ import { readDeckStorage, writeDeckStorage } from "/deck-storage-codec.js";
       }
       let personalReady = false;
       try {
-        personalReady = await ensurePersonalDecks(true);
+        personalReady = await ensurePersonalDecks();
       } catch (error) {
         $("decks").textContent = "Deckimport fehlgeschlagen: " + String(error) +
           ". Die Programmdateien sind trotzdem gespeichert.";
