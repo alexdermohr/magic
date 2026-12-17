@@ -566,12 +566,20 @@ QUALIFIED_WEBIMAGE = {
 }
 
 
-def reviewed_web_base(plan, relay):
+# #350 only changes the local diagnostic projection. The old and new audit
+# must both match. All other runtime deltas still need their own review.
+COMBAT_AUDIT = "apps/manabrew/manabrew-rs/crates/self-hosted-node/src/engine_backend/java_backend/decision_audit.rs"
+COMBAT_AUDIT_DIGESTS = (
+    "c069272a7d8d594075ab33251ef7a976cd29e7c1d307cd72ff9988b0f96344c3",
+    "6d25d60db9dc93bc6f9a68330b34cedb0c57d2c645d2152eff6c493ea831b630",
+)
+
+
+def reviewed_engine_base(plan, relay):
     live = plan.get("live", {})
     nodes = live.get("nativeNodes", {})
     info = live.get("webBuildInfo") or {}
     return (relay.get("sourceCommit") == RELAY_SOURCE and relay.get("imageId") == QUALIFIED_RELAY
-            and plan.get("components") in ("web", "none")
             and plan.get("webImageSourceChanged") is False
             and bool(nodes) and all(node.get("sourceCommit") == QUALIFIED_ENGINE
                                     and node.get("imageId") == QUALIFIED_NATIVE
@@ -582,11 +590,19 @@ def reviewed_web_base(plan, relay):
 def routine_compatible(source, target, relay, tool, plan=None):
     baseline = relay["sourceCommit"]
     paths = tool["changes_since"](source, baseline, target)
-    if plan and plan.get("sourceCommit") == target and reviewed_web_base(plan, relay):
+    if plan and plan.get("sourceCommit") == target and reviewed_engine_base(plan, relay):
         # changes_since checks ancestry. Future protocol or unreviewed
         # client deltas still defer, including a revert to older contents.
         baseline = REVIEWED_WEB
         paths = tool["changes_since"](source, baseline, target)
+        if plan.get("components") in ("both", "native"):
+            if COMBAT_AUDIT not in paths or not tool["reviewed_transition"](
+                    source, baseline, target, COMBAT_AUDIT, COMBAT_AUDIT_DIGESTS):
+                return False
+            return all(tool["impact"](path, source, baseline, target) <= {"web", "decks"}
+                       for path in paths if path != COMBAT_AUDIT)
+        if plan.get("components") not in ("web", "none"):
+            return False
     return not any("relay-review" in tool["impact"](p, source, baseline, target) for p in paths)
 
 
