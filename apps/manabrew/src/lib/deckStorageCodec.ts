@@ -330,7 +330,7 @@ export async function syncPersonalDecks(
           deck: {
             ...current.deck,
             name:
-              current.deck.name === deck.name ? current.deck.name + " (lokal)" : current.deck.name,
+              current.deck.name === deck.name ? current.deck.name + " (local)" : current.deck.name,
           },
         };
         if (persisted.state.currentDeckId === id) persisted.state.currentDeckId = localId;
