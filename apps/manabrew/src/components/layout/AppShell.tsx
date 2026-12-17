@@ -1,3 +1,5 @@
+import { toast } from "sonner";
+import { refreshPersonalDecks } from "@/stores/useDeckStore";
 import { useCallback, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { isCollectionRecognitionAvailable, isFeatureEnabled } from "@/featureFlags";
@@ -141,6 +143,35 @@ export function AppShell() {
   useGameSessionResume();
   const forgeResume = useForgeAutoResume();
   const forgeResumeBlocking = forgeResume.phase === "checking" || forgeResume.phase === "restoring";
+  useEffect(() => {
+    if (
+      pathname !== ROUTES.LOBBY ||
+      isGameActive ||
+      forgeResume.phase !== "idle" ||
+      peekActiveGameSession() ||
+      window.location.protocol === "tauri:"
+    )
+      return;
+    let active = true;
+    const available = () =>
+      active && !useGameStore.getState().isGameActive && !peekActiveGameSession();
+    const refresh = () => {
+      if (!available()) return;
+      void refreshPersonalDecks(available).catch(() => {
+        if (available())
+          toast.error("Could not sync all GitHub decks.", {
+            id: "github-deck-sync",
+            action: { label: "Retry", onClick: refresh },
+          });
+      });
+    };
+    refresh();
+    window.addEventListener("online", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("online", refresh);
+    };
+  }, [pathname, isGameActive, forgeResume.phase]);
   const offlineRelease = useOfflineReleaseStatus(location.key);
   const offlineUpdateAvailable = offlineRelease.installed && offlineRelease.available &&
     offlineRelease.installed !== offlineRelease.available;

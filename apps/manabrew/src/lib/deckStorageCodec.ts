@@ -136,3 +136,225 @@ export function writeDeckStorage(name: string, json: string): void {
   }
   localStorage.setItem(name, compact);
 }
+
+type Artwork = { uris?: { normal?: string; art_crop?: string }; backFace?: Artwork };
+type CatalogDeck = Record<string, unknown> & {
+  name: string;
+  cards: Artwork[];
+  commanders: Artwork[];
+  editor?: { version: number; tags: unknown[]; layouts: unknown[] };
+};
+type LocalEntry = { id: string; deck: CatalogDeck; savedAt: number; accountDeckId?: string };
+type DeckManifest = { version: string; files: { url: string; bytes: number; sha256: string }[] };
+
+async function sha256(bytes: Uint8Array<ArrayBuffer>) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function deckHash(deck: CatalogDeck) {
+  const stable = { ...deck };
+  delete stable.version;
+  for (const field of ["attractions", "contraptions", "schemes", "planes"]) {
+    if (Array.isArray(stable[field]) && stable[field].length === 0) delete stable[field];
+  }
+  const editor = stable.editor;
+  if (
+    editor &&
+    Object.keys(editor).length === 3 &&
+    editor.version === 1 &&
+    Array.isArray(editor.tags) &&
+    editor.tags.length === 0 &&
+    Array.isArray(editor.layouts) &&
+    editor.layouts.length === 0
+  ) {
+    delete stable.editor;
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(stable));
+  return sha256(bytes);
+}
+
+// Older offline releases had full-card scans in art_crop and did not store
+// GitHub import baselines. Correct only that known metadata defect: a user
+// edit, changed printing, or any other deck difference must still be kept.
+function normalizeLegacyArtwork(currentDeck: CatalogDeck, generatedDeck: CatalogDeck) {
+  const normalized = structuredClone(currentDeck);
+  let corrected = 0;
+  for (const group of [
+    "cards",
+    "commanders",
+    "sideboard",
+    "maybeboard",
+    "companions",
+    "attractions",
+    "contraptions",
+    "schemes",
+    "planes",
+  ]) {
+    const oldCards = normalized[group] as Artwork[] | undefined;
+    const freshCards = generatedDeck[group] as Artwork[] | undefined;
+    if (
+      !Array.isArray(oldCards) ||
+      !Array.isArray(freshCards) ||
+      oldCards.length !== freshCards.length
+    )
+      continue;
+    for (let index = 0; index < oldCards.length; index++) {
+      const oldCard = oldCards[index];
+      const freshCard = freshCards[index];
+      for (const [oldFace, newFace] of [
+        [oldCard, freshCard],
+        [oldCard?.backFace, freshCard?.backFace],
+      ]) {
+        const oldUris = oldFace?.uris;
+        const freshUris = newFace?.uris;
+        if (
+          !oldUris ||
+          !freshUris ||
+          !oldUris.normal ||
+          oldUris.normal !== freshUris.normal ||
+          oldUris.art_crop !== oldUris.normal ||
+          typeof freshUris.art_crop !== "string" ||
+          freshUris.art_crop === freshUris.normal
+        )
+          continue;
+        oldUris.art_crop = freshUris.art_crop;
+        corrected++;
+      }
+    }
+  }
+  return corrected ? normalized : null;
+}
+
+async function loadPersonalCatalog(manifest: DeckManifest) {
+  const files = manifest.files.filter((file) => file.url === "/personal-decks.json");
+  if (files.length !== 1 || !manifest.version)
+    throw new Error("Deckdatei im Manifest fehlt oder ist mehrdeutig.");
+  const [file] = files;
+  const response = await fetch(file.url, { cache: "no-store" });
+  if (!response.ok) throw new Error("Deckdatei nicht verfügbar: " + response.status);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length !== file.bytes || (await sha256(bytes)) !== file.sha256) {
+    throw new Error("Deckdatei passt nicht zur Version.");
+  }
+  const { decks }: { decks: (LocalEntry & { slug: string; sourceHash: string })[] } = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+  );
+  if (!Array.isArray(decks) || !decks.length) throw new Error("Deckdatei ist leer.");
+  const seen = new Set<string>();
+  for (const entry of decks) {
+    if (
+      !entry.slug ||
+      entry.id !== "github:alexdermohr/magic:" + entry.slug ||
+      seen.has(entry.id) ||
+      entry.accountDeckId ||
+      !/^[a-f0-9]{64}$/.test(entry.sourceHash) ||
+      !entry.deck?.name ||
+      !Array.isArray(entry.deck.cards) ||
+      !Array.isArray(entry.deck.commanders)
+    ) {
+      throw new Error("Ungültige oder doppelte GitHub-Deckliste.");
+    }
+    seen.add(entry.id);
+  }
+  return decks;
+}
+
+export async function syncPersonalDecks(
+  manifest: DeckManifest,
+  commit?: (saved: LocalEntry[], write: () => void, changed: boolean) => void,
+) {
+  const decks = await loadPersonalCatalog(manifest);
+  const key = "manabrew-deck-storage";
+  const baselineKey = "manabrew-github-deck-baselines-v2";
+  const before = localStorage.getItem(key);
+  const raw = readDeckStorage(key);
+  const persisted = raw === null ? { state: {}, version: 8 } : JSON.parse(raw);
+  if (
+    !persisted?.state ||
+    typeof persisted.state !== "object" ||
+    Array.isArray(persisted.state) ||
+    !Number.isInteger(persisted.version) ||
+    persisted.version > 8
+  ) {
+    throw new Error("Deckspeicher unbekannt. Keine Änderungen vorgenommen.");
+  }
+  const saved: LocalEntry[] = persisted.state.savedDecks ?? [];
+  if (!Array.isArray(saved)) throw new Error("Gespeicherte Decklisten nicht lesbar.");
+  const baselineRaw = localStorage.getItem(baselineKey);
+  let old: Record<string, { deckHash: string }> = {};
+  try {
+    const value = JSON.parse(baselineRaw ?? "{}");
+    if (value && typeof value === "object" && !Array.isArray(value)) old = value;
+  } catch {
+    /* Missing evidence protects differing decks as local edits. */
+  }
+  const baselines: Record<string, { sourceHash: string; deckHash: string }> = {};
+  const next = saved.slice();
+  const byId = new Map<string, number[]>();
+  saved.forEach(({ id }, index) => {
+    const indices = byId.get(id) ?? [];
+    indices.push(index);
+    byId.set(id, indices);
+  });
+  let added = 0,
+    updated = 0,
+    preserved = 0;
+  for (const { id, deck, savedAt, sourceHash } of decks) {
+    const expected = await deckHash(deck);
+    baselines[id] = { sourceHash, deckHash: expected };
+    const indices = byId.get(id) ?? [];
+    let found = false;
+    for (const index of indices) {
+      const current = saved[index];
+      if (current.accountDeckId)
+        throw new Error("GitHub-ID ist bereits mit einem Konto verbunden.");
+      const actual = await deckHash(current.deck);
+      if (actual === expected && !found) {
+        found = true;
+        continue;
+      }
+      const legacy = !old[id] && normalizeLegacyArtwork(current.deck, deck);
+      if (
+        !found &&
+        (actual === old[id]?.deckHash || (legacy && (await deckHash(legacy)) === expected))
+      ) {
+        next[index] = { ...current, deck, savedAt };
+        found = true;
+        updated++;
+      } else {
+        const localId = "local-github:" + crypto.randomUUID();
+        next[index] = {
+          ...current,
+          id: localId,
+          deck: {
+            ...current.deck,
+            name:
+              current.deck.name === deck.name ? current.deck.name + " (local)" : current.deck.name,
+          },
+        };
+        if (persisted.state.currentDeckId === id) persisted.state.currentDeckId = localId;
+        preserved++;
+      }
+    }
+    if (!found) {
+      next.push({ id, deck, savedAt });
+      added++;
+    }
+  }
+  const write = () => {
+    if (localStorage.getItem(key) !== before || localStorage.getItem(baselineKey) !== baselineRaw)
+      throw new Error("Deckspeicher wurde zwischenzeitlich geändert.");
+    if (added || updated || preserved) {
+      persisted.state.savedDecks = next;
+      writeDeckStorage(key, JSON.stringify(persisted));
+    }
+  };
+  if (commit) commit(next, write, !!(added || updated || preserved));
+  else write();
+  const after = JSON.stringify(baselines);
+  if (baselineRaw !== after) localStorage.setItem(baselineKey, after);
+  if (localStorage.getItem("manabrew-ipad-imported-version") !== manifest.version)
+    localStorage.setItem("manabrew-ipad-imported-version", manifest.version);
+  return { count: decks.length, added, updated, preserved, total: next.length };
+}

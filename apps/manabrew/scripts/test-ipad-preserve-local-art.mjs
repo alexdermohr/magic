@@ -170,11 +170,11 @@ try {
     const generated = (await (await fetch("/personal-decks.json")).json()).decks;
     const cleanSaved = saved.find(entry => entry.id === cleanDeckId);
     const cleanGenerated = generated.find(entry => entry.id === cleanDeckId);
-    const editedSaved = saved.find(entry => entry.id === editedDeckId);
+    const editedSaved = saved.find(entry => entry.id.startsWith("local-github:") && entry.deck.description === localDescription);
     const editedGenerated = generated.find(entry => entry.id === editedDeckId);
     const legacySaved = saved.find(entry => entry.id === legacyDeckId);
     const legacyGenerated = generated.find(entry => entry.id === legacyDeckId);
-    const legacyEditedSaved = saved.find(entry => entry.id === editedLegacyDeckId);
+    const legacyEditedSaved = saved.find(entry => entry.id.startsWith("local-github:") && entry.deck.description === legacyEditedDescription);
     const legacyBaselines = JSON.parse(localStorage.getItem("manabrew-github-deck-baselines-v2") ?? "{}");
     const cropsUpdated = (oldDeck, freshDeck) => !!oldDeck && !!freshDeck &&
       ["cards", "commanders"].every(group => oldDeck.deck[group].length === freshDeck.deck[group].length &&
@@ -202,7 +202,11 @@ try {
         legacyEditedSaved.deck.description === legacyEditedDescription &&
         legacyEditedSaved.deck.cards[0].uris.art_crop ===
           legacyEditedSaved.deck.cards[0].uris.normal &&
-        !legacyBaselines[editedLegacyDeckId],
+        !!legacyBaselines[editedLegacyDeckId] &&
+        [editedDeckId, editedLegacyDeckId].every(id => {
+          const copies = saved.filter(entry => entry.id === id);
+          return copies.length === 1 && JSON.stringify(copies[0].deck) === JSON.stringify(generated.find(entry => entry.id === id).deck);
+        }),
     };
   }, { legacy, imagePath, cleanDeckId: fixture.cleanDeckId,
     editedDeckId: fixture.editedDeckId, localDescription: fixture.localDescription,

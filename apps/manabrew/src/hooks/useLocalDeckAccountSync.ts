@@ -27,6 +27,7 @@ export function useLocalDeckAccountSync() {
         !saved.accountDeckId &&
         !attemptedDeckIdsRef.current.has(saved.id) &&
         !saved.id.startsWith("github:alexdermohr/magic:") &&
+        !saved.id.startsWith("local-github:") &&
         ![...saved.deck.cards, ...(saved.deck.commanders ?? []), ...(saved.deck.sideboard ?? [])].some(
           (card) =>
             Object.values(card.uris ?? {}).some((url) => url?.startsWith("/a/")) ||
