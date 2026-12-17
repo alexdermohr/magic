@@ -252,7 +252,7 @@ def prepare_forge_candidate(root, source, revision, apply=False, *, routine_only
                "relayCompatibilityReview": plan["relayCompatibilityReview"]}
     if apply and routine_only:
         relay = relay_identity(source, tool)
-        if not routine_compatible(source, revision, relay, tool):
+        if not routine_compatible(source, revision, relay, tool, plan):
             return {**summary, "status": "deferred", "relayCompatibilityReview": True,
                     "reason": "relay compatibility review required"}
     if components == "none" or not apply:
@@ -551,11 +551,43 @@ def relay_identity(source, tool):
             "sourceTree": labels[2]}
 
 
-def routine_compatible(source, target, relay, tool):
-    # Prove the existing relay is compatible with the intended source, not
-    # merely with whatever native node happens to be deployed.
-    return not any("relay-review" in tool["impact"](p, source, relay["sourceCommit"], target) for p in
-                   tool["changes_since"](source, relay["sourceCommit"], target))
+# #197: #346 and #347 changed the client only. The deployed relay already
+# passed gameplay with this native image (71c3df3a5f5f5e62008a). Bind the
+# review to the actual engines and the reviewed Git ancestor, never a tag.
+REVIEWED_WEB = "75882a2345c174d3c5a9d2375122504a8c9ac2b5"
+QUALIFIED_ENGINE = "c74524240c55aac47f82f160b7d6b1fda8aa181b"
+QUALIFIED_NATIVE = "sha256:3a6d1379984880a042f9c4e5d4b9dffb2a2e4ec152bdcfde12b6acf43d663a0e"
+QUALIFIED_RELAY = "sha256:37e6141f8a760e7ef2a7bc047818d50f4609874ebf14fb797e885891e4a51127"
+RELAY_SOURCE = "d51a523dcf13cf53203efa1d41040614741e7bf5"
+QUALIFIED_WEBIMAGE = {
+    "forgeWebImageSourceCommit": QUALIFIED_ENGINE,
+    "forgeWebImageJsSha256": "6b2f8f7f31c1ed7a439e4d8119cce81b24b9062649c8415fca124ef0f71c6bde",
+    "forgeWebImageSha256": "543dabbe11e783fade12b6c72a124dfdb0d02e4ca18327f398d93e5daa5dfd1b",
+}
+
+
+def reviewed_web_base(plan, relay):
+    live = plan.get("live", {})
+    nodes = live.get("nativeNodes", {})
+    info = live.get("webBuildInfo") or {}
+    return (relay.get("sourceCommit") == RELAY_SOURCE and relay.get("imageId") == QUALIFIED_RELAY
+            and plan.get("components") in ("web", "none")
+            and plan.get("webImageSourceChanged") is False
+            and bool(nodes) and all(node.get("sourceCommit") == QUALIFIED_ENGINE
+                                    and node.get("imageId") == QUALIFIED_NATIVE
+                                    for node in nodes.values())
+            and all(info.get(k) == v for k, v in QUALIFIED_WEBIMAGE.items()))
+
+
+def routine_compatible(source, target, relay, tool, plan=None):
+    baseline = relay["sourceCommit"]
+    paths = tool["changes_since"](source, baseline, target)
+    if plan and plan.get("sourceCommit") == target and reviewed_web_base(plan, relay):
+        # changes_since checks ancestry. Future protocol or unreviewed
+        # client deltas still defer, including a revert to older contents.
+        baseline = REVIEWED_WEB
+        paths = tool["changes_since"](source, baseline, target)
+    return not any("relay-review" in tool["impact"](p, source, baseline, target) for p in paths)
 
 
 def live_payload(live, filename):
@@ -904,7 +936,7 @@ def deliver_forge(root, source, revision, prepared):
     if components != prepared["components"]:
         return {**prepared, "status": "deferred", "reason": "live component plan changed"}
     relay = relay_identity(source, tool)
-    if not routine_compatible(source, revision, relay, tool):
+    if not routine_compatible(source, revision, relay, tool, plan):
         return {**prepared, "status": "deferred", "reason": "relay compatibility review required"}
     candidate = Path(prepared["candidate"])
     require(candidate.parent == root / "forge-candidates" and candidate.is_dir()
