@@ -2,9 +2,9 @@
 //! Only typed metadata is retained; no private card identities, raw actions,
 //! deck contents, snapshots, player names, or free-form protocol errors.
 use manabrew_protocol::{
-    game::{CardView, GameViewDto, ZoneKind},
+    game::{CardView, GameViewDto, StepKind, ZoneKind},
     prompts::{
-        common::AvailableActionKind, ChooseActionOutput, ChooseCardsOutput,
+        common::AvailableActionKind, ChooseBlockersOutput, ChooseActionOutput, ChooseCardsOutput,
         PayManaCostOutput, PromptInput, PromptOutput,
     },
     transport::AgentPrompt,
@@ -79,6 +79,41 @@ fn action_kind(kind: &AvailableActionKind) -> &'static str {
     }
 }
 
+// Describe public evidence only. Forge alone decides legality. Never infer
+// a legal block from an untapped creature, or a voluntary pass from no prompt.
+fn combat_context(state: &GameViewDto) -> Value {
+    const LIMIT: usize = 48;
+    let mut creatures = Vec::new();
+    let mut total = 0usize;
+    for card in state.zones.iter().filter(|z| z.zone == ZoneKind::Battlefield)
+        .flat_map(|z| &z.cards) {
+        let CardView::Visible(c) = card else { continue };
+        if !c.is_attacking && !c.types.iter().any(|t| t.eq_ignore_ascii_case("creature")) {
+            continue;
+        }
+        total += 1;
+        if creatures.len() >= LIMIT { continue; }
+        let name = &c.identity.name;
+        let public_name = (!c.is_face_down && name.len() <= 128
+            && !name.chars().any(char::is_control)).then_some(name);
+        let traits: Vec<_> = ["Flying", "Reach", "Menace", "Fear", "Intimidate",
+            "Shadow", "Horsemanship", "Trample", "Double strike", "First strike"]
+            .into_iter().filter(|k| !c.is_face_down && c.keywords.iter().chain(&c.granted_keywords)
+                .any(|v| v.eq_ignore_ascii_case(k))).collect();
+        creatures.push(json!({
+            "seat":seat(&c.controller_id), "name":public_name, "tapped":c.tapped,
+            "attacking":c.is_attacking, "target_seat":c.attack_target_id.as_deref().and_then(seat),
+            "power":c.power.as_deref().and_then(|p| p.parse::<i32>().ok()),
+            "toughness":c.toughness.as_deref().and_then(|p| p.parse::<i32>().ok()),
+            "traits":traits
+        }));
+    }
+    json!({
+        "life":state.players.iter().take(16).map(|p| (seat(&p.id),p.life)).collect::<Vec<_>>(),
+        "assignments":state.combat_assignments.len(), "creatures":creatures, "total":total
+    })
+}
+
 impl DecisionAudit {
     pub(super) fn new(persistent_root: Option<&Path>, game_id: &str) -> Self {
         // Separate directory and lifetime, even when reusing the existing
@@ -135,6 +170,15 @@ impl DecisionAudit {
                 "actions": input.actions.len(),
                 "cast_actions": input.actions.iter().filter(|a| action_kind(&a.kind) == "cast").count(),
                 "play_actions": input.actions.iter().filter(|a| action_kind(&a.kind) == "play").count(),
+            }),
+            PromptInput::ChooseBlockers(input) => json!({
+                "attackers": input.attackers.len(),
+                "available": input.available_blocker_ids.len(),
+                "max_total": input.max_total_blockers,
+                "options": input.attackers.iter().take(32).map(|a| json!({
+                    "valid": a.valid_blocker_ids.len(), "min": a.min_blockers,
+                    "max": a.max_blockers, "required": a.must_be_blocked
+                })).collect::<Vec<_>>(),
             }),
             PromptInput::ChooseCards(input) => json!({
                 "candidates": input.cards.len(), "min": input.min, "max": input.max
@@ -205,11 +249,15 @@ impl DecisionAudit {
                 "lore": card.counters.get("Lore"), "final_chapter": card.final_chapter
             }));
         }
-        let public = json!({
+        let mut public = json!({
             "turn": state.turn, "step": state.step, "active_seat": seat(&state.active_player_id),
             "priority_seat": seat(&state.priority_player_id), "stack_depth": state.stack.len(),
             "public_sagas_on_stack": sagas
         });
+        if matches!(state.step, StepKind::CombatDeclareAttackers | StepKind::CombatDeclareBlockers
+            | StepKind::CombatFirstStrikeDamage | StepKind::CombatDamage) {
+            public["combat"] = combat_context(state);
+        }
         if self.last_public.as_ref() != Some(&public) {
             self.last_public = Some(public.clone());
             self.record("public_state", public);
@@ -234,6 +282,8 @@ impl DecisionAudit {
             PromptOutput::PayManaCost(PayManaCostOutput::Act { .. }) => json!({"kind":"payment_act"}),
             PromptOutput::PayManaCost(PayManaCostOutput::Pay { auto }) => json!({"kind":"pay","auto":auto}),
             PromptOutput::PayManaCost(PayManaCostOutput::Cancel) => json!({"kind":"cancel"}),
+            PromptOutput::ChooseBlockers(ChooseBlockersOutput::DeclareBlockers { assignments }) =>
+                json!({"kind":"declare_blockers","assignments":assignments.len()}),
             PromptOutput::ChooseCards(ChooseCardsOutput::ChooseCardsDecision { chosen_card_ids }) =>
                 json!({"kind":"choose_cards","selected":chosen_card_ids.len()}),
             _ => json!({"kind":"other"}),
@@ -421,6 +471,52 @@ mod tests {
         for forbidden in ["SECRET_LIBRARY_CARD","secret-id","SECRET_TITLE","SECRET_STACK_TEXT","public-id"] {
             assert!(!text.contains(forbidden), "{forbidden}");
         }
+    }
+
+    #[test]
+    fn public_combat_separates_offer_from_pass_and_hides_private_fields() {
+        let dir = Temp::new();
+        let mut audit = DecisionAudit::with_root(Some(dir.0.clone()), &Uuid::new_v4().to_string());
+        let mut card = CardDto {
+            id: "SECRET_ID".into(), controller_id: "player-2".into(),
+            identity: CardIdentity { name: "Urtet".into(), ..Default::default() },
+            is_attacking: true, attack_target_id: Some("player-1".into()),
+            keywords: vec!["Flying".into(), "SECRET_TEXT".into()], ..Default::default()
+        };
+        let mut cards = vec![CardView::Visible(card.clone())];
+        card.is_face_down = true;
+        card.identity.name = "SECRET_FACE".into();
+        card.is_attacking = false;
+        card.types = vec!["Creature".into()];
+        card.tapped = true;
+        cards.extend(vec![CardView::Visible(card); 50]);
+        let view = GameViewDto {
+            step: StepKind::CombatDeclareAttackers,
+            zones: vec![ZoneDto {zone:ZoneKind::Battlefield, owner_id:"player-2".into(),cards,count:51}],
+            ..Default::default()
+        };
+        audit.public_state(&view);
+        let prompt: AgentPrompt = serde_json::from_value(json!({
+            "promptId":11, "decidingPlayerId":"player-1",
+            "input":{"type":"chooseBlockers","availableBlockerIds":["SECRET_B"],
+                "attackers":[{"attackerId":"SECRET_A","validBlockerIds":["SECRET_B"],
+                "minBlockers":1,"mustBeBlocked":false}], "error":"SECRET_ERROR"}
+        })).unwrap();
+        audit.prompt(&prompt);
+        audit.received(1,11,&PromptOutput::ChooseBlockers(
+            ChooseBlockersOutput::DeclareBlockers { assignments:vec![] }),Some(&prompt));
+        let events: Vec<Value> = audit.events.iter()
+            .map(|line| serde_json::from_slice(line).unwrap()).collect();
+        let combat = &events[0]["metadata"]["combat"];
+        assert_eq!(combat["total"],51);
+        assert_eq!(combat["creatures"].as_array().unwrap().len(),48);
+        assert_eq!(combat["creatures"][0]["target_seat"],1);
+        assert_eq!(combat["creatures"][0]["traits"],json!(["Flying"]));
+        assert_eq!(combat["creatures"][1]["tapped"],true);
+        assert_eq!(combat["creatures"][1]["traits"],json!([]));
+        assert_eq!(events[1]["metadata"]["offer"]["options"][0]["valid"],1);
+        assert_eq!(events[2]["metadata"]["response"]["assignments"],0);
+        assert!(!json!(events).to_string().contains("SECRET"));
     }
 
     #[test]
