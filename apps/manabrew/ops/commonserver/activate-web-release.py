@@ -386,6 +386,29 @@ def wait_empty(count):
             time.sleep(1)
 
 
+def verify_diagnostics(folder):
+    # The node publishes these private, bounded archives by atomic rename.
+    # A partial file, unexpected object or unrecognized format still blocks.
+    attrs = folder.lstat()
+    require(stat.S_ISDIR(attrs.st_mode) and stat.S_IMODE(attrs.st_mode) == 0o700
+            and attrs.st_uid == 1000, "Invalid diagnostic directory")
+    uuid = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+    for index, archive in enumerate(folder.iterdir()):
+        match = re.fullmatch(rf"audit-({uuid})_({uuid})[.]jsonl", archive.name)
+        attrs = archive.lstat()
+        require(index < 16 and match and stat.S_ISREG(attrs.st_mode)
+                and stat.S_IMODE(attrs.st_mode) == 0o600 and attrs.st_uid == 1000
+                and attrs.st_nlink == 1 and attrs.st_size <= 1024 * 1024,
+                "Unexpected host diagnostic state")
+        with archive.open("rb") as stream:
+            header = json.loads(stream.readline(4096))
+            require(isinstance(header, dict) and header.get("schema") == 1
+                    and header.get("archive_complete") is True
+                    and (header.get("game_id"), header.get("segment")) == match.groups()
+                    and header.get("records") == sum(1 for _ in stream),
+                    "Incomplete or mismatched host diagnostic archive")
+
+
 def host_identity(root, name, running):
     require(name in FORGE_NODES, "Unknown Forge host")
     folder = root / ("recovery-" + name.removeprefix(FORGE_NODE_PREFIX))
@@ -396,7 +419,10 @@ def host_identity(root, name, running):
     identity = regular(folder / "host.identity")
     require(stat.S_IMODE(identity.stat().st_mode) == 0o600 and identity.stat().st_uid == 1000,
             "Host identity permission drift")
-    require(sorted(x.name for x in folder.iterdir()) == ["host.identity"],
+    entries = {x.name for x in folder.iterdir()}
+    if "decision-audit-v1" in entries:
+        verify_diagnostics(folder / "decision-audit-v1")
+    require(entries <= {"host.identity", "decision-audit-v1"},
             "Retained host journal or other state; no activation")
     if running:
         require(len(docker("top", name, "-eo", "pid,comm").splitlines()) == 2,
