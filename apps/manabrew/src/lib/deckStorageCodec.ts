@@ -226,12 +226,12 @@ function normalizeLegacyArtwork(currentDeck: CatalogDeck, generatedDeck: Catalog
   return corrected ? normalized : null;
 }
 
-async function loadPersonalCatalog(manifest: DeckManifest, suffix: string) {
+async function loadPersonalCatalog(manifest: DeckManifest) {
   const files = manifest.files.filter((file) => file.url === "/personal-decks.json");
   if (files.length !== 1 || !manifest.version)
     throw new Error("Deckdatei im Manifest fehlt oder ist mehrdeutig.");
   const [file] = files;
-  const response = await fetch(file.url + suffix, { cache: "no-store" });
+  const response = await fetch(file.url, { cache: "no-store" });
   if (!response.ok) throw new Error("Deckdatei nicht verfügbar: " + response.status);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length !== file.bytes || (await sha256(bytes)) !== file.sha256) {
@@ -262,10 +262,9 @@ async function loadPersonalCatalog(manifest: DeckManifest, suffix: string) {
 
 export async function syncPersonalDecks(
   manifest: DeckManifest,
-  suffix = "",
   commit?: (saved: LocalEntry[], write: () => void, changed: boolean) => void,
 ) {
-  const decks = await loadPersonalCatalog(manifest, suffix);
+  const decks = await loadPersonalCatalog(manifest);
   const key = "manabrew-deck-storage";
   const baselineKey = "manabrew-github-deck-baselines-v2";
   const before = localStorage.getItem(key);

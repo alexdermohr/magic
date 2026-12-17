@@ -1460,29 +1460,19 @@ export async function refreshPersonalDecks(active: () => boolean) {
   if (!deckPersistReady || hasPendingEditorPublication()) return;
   const snapshot = useDeckStore.getState().savedDecks;
   const initial = localStorage.getItem(STORAGE_KEYS.DECK);
-  const suffix = "?__offline_fetch=1";
-  let query = suffix;
-  let response: Response;
-  try {
-    response = await fetch("/offline-assets.json" + suffix, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    });
-  } catch {
-    query = "";
-    response = await fetch("/offline-assets.json", { cache: "no-store" });
-  }
+  // The service worker pins both files to the same installed artwork and game release.
+  const response = await fetch("/offline-assets.json", { cache: "no-store" });
   if (response.status === 404) return;
-  if (!response.ok) throw new Error("Offline-Manifest nicht erreichbar.");
+  if (!response.ok) throw new Error("Offline manifest unavailable.");
   if (!(response.headers.get("content-type") ?? "").includes("json")) return;
   const manifest = await response.json();
   if (!manifest.files?.some((file: { url: string }) => file.url === "/personal-decks.json")) {
     if (localStorage.getItem("manabrew-ipad-imported-version"))
-      throw new Error("Deckkatalog fehlt.");
+      throw new Error("Missing deck catalog.");
     return;
   }
   if (!active()) return;
-  await syncPersonalDecks(manifest, query, (entries, write, changed) => {
+  await syncPersonalDecks(manifest, (entries, write, changed) => {
     const state = useDeckStore.getState();
     if (
       !active() ||
@@ -1493,7 +1483,7 @@ export async function refreshPersonalDecks(active: () => boolean) {
       hasPendingEditorPublication() ||
       localStorage.getItem(STORAGE_KEYS.DECK) !== initial
     )
-      throw new Error("Deckabgleich wegen zwischenzeitlicher Änderung abgebrochen.");
+      throw new Error("Deck storage changed during sync.");
     if (!changed) return write();
     const savedDecks = (entries as unknown as SavedDeck[]).map((entry) => ({
       ...entry,

@@ -159,9 +159,9 @@ export function AppShell() {
       if (!available()) return;
       void refreshPersonalDecks(available).catch(() => {
         if (available())
-          toast.error("GitHub-Decks konnten nicht vollständig abgeglichen werden.", {
+          toast.error("Could not sync all GitHub decks.", {
             id: "github-deck-sync",
-            action: { label: "Erneut versuchen", onClick: refresh },
+            action: { label: "Retry", onClick: refresh },
           });
       });
     };
