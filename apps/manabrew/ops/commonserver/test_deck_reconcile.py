@@ -392,6 +392,53 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
         plan = self.plan("native", self.base)
         self.assertEqual(self.choose(plan), (candidate, plan))
 
+    def test_reviewed_web_uses_exact_qualified_engines_and_rechecks_later_deltas(self):
+        reviewed = self.commit_path("apps/manabrew/src/views/Lobby.tsx")
+        target = self.commit_path("apps/manabrew/ops/commonserver/reconcile-deck-release.py")
+        relay = {"sourceCommit": self.base, "imageId": sync.QUALIFIED_RELAY}
+        node = {"sourceCommit": sync.QUALIFIED_ENGINE, "imageId": sync.QUALIFIED_NATIVE}
+        info = dict(sync.QUALIFIED_WEBIMAGE)
+        plan = dict(self.plan("web", target), webImageSourceChanged=False,
+                    live={"nativeNodes": {"a": node, "b": node}, "webBuildInfo": info})
+
+        def allowed(candidate, **overrides):
+            return sync.routine_compatible(self.source, candidate, relay, self.tool,
+                                           dict(plan, sourceCommit=candidate, **overrides))
+
+        with patch.object(sync, "RELAY_SOURCE", self.base), patch.object(sync, "REVIEWED_WEB", reviewed):
+            self.assertTrue(allowed(target))
+            self.assertTrue(allowed(target, components="none"))
+            self.assertFalse(allowed(target, components="both"))
+            self.assertFalse(allowed(target, webImageSourceChanged=True))
+            self.assertFalse(allowed(target, live=dict(plan["live"], nativeNodes={})))
+            with patch.dict(relay, imageId="unknown"):
+                self.assertFalse(allowed(target))
+            with patch.dict(plan["live"]["nativeNodes"], b=dict(node, imageId="unknown")):
+                self.assertFalse(allowed(target))
+            for key in info.copy():
+                with patch.dict(info, {key: "unknown"}):
+                    self.assertFalse(allowed(target))
+            with self.assertRaisesRegex(ValueError, "ancestor"):
+                allowed(self.base)
+            changed = self.commit_path("apps/manabrew/src/protocol/unreviewed.ts")
+            self.assertFalse(allowed(changed))
+
+    def test_web_release_non_runtime_inputs_are_exact(self):
+        for path in (
+                "LICENSE-DECK-CODE-MIT",
+                "LICENSE.md",
+                "docs/DECK_PLAY_LINKS.md",
+                "docs/OBSERVABILITY.md",
+                "docs/deck-code-vectors.json",
+                "scripts/test-ipad-auto-upgrade.mjs",
+                "scripts/test-ipad-deck-storage-quota.mjs",
+                "scripts/test-ipad-preserve-local-art.mjs",
+                "scripts/test-ipad-recovery-upgrade.mjs",
+        ):
+            self.assertEqual(self.tool["impact"]("apps/manabrew/" + path), set())
+        for path in ("scripts/test-ipad-unknown.mjs", "docs/new-build-input.json"):
+            self.assertIn("relay-review", self.tool["impact"]("apps/manabrew/" + path))
+
     def test_known_engine_build_inputs_are_not_relay_inputs(self):
         target = self.commit_path("apps/manabrew/forge-harness/src/test/java/Probe.java")
         target = self.commit_path("apps/manabrew/scripts/build-forge-wasm.sh")

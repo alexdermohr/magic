@@ -76,6 +76,15 @@ VERSION_METADATA = {
     NATIVE_NODE + "Cargo.toml",
 }
 QUALIFICATION_ONLY_FILES = {
+    "LICENSE-DECK-CODE-MIT",
+    "LICENSE.md",
+    "docs/DECK_PLAY_LINKS.md",
+    "docs/OBSERVABILITY.md",
+    "docs/deck-code-vectors.json",
+    "scripts/test-ipad-auto-upgrade.mjs",
+    "scripts/test-ipad-deck-storage-quota.mjs",
+    "scripts/test-ipad-preserve-local-art.mjs",
+    "scripts/test-ipad-recovery-upgrade.mjs",
     "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
     "scripts/forge-tests/controlled-large-recovery.mjs",
     "tests/e2e-ui/forge-wasm-autopass.mjs",
