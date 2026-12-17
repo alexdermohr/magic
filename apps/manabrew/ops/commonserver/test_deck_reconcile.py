@@ -392,6 +392,34 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
         plan = self.plan("native", self.base)
         self.assertEqual(self.choose(plan), (candidate, plan))
 
+    def test_reviewed_combat_audit_limits_native_release(self):
+        import hashlib
+        path = self.source / sync.COMBAT_AUDIT
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("before")
+        self.git("add", "--", sync.COMBAT_AUDIT)
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "before")
+        baseline = self.git("rev-parse", "HEAD")
+        target = self.commit_path(sync.COMBAT_AUDIT)
+        relay = {"sourceCommit": self.base, "imageId": sync.QUALIFIED_RELAY}
+        node = {"sourceCommit": sync.QUALIFIED_ENGINE, "imageId": sync.QUALIFIED_NATIVE}
+        live = {"nativeNodes": {"a": node}, "webBuildInfo": dict(sync.QUALIFIED_WEBIMAGE)}
+
+        def allowed(commit, components="both"):
+            plan = dict(self.plan(components, commit), webImageSourceChanged=False, live=live)
+            return sync.routine_compatible(self.source, commit, relay, self.tool, plan)
+
+        pair = tuple(hashlib.sha256(x).hexdigest() for x in (b"before", b"changed"))
+        with patch.object(sync, "RELAY_SOURCE", self.base), patch.object(sync, "REVIEWED_WEB", baseline):
+            self.assertFalse(allowed(target))
+            with patch.object(sync, "COMBAT_AUDIT_DIGESTS", pair):
+                self.assertTrue(allowed(target))
+                self.assertTrue(allowed(target, "native"))
+                with patch.dict(node, imageId="unknown"):
+                    self.assertFalse(allowed(target))
+                self.assertFalse(allowed(self.commit_path("apps/manabrew/src/protocol/game.ts")))
+
     def test_reviewed_web_uses_exact_qualified_engines_and_rechecks_later_deltas(self):
         reviewed = self.commit_path("apps/manabrew/src/views/Lobby.tsx")
         target = self.commit_path("apps/manabrew/ops/commonserver/reconcile-deck-release.py")
