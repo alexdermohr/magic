@@ -1472,7 +1472,7 @@ export async function refreshPersonalDecks(active: () => boolean) {
     return;
   }
   if (!active()) return;
-  await syncPersonalDecks(manifest, (entries, write, changed) => {
+  return syncPersonalDecks(manifest, (entries, write, changed) => {
     const state = useDeckStore.getState();
     if (
       !active() ||

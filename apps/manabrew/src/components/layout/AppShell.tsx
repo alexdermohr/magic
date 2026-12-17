@@ -1,6 +1,5 @@
-import { toast } from "sonner";
-import { refreshPersonalDecks } from "@/stores/useDeckStore";
-import { useCallback, useEffect, useState } from "react";
+import { refreshPersonalDecks, useDeckStore } from "@/stores/useDeckStore";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { isCollectionRecognitionAvailable, isFeatureEnabled } from "@/featureFlags";
 import { useServerStore } from "@/stores/useServerStore";
@@ -43,6 +42,79 @@ import {
   beginOfflineResumeDiagnostics,
   noteOfflineResumeEvent,
 } from "@/lib/offlineResumeDiagnostics";
+
+function PersonalDeckSync({ automatic, update }: { automatic: boolean; update: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const refresh = useRef<() => void>(() => {});
+  useEffect(() => {
+    let mounted = true;
+    let running = false;
+    const available = () =>
+      mounted && !useGameStore.getState().isGameActive && !peekActiveGameSession();
+    const sync = async () => {
+      if (running || !available()) return;
+      running = true;
+      setBusy(true);
+      try {
+        if (useDeckStore.getState().currentDeckId) {
+          setMessage("Finish editing your deck and close the editor before syncing.");
+          return;
+        }
+        const result = await refreshPersonalDecks(available);
+        if (!available()) return;
+        if (!result) {
+          setMessage("Decks unavailable. Finish any edits and try again.");
+          return;
+        }
+        const { count, added, updated, preserved } = result;
+        setMessage(
+          [
+            `${count} GitHub decks verified`,
+            added && `${added} added`,
+            updated && `${updated} updated`,
+            preserved && `${preserved} local copies kept`,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+      } catch {
+        if (available())
+          setMessage("Sync incomplete. Check your connection and free storage, then retry.");
+      } finally {
+        running = false;
+        if (mounted) setBusy(false);
+      }
+    };
+    refresh.current = () => void sync();
+    const reconnect = refresh.current;
+    if (automatic) reconnect();
+    window.addEventListener("online", reconnect);
+    return () => {
+      mounted = false;
+      window.removeEventListener("online", reconnect);
+    };
+  }, [automatic]);
+
+  return (
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2">
+      <span className="text-ui-meta" role="status">
+        {busy ? "Checking decks…" : message || "GitHub decks on this device"}
+        {update && " · A newer offline release is available."}
+      </span>
+      <div className="flex flex-wrap gap-2">
+        {update && (
+          <Button asChild variant="outline">
+            <a href="/offline-setup.html?update=1&entry=play">Install update</a>
+          </Button>
+        )}
+        <Button type="button" variant="outline" disabled={busy} onClick={() => refresh.current()}>
+          Sync my decks
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 export function AppShell() {
   const accountsEnabled = isFeatureEnabled("accounts");
@@ -143,35 +215,12 @@ export function AppShell() {
   useGameSessionResume();
   const forgeResume = useForgeAutoResume();
   const forgeResumeBlocking = forgeResume.phase === "checking" || forgeResume.phase === "restoring";
-  useEffect(() => {
-    if (
-      pathname !== ROUTES.LOBBY ||
-      isGameActive ||
-      forgeResume.phase !== "idle" ||
-      peekActiveGameSession() ||
-      window.location.protocol === "tauri:"
-    )
-      return;
-    let active = true;
-    const available = () =>
-      active && !useGameStore.getState().isGameActive && !peekActiveGameSession();
-    const refresh = () => {
-      if (!available()) return;
-      void refreshPersonalDecks(available).catch(() => {
-        if (available())
-          toast.error("Could not sync all GitHub decks.", {
-            id: "github-deck-sync",
-            action: { label: "Retry", onClick: refresh },
-          });
-      });
-    };
-    refresh();
-    window.addEventListener("online", refresh);
-    return () => {
-      active = false;
-      window.removeEventListener("online", refresh);
-    };
-  }, [pathname, isGameActive, forgeResume.phase]);
+  const showDeckSync =
+    (pathname === ROUTES.LOBBY || isPlayHome || pathname === ROUTES.PLAY_OFFLINE_CONSTRUCTED) &&
+    !isGameActive &&
+    forgeResume.phase === "idle" &&
+    !peekActiveGameSession() &&
+    window.location.protocol !== "tauri:";
   const offlineRelease = useOfflineReleaseStatus(location.key);
   const offlineUpdateAvailable = offlineRelease.installed && offlineRelease.available &&
     offlineRelease.installed !== offlineRelease.available;
@@ -224,13 +273,12 @@ export function AppShell() {
         {accountsEnabled && <GuestNameConflictModal />}
         <RoomInviteOverlay />
         {!hideNavChrome && <TopBar override={activeTopBarOverride} />}
-        {isPlayHome && !isGameActive && forgeResume.phase === "idle" && !peekActiveGameSession() && offlineUpdateAvailable && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2 text-sm" role="status">
-            <span>Offline update available · {offlineRelease.installed} → {offlineRelease.available}</span>
-            <Button asChild size="sm" variant="outline">
-              <a href="/offline-setup.html?update=1&entry=play">Install update</a>
-            </Button>
-          </div>
+        {showDeckSync && (
+          <PersonalDeckSync
+            key={pathname}
+            automatic={pathname === ROUTES.LOBBY}
+            update={!!offlineUpdateAvailable}
+          />
         )}
         <main
           className={cn(
