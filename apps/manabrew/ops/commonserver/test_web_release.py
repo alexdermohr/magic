@@ -60,6 +60,10 @@ class ReleaseTest(unittest.TestCase):
         owner = patch.object(Path, "stat", owned)
         owner.start()
         self.addCleanup(owner.stop)
+        # Older pathlib versions implement lstat directly via os.lstat.
+        link_owner = patch.object(Path, "lstat", lambda path: owned(path, follow_symlinks=False))
+        link_owner.start()
+        self.addCleanup(link_owner.stop)
         identity = folder / "host.identity"
         identity.write_bytes(b"identity")
         identity.chmod(0o600)
