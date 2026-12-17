@@ -254,6 +254,20 @@ REVIEWED_UPSTREAM_V31023 = {
     ),
 }
 
+# #331: the installed client exposes the existing local sync and its result.
+# Neither transition changes the protocol. Unknown revisions still require review.
+REVIEWED_LOBBY_DECK_SYNC = {
+    APP + "src/components/layout/AppShell.tsx": (
+        "022418af88978a767e9f1a43247e5ce5a6219079627f365f26c35bd9051eae32",
+        "06d640abe72094efaed8835f19cc9a431a7b1baca08ff6c2f30be5704a9b33a7",
+    ),
+    APP + "src/stores/useDeckStore.ts": (
+        "5e76651cca11b13b754e8ae933b99dd476b9f22ca57fcb942bf8523d6c793959",
+        "893d7e9edc8f3e62eed019c7428f9e4eacd93342d163840661e8471b0deecb79",
+    ),
+}
+
+
 # #326: exact shared presentation and auto-ack change. No transport,
 # journal, or protocol edits. Keep later unrelated UI edits conservative.
 REVIEWED_AI_NOTICE = {
@@ -311,6 +325,9 @@ def impact(path, source=None, baseline=None, target=None):
         if upstream is not None and reviewed_transition(
                 source, baseline, target, path, upstream[0]):
             return set(upstream[1])
+        lobby = REVIEWED_LOBBY_DECK_SYNC.get(path)
+        if lobby is not None and reviewed_transition(source, baseline, target, path, lobby):
+            return {"web"}
         notice = REVIEWED_AI_NOTICE.get(path)
         if notice is not None and reviewed_transition(source, baseline, target, path, notice):
             return {"web"}
