@@ -1,27 +1,30 @@
-import type { Prompt } from "@/protocol";
+import type { Prompt, RevealCardsInput } from "@/protocol";
 import type { PromptResolver } from "./promptHandlers";
 
-export function isAiCardSuitabilityNotice(prompt: Prompt | null | undefined): boolean {
-  if (prompt?.input.type !== "revealCards" || prompt.sourceCard) return false;
-  const { presentation, zone, cards } = prompt.input;
-  const title = presentation?.title;
+const AI_CANT_PLAY_PREFIX = "AI can't play these cards";
+
+export function isAiCantPlayCardsReveal(prompt: Prompt): prompt is Prompt & {
+  input: RevealCardsInput;
+} {
   return (
-    zone === "library" &&
-    (title === "AI can't play these cards well" ||
-      title?.startsWith("AI can't play these cards well from ") === true) &&
-    cards.every((card) => card.id.startsWith("java-paper-card-"))
+    prompt.input.type === "revealCards" &&
+    prompt.input.presentation.title.startsWith(AI_CANT_PLAY_PREFIX)
   );
 }
 
 export const ackReveal: PromptResolver<"revealCards"> = (prompt, ctx) => {
-  const diagnostic = isAiCardSuitabilityNotice(prompt);
-  if (!diagnostic && ctx.prefs.show.revealCards !== false) return { kind: "force-show" };
+  if (isAiCantPlayCardsReveal(prompt)) {
+    return {
+      kind: "auto",
+      respond: { type: "revealCardsAcknowledged" },
+      reason: "AI deck warning suppressed",
+    };
+  }
+  if (ctx.prefs.show.revealCards !== false) return { kind: "force-show" };
   return {
     kind: "auto",
     respond: { type: "revealCardsAcknowledged" },
-    reason: diagnostic
-      ? "AI card suitability notice; auto-ack"
-      : `RevealCards toggled off; auto-ack`,
+    reason: `RevealCards toggled off; auto-ack`,
   };
 };
 
