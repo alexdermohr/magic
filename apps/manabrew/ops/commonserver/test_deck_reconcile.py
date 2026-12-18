@@ -392,8 +392,19 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
         plan = self.plan("native", self.base)
         self.assertEqual(self.choose(plan), (candidate, plan))
 
+    def test_profile_candidate_survives_repository_checks_only(self):
+        candidate = self.prior("both")
+        for path in sorted(self.tool["REPOSITORY_CHECKS"] | {"docs/manabrew/PATCHES.md"}):
+            revision = self.commit_path(path)
+            chosen, bound = self.choose(self.plan("both", revision))
+            self.assertEqual(chosen, candidate)
+            self.assertEqual(bound["sourceCommit"], self.base)
+        unknown = self.commit_path("scripts/new-build-input.py")
+        self.assertNotEqual(self.choose(self.plan("both", unknown))[0], candidate)
+
     def test_profile_release_requires_exact_running_pair_and_reviewed_source(self):
         reviewed = self.commit_path("apps/manabrew/src/components/layout/AccountMenu.tsx")
+        self.commit_path("apps/manabrew/ops/commonserver/prepare-forge-release.py")
         target = self.commit_path("apps/manabrew/ops/commonserver/reconcile-deck-release.py")
         relay = {"sourceCommit": self.base, "imageId": sync.QUALIFIED_RELAY}
         node = {"sourceCommit": sync.PROFILE_BASE, "imageId": sync.PROFILE_NATIVE}
