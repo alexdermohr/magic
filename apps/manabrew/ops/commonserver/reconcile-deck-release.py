@@ -590,7 +590,8 @@ def reviewed_engine_base(plan, relay):
 # #353 changes opening-roll presentation in both harnesses. The relay,
 # protocol and journal formats are unchanged. Only the exact reviewed client
 # and harness tree may replace this specific running pair after qualification.
-PROFILE_RELEASE = "ae5fc598b68bd6728ea611cf0d4d021c03e8be8a"
+# #356 has the same app and deck trees as the prepared #355 candidate.
+PROFILE_RELEASE = "1bfb1d025a08f5c1c9c2f9a7959b4a4eda915615"
 PROFILE_BASE = "c8119595c0c3b728cafeb4a73b38f5c41e48ec63"
 PROFILE_NATIVE = "sha256:feb0176770e0f6f139a5b08f79fb4eebffc162c9d90f80401b5c4fb0a7831958"
 
@@ -613,6 +614,7 @@ def reviewed_profile_release(source, target, relay, tool, plan):
     except (ValueError, subprocess.CalledProcessError):
         return False
     return set(paths) <= {
+        "apps/manabrew/ops/commonserver/prepare-forge-release.py",
         "apps/manabrew/ops/commonserver/reconcile-deck-release.py",
         "apps/manabrew/ops/commonserver/test_deck_reconcile.py",
     }

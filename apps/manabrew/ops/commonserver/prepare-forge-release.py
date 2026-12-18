@@ -294,7 +294,20 @@ def reviewed_transition(source, baseline, target, path, expected):
         return False
 
 
+# #356: these repository checks are not inputs to either engine or the client.
+# Keep unknown workflow/script paths conservative.
+REPOSITORY_CHECKS = {
+    ".github/workflows/manabrew-upstream-first.yml",
+    ".github/workflows/manabrew-web-tests.yml",
+    "scripts/manabrew-patch-table.py",
+    "scripts/manabrew-upstream-audit.py",
+    "scripts/test-manabrew-upstream-audit.py",
+}
+
+
 def impact(path, source=None, baseline=None, target=None):
+    if path in REPOSITORY_CHECKS:
+        return set()
     if path.startswith("decks/"):
         return {"decks"}
     if path.startswith("docs/") or path in ("README.md", "CONTRIBUTING.md"):
