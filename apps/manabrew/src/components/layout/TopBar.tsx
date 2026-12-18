@@ -5,7 +5,7 @@ import { installDesktopUpdate } from "@/hooks/useDesktopUpdater";
 import { ROUTES } from "@/lib/constants";
 import { MatchmakingStatus } from "@/components/lobby/MatchmakingStatus";
 import { useDesktopUpdateStore } from "@/stores/useDesktopUpdateStore";
-import { AccountMenu } from "./AccountMenu";
+import { AccountMenu, type DeviceTools } from "./AccountMenu";
 import { ManaBrewLogo } from "./ManaBrewLogo";
 import { NavSheet } from "./NavSheet";
 import { TopBarNav } from "./TopBarNav";
@@ -82,8 +82,9 @@ function getRouteTitle(pathname: string, search: string): string | null {
 }
 interface TopBarProps {
   override?: TopBarOverride;
+  deviceTools?: DeviceTools;
 }
-export function TopBar({ override }: TopBarProps) {
+export function TopBar({ override, deviceTools }: TopBarProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const phase = useDesktopUpdateStore((s) => s.phase);
@@ -162,7 +163,7 @@ export function TopBar({ override }: TopBarProps) {
           </Button>
         )}
         <MatchmakingStatus />
-        <AccountMenu disabled={navigationDisabled} />
+        <AccountMenu disabled={navigationDisabled} deviceTools={deviceTools} />
       </div>
     </header>
   );

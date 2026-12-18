@@ -1,6 +1,6 @@
 let enabled = true;
 const reducedMotion =
-  typeof window === "undefined" ? null : window.matchMedia("(prefers-reduced-motion: reduce)");
+  typeof window === "undefined" ? null : window.matchMedia?.("(prefers-reduced-motion: reduce)");
 const listeners = new Set<() => void>();
 
 export const animationsEnabled = (): boolean => enabled && !reducedMotion?.matches;

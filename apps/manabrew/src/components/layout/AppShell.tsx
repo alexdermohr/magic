@@ -43,11 +43,15 @@ import {
   noteOfflineResumeEvent,
 } from "@/lib/offlineResumeDiagnostics";
 
-function PersonalDeckSync({ automatic, update }: { automatic: boolean; update: boolean }) {
+// Keep the sync lifecycle independent of the dropdown, which unmounts on close.
+function usePersonalDeckSync(route: string | null) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const refresh = useRef<() => void>(() => {});
   useEffect(() => {
+    setBusy(false);
+    setMessage("");
+    if (!route) return;
     let mounted = true;
     let running = false;
     const available = () =>
@@ -88,32 +92,16 @@ function PersonalDeckSync({ automatic, update }: { automatic: boolean; update: b
     };
     refresh.current = () => void sync();
     const reconnect = refresh.current;
-    if (automatic) reconnect();
+    if (route === ROUTES.LOBBY) reconnect();
     window.addEventListener("online", reconnect);
     return () => {
       mounted = false;
+      refresh.current = () => {};
       window.removeEventListener("online", reconnect);
     };
-  }, [automatic]);
+  }, [route]);
 
-  return (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2">
-      <span className="text-ui-meta" role="status">
-        {busy ? "Checking decks…" : message || "GitHub decks on this device"}
-        {update && " · A newer offline release is available."}
-      </span>
-      <div className="flex flex-wrap gap-2">
-        {update && (
-          <Button asChild variant="outline">
-            <a href="/offline-setup.html?update=1&entry=play">Install update</a>
-          </Button>
-        )}
-        <Button type="button" variant="outline" disabled={busy} onClick={() => refresh.current()}>
-          Sync my decks
-        </Button>
-      </div>
-    </div>
-  );
+  return { busy, message, sync: () => refresh.current() };
 }
 
 export function AppShell() {
@@ -221,8 +209,11 @@ export function AppShell() {
     forgeResume.phase === "idle" &&
     !peekActiveGameSession() &&
     window.location.protocol !== "tauri:";
+  const deckSync = usePersonalDeckSync(showDeckSync ? pathname : null);
   const offlineRelease = useOfflineReleaseStatus(location.key);
-  const offlineUpdateAvailable = offlineRelease.installed && offlineRelease.available &&
+  const offlineUpdateAvailable =
+    offlineRelease.installed &&
+    offlineRelease.available &&
     offlineRelease.installed !== offlineRelease.available;
   useStatusBanner();
   useDesktopUpdater();
@@ -272,12 +263,12 @@ export function AppShell() {
         <IronsmithUnsupportedDeckModal />
         {accountsEnabled && <GuestNameConflictModal />}
         <RoomInviteOverlay />
-        {!hideNavChrome && <TopBar override={activeTopBarOverride} />}
-        {showDeckSync && (
-          <PersonalDeckSync
-            key={pathname}
-            automatic={pathname === ROUTES.LOBBY}
-            update={!!offlineUpdateAvailable}
+        {!hideNavChrome && (
+          <TopBar
+            override={activeTopBarOverride}
+            deviceTools={
+              showDeckSync ? { ...deckSync, update: !!offlineUpdateAvailable } : undefined
+            }
           />
         )}
         <main

@@ -36,6 +36,8 @@ describe("combat-wide blocker limit", () => {
       respond: vi.fn(),
       targetableCardIds: [],
       targetablePlayerIds: [],
+      engineHasAttackers: true,
+      inCombat: true,
       engineHasBlocks: false,
     });
     return null;
