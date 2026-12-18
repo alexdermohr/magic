@@ -1205,8 +1205,8 @@ export class BoardRegion {
           this.playTapFx(entry, !!card.tapped);
         }
         const delta = (card.damage ?? 0) - (prev.damage ?? 0);
-        if (delta > 0 && !this.deferredCombatDamageIds.has(card.id)) {
-          if (fx) entry.sprite.playDamageHit(now);
+        if (delta > 0) {
+          if (fx && !this.deferredCombatDamageIds.has(card.id)) entry.sprite.playDamageHit(now);
           const c = this.localToCanvas(entry.targetX, entry.targetY);
           this.host.spawnFloatingText(c.x, c.y - cardHalfH, `-${delta}`, lethal);
         }

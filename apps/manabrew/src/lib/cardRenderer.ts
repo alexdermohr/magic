@@ -240,25 +240,8 @@ async function restoreFinished(
     releaseCardRaster(raster);
 }
 
-function isUnmodifiedForBaseLookup(request: CardRenderRequest): boolean {
-  const card = request.card;
-  if (!card) return true;
-  if (
-    card.isCopy ||
-    card.isFaceDown ||
-    card.isPrototyped ||
-    card.damage !== 0 ||
-    card.grantedKeywords.length > 0 ||
-    card.choices.length > 0
-  ) {
-    return false;
-  }
-  if (card.basePower != null && String(card.basePower) !== card.power) return false;
-  if (card.baseToughness != null && String(card.baseToughness) !== card.toughness) return false;
-  for (const _ in card.counters) return false;
-  return true;
-}
-
+// A live card may differ from its printing even without counters or stat changes
+// (e.g. Blood Moon). Only the complete input key can describe a live face.
 function baseFaceLookupKey(
   request: CardRenderRequest,
   locale: ScryfallLanguage,
@@ -314,7 +297,7 @@ function recordSyncLookup(
   } catch {
     // Hidden or incomplete requests cannot be keyed.
   }
-  if (isUnmodifiedForBaseLookup(request)) {
+  if (!request.card) {
     const baseKey = baseFaceLookupKey(request, locale, rulesText, standardFrameFallback);
     if (baseKey) {
       baseFaceIndex.set(baseKey, entry);
@@ -337,7 +320,7 @@ function lookupCachedEntry(
   } catch {
     return undefined;
   }
-  if (!entry && isUnmodifiedForBaseLookup(request)) {
+  if (!entry && !request.card) {
     const baseKey = baseFaceLookupKey(
       request,
       useScryfallStore.getState().locale,

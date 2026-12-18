@@ -1544,30 +1544,13 @@ export class BoardScene {
         rec.region.revealCombatDamage(strike.attackerId);
         for (const blockerId of strike.blockerIds) rec.region.revealCombatDamage(blockerId);
       }
-      if (strike.power > 0) {
-        this.spawnFloatingText(impactPoint.x + 12, impactPoint.y - 16, `-${strike.power}`, lethal, {
-          vx: impactPoint.ux * 2 + 2.4 + Math.random() * 1.6,
-          vy: -(4.0 + Math.random() * 1.2),
-          scale: strike.power >= 8 ? 1.68 : strike.power >= 5 ? 1.42 : 1.26,
-        });
-      }
-      if (strike.maxBlockerPower > 0) {
-        this.spawnFloatingText(
-          impactPoint.x - 12,
-          impactPoint.y + 4,
-          `-${strike.maxBlockerPower}`,
-          lethal,
-          {
-            vx: -impactPoint.ux * 2 - (2.4 + Math.random() * 1.6),
-            vy: -(3.2 + Math.random() * 1.2),
-            scale: strike.maxBlockerPower >= 8 ? 1.68 : strike.maxBlockerPower >= 5 ? 1.42 : 1.26,
-          },
-        );
-      }
+      // BoardRegion reports the actual damage marked on each creature.
+      // Power is only an animation cue, not damage dealt through blockers.
       return;
     }
     if (strike.targetKind === "card" && strike.targetId) {
       for (const rec of this.regions.values()) rec.region.revealCombatDamage(strike.targetId);
+      return;
     }
     if (strike.power <= 0) return;
     if (impactPoint.stampede && !impactPoint.stampedeLead) return;
