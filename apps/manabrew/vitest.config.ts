@@ -26,5 +26,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // jsdom lacks matchMedia, which Pixi effect toggles read at import time.
+    setupFiles: ["./src/test/vitestSetup.ts"],
   },
 });

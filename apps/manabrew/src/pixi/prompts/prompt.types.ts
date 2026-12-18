@@ -39,6 +39,7 @@ export interface PromptLayerCallbacks {
   getReferenceAnchor?: (target: TargetRef) => ScreenPos | null;
   onRenderRequested?: () => void;
   onLongPressCard?: (card: CardDto, bounds: ScreenBounds) => void;
+  isAutopassHeld?: () => boolean;
 }
 
 export interface TurnHandoffSpec {

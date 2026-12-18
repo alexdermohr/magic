@@ -5,7 +5,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  prefetch: vi.fn(async (_cards: unknown[], _mode?: string, _settled?: () => void) => undefined),
+  prefetch: vi.fn(
+    async (
+      _cards: unknown[],
+      _mode?: string,
+      _settled?: () => void,
+      _options?: { waitForQuiet?: boolean },
+    ) => undefined,
+  ),
   warm: vi.fn(async () => undefined),
   index: vi.fn(),
   cancel: vi.fn(),
@@ -85,9 +92,12 @@ describe("useGamePrefetch under iPad memory pressure", () => {
 
     expect(mocks.index).toHaveBeenCalledOnce();
     expect(mocks.warm).not.toHaveBeenCalled();
-    expect(mocks.prefetch.mock.calls.every((call) => call[1] !== "full" && call[1] !== "art")).toBe(
-      true,
-    );
+    // Only visible and likely cards load; no idle full-deck or art sweep.
+    expect(
+      mocks.prefetch.mock.calls.every(
+        (call) => call[3]?.waitForQuiet !== true && call[1] !== "art",
+      ),
+    ).toBe(true);
     expect(mocks.state.isPrefetchingCards).toBe(false);
   });
 
@@ -99,7 +109,8 @@ describe("useGamePrefetch under iPad memory pressure", () => {
     expect(mocks.index).toHaveBeenCalledOnce();
     expect(mocks.warm).toHaveBeenCalledOnce();
     expect(mocks.prefetch.mock.calls.map((call) => call[1])).toContain("full");
-    expect(mocks.prefetch.mock.calls.map((call) => call[1])).toContain("art");
+    // Upstream v3.106.0 only warms art crops when the battlefield shows art.
+    expect(mocks.prefetch.mock.calls.map((call) => call[1])).not.toContain("art");
   });
 
   it("cancels a pending full-deck render when the game UI unmounts", async () => {

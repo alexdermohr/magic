@@ -37,6 +37,8 @@ describe("combat-wide blocker limit", () => {
       targetableCardIds: [],
       targetablePlayerIds: [],
       engineHasBlocks: false,
+      engineHasAttackers: false,
+      inCombat: true,
     });
     return null;
   }
