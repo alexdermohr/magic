@@ -101,6 +101,36 @@ async function queuedScryfallFetch(url: string, init?: RequestInit): Promise<Res
   return (await scheduled).response;
 }
 
+// A browser hides a response it may not read (Scryfall's 429/403 without
+// CORS headers, or a dropped connection) behind one TypeError — "Load failed"
+// in WebKit (#334). Such a refusal blocks for about 30 s, so a lookup that no
+// cache can answer backs off once briefly for a blip and once past the block.
+const SCRYFALL_NETWORK_RETRY_MS = [2_000, 30_000];
+
+async function retryAfterNetworkFailure<T>(
+  firstError: unknown,
+  errorMsg: string,
+  signal: AbortSignal | null | undefined,
+  request: () => Promise<T>,
+): Promise<T> {
+  let error = firstError;
+  for (const retryMs of SCRYFALL_NETWORK_RETRY_MS) {
+    if (!(error instanceof TypeError) || signal?.aborted || navigator.onLine === false) throw error;
+    scryfallCooldownUntil = Math.max(scryfallCooldownUntil, Date.now() + retryMs);
+    nextScryfallRequestAt = Math.max(nextScryfallRequestAt, scryfallCooldownUntil);
+    try {
+      return await request();
+    } catch (next) {
+      error = next;
+    }
+  }
+  if (!(error instanceof TypeError) || signal?.aborted) throw error;
+  throw new Error(
+    `${errorMsg}: Scryfall could not be reached. It may be limiting requests from this network; try again in a minute.`,
+    { cause: error },
+  );
+}
+
 export async function scryfallFetch<T>(
   url: string,
   errorMsg: string,
@@ -312,18 +342,17 @@ export async function fetchCardCollection(
           : { name: c.name },
     );
     let fromCache = false;
-    const data = await scryfallFetch<{ data: ScryfallCard[] }>(
-      `${SCRYFALL_API}/cards/collection`,
-      "Failed to fetch card collection from Scryfall",
-      {
+    const errorMsg = "Failed to fetch card collection from Scryfall";
+    const request = () =>
+      scryfallFetch<{ data: ScryfallCard[] }>(`${SCRYFALL_API}/cards/collection`, errorMsg, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ identifiers: ids.map(normalizeIdentifierForRequest) }),
         signal,
-      },
-    ).catch(async (error) => {
+      });
+    const data = await request().catch(async (error) => {
       const cached = await localCardRecords(batch.map((c) => c.name));
-      if (cached.size === 0) throw error;
+      if (cached.size === 0) return retryAfterNetworkFailure(error, errorMsg, signal, request);
       fromCache = true;
       return { data: [...cached.values()] };
     });
