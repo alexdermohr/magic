@@ -34,12 +34,44 @@ def identity(tag, refs):
     return {"repository": UPSTREAM, "tag": tag, "commit": mapping.get(ref + "^{}", mapping[ref])}
 
 
+# Where the latest upstream identity came from: "release" (GitHub release API)
+# or "tags" (highest stable Git tag, used when the API is unreachable).
+SOURCE = {"latest": None}
+
+
+def highest_stable_tag(refs):
+    best = None
+    for line in refs.splitlines():
+        parts = line.split()
+        if len(parts) != 2 or not parts[1].startswith("refs/tags/"):
+            continue
+        tag = parts[1][len("refs/tags/"):].removesuffix("^{}")
+        if not TAG.fullmatch(tag):
+            continue
+        key = tuple(int(x) for x in tag[1:].split("."))
+        if best is None or key > best[0]:
+            best = (key, tag)
+    if best is None:
+        raise ValueError("No stable release tag found")
+    return best[1]
+
+
 def latest():
-    tag = command("gh", "api", f"repos/{UPSTREAM}/releases/latest", "--jq", ".tag_name")
+    try:
+        tag = command("gh", "api", f"repos/{UPSTREAM}/releases/latest", "--jq", ".tag_name")
+        source = "release"
+    except (OSError, subprocess.SubprocessError) as exc:
+        # The release API can be unavailable (rate limits, token scope). The
+        # public tag list still yields an exact identity; label it as such.
+        print(f"Release API unavailable ({exc.__class__.__name__}); falling back to Git tags.", file=sys.stderr)
+        tag = highest_stable_tag(command("git", "ls-remote", "--tags", REMOTE))
+        source = "tags"
     if not TAG.fullmatch(tag):
         raise ValueError(f"Unsupported stable release tag: {tag!r}")
     ref = f"refs/tags/{tag}"
-    return identity(tag, command("git", "ls-remote", "--tags", REMOTE, ref, ref + "^{}"))
+    result = identity(tag, command("git", "ls-remote", "--tags", REMOTE, ref, ref + "^{}"))
+    SOURCE["latest"] = source
+    return result
 
 
 def baseline(revision=None):
@@ -105,7 +137,7 @@ def main():
         remote = latest()
         previous = baseline(base) if pr is not None else None
         status = decision(current, remote, paths, pr, previous)
-        print(json.dumps({"baseline": current, "latest": remote, "status": status}, indent=2))
+        print(json.dumps({"baseline": current, "latest": remote, "source": SOURCE["latest"], "status": status}, indent=2))
         if args.mode == "status":
             return 0
         if status == "emergency":

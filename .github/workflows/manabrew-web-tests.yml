@@ -1,0 +1,107 @@
+name: Manabrew web and node tests
+
+# Root CI for the local Manabrew delta. The upstream build-checks.yml lives
+# under apps/manabrew/.github and never runs in this repository, so the web
+# suite, the type check, generated-type drift and the self-hosted node tests
+# were unguarded. The cardset archive needs a Forge checkout, so only the
+# wasm-pack module is built here; that is all tsc and Vitest import.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/manabrew-web-tests.yml"
+      - "apps/manabrew/src/**"
+      - "apps/manabrew/manabrew-rs/**"
+      - "apps/manabrew/xtask/**"
+      - "apps/manabrew/packages/**"
+      - "apps/manabrew/Cargo.toml"
+      - "apps/manabrew/Cargo.lock"
+      - "apps/manabrew/rust-toolchain.toml"
+      - "apps/manabrew/package.json"
+      - "apps/manabrew/yarn.lock"
+      - "apps/manabrew/tsconfig*.json"
+      - "apps/manabrew/vite.config.ts"
+      - "apps/manabrew/vitest.config.ts"
+      - "apps/manabrew/lingui.config.ts"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/manabrew-web-tests.yml"
+      - "apps/manabrew/src/**"
+      - "apps/manabrew/manabrew-rs/**"
+      - "apps/manabrew/xtask/**"
+      - "apps/manabrew/packages/**"
+      - "apps/manabrew/Cargo.toml"
+      - "apps/manabrew/Cargo.lock"
+      - "apps/manabrew/package.json"
+      - "apps/manabrew/yarn.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manabrew-web-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Types, generated-type drift and Vitest
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/manabrew
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: yarn
+          cache-dependency-path: apps/manabrew/yarn.lock
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/manabrew
+          shared-key: manabrew-web
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack@0.13.1
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Generate protocol types
+        run: |
+          cargo xtask gen-types
+          npx prettier --write src/protocol src/api/hubTypes.ts src/api/authTypes.ts
+      - name: Check generated type drift
+        run: git diff --exit-code -- src/protocol src/api/hubTypes.ts src/api/authTypes.ts
+      - name: Build wasm module
+        run: wasm-pack build --target web --out-dir "$PWD/src/wasm" --out-name wasm manabrew-rs/crates/wasm
+      - name: Type-check
+        run: npx tsc -p tsconfig.app.json --noEmit
+      - name: Vitest
+        # Some suites import large module graphs dynamically; the 5 s default
+        # flakes on shared runners without saying anything about the code.
+        run: npx vitest run --testTimeout=20000
+
+  self-hosted-node:
+    name: Self-hosted node (incl. java-forge recovery units)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/manabrew
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/manabrew
+          shared-key: manabrew-node
+      - name: Default features
+        run: cargo test --locked -p self-hosted-node
+      - name: Java Forge backend units (no JVM needed; jar tests stay ignored)
+        run: cargo test --locked -p self-hosted-node --features java-forge --lib

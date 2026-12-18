@@ -47,6 +47,27 @@ class UpstreamFirstTests(unittest.TestCase):
         self.assertEqual(audit.identity(NEW["tag"], f"{'a'*40} {ref}\n{'b'*40} {ref}^{{}}"), NEW)
         self.assertEqual(audit.identity(NEW["tag"], f"{'b'*40} {ref}"), NEW)
 
+    def test_highest_stable_tag(self):
+        refs = "\n".join(
+            f"{'a'*40} refs/tags/{t}"
+            for t in ("v3.99.0", "v3.106.0", "v3.106.0^{}", "v3.105.0", "v4.0.0-rc.1", "nightly")
+        )
+        self.assertEqual(audit.highest_stable_tag(refs), "v3.106.0")
+        with self.assertRaises(ValueError):
+            audit.highest_stable_tag(f"{'a'*40} refs/tags/nightly")
+
+    def test_release_api_failure_falls_back_to_tags(self):
+        tags = f"{'a'*40} refs/tags/v3.105.0\n{'b'*40} refs/tags/v3.106.0"
+        def fake(*args):
+            if args[0] == "gh":
+                raise subprocess.CalledProcessError(1, args)
+            if len(args) == 4:
+                return tags
+            return f"{'b'*40} refs/tags/v3.106.0"
+        with patch.object(audit, "command", side_effect=fake), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(audit.latest(), {"repository": audit.UPSTREAM, "tag": "v3.106.0", "commit": "b" * 40})
+        self.assertEqual(audit.SOURCE["latest"], "tags")
+
     def test_real_pr_merge_scope_and_baseline(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
