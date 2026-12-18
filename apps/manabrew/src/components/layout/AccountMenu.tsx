@@ -1,4 +1,12 @@
-import { CircleUserRound, LogIn, Maximize2, Minimize2, Settings } from "lucide-react";
+import {
+  CircleUserRound,
+  Download,
+  LogIn,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  Settings,
+} from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,14 +26,22 @@ import { usePreferencesStore } from "@/stores/usePreferencesStore";
 import { useSignInDialog } from "@/stores/useSignInDialogStore";
 import { getMoreDestinations } from "./navDestinations";
 
+export interface DeviceTools {
+  busy: boolean;
+  message: string;
+  sync: () => void;
+  update: boolean;
+}
+
 interface AccountMenuProps {
+  deviceTools?: DeviceTools;
   disabled?: boolean;
 }
 
 const MENU_ITEM_CLASS =
   "my-0.5 min-h-8 touch:min-h-11 gap-2.5 whitespace-normal rounded-md bg-transparent px-2.5 py-2 text-ui-label focus:bg-muted focus:text-foreground touch:py-2.5";
 
-export function AccountMenu({ disabled = false }: AccountMenuProps) {
+export function AccountMenu({ disabled = false, deviceTools }: AccountMenuProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const account = useAuthStore((s) => s.account);
@@ -85,6 +101,12 @@ export function AccountMenu({ disabled = false }: AccountMenuProps) {
           )}
         >
           {renderAvatar("text-ui-label")}
+          {deviceTools?.update && (
+            <span
+              aria-hidden
+              className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-background"
+            />
+          )}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -146,6 +168,41 @@ export function AccountMenu({ disabled = false }: AccountMenuProps) {
           {`Preferences`}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
+        {deviceTools && (
+          <>
+            <DropdownMenuItem
+              className={MENU_ITEM_CLASS}
+              disabled={disabled || deviceTools.busy}
+              onSelect={(event) => {
+                event.preventDefault();
+                deviceTools.sync();
+              }}
+            >
+              <RefreshCw className={cn(deviceTools.busy && "motion-safe:animate-spin")} />
+              <span className="min-w-0">
+                Sync my decks
+                <span role="status" className="block text-ui-meta text-muted-foreground">
+                  {deviceTools.busy ? "Checking decks…" : deviceTools.message}
+                </span>
+              </span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className={MENU_ITEM_CLASS}
+              disabled={disabled || deviceTools.busy}
+              onSelect={() => {
+                window.location.assign(
+                  deviceTools.update
+                    ? "/offline-setup.html?update=1&entry=play"
+                    : "/offline-setup.html?setup=1",
+                );
+              }}
+            >
+              <Download />
+              {deviceTools.update ? "Install offline update" : "Download offline data"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {getMoreDestinations().map(({ to, label, icon: ItemIcon, external }) =>
           external ? (
             <DropdownMenuItem key={to} asChild className={MENU_ITEM_CLASS}>
