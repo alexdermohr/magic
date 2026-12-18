@@ -18,6 +18,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - run: python3 scripts/test-manabrew-upstream-audit.py
+      - run: python3 scripts/test-manabrew-delta.py
+      - name: Check upstream drift budget
+        run: python3 scripts/manabrew-delta.py check
       - name: Check local patch table
         run: python3 scripts/manabrew-patch-table.py check
       - name: Test Commonserver web activation
