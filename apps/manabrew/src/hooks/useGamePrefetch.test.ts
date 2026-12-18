@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prefetch: vi.fn(async (_cards: unknown[], _mode?: string, _settled?: () => void) => undefined),
+  style: "normal",
   warm: vi.fn(async () => undefined),
   index: vi.fn(),
   cancel: vi.fn(),
@@ -28,12 +29,14 @@ vi.mock("@/stores/useGameStore", () => ({
 }));
 vi.mock("@/stores/useScryfallStore", () => ({ prefetchCards: mocks.prefetch }));
 vi.mock("@/lib/cardFaceWarmup", () => ({
+  registerGameDecks: vi.fn(),
   warmDeckFaces: mocks.warm,
   indexDeckFaces: mocks.index,
   cancelDeckFaceWarmup: mocks.cancel,
   libraryTopRendered: vi.fn(async () => undefined),
   manabrewRenderVariants: () => [],
 }));
+vi.mock("@/pixi/cardBackTexture", () => ({ loadCardBack: vi.fn(async () => undefined) }));
 vi.mock("@/lib/decks", () => ({
   getDeckCardPool: () => [],
   asDeckCard: vi.fn(),
@@ -44,7 +47,7 @@ vi.mock("@/lib/cardRenderTypes", () => ({ releaseCardRaster: vi.fn() }));
 vi.mock("@/lib/forgeWasm", () => ({ isForgeWasmActive: () => false }));
 vi.mock("@/lib/gameCard", () => ({ gameCardFaceIndex: () => 0 }));
 vi.mock("@/stores/usePreferencesStore", () => ({
-  usePreferencesStore: { getState: () => ({ battlefieldCardStyle: "normal" }) },
+  usePreferencesStore: { getState: () => ({ battlefieldCardStyle: mocks.style }) },
 }));
 
 import { useGamePrefetch } from "./useGamePrefetch";
@@ -60,6 +63,7 @@ describe("useGamePrefetch under iPad memory pressure", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.style = "normal";
     mocks.state.isPrefetchingCards = true;
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     container = document.createElement("div");
@@ -91,7 +95,8 @@ describe("useGamePrefetch under iPad memory pressure", () => {
     expect(mocks.state.isPrefetchingCards).toBe(false);
   });
 
-  it("preserves the complete deck warm-up for unconstrained desktop browsers", async () => {
+  it.each(["normal", "art"])("warms the deck for desktop style %s", async (style) => {
+    mocks.style = style;
     device("Linux x86_64", 0, "Mozilla/5.0 Chrome/156");
     await act(async () => root.render(createElement(Harness)));
     await act(async () => Promise.resolve());
@@ -99,7 +104,7 @@ describe("useGamePrefetch under iPad memory pressure", () => {
     expect(mocks.index).toHaveBeenCalledOnce();
     expect(mocks.warm).toHaveBeenCalledOnce();
     expect(mocks.prefetch.mock.calls.map((call) => call[1])).toContain("full");
-    expect(mocks.prefetch.mock.calls.map((call) => call[1])).toContain("art");
+    expect(mocks.prefetch.mock.calls.some((call) => call[1] === "art")).toBe(style === "art");
   });
 
   it("cancels a pending full-deck render when the game UI unmounts", async () => {

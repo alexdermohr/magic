@@ -57,6 +57,21 @@ public final class ManaBrewAiLobbyPlayer extends LobbyPlayerAi {
         }
 
         @Override
+        public Player chooseStartingPlayer(final boolean isFirstGame) {
+            final List<Player> players = getGame().getPlayers();
+            if (!isFirstGame || players.size() <= 1) {
+                return super.chooseStartingPlayer(isFirstGame);
+            }
+            final Set<Integer> humans = session.humanSeats();
+            if (humans.isEmpty()) {
+                return super.chooseStartingPlayer(isFirstGame);
+            }
+            final int firstHumanSeat = humans.iterator().next();
+            final Player chooser = session.awaitFirstPlayerRoll(firstHumanSeat, players);
+            return chooser.isAI() ? chooser : session.awaitStartingPlayerChoice(chooser, players);
+        }
+
+        @Override
         public List<SpellAbility> chooseSpellAbilityToPlay() {
             if (session.actionRepeat().passesDuringReplay(getPlayer())) {
                 return null;
