@@ -1,0 +1,18 @@
+{
+  "forge-ai-commander-block-threat.patch": {"status": "unclassified", "note": "Forge AI behaviour; decide after paired-seed measurement."},
+  "forge-ai-commander-lethal.patch": {"status": "unclassified", "note": "Forge AI behaviour; decide after paired-seed measurement."},
+  "forge-ai-commander-pressure.patch": {"status": "unclassified", "note": "Forge AI behaviour; decide after paired-seed measurement."},
+  "forge-ai-forced-attacks.patch": {"status": "unclassified", "note": "Forge AI behaviour."},
+  "forge-card-property-fastpath.patch": {"status": "unclassified", "note": "Performance; candidate if upstream Forge accepts it."},
+  "forge-devotion-layer.patch": {"status": "upstream-candidate", "note": "Rules correction."},
+  "forge-inert-immediate-guard.patch": {"status": "upstream-candidate", "note": "Rules correction."},
+  "forge-mana-probe-scope.patch": {"status": "unclassified", "note": "AI mana probe scope."},
+  "forge-multiplayer-sacrifice-target.patch": {"status": "upstream-candidate", "note": "Rules/AI correction in multiplayer."},
+  "forge-pumpall-targetability.patch": {"status": "upstream-candidate", "note": "Rules correction."},
+  "forge-second-real-etb.patch": {"status": "upstream-candidate", "note": "Rules correction."},
+  "forge-target-exception-order.patch": {"status": "upstream-candidate", "note": "Rules correction."},
+  "forge-token-remaining-budget.patch": {"status": "unclassified", "note": "Token budget guard."},
+  "forge-upkeep-win.patch": {"status": "unclassified", "note": "Forge AI behaviour."},
+  "forge-x-eligibility.patch": {"status": "upstream-candidate", "note": "Rules correction."},
+  "pixi-8.18.1-lifetime.patch": {"status": "upstream-candidate", "note": "pixi.js object lifetime; offer to pixi or Manabrew upstream."}
+}

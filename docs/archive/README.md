@@ -4,6 +4,7 @@ Diese Archive bewahren die zentralen Indizes vor ihrer Stabilisierung am 20.10.2
 
 - [Historisches Archiv der früheren Repo-Startseite](root-index-before-stabilization-2026-10-20.md).
 - [Historisches Archiv des früheren Deck-Index](decks-index-before-stabilization-2026-10-20.md).
+- [Manabrew-Masterplan mit allen Nachweisen bis 12.12.2026](manabrew/MASTERPLAN-2026-12-12.md), am 18.12.2026 unverändert aus `docs/manabrew/MASTERPLAN.md` verschoben (Quellcommit `57d7442`).
 
 Die Originaltexte stehen unverändert als Markdown-Quelltext in den Archivdateien. Ihre Listen, Versionsstände, Zahlen und damaligen Aussagen können überholt oder ungültig sein. Ihre Verweise gelten relativ zum damaligen Originalpfad; die verlinkte Originalfassung im Quellcommit bleibt dort browsbar. Diese Archive sind keine aktuellen Deck-Konventionen und werden bei Deck-PRs nicht fortgeschrieben.
 
