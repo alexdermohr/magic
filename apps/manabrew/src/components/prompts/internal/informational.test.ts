@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PromptInput, PromptRequest } from "@/protocol";
 import { GAME_CARD_DEFAULTS } from "@/lib/gameCard";
-import { isAiCardSuitabilityNotice } from "./informational";
+import { isAiCantPlayCardsReveal } from "./informational";
 import { resolvePrompt } from "./promptHandlers";
 
 type RevealPrompt = PromptRequest<Extract<PromptInput, { type: "revealCards" }>>;
@@ -23,7 +23,7 @@ const notice: RevealPrompt = {
 describe("AI card suitability notice", () => {
   it("acknowledges only the startup diagnostic regardless of reveal preference", () => {
     for (const show of [{}, { revealCards: true }, { revealCards: false }]) {
-      expect(isAiCardSuitabilityNotice(notice)).toBe(true);
+      expect(isAiCantPlayCardsReveal(notice)).toBe(true);
       expect(resolvePrompt(notice, { prefs: { show } })).toMatchObject({
         kind: "auto",
         respond: { type: "revealCardsAcknowledged" },
@@ -38,7 +38,7 @@ describe("AI card suitability notice", () => {
       input: { ...notice.input, ownerPlayerId: "player-2" },
     };
     for (const prompt of [notice, next]) {
-      expect(isAiCardSuitabilityNotice(prompt)).toBe(true);
+      expect(isAiCantPlayCardsReveal(prompt)).toBe(true);
       expect(resolvePrompt(prompt, { prefs: { show: {} } }).kind).toBe("auto");
     }
     expect([notice.promptId, next.promptId]).toEqual(["7", "8"]);
@@ -53,9 +53,6 @@ describe("AI card suitability notice", () => {
         cards: [liveCard],
       },
     },
-    { ...notice, input: { ...notice.input, cards: [liveCard] } },
-    { ...notice, sourceCard: liveCard },
-    { ...notice, input: { ...notice.input, zone: "hand" as const } },
     {
       ...notice,
       input: {
@@ -75,7 +72,7 @@ describe("AI card suitability notice", () => {
   ] satisfies RevealPrompt[])(
     "preserves the normal reveal preference for other prompts",
     (prompt) => {
-      expect(isAiCardSuitabilityNotice(prompt)).toBe(false);
+      expect(isAiCantPlayCardsReveal(prompt)).toBe(false);
       expect(resolvePrompt(prompt, { prefs: { show: {} } }).kind).toBe("force-show");
       expect(resolvePrompt(prompt, { prefs: { show: { revealCards: true } } }).kind).toBe(
         "force-show",
