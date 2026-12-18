@@ -587,9 +587,42 @@ def reviewed_engine_base(plan, relay):
             and all(info.get(k) == v for k, v in QUALIFIED_WEBIMAGE.items()))
 
 
+# #353 changes opening-roll presentation in both harnesses. The relay,
+# protocol and journal formats are unchanged. Only the exact reviewed client
+# and harness tree may replace this specific running pair after qualification.
+PROFILE_RELEASE = "ae5fc598b68bd6728ea611cf0d4d021c03e8be8a"
+PROFILE_BASE = "c8119595c0c3b728cafeb4a73b38f5c41e48ec63"
+PROFILE_NATIVE = "sha256:feb0176770e0f6f139a5b08f79fb4eebffc162c9d90f80401b5c4fb0a7831958"
+
+
+def reviewed_profile_release(source, target, relay, tool, plan):
+    live = plan.get("live") or {}
+    nodes = live.get("nativeNodes") or {}
+    info = live.get("webBuildInfo") or {}
+    if not (plan.get("sourceCommit") == target and plan.get("components") == "both"
+            and plan.get("webImageSourceChanged") is True
+            and relay.get("sourceCommit") == RELAY_SOURCE and relay.get("imageId") == QUALIFIED_RELAY
+            and info.get("sourceCommit") == PROFILE_BASE
+            and all(info.get(k) == v for k, v in QUALIFIED_WEBIMAGE.items())
+            and nodes and all(node.get("sourceCommit") == PROFILE_BASE
+                              and node.get("imageId") == PROFILE_NATIVE for node in nodes.values())):
+        return False
+    try:
+        # changes_since also requires the reviewed commit to be an ancestor.
+        paths = tool["changes_since"](source, PROFILE_RELEASE, target)
+    except (ValueError, subprocess.CalledProcessError):
+        return False
+    return set(paths) <= {
+        "apps/manabrew/ops/commonserver/reconcile-deck-release.py",
+        "apps/manabrew/ops/commonserver/test_deck_reconcile.py",
+    }
+
+
 def routine_compatible(source, target, relay, tool, plan=None):
     baseline = relay["sourceCommit"]
     paths = tool["changes_since"](source, baseline, target)
+    if plan and reviewed_profile_release(source, target, relay, tool, plan):
+        return True
     if plan and plan.get("sourceCommit") == target and reviewed_engine_base(plan, relay):
         # changes_since checks ancestry. Future protocol or unreviewed
         # client deltas still defer, including a revert to older contents.

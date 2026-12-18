@@ -392,6 +392,28 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
         plan = self.plan("native", self.base)
         self.assertEqual(self.choose(plan), (candidate, plan))
 
+    def test_profile_release_requires_exact_running_pair_and_reviewed_source(self):
+        reviewed = self.commit_path("apps/manabrew/src/components/layout/AccountMenu.tsx")
+        target = self.commit_path("apps/manabrew/ops/commonserver/reconcile-deck-release.py")
+        relay = {"sourceCommit": self.base, "imageId": sync.QUALIFIED_RELAY}
+        node = {"sourceCommit": sync.PROFILE_BASE, "imageId": sync.PROFILE_NATIVE}
+        info = dict(sync.QUALIFIED_WEBIMAGE, sourceCommit=sync.PROFILE_BASE)
+        live = {"nativeNodes": {"a": node}, "webBuildInfo": info}
+
+        def allowed(commit):
+            plan = dict(self.plan("both", commit), webImageSourceChanged=True, live=live)
+            return sync.routine_compatible(self.source, commit, relay, self.tool, plan)
+
+        with patch.object(sync, "RELAY_SOURCE", self.base), patch.object(sync, "PROFILE_RELEASE", reviewed):
+            self.assertTrue(allowed(target))
+            with patch.dict(relay, imageId="changed"):
+                self.assertFalse(allowed(target))
+            with patch.dict(info, forgeWebImageSha256="changed"):
+                self.assertFalse(allowed(target))
+            with patch.dict(node, sourceCommit="changed"):
+                self.assertFalse(allowed(target))
+            self.assertFalse(allowed(self.commit_path("apps/manabrew/src/protocol/game.ts")))
+
     def test_reviewed_combat_audit_limits_native_release(self):
         import hashlib
         path = self.source / sync.COMBAT_AUDIT
