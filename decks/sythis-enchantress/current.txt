@@ -1,0 +1,80 @@
+1 Sythis, Harvest's Hand
+1 Enlightened Tutor
+1 Smothering Tithe
+1 Worldly Tutor
+1 Argothian Enchantress
+1 Enchantress's Presence
+1 Mesa Enchantress
+1 Verduran Enchantress
+1 Satyr Enchanter
+1 Eidolon of Blossoms
+1 Setessan Champion
+1 Sanctum Weaver
+1 Femeref Enchantress
+1 Herald of the Pantheon
+1 Jukai Naturalist
+1 Birds of Paradise
+1 Destiny Spinner
+1 Archon of Sun's Grace
+1 Ajani's Chosen
+1 Sterling Grove
+1 Utopia Sprawl
+1 Wild Growth
+1 Fertile Ground
+1 Overgrowth
+1 Sol Ring
+1 Arcane Signet
+1 Nature's Lore
+1 Three Visits
+1 Font of Fertility
+1 Heroic Intervention
+1 Sphere of Safety
+1 Ghostly Prison
+1 Grasp of Fate
+1 Swiftfoot Boots
+1 Swords to Plowshares
+1 Path to Exile
+1 Generous Gift
+1 Oblivion Ring
+1 Banishing Light
+1 Journey to Nowhere
+1 Song of the Dryads
+1 Darksteel Mutation
+1 Kenrith's Transformation
+1 Return to Dust
+1 Beast Within
+1 Wrath of God
+1 Austere Command
+1 Sigil of the Empty Throne
+1 Starfield of Nyx
+1 Hallowed Haunting
+1 Calix, Destiny's Hand
+1 Mirari's Wake
+1 Felidar Retreat
+1 Doubling Season
+1 Rancor
+1 Sylvan Library
+1 Elspeth Conquers Death
+1 Shalai, Voice of Plenty
+1 Heliod, God of the Sun
+1 Nyx Lotus
+1 Cast Out
+1 Tamiyo's Safekeeping
+1 Kodama's Reach
+1 Wolfwillow Haven
+1 Command Tower
+1 Temple Garden
+1 Sunpetal Grove
+1 Canopy Vista
+1 Fortified Village
+1 Brushland
+1 Horizon Canopy
+1 Scattered Groves
+1 Windswept Heath
+1 Krosan Verge
+1 Prismatic Vista
+1 Hall of Heliod's Generosity
+1 Myriad Landscape
+1 Overgrown Farmland
+11 Forest
+11 Plains
