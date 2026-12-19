@@ -100,7 +100,8 @@ async fn main() {
             seal,
         )
         .with_art_base_url(config.art_base_url.clone())
-        .with_direct_transport(config.direct_transport, config.ice_servers.clone());
+        .with_direct_transport(config.direct_transport, config.ice_servers.clone())
+        .with_matchmaking(config.matchmaking);
     if let Some(root) = std::env::var_os("MANABREW_RELAY_RECOVERY_DIR") {
         relay_state = relay_state.with_recovery_store(root.into())
             .expect("Cannot establish durable relay authority");
