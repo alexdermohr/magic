@@ -421,6 +421,8 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
                 self.assertFalse(allowed(target))
             with patch.dict(info, forgeWebImageSha256="changed"):
                 self.assertFalse(allowed(target))
+            with patch.dict(node, imageId="changed"):
+                self.assertFalse(allowed(target))
             with patch.dict(node, sourceCommit="changed"):
                 self.assertFalse(allowed(target))
             self.assertFalse(allowed(self.commit_path("apps/manabrew/src/protocol/game.ts")))
