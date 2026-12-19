@@ -18,12 +18,26 @@ const PROMPT_RESERVATION: u32 = 65_536;
 
 // The release Dockerfile pins Rust 1.88. File::try_lock is unstable there;
 // use the already locked workspace fs4 crate's native nonblocking flock.
+//
+// A flock belongs to the open file description, which a child process shares
+// between fork and exec. Any concurrent spawn (the engine worker, or another
+// test in this binary) can therefore hold a just-released lock for a moment,
+// so contention is retried briefly before it counts as a live owner.
+#[cfg(unix)]
+const LOCK_CONTENTION_RETRIES: u32 = 20;
+#[cfg(unix)]
+const LOCK_CONTENTION_PAUSE: Duration = Duration::from_millis(5);
+
 #[cfg(unix)]
 fn try_exclusive_lock(file: &File, failure: &str) -> Result<(), String> {
-    match fs4::fs_std::FileExt::try_lock_exclusive(file) {
-        Ok(true) => Ok(()),
-        Ok(false) | Err(_) => Err(failure.into()),
+    for attempt in 0..=LOCK_CONTENTION_RETRIES {
+        match fs4::fs_std::FileExt::try_lock_exclusive(file) {
+            Ok(true) => return Ok(()),
+            Ok(false) if attempt < LOCK_CONTENTION_RETRIES => std::thread::sleep(LOCK_CONTENTION_PAUSE),
+            Ok(false) | Err(_) => break,
+        }
     }
+    Err(failure.into())
 }
 
 #[cfg(unix)]
