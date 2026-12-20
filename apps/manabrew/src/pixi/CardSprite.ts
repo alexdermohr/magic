@@ -81,8 +81,6 @@ const TINTED_TEXT_STYLES: TextStyle[] = [];
 const SHADOW_CONTEXTS: { width: number; height: number; context: GraphicsContext }[] = [];
 const NO_FOIL_EXCLUSIONS = [] as const;
 const PLACEHOLDER_GRACE_MS = 300;
-/** Backoff for a card face whose image load failed (network drop, VPN, rate limit).
- *  Without it the card stays a placeholder until its state happens to change. */
 const IMAGE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 
 function drawShadowContext(context: GraphicsContext, width: number, height: number): void {
@@ -377,7 +375,6 @@ export class CardSprite extends Container {
   private static unsubscribeLocale: (() => void) | null = null;
   private static retryListenersInstalled = false;
 
-  /** Reconnecting or returning to the app retries every face that failed to load. */
   private static installRetryListeners(): void {
     if (CardSprite.retryListenersInstalled || typeof window === "undefined") return;
     CardSprite.retryListenersInstalled = true;
