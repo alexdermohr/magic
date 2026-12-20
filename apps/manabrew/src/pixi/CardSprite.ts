@@ -81,6 +81,9 @@ const TINTED_TEXT_STYLES: TextStyle[] = [];
 const SHADOW_CONTEXTS: { width: number; height: number; context: GraphicsContext }[] = [];
 const NO_FOIL_EXCLUSIONS = [] as const;
 const PLACEHOLDER_GRACE_MS = 300;
+/** Backoff for a card face whose image load failed (network drop, VPN, rate limit).
+ *  Without it the card stays a placeholder until its state happens to change. */
+const IMAGE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 
 function drawShadowContext(context: GraphicsContext, width: number, height: number): void {
   context.clear();
@@ -372,6 +375,20 @@ export interface CardSpriteInitialOptions {
 export class CardSprite extends Container {
   private static readonly instances = new Set<CardSprite>();
   private static unsubscribeLocale: (() => void) | null = null;
+  private static retryListenersInstalled = false;
+
+  /** Reconnecting or returning to the app retries every face that failed to load. */
+  private static installRetryListeners(): void {
+    if (CardSprite.retryListenersInstalled || typeof window === "undefined") return;
+    CardSprite.retryListenersInstalled = true;
+    const retryFailed = () => {
+      for (const sprite of CardSprite.instances) sprite.retryFailedImageNow();
+    };
+    window.addEventListener("online", retryFailed);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") retryFailed();
+    });
+  }
 
   static refreshTheme(): void {
     for (const sprite of CardSprite.instances) sprite.redrawTheme();
@@ -492,6 +509,9 @@ export class CardSprite extends Container {
   private graceBackFallbackGfx: Graphics | null = null;
   private everLoaded = false;
   private placeholderGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private imageRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private imageRetryAttempt = 0;
+  private imageLoadFailed = false;
   private placeholderGraceActive = false;
   private placeholderGraceElapsed = false;
   private handRulesInteractive = true;
@@ -721,6 +741,7 @@ export class CardSprite extends Container {
     this.addChild(this.pulseRing.gfx);
     this.pivot.set(this.cw / 2, this.ch / 2);
     CardSprite.instances.add(this);
+    CardSprite.installRetryListeners();
     if (!CardSprite.unsubscribeLocale) {
       CardSprite.unsubscribeLocale = useScryfallStore.subscribe((state, previous) => {
         if (state.locale === previous.locale) return;
@@ -1050,6 +1071,7 @@ export class CardSprite extends Container {
     this._imageSettled = true;
     if (texture === Texture.EMPTY) {
       this.imageRequestKey = null;
+      this.scheduleImageRetry();
       this.imageSpr.texture = Texture.EMPTY;
       this.foilSheen.setTexture(null);
       this.liveHighlight.setSource(null);
@@ -1067,7 +1089,36 @@ export class CardSprite extends Container {
     }
     this.showImage(texture, owned, artwork);
   }
+
+  private clearImageRetry(): void {
+    if (this.imageRetryTimer) clearTimeout(this.imageRetryTimer);
+    this.imageRetryTimer = null;
+    this.imageRetryAttempt = 0;
+    this.imageLoadFailed = false;
+  }
+
+  private scheduleImageRetry(): void {
+    this.imageLoadFailed = true;
+    if (this.imageRetryTimer || this.destroyed) return;
+    const delay = IMAGE_RETRY_DELAYS_MS[this.imageRetryAttempt];
+    if (delay === undefined) return;
+    this.imageRetryAttempt += 1;
+    this.imageRetryTimer = setTimeout(() => {
+      this.imageRetryTimer = null;
+      if (this.destroyed || this._imageLoaded || this.imageRequestKey !== null) return;
+      void this.loadImage();
+    }, delay);
+  }
+
+  private retryFailedImageNow(): void {
+    if (!this.imageLoadFailed || this.destroyed || this.imageRequestKey !== null) return;
+    if (this.imageRetryTimer) clearTimeout(this.imageRetryTimer);
+    this.imageRetryTimer = null;
+    this.imageRetryAttempt = 0;
+    void this.loadImage();
+  }
   private showImage(texture: Texture, owned = false, artwork = false): void {
+    this.clearImageRetry();
     const previous = this.ownedImageTexture;
     this.ownedImageTexture = owned ? texture : null;
     this.imageIsArtwork = artwork;
@@ -1778,6 +1829,7 @@ export class CardSprite extends Container {
   }
   destroy(options?: DestroyOptions): void {
     this.clearPlaceholderGrace();
+    this.clearImageRetry();
     this.loadGeneration++;
     this.previewFlipGeneration += 1;
     this.previewFlip.cancel();
