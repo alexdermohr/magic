@@ -28,11 +28,14 @@ function createRoundedCardTexture(image: HTMLImageElement): Texture {
 }
 
 export function peekCardBack(): Texture | null {
-  return cardBackTexture && !cardBackTexture.destroyed ? cardBackTexture : null;
+  return cardBackTexture && !cardBackTexture.destroyed && !cardBackTexture.source.destroyed
+    ? cardBackTexture
+    : null;
 }
 
 export function loadCardBack(): Promise<Texture> {
-  if (cardBackTexture && !cardBackTexture.destroyed) return Promise.resolve(cardBackTexture);
+  const cached = peekCardBack();
+  if (cached) return Promise.resolve(cached);
   cardBackTexture = null;
   if (!cardBackPromise) {
     cardBackPromise = fetchImageElement(CARD_BACK_IMAGE_URL)
@@ -41,9 +44,8 @@ export function loadCardBack(): Promise<Texture> {
         cardBackTexture = createRoundedCardTexture(image);
         return cardBackTexture;
       })
-      .catch((error: unknown) => {
+      .finally(() => {
         cardBackPromise = null;
-        throw error;
       });
   }
   return cardBackPromise;
