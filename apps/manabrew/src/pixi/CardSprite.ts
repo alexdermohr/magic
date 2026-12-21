@@ -943,7 +943,7 @@ export class CardSprite extends Container {
       this.imageRequestKey = null;
       this._imageSettled = false;
       this._imageLoaded = false;
-      this.imageSpr.texture = Texture.EMPTY;
+      this.bindImage(Texture.EMPTY);
       this.foilSheen.setTexture(null);
       this.liveHighlight.setSource(null);
       this.ownedImageTexture?.destroy(true);
@@ -1006,7 +1006,7 @@ export class CardSprite extends Container {
     this.imageAbort = controller;
     this._imageSettled = false;
     if (hidden) {
-      this.imageSpr.texture = Texture.EMPTY;
+      this.bindImage(Texture.EMPTY);
       this.foilSheen.setTexture(null);
       this.liveHighlight.setSource(null);
       this.ownedImageTexture?.destroy(true);
@@ -1066,10 +1066,21 @@ export class CardSprite extends Container {
       return;
     }
     this._imageSettled = true;
-    if (texture === Texture.EMPTY) {
+    if (texture === Texture.EMPTY || texture.destroyed || texture.source.destroyed) {
+      // A failed resolution upgrade must not blank the same visible face.
+      const previousKey = this.displayedImageKey;
+      if (!hidden && this._imageLoaded && previousKey && previousKey !== "hidden") {
+        const [styleBefore, , faceBefore] = JSON.parse(previousKey);
+        const [styleNow, , faceNow] = JSON.parse(key);
+        if (styleBefore === styleNow && JSON.stringify(faceBefore) === JSON.stringify(faceNow)) {
+          this.imageRequestKey = previousKey;
+          this.finishPreviewFlip();
+          return;
+        }
+      }
       this.imageRequestKey = null;
       this.scheduleImageRetry();
-      this.imageSpr.texture = Texture.EMPTY;
+      this.bindImage(Texture.EMPTY);
       this.foilSheen.setTexture(null);
       this.liveHighlight.setSource(null);
       this.ownedImageTexture?.destroy(true);
@@ -1114,12 +1125,51 @@ export class CardSprite extends Container {
     this.imageRetryAttempt = 0;
     void this.loadImage();
   }
+  // Detach synchronously: Pixi may clear the source during destroy. Reload
+  // after its cache invalidation, never after a newer request or teardown.
+  private unwatchImage?: () => void;
+  private displayedImageKey: string | null = null;
+
+  private bindImage(texture: Texture): void {
+    this.unwatchImage?.();
+    this.unwatchImage = undefined;
+    this.displayedImageKey = texture === Texture.EMPTY ? null : this.imageRequestKey;
+    this.imageSpr.texture = texture;
+    if (texture === Texture.EMPTY) return;
+    const source = texture.source;
+    const lost = () => {
+      if (this.destroyed || this.imageSpr.texture !== texture) return;
+      this.bindImage(Texture.EMPTY);
+      this._imageLoaded = false;
+      this.foilSheen.setTexture(null);
+      this.liveHighlight.setSource(null);
+      this.imageRequestKey = null;
+      const generation = this.loadGeneration;
+      queueMicrotask(() => {
+        if (
+          this.destroyed ||
+          this.loadGeneration !== generation ||
+          (this.handRulesView && !this.hasHiddenIdentity())
+        )
+          return;
+        this.syncHandFaceVisibility();
+        void this.loadImage();
+      });
+    };
+    this.unwatchImage = () => {
+      texture.off("destroy", lost);
+      source.off("destroy", lost);
+    };
+    texture.once("destroy", lost);
+    source.once("destroy", lost);
+  }
+
   private showImage(texture: Texture, owned = false, artwork = false): void {
     this.clearImageRetry();
     const previous = this.ownedImageTexture;
     this.ownedImageTexture = owned ? texture : null;
     this.imageIsArtwork = artwork;
-    this.imageSpr.texture = texture;
+    this.bindImage(texture);
     this.fitImageToSlot();
     this._imageLoaded = true;
     const previousCounterReserve = this.frameCounterReserve;
@@ -1845,7 +1895,7 @@ export class CardSprite extends Container {
       this.graceBackSpr = null;
     }
     this.graceBackFallbackGfx = null;
-    this.imageSpr.texture = Texture.EMPTY;
+    this.bindImage(Texture.EMPTY);
     this.ownedImageTexture?.destroy(true);
     this.ownedImageTexture = null;
     // If the card is removed mid-stomp the GSAP tween would keep mutating a
