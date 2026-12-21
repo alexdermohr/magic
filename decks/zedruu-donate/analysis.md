@@ -32,7 +32,7 @@ Zedruu verschenkt eigene bleibende Karten an Gegner ({U}{R}{W}) und zieht in jed
 ## Kritik, ehrlich
 
 - **Sehr viel Mana.** 37 Länder plus 9 Manasteine plus Coveted Jewel sind 47 Manaquellen bei einem Schnitt von 3,0. Das ist für ein Deck, das über Zedruu Karten zieht, eher zu viel. Wenn du nachschärfen willst, sind 2–3 Länder oder ein Signet die ersten Kandidaten.
-- **Geschenke, die dem Gegner nützen.** Coveted Jewel (7 Mana auf der Gegnerseite), Pendant of Prosperity, Wedding Ring und Windfall helfen dem Empfänger mit. Das ist Absicht des Archetyps, aber es macht Zedruu-Decks am Tisch zu Königsmachern. Pendant und Jewel am besten an den Spieler geben, der gerade am wenigsten bedroht.
+- **Geschenke, die dem Gegner nützen.** Coveted Jewel (3 Mana pro Runde und 3 Karten für den Angreifer), Pendant of Prosperity, Wedding Ring und Windfall helfen dem Empfänger mit. Das ist Absicht des Archetyps, aber es macht Zedruu-Decks am Tisch zu Königsmachern. Pendant und Jewel am besten an den Spieler geben, der gerade am wenigsten bedroht.
 - **Court of Grace** ist das schlechteste Verschenkziel: Beim Empfänger macht er dann Engel. Nicht über Zedruu abgeben.
 - **Approach of the Second Sun** braucht 7 Mana zweimal; Teferi's Protection und Counter schützen ihn, aber ein Gegner-Counter beim zweiten Wirken kostet viel.
 - **Zwei Achsen.** Geschenke und Tokens ziehen beide Karten, teilen sich aber wenig. In schwachen Händen fehlt manchmal die eine oder andere Hälfte.
