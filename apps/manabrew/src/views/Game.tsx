@@ -3031,6 +3031,7 @@ export default function Game({ exitTo }: GameProps = {}) {
         <EliminatedModal
           heading={selfConceded || me?.status === "conceded" ? `You conceded` : `You lost`}
           hosting={ownsEngine}
+          onReportBug={() => graphicsReport.current?.()}
           onObserve={() => setEliminatedModalOpen(false)}
           onLeave={() => {
             setEliminatedModalOpen(false);
