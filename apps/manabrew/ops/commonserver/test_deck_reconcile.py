@@ -417,18 +417,13 @@ class ForgeCandidateEquivalenceTests(unittest.TestCase):
 
         with patch.object(sync, "RELAY_SOURCE", self.base), patch.object(sync, "PROFILE_RELEASE", reviewed):
             self.assertTrue(allowed(target))
-            with patch.dict(relay, imageId="changed"):
-                self.assertFalse(allowed(target))
-            with patch.dict(info, forgeWebImageSha256="changed"):
-                self.assertFalse(allowed(target))
-            with patch.dict(node, imageId="changed"):
-                self.assertFalse(allowed(target))
-            with patch.dict(node, sourceCommit="changed"):
-                self.assertFalse(allowed(target))
+            for obj, field in ((relay, "imageId"), (info, "forgeWebImageSha256"),
+                               (node, "imageId"), (node, "sourceCommit")):
+                with self.subTest(field=field, obj=obj), patch.dict(obj, {field: "changed"}):
+                    self.assertFalse(allowed(target))
             self.assertFalse(allowed(self.commit_path("apps/manabrew/src/protocol/game.ts")))
 
     def test_reviewed_combat_audit_limits_native_release(self):
-        import hashlib
         path = self.source / sync.COMBAT_AUDIT
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("before")

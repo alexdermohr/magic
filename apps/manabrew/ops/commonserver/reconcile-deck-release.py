@@ -589,7 +589,9 @@ def reviewed_engine_base(plan, relay):
 
 # Qualify both #353 harnesses against the existing relay. #363 adds a server-only
 # queue switch and #365 retries native flock contention. Wire and journal formats are unchanged.
-PROFILE_RELEASE = "8ecd63d9db412b7b12097529b2ac066ed920fe3b"
+# Through #370: offline asset queue, image retry and deck data only beyond
+# the reviewed release tooling. Keep all live-image and descendant checks.
+PROFILE_RELEASE = "fba3a334f1481b3aa64a9467d6658b29f85c9262"
 PROFILE_BASE = "c8119595c0c3b728cafeb4a73b38f5c41e48ec63"
 PROFILE_NATIVE = "sha256:feb0176770e0f6f139a5b08f79fb4eebffc162c9d90f80401b5c4fb0a7831958"
 
@@ -770,6 +772,9 @@ def web_qualification(stage, version, digest, candidate, result, deck_hashes):
         data = webkit_acceptance(output, version)
         return {"version": version, "passed": data["passed"],
                 "deckCount": len(deck_hashes)}
+    # Missing runner dependencies are not a failed artifact qualification.
+    command(["node", "--input-type=module", "-e",
+             "await import('vite'); await import('playwright');"], cwd=APP)
     return qualification(candidate, "web", binding, check)
 
 
