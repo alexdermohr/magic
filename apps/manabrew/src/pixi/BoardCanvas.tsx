@@ -27,6 +27,8 @@ import { registerPixiApp } from "./visibility";
 import {
   HAND_ACTIONS_CLEAR_DELAY_MS,
   HAND_ACTIONS_GAP_PX,
+  BOARD_IDLE_AFTER_MS,
+  PIXI_TICKER_IDLE_FPS,
   PIXI_TICKER_MAX_FPS,
   Z_HAND_ACTIONS_MENU,
 } from "./constants";
@@ -172,6 +174,11 @@ export function BoardCanvasSurface({
   const locale = i18n.locale;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const appRef = useRef<Application | null>(null);
+  const wakeRef = useRef<(() => void) | null>(null);
+  // Every render carries a new board state or layout; render it at full rate.
+  useEffect(() => {
+    wakeRef.current?.();
+  });
   const [scene, setScene] = useState<BoardScene | null>(null);
   const sceneRef = useRef<BoardScene | null>(null);
   const callbacksRef = useRef(callbacks);
@@ -294,6 +301,20 @@ export function BoardCanvasSurface({
         }
 
         app.ticker.maxFPS = PIXI_TICKER_MAX_FPS;
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const wake = () => {
+          if (!app.ticker) return;
+          app.ticker.maxFPS = PIXI_TICKER_MAX_FPS;
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            if (app.ticker) app.ticker.maxFPS = PIXI_TICKER_IDLE_FPS;
+          }, BOARD_IDLE_AFTER_MS);
+        };
+        const inputEvents = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+        for (const type of inputEvents)
+          window.addEventListener(type, wake, { capture: true, passive: true });
+        wakeRef.current = wake;
+        wake();
         unregisterVisibility = registerPixiApp(app);
         let lost = 0;
         let restored = 0;
@@ -344,6 +365,9 @@ export function BoardCanvasSurface({
         });
         stopDiagnostics = () => {
           unregister();
+          clearTimeout(idleTimer);
+          for (const type of inputEvents) window.removeEventListener(type, wake, { capture: true });
+          if (wakeRef.current === wake) wakeRef.current = null;
           app.ticker?.remove(countFrame);
           canvas.removeEventListener("webglcontextlost", onLost);
           canvas.removeEventListener("webglcontextrestored", onRestored);

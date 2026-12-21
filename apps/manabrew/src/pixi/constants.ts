@@ -60,6 +60,10 @@ export const PIXI_MAX_FPS = 60;
 // Pixi v8 Ticker truncates elapsed ms with `| 0` before checking `< 1000 / maxFPS`,
 // dropping 16.67ms frames to 30fps at 60Hz when set to 60.
 export const PIXI_TICKER_MAX_FPS = 63;
+// After this long without input or a board update the board renders at half
+// rate: most of a game is spent thinking, and nothing needs 60 fps then.
+export const BOARD_IDLE_AFTER_MS = 5000;
+export const PIXI_TICKER_IDLE_FPS = 31;
 
 export const BATTLEFIELD_LERP = 0.15;
 export const HAND_LERP = 0.18;
