@@ -331,7 +331,8 @@ export function BoardCanvasSurface({
         // stutter. Per-minute counts show whether stutter grows over a long game.
         const frames = { count: 0, slow: 0, worstMs: 0, perMinute: [0], minuteStart: started };
         const countFrame = () => {
-          const delta = app.ticker.deltaMS;
+          // deltaMS is capped at 100 ms by minFPS; elapsedMS is the real gap.
+          const delta = app.ticker.elapsedMS;
           const now = performance.now();
           if (now - frames.minuteStart >= 60_000) {
             frames.perMinute = [...frames.perMinute.slice(-9), 0];

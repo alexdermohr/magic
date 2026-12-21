@@ -37,6 +37,7 @@ export function BugReportModal({
   const [status, setStatus] = useState("");
   const [delivery, setDelivery] = useState<{
     id: string;
+    report: string;
     state: "sending" | "sent" | "retry";
   } | null>(null);
   const [snapshot, setSnapshot] = useState("");
@@ -77,8 +78,10 @@ export function BugReportModal({
 
   async function send() {
     if (!privateInbox || empty || locked) return;
+    // A retry must resend the exact text: the inbox rejects a known ID with other text.
     const id = delivery?.id ?? crypto.randomUUID();
-    setDelivery({ id, state: "sending" });
+    const body = delivery?.report ?? report;
+    setDelivery({ id, report: body, state: "sending" });
     setStatus("");
     try {
       const response = await fetch("/__bug-report", {
@@ -88,18 +91,18 @@ export function BugReportModal({
         redirect: "error",
         referrerPolicy: "origin",
         headers: { "Content-Type": "text/plain;charset=UTF-8", "X-Report-Id": id },
-        body: report,
+        body,
         signal: AbortSignal.timeout(15000),
       });
       if ((response.status === 201 || response.status === 200) && (await response.text()) === id) {
-        setDelivery({ id, state: "sent" });
+        setDelivery({ id, report: body, state: "sent" });
         return;
       }
       if (response.status === 401) setStatus("Sign in to ManaBrew again before retrying.");
     } catch {
       // A lost response can follow a successful write. Reuse this ID on retry.
     }
-    setDelivery({ id, state: "retry" });
+    setDelivery({ id, report: body, state: "retry" });
   }
 
   async function copy() {
