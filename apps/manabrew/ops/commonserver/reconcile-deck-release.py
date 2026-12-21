@@ -772,6 +772,9 @@ def web_qualification(stage, version, digest, candidate, result, deck_hashes):
         data = webkit_acceptance(output, version)
         return {"version": version, "passed": data["passed"],
                 "deckCount": len(deck_hashes)}
+    # Missing runner dependencies are not a failed artifact qualification.
+    command(["node", "--input-type=module", "-e",
+             "await import('vite'); await import('playwright');"], cwd=APP)
     return qualification(candidate, "web", binding, check)
 
 
