@@ -4,9 +4,16 @@ interface EliminatedModalProps {
   heading: string;
   hosting: boolean;
   onObserve: () => void;
+  onReportBug?: () => void;
   onLeave: () => void;
 }
-export function EliminatedModal({ heading, hosting, onObserve, onLeave }: EliminatedModalProps) {
+export function EliminatedModal({
+  heading,
+  hosting,
+  onObserve,
+  onLeave,
+  onReportBug,
+}: EliminatedModalProps) {
   return (
     <Modal maxWidth="max-w-md" onClose={onObserve}>
       <Modal.Header>
@@ -18,6 +25,11 @@ export function EliminatedModal({ heading, hosting, onObserve, onLeave }: Elimin
             ? `Your seat is out, but this app still hosts the table. Stay connected so the other players can finish. You can leave through the game menu, which will warn you before ending their game.`
             : `Your seat is out. Keep watching the table, or explicitly leave when you are ready.`}
         </p>
+        {onReportBug && (
+          <Button variant="outline" onClick={onReportBug}>
+            Report a bug
+          </Button>
+        )}
       </Modal.Body>
       <Modal.Footer>
         <Modal.Close data-autofocus variant="primary" onClose={onObserve}>

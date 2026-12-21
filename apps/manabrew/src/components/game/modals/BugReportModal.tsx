@@ -123,7 +123,7 @@ export function BugReportModal({
   return (
     <Modal onClose={close} maxWidth="max-w-lg">
       <Modal.Header onClose={close}>
-        <h2 className="font-semibold">{graphics ? "Report graphics issue" : "Report a bug"}</h2>
+        <h2 className="font-semibold">Report a bug</h2>
       </Modal.Header>
       <Modal.Body className="space-y-3">
         <label className="block space-y-1">

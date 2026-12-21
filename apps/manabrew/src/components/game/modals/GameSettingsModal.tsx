@@ -318,7 +318,7 @@ export function GameSettingsModal({
       </Modal.Body>
       <Modal.Footer>
         {onGraphicsReport && (
-          <Button variant="outline" onClick={onGraphicsReport}>Report graphics issue</Button>
+          <Button variant="outline" onClick={onGraphicsReport}>Report a bug</Button>
         )}
         <Modal.Close onClose={onClose} variant="ghost">
           Done
