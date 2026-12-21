@@ -264,9 +264,16 @@ async function install(deck: Deck, signal: AbortSignal): Promise<void> {
   let bytes = 0;
   let done = 0;
   update({ phase: "downloading", done, total: urls.size, bytes });
+  const missing: string[] = [];
   for (const url of urls) {
     signal.throwIfAborted();
-    const response = await resolveCardGlintAsset(url, { signal });
+    const response = await resolveCardGlintAsset(url, { signal }).catch((error: unknown) => {
+      signal.throwIfAborted();
+      if (!String(error).includes("HTTP 404:")) throw error;
+      missing.push(url);
+      return null;
+    });
+    if (!response) continue;
     const blob = await response.blob();
     if (blob.size === 0 || blob.type.includes("text/html"))
       throw new Error(`Invalid renderer asset: ${url}`);
@@ -289,6 +296,9 @@ async function install(deck: Deck, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   if (useScryfallStore.getState().locale !== locale)
     throw new Error("Language changed during installation. Download again.");
+  if (missing.length) {
+    throw new Error(`${missing.length} files unavailable (404). First: ${missing[0]}`);
+  }
   const manifest: OfflineManifest = {
     fingerprint: key,
     urls: [...urls],

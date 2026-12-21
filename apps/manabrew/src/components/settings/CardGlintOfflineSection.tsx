@@ -54,9 +54,7 @@ export function CardGlintOfflineSection() {
         Generated cards offline
       </h3>
       <p className="text-ui-body text-muted-foreground">
-        Download the selected deck's frames, all renderer fonts, symbols, card records and artwork
-        into this browser's storage. Both faces and saved customizations are included. Finish maps
-        are generated locally and need no separate download.
+        Save this deck on this device. Existing files are reused.
       </p>
       <AppSelect
         aria-label="Deck to keep offline"
@@ -133,13 +131,17 @@ export function CardGlintOfflineSection() {
         {state.phase === "preparing" && <p>Collecting resources: {state.message}</p>}
         {state.phase === "downloading" && (
           <p>
+            <progress className="block w-full" aria-label="Saved files" value={state.done} max={state.total || 1} />
             {state.done} / {state.total} resources, {(state.bytes / 1024 / 1024).toFixed(1)} MB.
           </p>
         )}
         {state.phase === "cancelled" && (
           <p>Download cancelled. Partial files are kept for the next attempt, not marked ready.</p>
         )}
-        {state.phase === "failed" && <p>Download failed: {state.message}</p>}
+        {state.phase === "failed" && <div role="alert">
+            Download incomplete. Saved files are kept. Try again when the source is available.
+            <details className="break-all"><summary>Technical details</summary>{state.message}</details>
+          </div>}
         {error && <p>{error}</p>}
       </div>
       <p className="text-ui-body text-muted-foreground">
@@ -160,7 +162,7 @@ export function CardGlintOfflineSection() {
               );
           }}
         >
-          Download deck assets
+          {state.phase === "failed" || state.phase === "cancelled" ? "Resume download" : "Download deck assets"}
         </Button>
         {(state.phase === "preparing" || state.phase === "downloading") && (
           <Button variant="outline" onClick={cancelCardGlintInstall}>
@@ -179,7 +181,7 @@ export function CardGlintOfflineSection() {
           disabled={!available || busy}
           onClick={() => {
             setError(undefined);
-            void clearCardGlintOffline();
+            if (window.confirm("Remove offline renderer files for all decks?")) void clearCardGlintOffline();
           }}
         >
           Clear renderer cache
