@@ -176,7 +176,7 @@ export function installCardGlintDeck(deck: Deck | Deck[]): Promise<void> {
       batch = { ...batch!, failures };
       throw new Error("Incomplete decks: " + failures.join(", "));
     }
-    update({ ...state, phase: "complete" });
+    update({ ...state, phase: "complete", message: undefined });
   })()
     .catch((error: unknown) => {
       update({ ...state, phase: signal.aborted ? "cancelled" : "failed", message: String(error) });
@@ -190,7 +190,11 @@ export function installCardGlintDeck(deck: Deck | Deck[]): Promise<void> {
 }
 
 async function waitUntilIdle(signal: AbortSignal) {
-  while (useGameStore.getState().isGameActive || peekActiveGameSession() || !navigator.onLine) {
+  while (
+    useGameStore.getState().isGameActive ||
+    peekActiveGameSession() ||
+    navigator.onLine === false
+  ) {
     signal.throwIfAborted();
     update({ ...state, message: navigator.onLine ? "Paused during play" : "Waiting for network" });
     await waitForInstall(new Promise<void>((resolve) => setTimeout(resolve, 1500)), signal);
@@ -304,6 +308,20 @@ async function install(deck: Deck, signal: AbortSignal, index: Inventory): Promi
           throw new Error("Language changed during installation. Download again.");
         for (const recordUrl of await storeOfflineCardRecord(lookup, locale, entry))
           records.add(recordUrl);
+        const meld =
+          (entry.info.layout ?? card.layout) === "meld"
+            ? entry.info.all_parts?.find(
+                (part) => part.component === "meld_result" && part.id !== entry.info.id,
+              )
+            : undefined;
+        if (meld) {
+          const byId = { id: meld.id };
+          const reverse = await waitForInstall(useScryfallStore.getState().getCard(byId), signal);
+          if (useScryfallStore.getState().locale !== locale) throw new Error("Language changed");
+          for (const url of await storeOfflineCardRecord(byId, locale, reverse)) records.add(url);
+          addImages(reverse.info.image_uris);
+          addImages(reverse.imageInfo?.image_uris);
+        }
         addImages(card.uris);
         addImages(card.backFace?.uris);
         for (const info of [entry.info, entry.imageInfo]) {
