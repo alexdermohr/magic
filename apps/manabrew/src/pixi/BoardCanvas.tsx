@@ -1,6 +1,8 @@
 // @refresh reset
 
 import { useRef, useEffect, useCallback, useMemo, useState } from "react";
+import { CardSprite } from "./CardSprite";
+import { observeBoard } from "./visibility";
 import { Application } from "pixi.js";
 import { useLingui } from "@lingui/react";
 import { destroyPixiApp, installPixiPatches } from "./pixiPatches";
@@ -249,9 +251,11 @@ export function BoardCanvasSurface({
     const app = new Application();
     appRef.current = app;
 
+    let stopDiagnostics: (() => void) | undefined;
     const release = () => {
       if (released) return;
       released = true;
+      stopDiagnostics?.();
       const sceneToRelease = localScene;
       localScene = null;
       sceneToRelease?.destroy();
@@ -291,6 +295,34 @@ export function BoardCanvasSurface({
 
         app.ticker.maxFPS = PIXI_TICKER_MAX_FPS;
         unregisterVisibility = registerPixiApp(app);
+        let lost = 0;
+        let restored = 0;
+        const onLost = () => {
+          lost++;
+        };
+        const onRestored = () => {
+          restored++;
+        };
+        canvas.addEventListener("webglcontextlost", onLost);
+        canvas.addEventListener("webglcontextrestored", onRestored);
+        const started = performance.now();
+        const unregister = observeBoard(() => {
+          const renderer = app.renderer;
+          const gl = (renderer as unknown as { gl?: WebGLRenderingContext }).gl;
+          const stats = CardSprite.battlefieldHealth(renderer.uid, gl);
+          return JSON.stringify({
+            seconds: Math.round((performance.now() - started) / 1000),
+            lost,
+            restored,
+            contextLost: gl?.isContextLost(),
+            ...stats,
+          });
+        });
+        stopDiagnostics = () => {
+          unregister();
+          canvas.removeEventListener("webglcontextlost", onLost);
+          canvas.removeEventListener("webglcontextrestored", onRestored);
+        };
 
         const newScene = createScene(app, {
           onClickCard: (...a) => callbacksRef.current.onClickCard?.(...a),

@@ -383,6 +383,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   const [restoreTarget, setRestoreTarget] = useState<CheckpointDto | null>(null);
   const closeRestoreModal = useCallback(() => setRestoreTarget(null), []);
   const [repeatModalOpen, setRepeatModalOpen] = useState(false);
+  const graphicsReport = useRef<(() => void) | null>(null);
   const bugReport = useRef<(() => void) | null>(null);
   const [combatDetailsOpen, setCombatDetailsOpen] = useState(false);
   const [introDone, setIntroDone] = useState(false);
@@ -2978,8 +2979,22 @@ export default function Game({ exitTo }: GameProps = {}) {
           onStart={postGame.onDeckSelected}
         />
       )}
+      <BugReportModal
+        key={`graphics-${gameInstanceId}`}
+        ref={graphicsReport}
+        round={gameRound(gameView.turn, gameView.players.length)}
+        players={gameView.players.length}
+        multiplayer={postGame.multiplayer}
+        crashed={!!engineCrash}
+        graphics
+      />
       {gameSettingsOpen && (
         <GameSettingsModal
+          onGraphicsReport={() => {
+            setGameSettingsOpen(false);
+            setGameSettingsFocus(undefined);
+            graphicsReport.current?.();
+          }}
           focusSetting={gameSettingsFocus}
           onClose={() => {
             setGameSettingsOpen(false);

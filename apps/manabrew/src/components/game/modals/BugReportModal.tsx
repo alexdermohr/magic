@@ -1,4 +1,5 @@
 import { useImperativeHandle, useState, type Ref } from "react";
+import { boardDiagnostics } from "@/pixi/visibility";
 import { Button } from "@/components/ui/button";
 import { openExternal } from "@/lib/openExternal";
 import { Modal } from "./Modal";
@@ -9,13 +10,21 @@ interface BugReportModalProps {
   players: number;
   multiplayer: boolean;
   crashed: boolean;
+  graphics?: boolean;
 }
 
 const privateInbox = window.location.origin === "https://magic.commonthing.net";
 const NEW_ISSUE = "https://github.com/alexdermohr/magic/issues/new";
 const COPY_FAILED = "Could not copy. Select the report below and copy it manually.";
 
-export function BugReportModal({ ref, round, players, multiplayer, crashed }: BugReportModalProps) {
+export function BugReportModal({
+  ref,
+  round,
+  players,
+  multiplayer,
+  crashed,
+  graphics,
+}: BugReportModalProps) {
   const [open, setOpen] = useState(false);
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState("");
@@ -23,10 +32,22 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
     id: string;
     state: "sending" | "sent" | "retry";
   } | null>(null);
-  useImperativeHandle(ref, () => () => setOpen(true), []);
+  const [snapshot, setSnapshot] = useState("");
+  useImperativeHandle(
+    ref,
+    () => () => {
+      if (graphics && !delivery) setSnapshot("Round " + round + " · " + boardDiagnostics());
+      setOpen(true);
+    },
+    [graphics, delivery, round],
+  );
 
   if (!open) return null;
   const close = () => {
+    if (graphics && delivery?.state === "sent") {
+      setDelivery(null);
+      setDescription("");
+    }
     setOpen(false);
     setStatus("");
   };
@@ -34,7 +55,7 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
     `ManaBrew ${__APP_BUILD_ID__}`,
     multiplayer ? "Multiplayer" : "Single player",
     `${players} players`,
-    `Final round: ${round}`,
+    graphics ? snapshot : `Final round: ${round}`,
     crashed ? "Engine crashed" : null,
   ]
     .filter(Boolean)
@@ -102,7 +123,7 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
   return (
     <Modal onClose={close} maxWidth="max-w-lg">
       <Modal.Header onClose={close}>
-        <h2 className="font-semibold">Report a bug</h2>
+        <h2 className="font-semibold">{graphics ? "Report graphics issue" : "Report a bug"}</h2>
       </Modal.Header>
       <Modal.Body className="space-y-3">
         <label className="block space-y-1">
@@ -122,7 +143,7 @@ export function BugReportModal({ ref, round, players, multiplayer, crashed }: Bu
             }}
           />
         </label>
-        <p className="text-ui-meta text-muted-foreground">{details}</p>
+        <p className="text-ui-meta text-muted-foreground break-all">{details}</p>
         <p>
           {privateInbox
             ? "Send your text and the details above to the private ManaBrew server inbox."
