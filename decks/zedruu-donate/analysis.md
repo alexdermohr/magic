@@ -49,7 +49,7 @@ Damit sinken die Manaquellen von 47 auf 44 (35 Länder, 8 Manasteine, Coveted Je
 - **Steel Golem** ist das riskanteste neue Teil: Bleibt er bei dir hängen (Geschenk gecountert, Zedruu tot), kannst du keine Kreaturen mehr wirken.
 - **Geschenke, die dem Gegner nützen.** Coveted Jewel (3 Mana pro Runde und 3 Karten für den Angreifer), Pendant of Prosperity und Wedding Ring helfen dem Empfänger mit. Das ist Absicht des Archetyps, aber es macht Zedruu-Decks am Tisch zu Königsmachern. Pendant und Jewel am besten an den Spieler geben, der gerade am wenigsten bedroht.
 - **Court of Grace** ist das schlechteste Verschenkziel: Beim Empfänger macht er dann Engel. Nicht über Zedruu abgeben.
-- **Approach of the Second Sun** braucht 7 Mana zweimal. Gegen einen Counter auf Approach helfen nur die eigenen Counter (Counterspell, Arcane Denial, Dovin's Veto, Swan Song, An Offer You Can't Refuse) und Deflecting Swat nicht. Teferi's Protection schützt dich und deine bleibenden Karten, aber keinen Spruch auf dem Stapel. Ein Counter beim zweiten Wirken kostet viel.
+- **Approach of the Second Sun** braucht 7 Mana zweimal. Gegen einen Counter auf Approach helfen nur die eigenen Counter (Counterspell, Arcane Denial, Dovin's Veto, Swan Song, An Offer You Can't Refuse). Teferi's Protection schützt dich und deine bleibenden Karten, aber keinen Spruch auf dem Stapel. Ein Counter beim zweiten Wirken kostet viel.
 - **Zwei Achsen.** Geschenke und Tokens ziehen beide Karten, teilen sich aber wenig. In schwachen Händen fehlt manchmal die eine oder andere Hälfte.
 
 ## Hinweis zu Forge/Bots
