@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { AppSelect, AppSelectOption } from "@/components/ui/AppSelect";
 import { useOwnedDecks } from "@/hooks/useOwnedDecks";
@@ -18,7 +19,7 @@ export function CardGlintOfflineSection() {
   const decks = useOwnedDecks();
   const locale = useScryfallStore((store) => store.locale);
   const [selectedId, setSelectedId] = useState("");
-  const all = selectedId === "__all__";
+  const [all, setAll] = useState(false);
   const [permission, setPermission] = useState(false);
   const [status, setStatus] = useState<CardGlintOfflineStatus | null>(null);
   const [error, setError] = useState<string>();
@@ -65,17 +66,18 @@ export function CardGlintOfflineSection() {
       <h3 id="glint-offline-heading" className="text-ui-label font-medium">
         Generated cards offline
       </h3>
-      <p className="text-ui-body text-muted-foreground">
-        Save the selected decks on this device. Existing files are reused.
-      </p>
+      <label className="flex min-h-12 cursor-pointer items-center gap-3 text-ui-label">
+        <input type="checkbox" className="size-5" checked={all}
+          disabled={busy || !decks.length} onChange={(event) => setAll(event.target.checked)} />
+        All saved decks ({decks.length})
+      </label>
       <AppSelect
         aria-label="Deck to keep offline"
-        value={all ? "__all__" : (selected?.id ?? "")}
+        value={selected?.id ?? ""}
         onValueChange={setSelectedId}
-        disabled={busy || decks.length === 0}
-        className="w-full"
+        disabled={all || busy || decks.length === 0}
+        className={cn("w-full", all && "hidden")}
       >
-        <AppSelectOption value="__all__">All saved decks ({decks.length})</AppSelectOption>
         {decks.map((deck) => (
           <AppSelectOption key={deck.id} value={deck.id}>
             {deck.deck.name}
@@ -91,7 +93,7 @@ export function CardGlintOfflineSection() {
         Frames and proprietary fonts are not bundled with Manabrew. Card Conjurer's service terms
         are personal and noncommercial, not a blanket asset redistribution license. Some source
         collections provide no asset license. Only download materials you have permission to use.
-        {""}
+        {" "}
         <a
           className="touch:inline-flex touch:min-h-11 touch:items-center underline"
           href="https://github.com/joshbirnholz/cardconjurer/blob/33f2547137fe366b40e9e8dba4eb591af190fddf/legal/index.html"
@@ -163,10 +165,8 @@ export function CardGlintOfflineSection() {
         {error && <p>{error}</p>}
       </div>
       <p className="text-ui-body text-muted-foreground">
-        Install while connected. A first-time offline launch cannot fetch missing assets. Readiness
-        applies only to this saved deck, printing choices and language, not every card or the app
-        itself. Changing them requires another download. Browser storage can be evicted. This cache
-        is separate from desktop card-art downloads; clearing it leaves those intact.
+        Stay online until installation finishes. Existing files are reused. After changing decks,
+        printings or language, check storage again. Browsers may remove offline files.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
@@ -180,7 +180,7 @@ export function CardGlintOfflineSection() {
               );
           }}
         >
-          {state.phase === "failed" || state.phase === "cancelled" ? "Resume download" : "Download deck assets"}
+          {state.phase === "failed" || state.phase === "cancelled" ? "Resume download" : all ? `Download all decks (${decks.length})` : "Download deck assets"}
         </Button>
         {(state.phase === "preparing" || state.phase === "downloading") && (
           <Button variant="outline" onClick={cancelCardGlintInstall}>
