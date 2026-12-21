@@ -24,6 +24,7 @@ export type OfflineResumeEvent =
   | "offline_release_observed"
   | "offline_worker_created"
   | "offline_worker_selected"
+  | "offline_engine_ready"
   | "app_hidden"
   | "app_visible"
   | "pagehide"
