@@ -1,5 +1,6 @@
 import { useImperativeHandle, useState, type Ref } from "react";
 import { boardDiagnostics } from "@/pixi/visibility";
+import { offlineLifecycleSummary } from "@/lib/offlineResumeDiagnostics";
 import { Button } from "@/components/ui/button";
 import { openExternal } from "@/lib/openExternal";
 import { Modal } from "./Modal";
@@ -16,6 +17,12 @@ interface BugReportModalProps {
 const privateInbox = window.location.origin === "https://magic.commonthing.net";
 const NEW_ISSUE = "https://github.com/alexdermohr/magic/issues/new";
 const COPY_FAILED = "Could not copy. Select the report below and copy it manually.";
+
+// Chromium only; WebKit exposes no heap size to pages.
+function memoryUsage(): string | null {
+  const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+  return memory ? `JS heap ${Math.round(memory.usedJSHeapSize / 1048576)} MB` : null;
+}
 
 export function BugReportModal({
   ref,
@@ -36,10 +43,10 @@ export function BugReportModal({
   useImperativeHandle(
     ref,
     () => () => {
-      if (graphics && !delivery) setSnapshot("Round " + round + " · " + boardDiagnostics());
+      if (!delivery) setSnapshot(boardDiagnostics());
       setOpen(true);
     },
-    [graphics, delivery, round],
+    [delivery],
   );
 
   if (!open) return null;
@@ -55,8 +62,11 @@ export function BugReportModal({
     `ManaBrew ${__APP_BUILD_ID__}`,
     multiplayer ? "Multiplayer" : "Single player",
     `${players} players`,
-    graphics ? snapshot : `Final round: ${round}`,
+    graphics ? `Round ${round}` : `Final round: ${round}`,
     crashed ? "Engine crashed" : null,
+    snapshot,
+    offlineLifecycleSummary(),
+    memoryUsage(),
   ]
     .filter(Boolean)
     .join(" · ");

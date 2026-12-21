@@ -235,3 +235,31 @@ export function offlineResumeDiagnosticReport(): string {
     2,
   );
 }
+
+/**
+ * One line for bug reports: document restarts during a game, and how the
+ * latest offline start split into worker, engine boot and game setup.
+ */
+export function offlineLifecycleSummary(): string | null {
+  const events = read()?.events ?? [];
+  const restarts = events.filter((entry) => entry.event === "document_restarted_with_active_game");
+  let start = -1;
+  for (let i = events.length - 1; i >= 0 && start < 0; i--)
+    if (events[i].event === "offline_start_requested") start = i;
+  const parts: string[] = [];
+  if (restarts.length)
+    parts.push(`Restarted during game: ${restarts.length}× (last ${restarts.at(-1)!.at})`);
+  if (start >= 0) {
+    const t0 = Date.parse(events[start].at);
+    const after = (event: OfflineResumeEvent) => {
+      const hit = events.slice(start + 1).find((entry) => entry.event === event);
+      return hit ? `${Date.parse(hit.at) - t0} ms` : "–";
+    };
+    parts.push(
+      `Last offline start: worker ${after("offline_worker_created")}, engine ready ${after(
+        "offline_engine_ready",
+      )}, game ready ${after("offline_start_acknowledged")}`,
+    );
+  }
+  return parts.length ? parts.join(" · ") : null;
+}

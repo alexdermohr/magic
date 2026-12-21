@@ -306,6 +306,26 @@ export function BoardCanvasSurface({
         canvas.addEventListener("webglcontextlost", onLost);
         canvas.addEventListener("webglcontextrestored", onRestored);
         const started = performance.now();
+        // Frame pacing for bug reports: a slow frame is one a player sees as a
+        // stutter. Per-minute counts show whether stutter grows over a long game.
+        const frames = { count: 0, slow: 0, worstMs: 0, perMinute: [0], minuteStart: started };
+        const countFrame = () => {
+          const delta = app.ticker.deltaMS;
+          const now = performance.now();
+          if (now - frames.minuteStart >= 60_000) {
+            frames.perMinute = [...frames.perMinute.slice(-9), 0];
+            frames.minuteStart = now;
+          }
+          // Longer gaps are a hidden tab or a suspended app, not a dropped frame.
+          if (delta > 1000) return;
+          frames.count++;
+          if (delta > 50) {
+            frames.slow++;
+            frames.perMinute[frames.perMinute.length - 1]++;
+          }
+          if (delta > frames.worstMs) frames.worstMs = delta;
+        };
+        app.ticker.add(countFrame);
         const unregister = observeBoard(() => {
           const renderer = app.renderer;
           const gl = (renderer as unknown as { gl?: WebGLRenderingContext }).gl;
@@ -315,11 +335,16 @@ export function BoardCanvasSurface({
             lost,
             restored,
             contextLost: gl?.isContextLost(),
+            frames: frames.count,
+            slowFrames: frames.slow,
+            worstFrameMs: Math.round(frames.worstMs),
+            slowFramesPerMinute: frames.perMinute,
             ...stats,
           });
         });
         stopDiagnostics = () => {
           unregister();
+          app.ticker?.remove(countFrame);
           canvas.removeEventListener("webglcontextlost", onLost);
           canvas.removeEventListener("webglcontextrestored", onRestored);
         };
