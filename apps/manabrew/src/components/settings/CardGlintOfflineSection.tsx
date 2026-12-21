@@ -18,6 +18,7 @@ export function CardGlintOfflineSection() {
   const decks = useOwnedDecks();
   const locale = useScryfallStore((store) => store.locale);
   const [selectedId, setSelectedId] = useState("");
+  const all = selectedId === "__all__";
   const [permission, setPermission] = useState(false);
   const [status, setStatus] = useState<CardGlintOfflineStatus | null>(null);
   const [error, setError] = useState<string>();
@@ -32,7 +33,7 @@ export function CardGlintOfflineSection() {
     void Promise.resolve().then(async () => {
       if (!active) return;
       setStatus(null);
-      if (selected && available) {
+      if (!all && selected && available) {
         try {
           const value = await cardGlintOfflineStatus(selected.deck);
           if (active) setStatus(value);
@@ -44,7 +45,7 @@ export function CardGlintOfflineSection() {
     return () => {
       active = false;
     };
-  }, [selected, available, locale, state.phase, refresh]);
+  }, [all, selected, available, locale, state.phase, refresh]);
   return (
     <section
       className="max-w-xl space-y-3 rounded-lg border bg-card/40 p-4"
@@ -54,15 +55,16 @@ export function CardGlintOfflineSection() {
         Generated cards offline
       </h3>
       <p className="text-ui-body text-muted-foreground">
-        Save this deck on this device. Existing files are reused.
+        Save the selected decks on this device. Existing files are reused.
       </p>
       <AppSelect
         aria-label="Deck to keep offline"
-        value={selected?.id ?? ""}
+        value={all ? "__all__" : (selected?.id ?? "")}
         onValueChange={setSelectedId}
         disabled={busy || decks.length === 0}
         className="w-full"
       >
+        <AppSelectOption value="__all__">All saved decks ({decks.length})</AppSelectOption>
         {decks.map((deck) => (
           <AppSelectOption key={deck.id} value={deck.id}>
             {deck.deck.name}
@@ -111,8 +113,13 @@ export function CardGlintOfflineSection() {
         aria-live="polite"
         className="space-y-1 text-ui-meta text-muted-foreground"
       >
+        {state.batch && state.batch.total > 1 && (
+          <p>Deck {state.batch.index} / {state.batch.total} · {state.batch.name}</p>
+        )}
         {!available ? (
           <p>Persistent asset storage is unavailable. Use HTTPS or the desktop app.</p>
+        ) : all ? (
+          <p>{state.phase === "complete" && state.batch?.total === decks.length ? "Download complete" : "Shared files are reused. Keep this app open."}</p>
         ) : status?.ready ? (
           <p>
             Installed for this deck and language: {status.manifest?.urls.length} resources,{""}
@@ -157,7 +164,7 @@ export function CardGlintOfflineSection() {
           onClick={() => {
             setError(undefined);
             if (selected)
-              void installCardGlintDeck(selected.deck).catch((cause: unknown) =>
+              void installCardGlintDeck(all ? decks.map((entry) => entry.deck) : selected.deck).catch((cause: unknown) =>
                 setError(String(cause)),
               );
           }}
@@ -171,7 +178,7 @@ export function CardGlintOfflineSection() {
         )}
         <Button
           variant="outline"
-          disabled={!available || busy}
+          disabled={all || !available || busy}
           onClick={() => setRefresh((value) => value + 1)}
         >
           Check storage
