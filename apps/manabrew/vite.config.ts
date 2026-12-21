@@ -200,6 +200,13 @@ function publicAssets(): Plugin {
   };
 }
 
+// Ironsmith is opt-in and its engine is 80 MB. Give its files their own
+// folder so the offline package can leave them out (generate-offline-assets).
+const assetFileNames = (asset: { originalFileNames: readonly string[] }) =>
+  asset.originalFileNames.some((name) => name.includes("node_modules/ironsmith-wasm/"))
+    ? "assets/ironsmith/[name]-[hash][extname]"
+    : "assets/[name]-[hash][extname]";
+
 export default defineConfig({
   plugins: [
     react({
@@ -296,6 +303,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         chunkFileNames: "assets/worker-[name]-[hash].js",
+        assetFileNames,
       },
     },
   },
@@ -309,6 +317,7 @@ export default defineConfig({
     sourcemap: "hidden",
     rollupOptions: {
       output: {
+        assetFileNames,
         manualChunks: (id) =>
           id.replaceAll("\\", "/").includes("/node_modules/card-glint/") ? "card-glint" : undefined,
         chunkFileNames: (chunk) =>
