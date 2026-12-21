@@ -1,3 +1,5 @@
+import { useGameStore } from "@/stores/useGameStore";
+import { peekActiveGameSession } from "@/lib/activeGameSession";
 import {
   canvasAssetUrls,
   canvasFontAssets,
@@ -94,11 +96,36 @@ async function fingerprint(deck: Deck): Promise<string> {
     useScryfallStore.getState().locale,
     deckCards(deck),
   ]);
+  return hash(input);
+}
+
+async function hash(input: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function cardGlintOfflineStatus(deck: Deck): Promise<CardGlintOfflineStatus> {
+function absolute(url: string) {
+  const resolved = new URL(url, location.href);
+  resolved.hash = "";
+  return resolved.href;
+}
+
+// CacheStorage is the receipt. No second database can drift from it after eviction.
+export async function offlineIndex() {
+  const names = async (name: string) =>
+    new Set((await (await caches.open(name)).keys()).map((key) => key.url));
+  const [assets, records] = await Promise.all([
+    names(CARD_GLINT_CACHE),
+    names(CARD_GLINT_RECORD_CACHE),
+  ]);
+  return { assets, records, unavailable: new Set<string>(), concurrency: 4 };
+}
+type Inventory = Awaited<ReturnType<typeof offlineIndex>>;
+
+export async function cardGlintOfflineStatus(
+  deck: Deck,
+  inventory?: Inventory,
+): Promise<CardGlintOfflineStatus> {
   if (!offlineCacheAvailable()) return { ready: false, missing: 0 };
   const key = await fingerprint(deck);
   const response = await (
@@ -106,11 +133,10 @@ export async function cardGlintOfflineStatus(deck: Deck): Promise<CardGlintOffli
   ).match(offlineCacheKey("manifest", key));
   if (!response) return { ready: false, missing: 0 };
   const manifest = (await response.json()) as OfflineManifest;
-  const assets = await caches.open(CARD_GLINT_CACHE);
-  const records = await caches.open(CARD_GLINT_RECORD_CACHE);
+  const index = inventory ?? (await offlineIndex());
   let missing = 0;
-  for (const url of manifest.urls) if (!(await assets.match(url))) missing += 1;
-  for (const url of manifest.records) if (!(await records.match(url))) missing += 1;
+  for (const url of manifest.urls) if (!index.assets.has(absolute(url))) missing++;
+  for (const url of manifest.records) if (!index.records.has(url)) missing++;
   return { ready: missing === 0 && manifest.fingerprint === key, missing, manifest };
 }
 
@@ -126,16 +152,23 @@ export function installCardGlintDeck(deck: Deck | Deck[]): Promise<void> {
   const decks = Array.isArray(deck) ? deck : [deck];
   const locale = useScryfallStore.getState().locale;
   const failures: string[] = [];
-  const saved = new Set<string>();
+
   running = (async () => {
+    update({ phase: "preparing", done: 0, total: 0, bytes: 0, message: "Checking saved files…" });
+    const inventory = await offlineIndex();
     for (const [index, item] of decks.entries()) {
       signal.throwIfAborted();
       if (locale !== useScryfallStore.getState().locale) throw new Error("Language changed");
       batch = { index: index + 1, total: decks.length, name: item.name, failures: [...failures] };
       try {
-        await install(item, signal, saved);
+        await install(item, signal, inventory);
       } catch (error) {
-        if (signal.aborted || decks.length === 1 || !String(error).includes("files unavailable (404)")) throw error;
+        if (
+          signal.aborted ||
+          decks.length === 1 ||
+          !String(error).includes("files unavailable (404)")
+        )
+          throw error;
         failures.push(item.name);
       }
     }
@@ -154,6 +187,14 @@ export function installCardGlintDeck(deck: Deck | Deck[]): Promise<void> {
       running = undefined;
     });
   return running;
+}
+
+async function waitUntilIdle(signal: AbortSignal) {
+  while (useGameStore.getState().isGameActive || peekActiveGameSession() || !navigator.onLine) {
+    signal.throwIfAborted();
+    update({ ...state, message: navigator.onLine ? "Paused during play" : "Waiting for network" });
+    await waitForInstall(new Promise<void>((resolve) => setTimeout(resolve, 1500)), signal);
+  }
 }
 
 function waitForInstall<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -189,14 +230,21 @@ function magicAssetUrls(face: RenderedCardInput): string[] {
   ];
 }
 
-async function install(deck: Deck, signal: AbortSignal, saved: Set<string>): Promise<void> {
+async function install(deck: Deck, signal: AbortSignal, index: Inventory): Promise<void> {
   if (!offlineCacheAvailable())
     throw new Error("Persistent storage requires a secure browser context");
   const snapshot = structuredClone(deck);
   const locale = useScryfallStore.getState().locale;
   const key = await fingerprint(snapshot);
   const manifests = await caches.open(CARD_GLINT_MANIFEST_CACHE);
-  await manifests.delete(offlineCacheKey("manifest", key));
+  const manifestKey = offlineCacheKey("manifest", key);
+  const pendingKey = offlineCacheKey("pending", key);
+  const old = await manifests.match(manifestKey);
+  const candidate = old ?? (await manifests.match(pendingKey));
+  const previous: OfflineManifest | undefined = candidate ? await candidate.json() : undefined;
+  const reusable =
+    previous?.fingerprint === key && previous.records.every((url) => index.records.has(url));
+  if (old && reusable && previous.urls.every((url) => index.assets.has(absolute(url)))) return;
   update({ phase: "preparing", done: 0, total: 0, bytes: 0 });
   const urls = new Set<string>(canvasFontAssets.map((font) => font.url));
   for (const code of MANA_CODES) urls.add(manaSymbolUrl(code));
@@ -204,104 +252,150 @@ async function install(deck: Deck, signal: AbortSignal, saved: Set<string>): Pro
   const records = new Set<string>();
   const unique = new Map(deckCards(snapshot).map((card) => [JSON.stringify(card), card]));
   let scanOnly = 0;
-  const addUrl = (url: string | undefined) => {
-    if (url) urls.add(url);
-  };
-  const addImages = (uris: ScryfallImageUris | undefined) => {
-    if (uris) for (const url of Object.values(uris)) addUrl(url);
-  };
-  for (const card of unique.values()) {
-    signal.throwIfAborted();
-    update({ ...state, message: card.identity.name });
-    let printing = card.identity;
-    if (card.identity.tokenScript || card.layout?.includes("token")) {
-      await waitForInstall(
-        prefetchTokenArchive().catch(() => undefined),
-        signal,
-      );
-      const archived =
-        peekArchivedToken({ id: card.identity.id }) ??
-        peekArchivedToken({ tokenScript: card.identity.tokenScript }) ??
-        peekArchivedToken({
-          setCode: card.identity.setCode,
-          cardNumber: card.identity.cardNumber,
-        }) ??
-        peekArchivedToken({ name: card.identity.name });
-      printing = archived?.identity ?? printing;
-    }
-    const lookup = {
-      name: printing.name,
-      setCode: printing.setCode || undefined,
-      collectorNumber: printing.cardNumber || undefined,
-    };
-    const entry = await waitForInstall(useScryfallStore.getState().getCard(lookup), signal);
-    signal.throwIfAborted();
-    if (useScryfallStore.getState().locale !== locale)
-      throw new Error("Language changed during installation. Download again.");
-    for (const recordUrl of await storeOfflineCardRecord(lookup, locale, entry))
-      records.add(recordUrl);
-    addImages(card.uris);
-    addImages(card.backFace?.uris);
-    for (const info of [entry.info, entry.imageInfo]) {
-      addImages(info?.image_uris);
-      for (const face of info?.card_faces ?? []) addImages(face.image_uris);
-    }
-    const first = captureCardInput({ deckCard: card });
-    try {
-      const prepared = await waitForInstall(prepareCard(first), signal);
-      const faces = [prepared];
-      if (!prepared.combined && (prepared.snapshot.card_faces?.length ?? 0) > 1) {
-        faces.push(
+  if (reusable) {
+    previous.urls.forEach((url) => urls.add(url));
+    previous.records.forEach((url) => records.add(url));
+    scanOnly = previous.scanOnly;
+  } else {
+    for (const card of unique.values()) {
+      signal.throwIfAborted();
+      await waitUntilIdle(signal);
+      update({ ...state, message: card.identity.name });
+      const cacheKey = offlineCacheKey("card-plan-v1", await hash(JSON.stringify([locale, card])));
+      const found = await manifests.match(cacheKey);
+      let plan: { urls: string[]; records: string[]; scanOnly: number } | undefined = found
+        ? await found.json()
+        : undefined;
+      if (!plan || !plan.records.every((url) => index.records.has(url))) {
+        const urls = new Set<string>();
+        const records = new Set<string>();
+        let scanOnly = 0;
+        const addUrl = (url: string | undefined) => {
+          if (url) urls.add(url);
+        };
+        const addImages = (uris: ScryfallImageUris | undefined) => {
+          if (uris) for (const url of Object.values(uris)) addUrl(url);
+        };
+
+        let printing = card.identity;
+        if (card.identity.tokenScript || card.layout?.includes("token")) {
           await waitForInstall(
-            prepareCard(captureCardInput({ deckCard: card, faceIndex: 1 })),
+            prefetchTokenArchive().catch(() => undefined),
             signal,
-          ),
-        );
+          );
+          const archived =
+            peekArchivedToken({ id: card.identity.id }) ??
+            peekArchivedToken({ tokenScript: card.identity.tokenScript }) ??
+            peekArchivedToken({
+              setCode: card.identity.setCode,
+              cardNumber: card.identity.cardNumber,
+            }) ??
+            peekArchivedToken({ name: card.identity.name });
+          printing = archived?.identity ?? printing;
+        }
+        const lookup = {
+          name: printing.name,
+          setCode: printing.setCode || undefined,
+          collectorNumber: printing.cardNumber || undefined,
+        };
+        const entry = await waitForInstall(useScryfallStore.getState().getCard(lookup), signal);
+        signal.throwIfAborted();
+        if (useScryfallStore.getState().locale !== locale)
+          throw new Error("Language changed during installation. Download again.");
+        for (const recordUrl of await storeOfflineCardRecord(lookup, locale, entry))
+          records.add(recordUrl);
+        addImages(card.uris);
+        addImages(card.backFace?.uris);
+        for (const info of [entry.info, entry.imageInfo]) {
+          addImages(info?.image_uris);
+          for (const face of info?.card_faces ?? []) addImages(face.image_uris);
+        }
+        const first = captureCardInput({ deckCard: card });
+        try {
+          const prepared = await waitForInstall(prepareCard(first), signal);
+          const faces = [prepared];
+          if (!prepared.combined && (prepared.snapshot.card_faces?.length ?? 0) > 1) {
+            faces.push(
+              await waitForInstall(
+                prepareCard(captureCardInput({ deckCard: card, faceIndex: 1 })),
+                signal,
+              ),
+            );
+          }
+          for (const preparedFace of faces) {
+            const { face } = cardGlintFace(preparedFace, true);
+            if (face.layout === "vanguard" && semanticFrame(face).vanguard === "paper")
+              addUrl(VANGUARD_FONT_ASSET.url);
+            const required = isSemanticLayout(face)
+              ? semanticCardAssetUrls(face)
+              : magicAssetUrls(face);
+            for (const url of required) if (url) addUrl(url);
+          }
+        } catch (error) {
+          if (!(error instanceof CardRenderError) || error.decision.mode !== "original")
+            throw error;
+          scanOnly += 1;
+        }
+        signal.throwIfAborted();
+        if (useScryfallStore.getState().locale !== locale) throw new Error("Language changed");
+        plan = { urls: [...urls], records: [...records], scanOnly };
+        await manifests.put(cacheKey, Response.json(plan));
       }
-      for (const preparedFace of faces) {
-        const { face } = cardGlintFace(preparedFace, true);
-        if (face.layout === "vanguard" && semanticFrame(face).vanguard === "paper")
-          addUrl(VANGUARD_FONT_ASSET.url);
-        const required = isSemanticLayout(face)
-          ? semanticCardAssetUrls(face)
-          : magicAssetUrls(face);
-        for (const url of required) if (url) addUrl(url);
+      for (const url of plan.urls) urls.add(url);
+      for (const url of plan.records) {
+        records.add(url);
+        index.records.add(url);
       }
-    } catch (error) {
-      if (!(error instanceof CardRenderError) || error.decision.mode !== "original") throw error;
-      scanOnly += 1;
+      scanOnly += plan.scanOnly;
     }
   }
   if (useScryfallStore.getState().locale !== locale)
     throw new Error("Language changed during installation. Download again.");
-  for (const entry of Object.values(useScryfallStore.getState().cards)) {
-    if (!entry.card) continue;
-    signal.throwIfAborted();
-    for (const recordUrl of await storeOfflineCardRecord(
-      { id: entry.card.info.id },
-      locale,
-      entry.card,
-    ))
-      records.add(recordUrl);
-  }
   const assets = await caches.open(CARD_GLINT_CACHE);
+  if (!reusable) {
+    await manifests.put(
+      pendingKey,
+      Response.json({ fingerprint: key, urls: [...urls], records: [...records], scanOnly }),
+    );
+  }
+  const queue = [...new Map([...urls].map((url) => [absolute(url), url])).values()].filter(
+    (url) => !index.assets.has(absolute(url)),
+  );
   let bytes = 0;
   let done = 0;
-  update({ phase: "downloading", done, total: urls.size, bytes });
+  let cursor = 0;
+  update({ phase: "downloading", done, total: queue.length, bytes });
   const missing: string[] = [];
-  for (const url of urls) {
-    signal.throwIfAborted();
-    if (saved.has(url) && (await assets.match(url))) {
-      done += 1;
-      continue;
-    }
-    const response = await resolveCardGlintAsset(url, { signal }).catch((error: unknown) => {
-      signal.throwIfAborted();
-      if (!String(error).includes("HTTP 404:")) throw error;
+  async function download(url: string) {
+    const id = absolute(url);
+    if (index.unavailable.has(id)) {
       missing.push(url);
-      return null;
-    });
-    if (!response) continue;
+      return;
+    }
+    let response: Response;
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        await waitUntilIdle(signal);
+        response = await resolveCardGlintAsset(url, { signal });
+        break;
+      } catch (error) {
+        signal.throwIfAborted();
+        const message = String(error);
+        if (message.includes("HTTP 404:")) {
+          index.unavailable.add(id);
+          missing.push(url);
+          return;
+        }
+        if (attempt >= 2 || (!/HTTP (429|5\d\d):/.test(message) && !(error instanceof TypeError)))
+          throw error;
+        index.concurrency = Math.max(1, Math.floor(index.concurrency / 2));
+        await waitForInstall(
+          new Promise<void>((resolve) => setTimeout(resolve, 1000 * 2 ** attempt)),
+          signal,
+        );
+      }
+    }
     const blob = await response.blob();
     if (blob.size === 0 || blob.type.includes("text/html"))
       throw new Error(`Invalid renderer asset: ${url}`);
@@ -317,11 +411,27 @@ async function install(deck: Deck, signal: AbortSignal, saved: Set<string>): Pro
     }
     signal.throwIfAborted();
     await assets.put(url, new Response(blob));
-    saved.add(url);
+    index.assets.add(id);
     bytes += blob.size;
     done += 1;
-    update({ phase: "downloading", done, total: urls.size, bytes });
+    update({ phase: "downloading", done, total: queue.length, bytes });
   }
+  let stopped = false;
+  const workers = Array.from(
+    { length: Math.min(queue.length, index.concurrency) },
+    async (_, slot) => {
+      while (!stopped && slot < index.concurrency && cursor < queue.length) {
+        try {
+          await download(queue[cursor++]);
+        } catch (error) {
+          stopped = true;
+          throw error;
+        }
+      }
+    },
+  );
+  const results = await Promise.allSettled(workers);
+  for (const result of results) if (result.status === "rejected") throw result.reason;
   signal.throwIfAborted();
   if (useScryfallStore.getState().locale !== locale)
     throw new Error("Language changed during installation. Download again.");
@@ -337,11 +447,9 @@ async function install(deck: Deck, signal: AbortSignal, saved: Set<string>): Pro
     installedAt: Date.now(),
   };
   await manifests.put(offlineCacheKey("manifest", key), Response.json(manifest));
-  if (signal.aborted) {
-    await manifests.delete(offlineCacheKey("manifest", key));
-    signal.throwIfAborted();
-  }
-  update({ phase: "downloading", done, total: urls.size, bytes });
+  await manifests.delete(pendingKey);
+  signal.throwIfAborted();
+  update({ phase: "downloading", done, total: queue.length, bytes });
 }
 
 export async function clearCardGlintOffline(): Promise<void> {
