@@ -33,7 +33,18 @@ export function CardGlintOfflineSection() {
     void Promise.resolve().then(async () => {
       if (!active) return;
       setStatus(null);
-      if (!all && selected && available) {
+      if (all && available && !busy && decks.length) {
+        try {
+          let missing = 0;
+          for (const entry of decks) {
+            if (!active) return;
+            if (!(await cardGlintOfflineStatus(entry.deck)).ready) missing++;
+          }
+          if (active) setStatus({ ready: missing === 0, missing });
+        } catch (cause) {
+          if (active) setError(String(cause));
+        }
+      } else if (!all && selected && available) {
         try {
           const value = await cardGlintOfflineStatus(selected.deck);
           if (active) setStatus(value);
@@ -45,7 +56,7 @@ export function CardGlintOfflineSection() {
     return () => {
       active = false;
     };
-  }, [all, selected, available, locale, state.phase, refresh]);
+  }, [all, decks, busy, selected, available, locale, state.phase, refresh]);
   return (
     <section
       className="max-w-xl space-y-3 rounded-lg border bg-card/40 p-4"
@@ -119,7 +130,7 @@ export function CardGlintOfflineSection() {
         {!available ? (
           <p>Persistent asset storage is unavailable. Use HTTPS or the desktop app.</p>
         ) : all ? (
-          <p>{state.phase === "complete" && state.batch?.total === decks.length ? "Download complete" : "Shared files are reused. Keep this app open."}</p>
+          <p>{busy ? "Keep this app open." : status?.ready ? "All saved decks ready" : status ? `${status.missing} decks incomplete` : "Checking saved decks…"}</p>
         ) : status?.ready ? (
           <p>
             Installed for this deck and language: {status.manifest?.urls.length} resources,{""}
@@ -178,7 +189,7 @@ export function CardGlintOfflineSection() {
         )}
         <Button
           variant="outline"
-          disabled={all || !available || busy}
+          disabled={!available || busy}
           onClick={() => setRefresh((value) => value + 1)}
         >
           Check storage

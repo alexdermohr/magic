@@ -36,8 +36,11 @@ export async function resolveCardGlintAsset(
   options.signal?.throwIfAborted();
   // Preserve the literal label when the pinned renderer has no matching graphic.
   if (response.status === 404 && url.startsWith("https://cdn.jsdelivr.net/gh/wingedsheep/mtg-card-renderer@") && url.endsWith("/img/symbols/3U.svg")) {
+    const { getTheme } = await import("@/hooks/useTheme");
+    const { mana, cardPaper } = getTheme().gameTheme;
+    const escape = (color: string) => color.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
     return new Response(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="#d0e8fa"/><text x="32" y="45" text-anchor="middle" font-family="sans-serif" font-size="38">3U</text></svg>',
+      `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="${escape(mana.U)}"/><text fill="${escape(cardPaper.ink)}" x="32" y="45" text-anchor="middle" font-family="sans-serif" font-size="38">3U</text></svg>`,
       { headers: { "Content-Type": "image/svg+xml" } },
     );
   }
