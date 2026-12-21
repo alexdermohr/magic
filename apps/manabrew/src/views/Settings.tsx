@@ -136,7 +136,7 @@ export default function Settings() {
   const { theme, setTheme, resolvedTheme } = useColorMode();
   const location = useLocation();
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
-    location.state?.settingsTab === "account" && isFeatureEnabled("accounts")
+    location.state?.settingsTab === "cache" ? "cache" : location.state?.settingsTab === "account" && isFeatureEnabled("accounts")
       ? "account"
       : "preferences",
   );
@@ -148,15 +148,14 @@ export default function Settings() {
     { value: "prompts", label: "Prompts" },
     { value: "keybindings", label: "Shortcuts" },
     { value: "server", label: "Server" },
-    { value: "cache", label: "Cache" },
+    { value: "cache", label: "Synchronization" },
     ...(isMaintainer ? [{ value: "relayListings" as const, label: "Relay listings" }] : []),
   ];
-  const accountTabRequested =
-    location.state?.settingsTab === "account" && isFeatureEnabled("accounts");
-  const [accountTabHandled, setAccountTabHandled] = useState(accountTabRequested);
-  if (accountTabRequested !== accountTabHandled) {
-    setAccountTabHandled(accountTabRequested);
-    if (accountTabRequested) setActiveTab("account");
+  const [handledLocation, setHandledLocation] = useState(location.key);
+  if (handledLocation !== location.key) {
+    setHandledLocation(location.key);
+    if (location.state?.settingsTab === "cache") setActiveTab("cache");
+    if (location.state?.settingsTab === "account" && isFeatureEnabled("accounts")) setActiveTab("account");
   }
   const [clearingCache, setClearingCache] = useState(false);
   const [editingThemeColorPath, setEditingThemeColorPath] = useState<string | null>(null);
@@ -254,10 +253,6 @@ export default function Settings() {
     setClearingCache(true);
     try {
       useScryfallStore.getState().clearImageCaches();
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
       toast.success(`Image cache cleared \u2014 reloading\u2026`);
       window.location.reload();
     } catch {
@@ -330,15 +325,11 @@ export default function Settings() {
           <div className="rounded-lg border bg-card/40 p-4 space-y-3 max-w-xl">
             <Label>Card Image Cache</Label>
             <p className="text-ui-body text-muted-foreground">
-              Drops Manabrew&apos;s in-memory card textures and image object URLs, clears the
-              CacheStorage API, then reloads so every card image is fetched fresh. Use this if
-              battlefield card art fails to appear. For a full browser HTTP cache wipe, use the
-              browser&apos;s &quot;Empty Cache and Hard Reload&quot; (DevTools open → right-click
-              reload).
+              Reload card textures. Your saved offline downloads are kept.
             </p>
             <Button
               variant="destructive"
-              onClick={() => void handleClearImageCache()}
+              onClick={() => { if (window.confirm("Reload the app and refresh card textures?")) void handleClearImageCache(); }}
               disabled={clearingCache}
             >
               {clearingCache ? `Clearing\u2026` : `Clear image cache & reload`}

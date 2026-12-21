@@ -1,12 +1,4 @@
-import {
-  CircleUserRound,
-  Download,
-  LogIn,
-  Maximize2,
-  Minimize2,
-  RefreshCw,
-  Settings,
-} from "lucide-react";
+import { CircleUserRound, LogIn, Maximize2, Minimize2, RefreshCw, Settings } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
@@ -172,33 +164,11 @@ export function AccountMenu({ disabled = false, deviceTools }: AccountMenuProps)
           <>
             <DropdownMenuItem
               className={MENU_ITEM_CLASS}
-              disabled={disabled || deviceTools.busy}
-              onSelect={(event) => {
-                event.preventDefault();
-                deviceTools.sync();
-              }}
+              disabled={disabled}
+              onSelect={() => navigate(ROUTES.SETTINGS, { state: { settingsTab: "cache" } })}
             >
-              <RefreshCw className={cn(deviceTools.busy && "motion-safe:animate-spin")} />
-              <span className="min-w-0">
-                Sync my decks
-                <span role="status" className="block text-ui-meta text-muted-foreground">
-                  {deviceTools.busy ? "Checking decks…" : deviceTools.message}
-                </span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              className={MENU_ITEM_CLASS}
-              disabled={disabled || deviceTools.busy}
-              onSelect={() => {
-                window.location.assign(
-                  deviceTools.update
-                    ? "/offline-setup.html?update=1&entry=play"
-                    : "/offline-setup.html?setup=1",
-                );
-              }}
-            >
-              <Download />
-              {deviceTools.update ? "Install offline update" : "Download offline data"}
+              <RefreshCw />
+              Synchronization
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>

@@ -92,7 +92,7 @@ function usePersonalDeckSync(route: string | null) {
     };
     refresh.current = () => void sync();
     const reconnect = refresh.current;
-    if (route === ROUTES.LOBBY) reconnect();
+    if (route === ROUTES.LOBBY || route === ROUTES.SETTINGS) reconnect();
     window.addEventListener("online", reconnect);
     return () => {
       mounted = false;
@@ -204,7 +204,10 @@ export function AppShell() {
   const forgeResume = useForgeAutoResume();
   const forgeResumeBlocking = forgeResume.phase === "checking" || forgeResume.phase === "restoring";
   const showDeckSync =
-    (pathname === ROUTES.LOBBY || isPlayHome || pathname === ROUTES.PLAY_OFFLINE_CONSTRUCTED) &&
+    (pathname === ROUTES.LOBBY ||
+      pathname === ROUTES.SETTINGS ||
+      isPlayHome ||
+      pathname === ROUTES.PLAY_OFFLINE_CONSTRUCTED) &&
     !isGameActive &&
     forgeResume.phase === "idle" &&
     !peekActiveGameSession() &&
@@ -287,7 +290,17 @@ export function AppShell() {
           )}
           {/* Play cancels in-flight launches on unmount, so keep the outlet stable here. */}
           <ScryfallSearchHelpContext.Provider value={openScryfallHelp}>
-            <Outlet />
+            <Outlet
+              context={
+                showDeckSync
+                  ? {
+                      ...deckSync,
+                      update: !!offlineUpdateAvailable,
+                      installed: offlineRelease.installed,
+                    }
+                  : null
+              }
+            />
           </ScryfallSearchHelpContext.Provider>
         </main>
         {forgeResume.phase !== "idle" && (forgeResumeBlocking || !isGameActive) && (
@@ -334,13 +347,19 @@ export function AppShell() {
                   ) : (
                     <>
                       <p>
-                        {forgeResume.progress.verified} of {forgeResume.progress.total} decisions verified
+                        {forgeResume.progress.verified} of {forgeResume.progress.total} decisions
+                        verified
                         {forgeResume.progress.verified === forgeResume.progress.total
-                          ? " — preparing the board…" : ""}
+                          ? " — preparing the board…"
+                          : ""}
                       </p>
                       {forgeResume.progress.total > 0 && (
-                        <progress className="w-full" aria-label="Verified replay decisions"
-                          value={forgeResume.progress.verified} max={forgeResume.progress.total} />
+                        <progress
+                          className="w-full"
+                          aria-label="Verified replay decisions"
+                          value={forgeResume.progress.verified}
+                          max={forgeResume.progress.total}
+                        />
                       )}
                     </>
                   )}
