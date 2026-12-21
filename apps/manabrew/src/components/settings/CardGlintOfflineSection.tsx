@@ -18,6 +18,7 @@ export function CardGlintOfflineSection() {
   const decks = useOwnedDecks();
   const locale = useScryfallStore((store) => store.locale);
   const [selectedId, setSelectedId] = useState("");
+  const all = selectedId === "__all__";
   const [permission, setPermission] = useState(false);
   const [status, setStatus] = useState<CardGlintOfflineStatus | null>(null);
   const [error, setError] = useState<string>();
@@ -32,7 +33,18 @@ export function CardGlintOfflineSection() {
     void Promise.resolve().then(async () => {
       if (!active) return;
       setStatus(null);
-      if (selected && available) {
+      if (all && available && !busy && decks.length) {
+        try {
+          let missing = 0;
+          for (const entry of decks) {
+            if (!active) return;
+            if (!(await cardGlintOfflineStatus(entry.deck)).ready) missing++;
+          }
+          if (active) setStatus({ ready: missing === 0, missing });
+        } catch (cause) {
+          if (active) setError(String(cause));
+        }
+      } else if (!all && selected && available) {
         try {
           const value = await cardGlintOfflineStatus(selected.deck);
           if (active) setStatus(value);
@@ -44,7 +56,7 @@ export function CardGlintOfflineSection() {
     return () => {
       active = false;
     };
-  }, [selected, available, locale, state.phase, refresh]);
+  }, [all, decks, busy, selected, available, locale, state.phase, refresh]);
   return (
     <section
       className="max-w-xl space-y-3 rounded-lg border bg-card/40 p-4"
@@ -54,17 +66,16 @@ export function CardGlintOfflineSection() {
         Generated cards offline
       </h3>
       <p className="text-ui-body text-muted-foreground">
-        Download the selected deck's frames, all renderer fonts, symbols, card records and artwork
-        into this browser's storage. Both faces and saved customizations are included. Finish maps
-        are generated locally and need no separate download.
+        Save the selected decks on this device. Existing files are reused.
       </p>
       <AppSelect
         aria-label="Deck to keep offline"
-        value={selected?.id ?? ""}
+        value={all ? "__all__" : (selected?.id ?? "")}
         onValueChange={setSelectedId}
         disabled={busy || decks.length === 0}
         className="w-full"
       >
+        <AppSelectOption value="__all__">All saved decks ({decks.length})</AppSelectOption>
         {decks.map((deck) => (
           <AppSelectOption key={deck.id} value={deck.id}>
             {deck.deck.name}
@@ -113,8 +124,13 @@ export function CardGlintOfflineSection() {
         aria-live="polite"
         className="space-y-1 text-ui-meta text-muted-foreground"
       >
+        {state.batch && state.batch.total > 1 && (
+          <p>Deck {state.batch.index} / {state.batch.total} · {state.batch.name}</p>
+        )}
         {!available ? (
           <p>Persistent asset storage is unavailable. Use HTTPS or the desktop app.</p>
+        ) : all ? (
+          <p>{busy ? "Keep this app open." : status?.ready ? "All saved decks ready" : status ? `${status.missing} decks incomplete` : "Checking saved decks…"}</p>
         ) : status?.ready ? (
           <p>
             Installed for this deck and language: {status.manifest?.urls.length} resources,{""}
@@ -133,13 +149,17 @@ export function CardGlintOfflineSection() {
         {state.phase === "preparing" && <p>Collecting resources: {state.message}</p>}
         {state.phase === "downloading" && (
           <p>
+            <progress className="block w-full" aria-label="Saved files" value={state.done} max={state.total || 1} />
             {state.done} / {state.total} resources, {(state.bytes / 1024 / 1024).toFixed(1)} MB.
           </p>
         )}
         {state.phase === "cancelled" && (
           <p>Download cancelled. Partial files are kept for the next attempt, not marked ready.</p>
         )}
-        {state.phase === "failed" && <p>Download failed: {state.message}</p>}
+        {state.phase === "failed" && <div role="alert">
+            Download incomplete. Saved files are kept. Try again when the source is available.
+            <details className="break-all"><summary>Technical details</summary>{state.message}</details>
+          </div>}
         {error && <p>{error}</p>}
       </div>
       <p className="text-ui-body text-muted-foreground">
@@ -155,12 +175,12 @@ export function CardGlintOfflineSection() {
           onClick={() => {
             setError(undefined);
             if (selected)
-              void installCardGlintDeck(selected.deck).catch((cause: unknown) =>
+              void installCardGlintDeck(all ? decks.map((entry) => entry.deck) : selected.deck).catch((cause: unknown) =>
                 setError(String(cause)),
               );
           }}
         >
-          Download deck assets
+          {state.phase === "failed" || state.phase === "cancelled" ? "Resume download" : "Download deck assets"}
         </Button>
         {(state.phase === "preparing" || state.phase === "downloading") && (
           <Button variant="outline" onClick={cancelCardGlintInstall}>
@@ -179,7 +199,7 @@ export function CardGlintOfflineSection() {
           disabled={!available || busy}
           onClick={() => {
             setError(undefined);
-            void clearCardGlintOffline();
+            if (window.confirm("Remove offline renderer files for all decks?")) void clearCardGlintOffline();
           }}
         >
           Clear renderer cache

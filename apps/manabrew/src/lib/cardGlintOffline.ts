@@ -52,11 +52,13 @@ export interface OfflineInstallState {
   total: number;
   bytes: number;
   message?: string;
+  batch?: { index: number; total: number; name: string; failures: string[] };
 }
 
 let state: OfflineInstallState = { phase: "idle", done: 0, total: 0, bytes: 0 };
 const listeners = new Set<() => void>();
 let controller: AbortController | undefined;
+let batch: OfflineInstallState["batch"];
 let running: Promise<void> | undefined;
 
 export const getCardGlintInstallState = () => state;
@@ -67,7 +69,7 @@ export function subscribeCardGlintInstall(listener: () => void): () => void {
   };
 }
 function update(value: OfflineInstallState) {
-  state = value;
+  state = { ...value, batch };
   for (const listener of listeners) listener();
 }
 
@@ -116,16 +118,38 @@ export function cancelCardGlintInstall(): void {
   controller?.abort(new DOMException("Download cancelled", "AbortError"));
 }
 
-export function installCardGlintDeck(deck: Deck): Promise<void> {
+export function installCardGlintDeck(deck: Deck | Deck[]): Promise<void> {
   if (running || state.phase === "clearing")
     return Promise.reject(new Error("Another renderer cache operation is running"));
   controller = new AbortController();
   const signal = controller.signal;
-  running = install(deck, signal)
+  const decks = Array.isArray(deck) ? deck : [deck];
+  const locale = useScryfallStore.getState().locale;
+  const failures: string[] = [];
+  const saved = new Set<string>();
+  running = (async () => {
+    for (const [index, item] of decks.entries()) {
+      signal.throwIfAborted();
+      if (locale !== useScryfallStore.getState().locale) throw new Error("Language changed");
+      batch = { index: index + 1, total: decks.length, name: item.name, failures: [...failures] };
+      try {
+        await install(item, signal, saved);
+      } catch (error) {
+        if (signal.aborted || decks.length === 1 || !String(error).includes("files unavailable (404)")) throw error;
+        failures.push(item.name);
+      }
+    }
+    if (failures.length) {
+      batch = { ...batch!, failures };
+      throw new Error("Incomplete decks: " + failures.join(", "));
+    }
+    update({ ...state, phase: "complete" });
+  })()
     .catch((error: unknown) => {
       update({ ...state, phase: signal.aborted ? "cancelled" : "failed", message: String(error) });
     })
     .finally(() => {
+      batch = undefined;
       controller = undefined;
       running = undefined;
     });
@@ -165,7 +189,7 @@ function magicAssetUrls(face: RenderedCardInput): string[] {
   ];
 }
 
-async function install(deck: Deck, signal: AbortSignal): Promise<void> {
+async function install(deck: Deck, signal: AbortSignal, saved: Set<string>): Promise<void> {
   if (!offlineCacheAvailable())
     throw new Error("Persistent storage requires a secure browser context");
   const snapshot = structuredClone(deck);
@@ -264,9 +288,20 @@ async function install(deck: Deck, signal: AbortSignal): Promise<void> {
   let bytes = 0;
   let done = 0;
   update({ phase: "downloading", done, total: urls.size, bytes });
+  const missing: string[] = [];
   for (const url of urls) {
     signal.throwIfAborted();
-    const response = await resolveCardGlintAsset(url, { signal });
+    if (saved.has(url) && (await assets.match(url))) {
+      done += 1;
+      continue;
+    }
+    const response = await resolveCardGlintAsset(url, { signal }).catch((error: unknown) => {
+      signal.throwIfAborted();
+      if (!String(error).includes("HTTP 404:")) throw error;
+      missing.push(url);
+      return null;
+    });
+    if (!response) continue;
     const blob = await response.blob();
     if (blob.size === 0 || blob.type.includes("text/html"))
       throw new Error(`Invalid renderer asset: ${url}`);
@@ -282,6 +317,7 @@ async function install(deck: Deck, signal: AbortSignal): Promise<void> {
     }
     signal.throwIfAborted();
     await assets.put(url, new Response(blob));
+    saved.add(url);
     bytes += blob.size;
     done += 1;
     update({ phase: "downloading", done, total: urls.size, bytes });
@@ -289,6 +325,9 @@ async function install(deck: Deck, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   if (useScryfallStore.getState().locale !== locale)
     throw new Error("Language changed during installation. Download again.");
+  if (missing.length) {
+    throw new Error(`${missing.length} files unavailable (404). First: ${missing[0]}`);
+  }
   const manifest: OfflineManifest = {
     fingerprint: key,
     urls: [...urls],
@@ -302,7 +341,7 @@ async function install(deck: Deck, signal: AbortSignal): Promise<void> {
     await manifests.delete(offlineCacheKey("manifest", key));
     signal.throwIfAborted();
   }
-  update({ phase: "complete", done, total: urls.size, bytes });
+  update({ phase: "downloading", done, total: urls.size, bytes });
 }
 
 export async function clearCardGlintOffline(): Promise<void> {
