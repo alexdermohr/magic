@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { AppSelect, AppSelectOption } from "@/components/ui/AppSelect";
 import { useOwnedDecks } from "@/hooks/useOwnedDecks";
@@ -75,7 +76,7 @@ export function CardGlintOfflineSection() {
         value={selected?.id ?? ""}
         onValueChange={setSelectedId}
         disabled={all || busy || decks.length === 0}
-        className={all ? "hidden" : "w-full"}
+        className={cn("w-full", all && "hidden")}
       >
         {decks.map((deck) => (
           <AppSelectOption key={deck.id} value={deck.id}>
