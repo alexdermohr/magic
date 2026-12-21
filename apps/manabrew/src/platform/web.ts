@@ -943,6 +943,8 @@ class WorkerBridge {
       }
     } else if (message.type === "event") {
       if (message.event === "game:forced_end" && this.workerIsForgeWasm) this.terminate();
+      if (message.event === "forge:ready" && this.workerIsForgeWasm)
+        noteOfflineResumeEvent("offline_engine_ready");
       this.eventBus.emit(message.event, message.payload);
     }
   }

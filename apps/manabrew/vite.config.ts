@@ -1,5 +1,5 @@
 import path from "path";
-import { cpSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -95,6 +95,40 @@ function crossOriginIsolation(): Plugin {
   };
 }
 
+// panelIcons.ts looks icons up by name at runtime, so importing the pack put
+// all 4,000+ game-icons (6.4 MB) into the entry chunk. Names only ever come
+// from string literals in src/, so ship just the icons those literals name.
+function gameIconSubset(): Plugin {
+  const moduleId = "\0game-icons-subset";
+  return {
+    name: "game-icon-subset",
+    enforce: "pre",
+    resolveId: (id) => (id === "@iconify-json/game-icons" ? moduleId : undefined),
+    load(id) {
+      if (id !== moduleId) return;
+      const pack = JSON.parse(
+        readFileSync(
+          fileURLToPath(import.meta.resolve("@iconify-json/game-icons/icons.json")),
+          "utf8",
+        ),
+      ) as { icons: Record<string, unknown> };
+      const used = new Set<string>();
+      const src = path.resolve(__dirname, "src");
+      for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
+        if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue;
+        const absolute = path.join(src, file);
+        this.addWatchFile(absolute);
+        for (const [, name] of readFileSync(absolute, "utf8").matchAll(
+          /["'`]([a-z0-9][a-z0-9-]*)["'`]/g,
+        ))
+          if (name in pack.icons) used.add(name);
+      }
+      const icons = Object.fromEntries([...used].sort().map((name) => [name, pack.icons[name]]));
+      return `export const icons = ${JSON.stringify({ ...pack, icons, aliases: {} })};`;
+    },
+  };
+}
+
 function cardGlintAssets(): Plugin {
   const rendererWasm = readFileSync(fileURLToPath(import.meta.resolve("card-glint/renderer.wasm")));
   return {
@@ -166,6 +200,13 @@ function publicAssets(): Plugin {
   };
 }
 
+// Ironsmith is opt-in and its engine is 80 MB. Give its files their own
+// folder so the offline package can leave them out (generate-offline-assets).
+const assetFileNames = (asset: { originalFileNames: readonly string[] }) =>
+  asset.originalFileNames.some((name) => name.includes("node_modules/ironsmith-wasm/"))
+    ? "assets/ironsmith/[name]-[hash][extname]"
+    : "assets/[name]-[hash][extname]";
+
 export default defineConfig({
   plugins: [
     react({
@@ -178,6 +219,7 @@ export default defineConfig({
     Icons({
       compiler: "raw",
     }),
+    gameIconSubset(),
     crossOriginIsolation(),
     cardGlintAssets(),
     privateSourceMaps(),
@@ -261,6 +303,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         chunkFileNames: "assets/worker-[name]-[hash].js",
+        assetFileNames,
       },
     },
   },
@@ -274,6 +317,7 @@ export default defineConfig({
     sourcemap: "hidden",
     rollupOptions: {
       output: {
+        assetFileNames,
         manualChunks: (id) =>
           id.replaceAll("\\", "/").includes("/node_modules/card-glint/") ? "card-glint" : undefined,
         chunkFileNames: (chunk) =>

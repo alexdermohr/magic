@@ -13,7 +13,8 @@ async function visit(dir) {
       await visit(abs);
     } else if (item.isFile()) {
       const url = "/" + relative(root, abs).split(sep).join("/");
-      if (excluded.has(url)) continue;
+      // Ironsmith is an opt-in engine (80 MB); it loads from the network when enabled.
+      if (excluded.has(url) || url.startsWith("/assets/ironsmith/")) continue;
       const bytes = await readFile(abs);
       entries.push({
         url,
