@@ -12,8 +12,14 @@
 1 Puca's Mischief
 1 Akroan Horse
 1 Illusions of Grandeur
-1 Delusions of Mediocrity
 1 Wedding Ring
+1 Rhystic Study
+1 Mystic Remora
+1 Jinxed Idol
+1 Steel Golem
+1 Swiftfoot Boots
+1 Deflecting Swat
+1 Brainstorm
 1 The Akroan War
 1 Sol Ring
 1 Arcane Signet
@@ -23,7 +29,6 @@
 1 Talisman of Progress
 1 Talisman of Creativity
 1 Talisman of Conviction
-1 Fellwar Stone
 1 Smothering Tithe
 1 Esper Sentinel
 1 Welcoming Vampire
@@ -33,13 +38,11 @@
 1 Skullclamp
 1 Expressive Iteration
 1 Fact or Fiction
-1 Windfall
 1 Idol of Oblivion
 1 Third Path Iconoclast
 1 Monastery Mentor
 1 Kykar, Wind's Fury
 1 Bennie Bracks, Zoologist
-1 Kazuul, Tyrant of the Cliffs
 1 Court of Grace
 1 Shark Typhoon
 1 Akroma's Will
@@ -48,7 +51,6 @@
 1 Path to Exile
 1 Generous Gift
 1 Chaos Warp
-1 Wear // Tear
 1 Resculpt
 1 Counterspell
 1 Arcane Denial
@@ -65,7 +67,6 @@
 1 Command Tower
 1 Exotic Orchard
 1 Mystic Monastery
-1 Raugrin Triome
 1 Flooded Strand
 1 Scalding Tarn
 1 Arid Mesa
@@ -78,7 +79,6 @@
 1 Glacial Fortress
 1 Sulfur Falls
 1 Clifftop Retreat
-1 Adarkar Wastes
 1 Shivan Reef
 1 Battlefield Forge
 1 Deserted Beach
