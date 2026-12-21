@@ -163,18 +163,28 @@ export function installCardGlintDeck(deck: Deck | Deck[]): Promise<void> {
       try {
         await install(item, signal, inventory);
       } catch (error) {
+        const message = String(error);
+        const storageError =
+          error instanceof DOMException &&
+          ["QuotaExceededError", "SecurityError", "InvalidStateError", "NotAllowedError"].includes(
+            error.name,
+          );
         if (
           signal.aborted ||
           decks.length === 1 ||
-          !String(error).includes("files unavailable (404)")
+          storageError ||
+          locale !== useScryfallStore.getState().locale ||
+          !offlineCacheAvailable()
         )
           throw error;
-        failures.push(item.name);
+        failures.push(item.name + " — " + message.slice(0, 350));
+        batch = { ...batch!, failures: [...failures] };
+        update(state);
       }
     }
     if (failures.length) {
       batch = { ...batch!, failures };
-      throw new Error("Incomplete decks: " + failures.join(", "));
+      throw new Error(failures.join("\n"));
     }
     update({ ...state, phase: "complete", message: undefined });
   })()
@@ -400,12 +410,12 @@ async function install(deck: Deck, signal: AbortSignal, index: Inventory): Promi
       } catch (error) {
         signal.throwIfAborted();
         const message = String(error);
-        if (message.includes("HTTP 404:")) {
+        if (/HTTP 404\b/.test(message)) {
           index.unavailable.add(id);
           missing.push(url);
           return;
         }
-        if (attempt >= 2 || (!/HTTP (429|5\d\d):/.test(message) && !(error instanceof TypeError)))
+        if (attempt >= 2 || (!/HTTP (429|5\d\d)\b/.test(message) && !(error instanceof TypeError)))
           throw error;
         index.concurrency = Math.max(1, Math.floor(index.concurrency / 2));
         await waitForInstall(

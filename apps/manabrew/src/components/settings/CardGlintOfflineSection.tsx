@@ -181,6 +181,12 @@ export function CardGlintOfflineSection() {
             Deck {state.batch.index} / {state.batch.total} · {state.batch.name}
           </p>
         )}
+        {!!state.batch?.failures.length && (
+          <details className="break-all">
+            <summary>{state.batch.failures.length} decks need another attempt</summary>
+            <p className="whitespace-pre-wrap">{state.batch.failures.join("\n")}</p>
+          </details>
+        )}
         {!available ? (
           <p>Persistent asset storage is unavailable. Use HTTPS or the desktop app.</p>
         ) : all ? (
@@ -219,8 +225,8 @@ export function CardGlintOfflineSection() {
         )}
         {state.phase === "failed" && (
           <div role="alert">
-            Download incomplete. Saved files are kept. Try again when the source is available.
-            <details className="break-all">
+            Download incomplete. Saved files are kept. Resume to retry missing resources.
+            <details className="break-all whitespace-pre-wrap">
               <summary>Technical details</summary>
               {state.message}
             </details>
