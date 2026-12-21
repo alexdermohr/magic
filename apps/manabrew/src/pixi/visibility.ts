@@ -43,3 +43,20 @@ export function registerPixiApp(app: Application): () => void {
     apps.delete(app);
   };
 }
+
+let readBoard: (() => string) | undefined;
+
+export function observeBoard(read: () => string): () => void {
+  readBoard = read;
+  return () => {
+    if (readBoard === read) readBoard = undefined;
+  };
+}
+
+export function boardDiagnostics(): string {
+  try {
+    return readBoard?.() ?? "Board unavailable";
+  } catch {
+    return "Board diagnostics unavailable";
+  }
+}

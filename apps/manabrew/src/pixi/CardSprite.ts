@@ -387,6 +387,50 @@ export class CardSprite extends Container {
     });
   }
 
+  static battlefieldHealth(uid: number, gl?: WebGLRenderingContext | WebGL2RenderingContext) {
+    const stats = {
+      cards: 0,
+      pending: 0,
+      failed: 0,
+      loaded: 0,
+      invalid: 0,
+      emptyBitmap: 0,
+      resident: 0,
+      invalidGL: 0,
+    };
+    for (const sprite of CardSprite.instances) {
+      if (sprite.destroyed || sprite.kind !== "battlefield" || sprite.hasHiddenIdentity()) continue;
+      stats.cards++;
+      if (sprite.imageLoadFailed) stats.failed++;
+      if (!sprite._imageSettled) stats.pending++;
+      if (!sprite._imageLoaded) continue;
+      stats.loaded++;
+      const texture = sprite.imageSpr.texture;
+      if (
+        texture === Texture.EMPTY ||
+        texture.destroyed ||
+        !texture.source ||
+        texture.source.destroyed
+      ) {
+        stats.invalid++;
+        continue;
+      }
+      const resource = texture.source.resource;
+      if (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap && !resource.width)
+        stats.emptyBitmap++;
+      // Observe existing bindings only. Asking Pixi to bind would upload missing images.
+      const source = texture.source as unknown as {
+        _gpuData?: Record<number, { texture?: WebGLTexture }>;
+      };
+      const handle = source._gpuData?.[uid]?.texture;
+      if (gl && handle) {
+        if (gl.isTexture(handle)) stats.resident++;
+        else stats.invalidGL++;
+      }
+    }
+    return stats;
+  }
+
   static refreshTheme(): void {
     for (const sprite of CardSprite.instances) sprite.redrawTheme();
   }

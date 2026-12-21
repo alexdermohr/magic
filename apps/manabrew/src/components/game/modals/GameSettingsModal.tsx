@@ -87,10 +87,12 @@ const ON_OFF = [
 ];
 
 export function GameSettingsModal({
+  onGraphicsReport,
   onClose,
   focusSetting,
 }: {
   onClose: () => void;
+  onGraphicsReport?: () => void;
   focusSetting?: GameSettingsFocusTarget;
 }) {
   const prefs = usePreferencesStore();
@@ -315,6 +317,9 @@ export function GameSettingsModal({
         </Section>
       </Modal.Body>
       <Modal.Footer>
+        {onGraphicsReport && (
+          <Button variant="outline" onClick={onGraphicsReport}>Report graphics issue</Button>
+        )}
         <Modal.Close onClose={onClose} variant="ghost">
           Done
         </Modal.Close>
