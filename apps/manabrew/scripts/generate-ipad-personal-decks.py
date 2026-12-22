@@ -84,10 +84,7 @@ def matches_name(requested, card):
         " // " not in requested and normalized_name(requested) == card_key(actual)
     )
 
-decks = []
-wanted = {}
-for path in sorted((source / "decks").glob("*/current.txt")):
-    validate_list(path)
+def read_list(path):
     section = "main"
     contents = []
     for raw in path.read_text().splitlines():
@@ -107,11 +104,19 @@ for path in sorted((source / "decks").glob("*/current.txt")):
         if count < 1:
             raise ValueError(f"{path}: invalid count")
         contents.append({"name": name, "count": count, "section": section})
-        wanted.setdefault(card_key(name), name.split(" // ")[0])
     if sum(x["count"] for x in contents) != 100:
         raise ValueError(f"{path}: Commander list must contain exactly 100 cards")
     if not any(x["section"] == "commanders" for x in contents):
         contents[0]["section"] = "commanders"
+    return contents
+
+decks = []
+wanted = {}
+for path in sorted((source / "decks").glob("*/current.txt")):
+    validate_list(path)
+    contents = read_list(path)
+    for entry in contents:
+        wanted.setdefault(card_key(entry["name"]), entry["name"].split(" // ")[0])
     if sum(x["count"] for x in contents if x["section"] == "commanders") not in (1, 2):
         raise ValueError(f"{path}: not 1/2 commanders")
     decks.append((path, contents))
@@ -225,6 +230,42 @@ def deck_card(source_slug, name, nth):
         obj["isDoubleFaced"] = True
     return obj
 
+archived_lists = {}
+for path, _ in decks:
+    archived_lists[path] = []
+    for version in sorted((path.parent / "versions").glob("*.txt")):
+        try:
+            archived_lists[path].append(read_list(version))
+        except ValueError as error:
+            print("Skipped archived list:", error, flush=True)
+
+# Not saved to the cache: prepare-ipad-card-art.py packages images for every cached card.
+archived_cards = {}
+missing = sorted({entry["name"].split(" // ")[0] for lists in archived_lists.values()
+                  for entries in lists for entry in entries if card_key(entry["name"]) not in cache})
+for start in range(0, len(missing), 75):
+    answer = api("/cards/collection", {"identifiers": [{"name": name} for name in missing[start:start + 75]]})
+    archived_cards.update({card_key(card["name"]): card for card in answer.get("data", [])})
+    time.sleep(0.16)
+
+def previous_lists(path):
+    # deckListHash in src/lib/deckStorageCodec.ts must produce the same hash.
+    known = {**archived_cards, **cache}
+    hashes = set()
+    for entries in archived_lists[path]:
+        if any(card_key(entry["name"]) not in known for entry in entries):
+            continue
+        lines = []
+        for entry in entries:
+            card = known[card_key(entry["name"])]
+            section = "commanders" if entry["section"] == "commanders" else "cards"
+            line = "\t".join((section, card["name"].split(" // ")[0], card["set"], card["collector_number"]))
+            lines.extend([line] * entry["count"])
+        payload = json.dumps(sorted(lines, key=lambda line: line.encode("utf-16-be")),
+                             ensure_ascii=False, separators=(",", ":"))
+        hashes.add(hashlib.sha256(payload.encode()).hexdigest())
+    return sorted(hashes)
+
 result = []
 for path, entries in decks:
     slug = path.parent.name
@@ -246,7 +287,7 @@ for path, entries in decks:
     result.append({
         "id": "github:alexdermohr/magic:" + slug, "deck": deck,
         "savedAt": 1793592000000, "sourceHash": source_hash,
-        "slug": slug,
+        "slug": slug, "previousLists": previous_lists(path),
     })
     if len(main) + len(commander) != 100:
         raise ValueError(slug + ": erroneous assembled count")
