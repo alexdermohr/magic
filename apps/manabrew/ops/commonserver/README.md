@@ -328,6 +328,8 @@ Files under `src/pixi/` count as web-only: the board draws state and answers
 prompts through the generated protocol types, but opens no connection and
 defines no wire message. Changes under `src/protocol/`, `src/platform/`,
 `src/stores/` and every other `src/` path still require the relay review.
+A web-only release is compared with the live client, because that client already
+runs against the same relay; native changes are compared with the relay itself.
 
 Known ordinary Marvo/play-plumbing Java regression files and the existing
 accessible-board browser regression are qualification inputs, not production
