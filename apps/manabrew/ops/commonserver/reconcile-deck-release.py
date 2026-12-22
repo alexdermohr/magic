@@ -638,6 +638,15 @@ def routine_compatible(source, target, relay, tool, plan=None):
                        for path in paths if path != COMBAT_AUDIT)
         if plan.get("components") not in ("web", "none"):
             return False
+    elif plan and plan.get("components") in ("web", "none"):
+        # The live client already runs against this relay; review newer deltas only.
+        web = ((plan.get("live") or {}).get("webBuildInfo") or {}).get("sourceCommit") or ""
+        try:
+            web, _ = tool["identity"](source, web)
+            tool["changes_since"](source, baseline, web)
+            baseline, paths = web, tool["changes_since"](source, web, target)
+        except (ValueError, subprocess.CalledProcessError):
+            pass
     return not any("relay-review" in tool["impact"](p, source, baseline, target) for p in paths)
 
 
