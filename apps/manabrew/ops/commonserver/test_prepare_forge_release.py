@@ -379,6 +379,15 @@ else:
         self.assertIn("relay-review", module.impact("apps/manabrew/src/protocol/messages.ts"))
         self.assertIn("relay-review", module.impact("apps/manabrew/src/components/Lobby.tsx"))
 
+    def test_pixi_board_is_web_only_but_its_neighbours_keep_the_relay_gate(self):
+        for rel in ("src/pixi/BoardCanvas.tsx", "src/pixi/board/BoardScene.ts",
+                    "src/pixi/prompts/PromptModalLayer.ts", "src/pixi/constants.ts"):
+            self.assertEqual(module.impact("apps/manabrew/" + rel), {"web"})
+        for rel in ("src/pixiHelpers.ts",
+                    "src/stores/useServerStore.ts", "src/platform/web.ts",
+                    "src/protocol/game.ts"):
+            self.assertIn("relay-review", module.impact("apps/manabrew/" + rel))
+
     def test_both_are_bound_to_same_commit_and_source_is_unchanged(self):
         result = self.prepare("both")
         self.assertEqual(result["status"], "built")
