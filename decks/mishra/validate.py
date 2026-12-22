@@ -65,11 +65,11 @@ def names_and_docs() -> list[str]:
     pattern = r"^\|\s*\*\*(.*?)\*\*\s*\|"
     historic = re.findall(pattern, section_a, re.MULTILINE)
     alternatives = re.findall(pattern, section_b, re.MULTILINE)
-    assert_ok(len(historic) == 52, f"expected 52 historical cuts, found {len(historic)}")
+    assert_ok(len(historic) == 53, f"expected 53 historical cuts, found {len(historic)}")
     assert_ok(len(alternatives) == 95, f"expected 95 external candidates, found {len(alternatives)}")
     outside = historic + alternatives
-    assert_ok(len(outside) == 147 and len(set(outside)) == 147,
-              "extended circle must contain 147 unique excluded names")
+    assert_ok(len(outside) == 148 and len(set(outside)) == 148,
+              "extended circle must contain 148 unique excluded names")
     assert_ok(not (set(outside) & set(names)), "excluded card still active")
     completeness = next(
         (line for line in extra.splitlines()
@@ -153,10 +153,10 @@ def run_oracle(names: list[str]) -> None:
     assert_ok(not no_gc_flag, f"missing live game_changer flags: {no_gc_flag}")
     assert_ok(gc == EXPECTED_GC, f"Game Changer set differs: {sorted(gc)}")
     assert_ok(len(lands) == 35, f"lands {len(lands)} not 35")
-    assert_ok(len(artifacts) == 47, f"artifacts {len(artifacts)} not 47")
+    assert_ok(len(artifacts) == 48, f"artifacts {len(artifacts)} not 48")
     assert_ok(len(EXPECTED_ROCKS & set(names)) == 11, "mana artifacts not 11")
     print("SCRYFALL PASS: 100 names Commander-legal; Grixis color identities")
-    print("COUNTS PASS: 35 lands; 47 artifacts; 11 named mana rocks; 3 Game Changers")
+    print("COUNTS PASS: 35 lands; 48 artifacts; 11 named mana rocks; 3 Game Changers")
     print("GAME CHANGERS:", ", ".join(sorted(gc)))
 
 

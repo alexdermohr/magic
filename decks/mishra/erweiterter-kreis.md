@@ -6,9 +6,9 @@
 
 ## Aktueller Tausch: Kartennachschub und Schutz (22.12.2026)
 
-Raus: Moonsnare Prototype, Strionic Resonator, An Offer You Can't Refuse, Drossforge Bridge. Rein: The Everflowing Well, Fateful Discovery, Fierce Guardianship (alle bisher B) und Mistvault Bridge. Mox Opal und Mishra's Workshop sind seit dem Clash-Update vom 14.12.2026 draußen und hier nachgetragen.
+Raus: Moonsnare Prototype, Strionic Resonator, An Offer You Can't Refuse, Drossforge Bridge, Vandalblast. Rein: The Everflowing Well, Fateful Discovery, Fierce Guardianship (alle bisher B), Mistvault Bridge und Elsewhere Flask. Mox Opal und Mishra's Workshop sind seit dem Clash-Update vom 14.12.2026 draußen und hier nachgetragen.
 
-**Aktuelle Bilanz:** 52 historische Cuts (A) + 95 weitere Alternativen (B) = 147 ausgeschlossene Karten.
+**Aktuelle Bilanz:** 53 historische Cuts (A) + 95 weitere Alternativen (B) = 148 ausgeschlossene Karten.
 
 ## Vorangegangener Tausch: Mana Vault und Manifold Key entfernt (20.11.2026)
 
@@ -97,11 +97,11 @@ Der **Erweiterte Kreis** ist die zentrale Warteliste/Archiv für Mishra-B3-Karte
 3. `replaceability.md` betrifft nur die 100 **aktuellen** Karten; der Erweiterte Kreis verwaltet die Alternativen. Bei neuen Reviews beide Dateien auf die neue aktive `current.txt` synchronisieren.
 4. Historische Ausschlüsse sind **keine ewigen Verbote**, außer wenn sie wie Sundial (Manabrew-Probleme), Coveted Jewel (Kontrollverlust) oder Kreaturenwipes ausdrücklich unerwünscht sind. Auch sie bleiben hier dokumentiert, falls sich Rahmenbedingungen ändern.
 
-**Vollständigkeit der historisch geführten B3-Karten (aktueller Inventarstand):** Die **100 aktuell aktiven** Karten in [current.txt](current.txt) und **52 verschiedene derzeit gestrichene Karten** aus Abschnitt A ergeben **152 unterschiedliche jemals aktiv geführte B3-Kartennamen**. Abschnitt B enthält **95 weitere derzeit nicht aufgenommene Alternativen**. Damit umfasst der erweiterte Kreis **52 + 95 = 147 eindeutig ausgeschlossene Kartennamen**, ohne Überschneidung zur aktiven Liste; insgesamt sind **247 unterschiedliche Namen** in Deck und erweitertem Kreis dokumentiert. Dies ist eine nachprüfbare Inventur, nicht der gesamte Magic-Kartenkatalog.
+**Vollständigkeit der historisch geführten B3-Karten (aktueller Inventarstand):** Die **100 aktuell aktiven** Karten in [current.txt](current.txt) und **53 verschiedene derzeit gestrichene Karten** aus Abschnitt A ergeben **153 unterschiedliche jemals aktiv geführte B3-Kartennamen**. Abschnitt B enthält **95 weitere derzeit nicht aufgenommene Alternativen**. Damit umfasst der erweiterte Kreis **53 + 95 = 148 eindeutig ausgeschlossene Kartennamen**, ohne Überschneidung zur aktiven Liste; insgesamt sind **248 unterschiedliche Namen** in Deck und erweitertem Kreis dokumentiert. Dies ist eine nachprüfbare Inventur, nicht der gesamte Magic-Kartenkatalog.
 
 Legende: **Rückkehr möglich** = sinnvoller künftiger Test; **historisch gestrichen** = bisher kein überzeugender Mehrwert; **metagameabhängig** = nur bei passendem Umfeld; **bewusst draußen** = scheidet unter heutigen Bedingungen aus. Bei Alternativen: **hoher Testwert**, **weiterer Kandidat**, **niedrige Priorität**, **bewusst draußen**.
 
-## A. Früher in Mishra B3, jetzt gestrichen (52)
+## A. Früher in Mishra B3, jetzt gestrichen (53)
 
 | Karte | Aktuelle Einstufung | Grund für Streichung / mögliche Neubewertung |
 |---|---|---|
@@ -154,6 +154,7 @@ Legende: **Rückkehr möglich** = sinnvoller künftiger Test; **historisch gestr
 | **Moonsnare Prototype** | am 22.12.2026 ersetzt | Kam erst mit dem Clash-Update für Mox Opal. Ein Mana, muss für {C} aber ein weiteres Artefakt tappen. **Rückkehr:** wenn das Mana zu langsam wird oder ein drittes Saga-Ziel fehlt. |
 | **Strionic Resonator** | am 22.12.2026 ersetzt | Zusätzlicher Mishra-Auslöser für {2} pro Zug. Bildet mit Mishra und Ashnod's Altar eine Endlosschleife. **Rückkehr:** wenn mehr Auslöser wichtiger sind als Karten und die Schleife gewollt ist. |
 | **An Offer You Can't Refuse** | am 22.12.2026 ersetzt | Ein-Mana-Konter, schenkt dem Gegner aber zwei Treasures. **Rückkehr:** wenn der Game-Changer-Platz von Fierce Guardianship anders gebraucht wird. |
+| **Vandalblast** | am 22.12.2026 ersetzt; metagameabhängig | Zerstört für {R} ein Artefakt oder für {4}{R} alle gegnerischen. Chaos Warp, Spine und Otawara decken einzelne Artefakte ab. **Rückkehr:** wenn Artefaktdecks wie Urtet, Trazyn oder Ardenn/Rograkh häufig am Tisch sitzen. |
 | **Drossforge Bridge** | am 22.12.2026 ersetzt | B/R-Artefaktland; Mistvault Bridge liefert stattdessen Blau. **Rückkehr:** wenn Rot häufiger fehlt als Blau. |
 | **Mox Opal** | am 14.12.2026 ersetzt | Permanent Fast Mana, in Bracket 3 nicht mehr erlaubt. |
 | **Mishra's Workshop** | am 14.12.2026 ersetzt | Permanent Fast Mana, in Bracket 3 nicht mehr erlaubt. |

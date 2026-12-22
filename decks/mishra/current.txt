@@ -56,7 +56,7 @@
 1 Deflecting Swat
 1 Deadly Rollick
 1 Feed the Swarm
-1 Vandalblast
+1 Elsewhere Flask
 1 Oni-Cult Anvil
 1 Mystic Remora
 1 Arcum Dagsson

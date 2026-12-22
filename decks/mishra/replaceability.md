@@ -1,10 +1,10 @@
 # Mishra, Eminent One – aktuelle Ersetzbarkeitsprüfung (optimiertes Bracket 3)
 
-**Aktive Version:** 22. Dezember 2026 · [current.txt](current.txt) · [Erweiterter Kreis – 147 nicht aktive Karten](erweiterter-kreis.md) · [Gesamtanalyse](analysis.md). Alte Commit-Links sind keine Referenz auf die aktuelle Liste.
+**Aktive Version:** 22. Dezember 2026 · [current.txt](current.txt) · [Erweiterter Kreis – 148 nicht aktive Karten](erweiterter-kreis.md) · [Gesamtanalyse](analysis.md). Alte Commit-Links sind keine Referenz auf die aktuelle Liste.
 
-**Struktur der aktuellen B3-Fassung:** 100 Singleton-Karten einschließlich Commander, **35 Länder**, **47 Artefaktkarten**, **11 benannte Mana-Artefakte** und **drei Game Changer** (Demonic Tutor, Mana Drain, Fierce Guardianship).
+**Struktur der aktuellen B3-Fassung:** 100 Singleton-Karten einschließlich Commander, **35 Länder**, **48 Artefaktkarten**, **11 benannte Mana-Artefakte** und **drei Game Changer** (Demonic Tutor, Mana Drain, Fierce Guardianship).
 
-**Aktuelle Revision (22.12.2026):** Moonsnare Prototype → The Everflowing Well, Strionic Resonator → Fateful Discovery, An Offer You Can't Refuse → Fierce Guardianship, Drossforge Bridge → Mistvault Bridge. Gründe in [analysis.md](analysis.md).
+**Aktuelle Revision (22.12.2026):** Moonsnare Prototype → The Everflowing Well, Strionic Resonator → Fateful Discovery, An Offer You Can't Refuse → Fierce Guardianship, Drossforge Bridge → Mistvault Bridge, Vandalblast → Elsewhere Flask. Gründe in [analysis.md](analysis.md).
 
 **Vorangegangene Revision (20.11.2026):** **Mana Vault → Mystic Forge**, **Manifold Key → Whir of Invention**. Der Key enttappt ohne Vault nur noch situative Artefakte bzw. ermöglicht Unblockbarkeit; Whir findet stattdessen direkt ein gewünschtes Artefakt. Forge gewinnt Card-Advantage von der Bibliotheksoberseite, ist aber vier Mana teuer und ersetzt den frühen Vault-Ramp nicht. Top + Forge + Etherium Sculptor (oder Enthusiastic Mechanaut) ermöglichen eine wiederholbare Drei-Karten-Draw-Linie. **100 Singleton, 35 Länder, 47 Artefakte, 12 benannte Mana-Artefakte und 2 Game Changer**. Neubewertung Forge **2** statt Vault **1**, Whir **2** statt Key **2**: **20 × 1, 57 × 2, 23 × 3, 0 × 4**. Kein empirischer Manabrew-Siegquotennachweis.
 
@@ -24,8 +24,8 @@
 | Stufe | Bedeutung | Karten |
 |:---:|---|---:|
 | 1 | Zentrale, schwer ersetzbare Rolle | 20 |
-| 2 | Hoher Deckbeitrag | 58 |
-| 3 | Vergleichsslot, alternative Funktion denkbar | 22 |
+| 2 | Hoher Deckbeitrag | 59 |
+| 3 | Vergleichsslot, alternative Funktion denkbar | 21 |
 | 4 | Theoretisch zuerst auf dem Prüfstand | 0 |
 | 5 | Kein eindeutig funktionsloser Platz | 0 |
 | **Gesamt** | **100 aktuelle Einzelbewertungen** | **100** |
@@ -173,7 +173,7 @@
 | 56 | Deflecting Swat | **3** | Mit Commander oft kostenlose Umlenkung, schützt situationsbedingt; kein Game Changer seit Oktober 2025. |
 | 57 | Deadly Rollick | **2** | Mit Commander kostenloses Kreaturen-Exil; ohne Mishra vier Mana und kein Zugriff auf Nichtkreaturen. |
 | 58 | Feed the Swarm | **3** | Wichtige Antwort auf Verzauberungen in Grixis, aber Sorcery und Lebenspunktverlust; bei genügend anderem Removal prüfbar. |
-| 59 | Vandalblast | **3** | Einseitiger Massen-Artefakthass, lässt die eigenen Artefakte stehen; metagameabhängig, aber einzigartig im Slot. |
+| 59 | Elsewhere Flask | **2** | Zwei-Mana-Kopierziel: zieht beim Eintritt eine Karte und lässt sich ohne Mana opfern. Zieht nicht erneut, wenn es stirbt. |
 | 60 | Oni-Cult Anvil | **2** | {B}{R}-Nichtkreatur-Artefakt und Mishra-Kopierziel: Beim ersten eigenen Artefakt-Verlassen je Zug erzeugt es einen 1/1-Artefakt-Construct; für Tappen und Opfer eines Artefakts verursacht es 1 Schaden an allen Gegnern und gewinnt 1 Leben. Liefert Opfer-/Token-/Duplicator-Synergien sowie zusätzliche Artefaktmasse für Tezzerets +2, benötigt aber Artefakte. |
 | 61 | Mystic Remora | **2** | Früher Multiplayer-Kartennachschub; kumulative Unterhaltskosten und kreaturenlastige Gegner schränken ein. |
 | 62 | Arcum Dagsson | **2** | {3}{U}-Artificer und wiederholbarer Feld-Tutor: Tap, eigene Artefaktkreatur (bevorzugt eine Warform) als Ziel opfern und ein beliebiges Nichtkreatur-Artefakt ohne Manawertgrenze direkt aus der Bibliothek holen. Muss normalerweise erst eine Runde überleben; weniger sofort zuverlässig als Fabricate. |
