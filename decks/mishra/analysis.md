@@ -48,7 +48,8 @@ Ein erstes, einfacheres Modell ohne Farben und Removal zeigte dieselbe Richtung 
 - **Jhoira raus für Discovery:** bringt im einfachen Modell nur rund 0,8 statt 1,6 Karten, weil Jhoira selbst viel zieht.
 - **Experimental Synthesizer oder Elsewhere Flask statt des Well:** ein Kopierziel mehr, aber deutlich weniger Karten.
 - **Für Vandalblast geprüft:** Thoughtcast und Tribute Mage liegen bei den Karten gleichauf, verbessern das Kopierziel im ersten Kampf aber kaum (49 % und 50 % statt 53 %).
-- **Machine God's Effigy raus für Golden Egg oder Thoughtcast:** im Modell ein weiterer Gewinn, aber der Nutzen der Effigy ist dort nicht abgebildet. Nächster Kandidat, nicht umgesetzt.
+- **Machine God's Effigy raus für Golden Egg oder Thoughtcast:** im Modell ein weiterer Gewinn, aber der Nutzen der Effigy ist dort nicht abgebildet. Alex hat entschieden: Die Effigy bleibt.
+- **Moonsnare Prototype zurück für Liquimetal Torque oder Mind Stone:** im Modell gleichwertig. Alex hat entschieden: Das Prototype bleibt draußen.
 - **Thoughtcast für Scrap Trawler:** im Modell etwas besser, aber der Trawler ist dort nicht abgebildet. Er bleibt.
 - **The Master, Multiplied:** hält Warforms dauerhaft, kostet aber sechs Mana und ist in Manabrew ungetestet. Weiter der nächste Testkandidat.
 - **Rhystic Study als dritter Game Changer:** auf früheren Wunsch von Alex entfernt und deshalb nicht zurückgeholt.
