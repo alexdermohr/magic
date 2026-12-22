@@ -53,6 +53,11 @@ TOOL_FILES = {
     "ops/commonserver/manabrew-deck-reconcile.timer",
     "ops/commonserver/qualify-forge-release.mjs",
     "ops/commonserver/README.md",
+    # Installed by hand on Commonserver; no web, node or relay build reads them.
+    "ops/commonserver/Caddyfile",
+    "ops/commonserver/bug-report.py",
+    "ops/commonserver/manabrew-bug-report@.service",
+    "ops/commonserver/test_frontdoor.py",
 }
 
 
@@ -96,6 +101,8 @@ RENDER_FILES = {
     "src/api/scryfall.ts", "src/lib/cardLayout.ts",
     "src/lib/cardRenderFace.ts", "src/pixi/CardSprite.ts",
     "src/components/game/GameBoardAccessibility.tsx",
+    "src/components/game/modals/BugReportAttachments.tsx",
+    "src/components/game/modals/BugReportModal.tsx",
 }
 
 
