@@ -18,7 +18,6 @@ Die aktive Liste ist ausschließlich current.txt. Der vollständige farbkompatib
 
 Die folgenden seit 2026 ausgewiesenen Treffer sind rangbasierte Sichtung, keine behauptete stärkere Einzelkarte; Reprints können darunter sein.
 
-- Black Market Connections ({2}{B}; Enchantment)
 - Springleaf Parade ({X}{G}{G}; Enchantment)
 - Chomping Changeling ({2}{G}; Creature — Shapeshifter)
 - Abundant Countryside (; Land)
@@ -31,4 +30,5 @@ Die folgenden seit 2026 ausgewiesenen Treffer sind rangbasierte Sichtung, keine 
 - Personify ({1}{W}; Instant)
 - Belonging ({5}{W}; Creature — Elemental Incarnation)
 
+- Darkheart Sliver — am 22.12.2026 durch Black Market Connections ersetzt; Rückweg, falls Lebenspunkte knapp werden.
 - Blur Sliver — Reserve: Muscle Sliver hat im v1-Slot Vorrang.

@@ -1,7 +1,25 @@
 # Trazyn the Infinite — Bracket 3 / Upgraded
 
-**Stand:** 2026-10-09 · **Farben:** Mono-Schwarz · **100 Karten** · **36 Länder**
+**Stand:** 2026-12-22 · **Farben:** Mono-Schwarz · **100 Karten** · **36 Länder**
 **Konzept:** Artefakt-Friedhof / aktivierte Fähigkeiten / spätes Kombofinish mit Necron-Value-Plan.
+
+## Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Patchwork Gnomes | **Necropotence** |
+
+Patchwork Gnomes gab Trazyn nur Regeneration und kostete dafür jedes Mal eine Handkarte. Amaranthine Wall schützt aus dem Friedhof besser. Seit Ancient Tomb am 14.12. ging, war ein Game-Changer-Platz frei. Necropotence kostet BBB; die Länder geben das in Zug 3 in 82,6 % der Fälle her, sobald drei Länder da sind.
+
+**Dagegen spricht:**
+
+- Necropotence findet auch Phyrexian Devourer, Ballista und Triskelion schneller. Endet die Partie regelmäßig vor Zug 7, ist Necropotence die erste Karte, die wieder gehen sollte.
+- Solange Necropotence liegt, gehen abgeworfene Karten ins Exil statt in den Friedhof. Collector's Vault und das Abwerfen auf sieben Handkarten füllen den Friedhof dann nicht mehr. Millen und Suchen in den Friedhof bleiben unberührt.
+- Der normale Ziehschritt entfällt, und Lebenspunkte werden auch für Toxic Deluge, Snuff Out und Black Market Connections gebraucht.
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
 
 ## Ziel und zentrale Regel
 
@@ -26,7 +44,6 @@ Der Friedhof ist hier ein Werkzeugkasten, kein bloßer Vorrat zum Reanimieren. J
 | Golem Artisan | Für {2} Eile, Flugfähigkeit oder Trampelschaden geben bzw. +1/+1 bis Zugende |
 | Gingerbrute | Für {1} von Kreaturen ohne Eile nicht blockbar werden |
 | Amaranthine Wall | Für {2} bis Zugende unzerstörbar werden |
-| Patchwork Gnomes | Durch Abwerfen einer Karte regenerieren |
 | Palladium Myr | {T}: zwei farblose Mana erzeugen |
 | Metalworker | {T}: Artefaktkarten aus der Hand vorzeigen und pro Karte zwei farblose Mana erzeugen |
 | Millikin | {T}: ein farbloses Mana erzeugen und eine Karte millen |
@@ -45,7 +62,7 @@ Es werden bewusst **nicht** eingesetzt: Buried Alive, Entomb, Grim Monolith, Man
 
 ## Bracket-3-Einordnung
 
-**Drei Game Changer (maximal drei):** Ancient Tomb, Demonic Tutor, The One Ring. Keine weiteren Karten aus der am 2026-10-09 bekannten Game-Changer-Liste.
+**Drei Game Changer (maximal drei):** Demonic Tutor, Necropotence, The One Ring. Geprüft gegen die Repo-Policy vom 14.12.2026.
 
 Keine massenhafte Landverwehrung, keine Extra-Turn-Kette und keine gezielt frühe Zwei-Karten-Endlosschleife. Die Zielerwartung lautet **mindestens sechs gespielte Züge**, nicht „jede Partie garantiert erst ab Zug 7“. Das Komboende kann bei ungewöhnlich schneller Starthand früher kommen; bei regelmäßigem Sieg vor Zug 7 oder sehr häufigem Sofortabschluss ist ehrlicherweise Bracket 4 bzw. eine schwächere Deckanpassung richtig. Die tatsächliche Geschwindigkeit ist **noch nicht durch Testspiele belegt**.
 
@@ -54,15 +71,15 @@ Keine massenhafte Landverwehrung, keine Extra-Turn-Kette und keine gezielt früh
 | Kategorie | Anzahl |
 |---|---:|
 | Commander | 1 |
-| Weitere Kreaturen | 23 |
+| Weitere Kreaturen | 22 |
 | Nichtkreatur-Artefakte | 22 |
-| Verzauberungen | 4 |
+| Verzauberungen | 5 |
 | Spontanzauber | 7 |
 | Hexereien | 7 |
 | Länder | 36 |
 | **Gesamt** | **100** |
 
-**Mana:** 22 Sümpfe plus 14 andere Länder; Cabal Coffers/Deserted Temple und Urborg sind späte Mana-Engines, nicht frühe schwarze Quellen. Der Beschleunigungsplan enthält Sol Ring, Arcane Signet, Fellwar Stone, Mind Stone, Jet Medallion, Wayfarer's Bauble, Liquimetal Torque, Sceptre of Eternal Glory, Thran Dynamo, Palladium Myr, Millikin, Metalworker, Solemn Simulacrum und Ancient Tomb.
+**Mana:** 23 Sümpfe plus 13 andere Länder; Cabal Coffers/Deserted Temple und Urborg sind späte Mana-Engines, nicht frühe schwarze Quellen. Der Beschleunigungsplan enthält Sol Ring, Arcane Signet, Fellwar Stone, Mind Stone, Jet Medallion, Wayfarer's Bauble, Liquimetal Torque, Sceptre of Eternal Glory, Thran Dynamo, Palladium Myr, Millikin, Metalworker und Solemn Simulacrum.
 
 ## Grenzen, Stolperfallen und Bedienaufwand
 

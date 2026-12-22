@@ -5,8 +5,10 @@ Nur [current.txt](current.txt) ist die aktive 100-Karten-Liste. Hier stehen **ni
 | Karte | Rolle | Derzeitige Entscheidung / moeglicher Wiedereinbau |
 | --- | --- | --- |
 | **Herald's Horn** | Reduziert Pferdezauber um 1 und zieht gelegentlich Pferde nach | Nicht in den 100: Hilft bei hoeherer Kurve, aber viele Nicht-Pferde im Deck; ausprobieren statt eines schwachen Pferdes, falls laengere Partien Kartennachschub erfordern. |
+| **Anointed Procession** | Verdoppelt eigene Token | Am 22.12.2026 fuer Professional Face-Breaker ersetzt: zu wenige Tokenquellen. Bei deutlich mehr Token wieder pruefen. |
+| **Caretaker's Talent** | Zieht einmal pro Zug bei Token-Eintritt | Am 22.12.2026 fuer Skullclamp ersetzt: zu wenige Tokenquellen. Bei deutlich mehr Token wieder pruefen. |
 | **Kindred Charge** | Temporaere Kopien aller Pferde fuer einen massiven Angriff | Gute thematische Win-Option, aber sechs Mana und legendaere Kopien unterliegen der Legendenregel. Bei zu wenig Finish gegen ein langsameres Top-End austauschen. |
-| **Molten Echoes** | Beim Eintritt jedes Nichttoken-Pferdes eine kurzlebige Kopie | Stark mit ETB-Pferden; derzeit werden dauerhafte Kopien durch Thurid/Anointed Procession bevorzugt. Bei hoeherem Pferdeanteil erneut pruefen. |
+| **Molten Echoes** | Beim Eintritt jedes Nichttoken-Pferdes eine kurzlebige Kopie | Stark mit ETB-Pferden; derzeit werden dauerhafte Kopien durch Thurid bevorzugt. Bei hoeherem Pferdeanteil erneut pruefen. |
 | **Smothering Tithe** | Treasures und Zuverlaessigkeit in langen Multiplayerpartien | Game Changer; nur gegen einen der drei belegten Game-Changer-Slots (`Enlightened Tutor`, `Jeska's Will`, `Teferi's Protection`) austauschen. |
 | **Austere Command** | Selektiver Masseneffekt gegen Artefakte, Enchantments oder Kreaturen verschiedener Kosten | Flexibler als Blasphemous Act, aber teuer. Bei Enchantment-/Artifact-Meta gegen eine andere Antwort abwaegen. |
 | **Chivalric Alliance** | Karten fuer Angriff mit zwei Kreaturen; spaeter kleine Token | Spielt gut mit Shadowfax; bei zu wenig Draw gegen ein wenig wirkungsvolles Nicht-Pferd tauschen. |

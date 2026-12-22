@@ -47,9 +47,9 @@ Deck
 1 Shared Animosity
 1 Warleader's Call
 1 Flowering of the White Tree
-1 Caretaker's Talent
+1 Skullclamp
 1 Reconnaissance
-1 Anointed Procession
+1 Professional Face-Breaker
 1 Tocasia's Welcome
 1 Swords to Plowshares
 1 Path to Exile
