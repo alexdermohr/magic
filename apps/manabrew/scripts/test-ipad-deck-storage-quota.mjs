@@ -1,5 +1,6 @@
 // node --experimental-strip-types scripts/test-ipad-deck-storage-quota.mjs [personal-decks.json]
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -186,4 +187,84 @@ const repaired = JSON.parse(readDeckStorage(key)).state.savedDecks;
 assert.ok(repaired.some((entry) => entry.deck.description === "changed despite current baseline"));
 for (const original of decks)
   assert.deepEqual(repaired.find((entry) => entry.id === original.id).deck, original.deck);
+
+const archived = personal.decks.find((entry) => entry.previousLists.length > 1);
+assert.ok(archived, "Catalog must list archived deck versions");
+const currentCopy = (id, change = () => {}) => {
+  const deck = structuredClone(archived.deck);
+  deck.name += " (local)";
+  delete deck.draft;
+  change(deck);
+  return { id, savedAt: 1, deck };
+};
+const olderDeck = structuredClone(archived.deck);
+olderDeck.cards[0].identity.name = "Older card";
+const lines = ["commanders", "cards"].flatMap((section) =>
+  olderDeck[section].map(({ identity }) =>
+    [section, identity.name, identity.setCode, identity.cardNumber].join("\t"),
+  ),
+);
+const olderHash = createHash("sha256").update(JSON.stringify(lines.sort())).digest("hex");
+const catalog = structuredClone(personal);
+catalog.decks.find((entry) => entry.id === archived.id).previousLists.push(olderHash);
+const catalogBytes = Buffer.from(JSON.stringify(catalog));
+globalThis.fetch = () => new Response(catalogBytes);
+const catalogManifest = {
+  version: "duplicates",
+  files: [
+    {
+      url: "/personal-decks.json",
+      bytes: catalogBytes.length,
+      sha256: createHash("sha256").update(catalogBytes).digest("hex"),
+    },
+  ],
+};
+const mustStay = [
+  currentCopy("local-github:card", (deck) => (deck.cards[1].identity.name = "Own choice")),
+  currentCopy("local-github:printing", (deck) => (deck.cards[1].identity.setCode = "own")),
+  currentCopy("local-github:foil", (deck) => (deck.cards[1].identity.foil = true)),
+  currentCopy("local-github:label", (deck) => (deck.labels = [{ name: "mine" }])),
+  currentCopy("local-github:tag", (deck) => {
+    deck.editor = { version: 1, tags: [{ id: "a", name: "ramp" }], layouts: [] };
+  }),
+  currentCopy("local-github:sideboard", (deck) => deck.sideboard.push(deck.cards[0])),
+  currentCopy("local-github:renamed", (deck) => (deck.name = "My pirates")),
+  currentCopy("local-github:open"),
+  currentCopy("own-uuid"),
+];
+const resaved = structuredClone(archived.deck);
+delete resaved.draft;
+memory.set(
+  key,
+  JSON.stringify({
+    state: {
+      currentDeckId: "local-github:open",
+      savedDecks: [
+        { id: archived.id, savedAt: 1, deck: resaved },
+        currentCopy("local-github:same"),
+        currentCopy("local-github:german", (deck) => {
+          deck.name = archived.deck.name + " (lokal)";
+        }),
+        { id: "local-github:older", savedAt: 1, deck: olderDeck },
+        ...mustStay,
+      ],
+    },
+    version: 8,
+  }),
+);
+const cleanup = await syncPersonalDecks(catalogManifest);
+assert.equal(cleanup.removed, 3);
+assert.equal(cleanup.preserved, 0);
+const cleaned = JSON.parse(readDeckStorage(key)).state.savedDecks;
+assert.deepEqual(
+  cleaned.filter((entry) => !entry.id.startsWith("github:")),
+  mustStay,
+);
+assert.deepEqual(
+  cleaned.filter((entry) => entry.id === archived.id).map((entry) => entry.deck),
+  [archived.deck],
+);
+const settled = await syncPersonalDecks(catalogManifest);
+assert.equal(settled.added + settled.updated + settled.preserved + settled.removed, 0);
+console.log("GITHUB_DECK_DUPLICATES_PASS", JSON.stringify(cleanup));
 console.log("GITHUB_DECK_REPAIR_PASS", JSON.stringify({ result, again, repair }));
