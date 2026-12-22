@@ -1,6 +1,34 @@
 # Sliver Overlord – Upper Bracket 3 v1
 
-**Stand:** 14.12.2026 · **Format:** vier Spieler, Commander / Upgraded · **Farbidentität:** WUBRG · **Budget:** unbeschränkt, kein Kaufauftrag.
+**Stand:** 22.12.2026 · **Format:** vier Spieler, Commander / Upgraded · **Farbidentität:** WUBRG · **Budget:** unbeschränkt, kein Kaufauftrag.
+
+## Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-upper-b3-v1](versions/2026-12-14-upper-b3-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Darkheart Sliver | **Black Market Connections** |
+| Mountain | **Sacred Foundry** |
+| Island | **Steam Vents** |
+| Swamp | **Blood Crypt** |
+| Plains | **Polluted Delta** |
+
+Fünf Farben mit fünf einfarbigen Standardländern waren die schwächste Stelle. Die drei Shockländer sind mit Fetchländern suchbar, Polluted Delta findet jede Farbe.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 96,5 % | **98,7 %** |
+| Durchschnitt aller Zaubersprüche | 95,9 % | **97,2 %** |
+| Quellen Weiß / Blau / Schwarz / Rot / Grün | 22 / 23 / 22 / 21 / 24 | 23 / 24 / 23 / 24 / 25 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+Black Market Connections bringt jeden Zug eine Karte und einen Treasure. Der 3/2-Token ist ein Changeling, also auch ein Sliver. Darkheart Sliver konnte nur Sliver für je 3 Leben opfern.
+
+**Dagegen spricht:** Das einzige Standardland ist jetzt Forest. Blood Moon trifft das Deck damit noch härter, und nach Path to Exile oder Assassin's Trophy eines Gegners findet das Deck nur einmal ein Standardland. Shockländer und Black Market Connections kosten Leben, und Darkheart fehlt als Lebenspuffer. Es ist ein Sliver weniger für Overlords Suche.
+
+Game Changer unverändert.
 
 ## Spielplan und Abwägungen
 
@@ -10,7 +38,7 @@ Bracket 3 ist Spielabsprache. Ziel: starke, interaktive Viererpartien, normalerw
 
 ## Aktive Liste und Kartenpool
 
-100 Karten inkl. Commander, 36 reguläre Länder, 63 Nichtlandkarten, 100 unterschiedliche Oracle IDs. Durchschnittlicher gedruckter Manawert der Nichtlandkarten ohne Commander: 2.68. Verteilung: 1: 8, 2: 27, 3: 14, 4: 5, 5: 9. Modale Karten sind nach Vorderseite bzw. importfähigem Namen erfasst; zusätzliche Landseiten zählen nicht zu den regulären Ländern. Genau drei Game Changers: **Rhystic Study, Smothering Tithe, Teferi's Protection**. SHA256: e134c752171ad448e7055eecb29f255390d86a67f94b13174498fbca447d7362. V1-Snapshot byteidentisch.
+100 Karten inkl. Commander, 36 reguläre Länder, 63 Nichtlandkarten, 100 unterschiedliche Oracle IDs. Durchschnittlicher gedruckter Manawert der Nichtlandkarten ohne Commander: 2.70. Verteilung: 1: 8, 2: 26, 3: 15, 4: 5, 5: 9. Modale Karten sind nach Vorderseite bzw. importfähigem Namen erfasst; zusätzliche Landseiten zählen nicht zu den regulären Ländern. Genau drei Game Changers: **Rhystic Study, Smothering Tithe, Teferi's Protection**. SHA256 der V1-Liste: e134c752171ad448e7055eecb29f255390d86a67f94b13174498fbca447d7362. V1 liegt unverändert unter `versions/`.
 
 Der vollständige Scryfall-Oracle-Datensatz (13.12.2026, 22:02 UTC; 39412 Einträge, SHA256 1fd567d336b190444ff99aa03a9b401dff10409aed3363e65a3820ff060ac4ad) enthält 32652 Commander-legale Oracle-Datensätze; 32652 passen nach Farbidentität. Ergänzende Typ-/Text-Suche ohne Druckversionsfilter (Regex: sliver|changeling|creature type|creature spells) umfasst 568 farbkompatible legale Oracle-Einträge. Die initiale Typ-/Text-Kandidatensichtung auf 31606 als Papierdruck repräsentierten Karten wurde um die Druckversions- und Namenskollisions-Gegenprüfung ergänzt. Die zehn Original-Duals und Muscle Sliver wurden zusätzlich per exakter Scryfall-Papiersuche mit identischer Oracle-ID bestätigt. Legale Oracle-Einträge haben Vorrang gegenüber gleichnamigen Tokens/Art Cards. Das ist eine nachvollziehbare Kandidatensichtung, keine erschöpfende Einzelbewertung sämtlicher Karten oder aller 100-Karten-Kombinationen. Alle ausgewählten Oracle IDs wurden gegen Legalität, Papierdruck, Farbe, Singleton und Game-Changer-Status geprüft.
 
@@ -18,7 +46,7 @@ Der vollständige Scryfall-Oracle-Datensatz (13.12.2026, 22:02 UTC; 39412 Eintr�
 - Mana (9): Sol Ring, Arcane Signet, Birds of Paradise, Delighted Halfling, Nature's Lore, Three Visits, Farseek, Chromatic Lantern, Smothering Tithe
 - Karten/Ende (6): Rhystic Study, Kindred Discovery, Distant Melody, Herald's Horn, Shared Animosity, Patriarch's Bidding
 - Interaktion/Schutz (9): Swords to Plowshares, Path to Exile, Beast Within, Assassin's Trophy, Swan Song, An Offer You Can't Refuse, Heroic Intervention, Teferi's Protection, Boros Charm
-- Flex (3): Synapse Sliver, Brood Sliver, Darkheart Sliver
+- Flex (3): Synapse Sliver, Brood Sliver, Black Market Connections (seit 22.12.2026 statt Darkheart Sliver)
 
 ## Manabasis-Gegenprüfung
 

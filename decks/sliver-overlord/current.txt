@@ -31,10 +31,10 @@
 1 Plateau
 1 Badlands
 1 Forest
-1 Plains
-1 Island
-1 Swamp
-1 Mountain
+1 Polluted Delta
+1 Steam Vents
+1 Blood Crypt
+1 Sacred Foundry
 1 Gemhide Sliver
 1 Manaweft Sliver
 1 Galerider Sliver
@@ -97,4 +97,4 @@
 1 Boros Charm
 1 Synapse Sliver
 1 Brood Sliver
-1 Darkheart Sliver
+1 Black Market Connections
