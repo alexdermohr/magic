@@ -2,6 +2,32 @@
 
 **Stand:** 2026-12-04 · Grixis · 100 Karten einschließlich Commander · 37 Länder
 
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Morphic Pool | **Underground Sea** |
+| Luxury Suite | **Badlands** |
+| Training Center | **Volcanic Island** |
+| Shipwreck Marsh | **Misty Rainforest** |
+| Island | **Arid Mesa** |
+
+Underground Sea, Badlands und Volcanic Island machen dieselben Farben wie ihre Vorgänger, sind aber mit Fetchländern suchbar und auch bei nur einem verbliebenen Gegner ungetappt. Misty Rainforest und Arid Mesa finden jede der drei Farben. Rot war mit 20 Quellen am dünnsten.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 96,6 % | **97,7 %** |
+| Durchschnitt aller Zaubersprüche | 97,6 % | **98,0 %** |
+| Quellen Blau / Schwarz / Rot | 23 / 27 / 20 | 23 / 28 / 22 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Etwas mehr Lebenspunktverlust durch neue Fetchländer oder Schmerzländer und mehr Anfälligkeit für Hass auf Nichtstandardländer.
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
+
 ## V5: gezielte Funktionsverbesserungen
 
 | Raus | Rein | Nutzen und Preis |

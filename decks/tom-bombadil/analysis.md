@@ -2,6 +2,30 @@
 
 **Stand:** 2026-10-13 · **Format:** Commander · **Ziel:** Bracket 3 / Upgraded
 
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v2](versions/2026-12-14-clash-v2.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| The World Tree | **Savannah** |
+| Island | **Tropical Island** |
+| Swamp | **Bayou** |
+
+The World Tree kommt getappt und macht bis zum sechsten Land nur Grün. Savannah, Tropical Island und Bayou sind alle Forests und damit Ziele für Nature's Lore, Three Visits, Binding the Old Gods und Utopia Sprawl. Scholar of New Horizons findet Savannah als Plains.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 81,5 % | **83,7 %** |
+| Durchschnitt aller Zaubersprüche | 95,4 % | **96,5 %** |
+| Quellen Weiß / Blau / Schwarz / Rot / Grün | 21 / 22 / 21 / 21 / 24 | 22 / 22 / 21 / 21 / 26 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Mehr Anfälligkeit für Hass auf Nichtstandardländer. The World Tree machte ab sechs Ländern alle Länder fünffarbig; dieser späte Bonus entfällt. The Weatherseed Treaty sucht ein Standardland und findet nur noch Forest, Plains oder Mountain.
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
+
 ## Deckidentität und Zählung
 
 100 unterschiedliche Karten: **1 Commander, 37 Länder, 17 weitere Kreaturen, 24 Sagen, 21 sonstige Nichtlandkarten**. Das fünffarbige Deck spielt grün-weiße Beschleunigung, Sagen als Motor und einige besonders schöne Erzählungen aus `The Lord of the Rings` und `The Hobbit`. Es ist kein beliebiges Five-Color-Goodstuff-Deck. Die Saga-Dichte hat Vorrang vor einzelnen generisch stärkeren Karten.

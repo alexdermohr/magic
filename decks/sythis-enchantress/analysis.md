@@ -1,6 +1,38 @@
 # Sythis, Harvest's Hand — Enchantress
 
-**Stand:** 18.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 / Clash · **Farben:** Grün/Weiß (Selesnya) · **Version:** B3 v1
+**Stand:** 18.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 / Clash · **Farben:** Grün/Weiß (Selesnya) · **Version:** B3 v2 (Manabasis 22.12.2026)
+
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-22-b3-v1](versions/2026-12-22-b3-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Forest | **Savannah** |
+| Scattered Groves | **Bountiful Promenade** |
+| Plains | **Razorverge Thicket** |
+| Forest | **Wooded Foothills** |
+| Forest | **Verdant Catacombs** |
+| Plains | **Flooded Strand** |
+| Plains | **Marsh Flats** |
+| Forest | **Mana Confluence** |
+| Forest | **Boseiju, Who Endures** |
+| Plains | **Eiganjo, Seat of the Empire** |
+| Canopy Vista | **Hushwood Verge** |
+
+22 von 36 Ländern waren Standardländer mit nur einer Farbe. Sythis braucht aber schon in Zug 2 Grün und Weiß. Scattered Groves kam immer getappt. Canopy Vista braucht zwei Standardländer, und davon gibt es jetzt weniger; Hushwood Verge kommt immer ungetappt.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 93,9 % | **97,3 %** |
+| Durchschnitt aller Zaubersprüche | 97,1 % | **98,9 %** |
+| Quellen Weiß / Grün | 24 / 24 | 28 / 27 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Etwas mehr Lebenspunktverlust durch neue Fetchländer oder Schmerzländer und mehr Anfälligkeit für Hass auf Nichtstandardländer. Kodama's Reach, Font of Fertility und Myriad Landscape finden weiter genug Ziele (7 Plains, 6 Forest).
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
 
 ## Warum dieses Deck
 
@@ -8,7 +40,7 @@ Sythis kostet zwei Mana und zieht für jede gewirkte Verzauberung eine Karte. Da
 
 ## Aufbau
 
-`current.txt`: **100 Karten, 80 Namen**, davon **34 Verzauberungen einschließlich Sythis** und **36 Länder** (14 Nichtstandard, 11 Forest, 11 Plains). Durchschnittlicher Manawert der 64 Nichtländer: **2,8**.
+`current.txt`: **100 Karten, 89 Namen**, davon **34 Verzauberungen einschließlich Sythis** und **36 Länder** (23 Nichtstandard, 6 Forest, 7 Plains). Durchschnittlicher Manawert der 64 Nichtländer: **2,8**.
 
 **Game Changers (genau 3):** Enlightened Tutor, Worldly Tutor, Smothering Tithe. Kein Permanent Fast Mana. Geprüft mit `scripts/audit_commander_brackets.py` gegen die Policy vom 14.12.2026: keine Konflikte, keine Bannkarte.
 

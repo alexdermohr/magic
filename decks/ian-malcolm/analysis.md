@@ -2,6 +2,32 @@
 
 **Erstellt:** 2026-10-08 · **Farben:** Blau/Rot · **100 Karten** · **35 Länder**
 
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Island | **Scalding Tarn** |
+| Island | **Polluted Delta** |
+| Island | **Misty Rainforest** |
+| Mountain | **Bloodstained Mire** |
+| Mountain | **Arid Mesa** |
+
+15 von 35 Ländern waren Standardländer mit nur einer Farbe, dazu kommen vier farblose Spezialländer. Die Fetchländer finden Volcanic Island, Steam Vents oder Thundering Falls. Die farblosen Länder bleiben, weil sie Ians Plan tragen.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 96,0 % | **97,9 %** |
+| Durchschnitt aller Zaubersprüche | 95,6 % | **97,3 %** |
+| Quellen Blau / Rot | 24 / 21 | 26 / 24 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Etwas mehr Lebenspunktverlust durch neue Fetchländer oder Schmerzländer und mehr Anfälligkeit für Hass auf Nichtstandardländer.
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
+
 ## Warum diese Version?
 
 **Kontrolliertes Chaos:** Ian Malcolm exiliert bei der jeweils zweiten gezogenen Karte eines Spielers in einem Zug die oberste Karte *dieses* Spielers. Während jedes Spielzugs darf dessen aktiver Spieler genau **einen fremden Zauber** aus Ians Exil-Karten wirken. Normale Timing-Regeln gelten, auch wenn Mana als beliebiger Typ ausgegeben werden darf. Die eigenen exilierten Karten und Länder kann man über Ian nicht spielen.

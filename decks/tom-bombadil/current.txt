@@ -65,7 +65,7 @@
 1 City of Brass
 1 Mana Confluence
 1 Exotic Orchard
-1 The World Tree
+1 Savannah
 1 Reflecting Pool
 1 Hall of Heliod's Generosity
 1 Karn's Bastion
@@ -94,7 +94,7 @@
 1 Scalding Tarn
 1 Bloodstained Mire
 1 Forest
-1 Island
+1 Tropical Island
 1 Plains
-1 Swamp
+1 Bayou
 1 Mountain

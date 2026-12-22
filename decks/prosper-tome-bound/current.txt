@@ -70,15 +70,22 @@
 1 Dragonskull Summit
 1 Haunted Ridge
 1 Luxury Suite
-1 Smoldering Marsh
+1 Blazemire Verge
 1 Graven Cairns
 1 Theater of Horrors
 1 Bloodstained Mire
 1 Fabled Passage
 1 Raucous Theater
-1 Restless Vents
+1 Blackcleave Cliffs
 1 Takenuma, Abandoned Mire
 1 Sokenzan, Crucible of Defiance
 1 Rogue's Passage
-9 Swamp
-9 Mountain
+1 Badlands
+1 City of Brass
+1 Verdant Catacombs
+1 Marsh Flats
+5 Swamp
+1 Mana Confluence
+1 Scalding Tarn
+1 Arid Mesa
+6 Mountain

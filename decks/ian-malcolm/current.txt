@@ -83,5 +83,10 @@
 1 Reliquary Tower
 1 War Room
 1 Thundering Falls
-9 Island
-6 Mountain
+1 Scalding Tarn
+1 Polluted Delta
+1 Misty Rainforest
+6 Island
+1 Bloodstained Mire
+1 Arid Mesa
+4 Mountain

@@ -81,14 +81,16 @@ Deck
 1 Arid Mesa
 1 Spirebluff Canal
 1 Copperline Gorge
-1 Rejuvenating Springs
-1 Training Center
-1 Spire Garden
+1 Tropical Island
+1 Volcanic Island
+1 Taiga
 1 Yavimaya Coast
 1 Shivan Reef
 1 Karplusan Forest
 1 Boseiju, Who Endures
 1 Otawara, Soaring City
-4 Island
+1 Mana Confluence
+3 Island
 5 Forest
-3 Mountain
+1 City of Brass
+2 Mountain

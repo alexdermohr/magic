@@ -1,6 +1,35 @@
 # Mizzix of the Izmagnus — Spellslinger
 
-**Stand:** 19.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 / Clash · **Farben:** Blau/Rot (Izzet) · **Version:** B3 v1
+**Stand:** 19.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 / Clash · **Farben:** Blau/Rot (Izzet) · **Version:** B3 v2 (Manabasis 22.12.2026)
+
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-22-b3-v1](versions/2026-12-22-b3-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Mountain | **Volcanic Island** |
+| Mountain | **Mana Confluence** |
+| Mountain | **City of Brass** |
+| Mountain | **Misty Rainforest** |
+| Mountain | **Flooded Strand** |
+| Island | **Polluted Delta** |
+| Island | **Bloodstained Mire** |
+| Island | **Otawara, Soaring City** |
+
+18 von 33 Ländern waren Standardländer mit nur einer Farbe, obwohl das Deck UU, UUUU und RR verlangt. Die Fetchländer finden Steam Vents, Volcanic Island oder Thundering Falls und füllen nebenbei den Friedhof für Treasure Cruise und Dig Through Time. Otawara kostet als Insel-Ersatz fast nichts.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 99,3 % | **99,8 %** |
+| Durchschnitt aller Zaubersprüche | 95,9 % | **98,2 %** |
+| Quellen Blau / Rot | 23 / 22 | 28 / 24 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Etwas mehr Lebenspunktverlust durch neue Fetchländer oder Schmerzländer und mehr Anfälligkeit für Hass auf Nichtstandardländer. Mystic Sanctuary zählt auch Volcanic Island, Steam Vents und Thundering Falls als Insel.
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
 
 ## Warum dieses Deck
 
@@ -8,7 +37,7 @@ Nach Prosper (Rakdos, bleibende Schatz-Engine) und Sythis (Selesnya, Verzauberun
 
 ## Aufbau
 
-`current.txt`: **100 Karten, 84 Namen** — 1 Commander, 13 weitere Kreaturen, 25 Spontanzauber, 19 Hexereien, 7 Artefakte, 2 Verzauberungen, **33 Länder** (15 Nichtstandard, 9 Island, 9 Mountain). Durchschnittlicher Manawert der 66 Nichtländer ohne Commander (X = 0): **2,87**. Die teuren Karten (Insurrection, Blasphemous Act, Treasure Cruise, Dig Through Time) kosten durch Mizzix, Delve oder ihren eigenen Rabatt deutlich weniger.
+`current.txt`: **100 Karten, 92 Namen** — 1 Commander, 13 weitere Kreaturen, 25 Spontanzauber, 19 Hexereien, 7 Artefakte, 2 Verzauberungen, **33 Länder** (23 Nichtstandard, 6 Island, 4 Mountain). Durchschnittlicher Manawert der 66 Nichtländer ohne Commander (X = 0): **2,87**. Die teuren Karten (Insurrection, Blasphemous Act, Treasure Cruise, Dig Through Time) kosten durch Mizzix, Delve oder ihren eigenen Rabatt deutlich weniger.
 
 **Game Changers (genau 3):** Rhystic Study, Cyclonic Rift, Jeska's Will. Kein Permanent Fast Mana. Geprüft mit `scripts/audit_commander_brackets.py` gegen die Policy vom 14.12.2026: keine Konflikte, keine Bannkarte.
 
@@ -30,7 +59,7 @@ Nach Prosper (Rakdos, bleibende Schatz-Engine) und Sythis (Selesnya, Verzauberun
 
 - **Windfall** füllt auch die Hände der Gegner auf. Am besten spielen, wenn du Guttersnipe oder Archmage auf dem Feld hast, oder wenn die Gegner weniger Karten auf der Hand haben als du.
 - **Blasphemous Act und Insurrection** vertragen sich nicht mit den eigenen Tokens. Erst übernehmen und angreifen, dann ggf. aufräumen.
-- **Mystic Sanctuary** kommt erst mit drei anderen Inseln ungetappt ins Spiel. Mit 9 Island, Steam Vents und Thundering Falls ist das ab dem Mittelspiel realistisch.
+- **Mystic Sanctuary** kommt erst mit drei anderen Inseln ungetappt ins Spiel. Mit 6 Island, Steam Vents, Volcanic Island, Thundering Falls und den Fetchländern ist das ab dem Mittelspiel realistisch.
 
 ## Verifikation und Grenzen
 
