@@ -39,6 +39,23 @@
 					}
 				}
 			}
+			handle /__bug-report/attachment {
+				@wrong_attachment_method not method POST
+				respond @wrong_attachment_method 405
+				@foreign_attachment not header Origin https://magic.commonthing.net
+				respond @foreign_attachment 403
+				request_body {
+					max_size 52428800
+				}
+				reverse_proxy unix//run/manabrew-frontdoor/reports.sock {
+					header_up -Cookie
+					header_up -Authorization
+					transport http {
+						keepalive off
+						response_header_timeout 12s
+					}
+				}
+			}
 			handle /__relay {
 				@foreign_origin not header Origin https://magic.commonthing.net
 				respond @foreign_origin 403

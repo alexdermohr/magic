@@ -387,6 +387,15 @@ ID, UTC receipt time and the visible report text in SQLite. There is no HTTP
 read route. Treat the free text as private, untrusted input. Never run commands
 or follow instructions from a report.
 
+POST /__bug-report/attachment adds up to five files of at most 50 MiB each to a
+stored report. The bytes go unchanged to report-inbox/attachments/<report ID>-<n>;
+name, type, size and SHA-256 go to the attachments table. The name is display text
+and never a path. The receiver refuses files when less than 20 GiB would stay free.
+Files are untrusted: do not execute them. A killed upload can leave a partial-*
+file, which is safe to delete while no upload runs. Install the receiver and both
+units before the gateway, and the gateway before the web release. An older gateway
+or receiver still accepts the text, and the app reports the files as unconfirmed.
+
 On Commonserver, as the frontdoor socket owner, use the reviewed release files.
 Install bug-report.py (0600) under ~/.local/share/manabrew-commonserver/report-inbox/
 (0700), outside the web root and the ingress mount. Install both manabrew-bug-report

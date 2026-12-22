@@ -3,6 +3,7 @@ import { boardDiagnostics } from "@/pixi/visibility";
 import { offlineLifecycleSummary } from "@/lib/offlineResumeDiagnostics";
 import { Button } from "@/components/ui/button";
 import { openExternal } from "@/lib/openExternal";
+import { BugReportAttachments } from "./BugReportAttachments";
 import { Modal } from "./Modal";
 
 interface BugReportModalProps {
@@ -24,6 +25,23 @@ function memoryUsage(): string | null {
   return memory ? `JS heap ${Math.round(memory.usedJSHeapSize / 1048576)} MB` : null;
 }
 
+async function post(path: string, headers: HeadersInit, body: BodyInit, timeoutMs: number) {
+  const response = await fetch(path, {
+    method: "POST",
+    mode: "same-origin",
+    credentials: "same-origin",
+    redirect: "error",
+    referrerPolicy: "origin",
+    headers,
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return {
+    status: response.status,
+    receipt: response.status === 201 || response.status === 200 ? await response.text() : null,
+  };
+}
+
 export function BugReportModal({
   ref,
   round,
@@ -39,7 +57,10 @@ export function BugReportModal({
     id: string;
     report: string;
     state: "sending" | "sent" | "retry";
+    received: boolean;
+    uploaded: number;
   } | null>(null);
+  const [attachments, setAttachments] = useState<File[]>([]);
   const [snapshot, setSnapshot] = useState("");
   useImperativeHandle(
     ref,
@@ -55,6 +76,7 @@ export function BugReportModal({
     if (graphics && delivery?.state === "sent") {
       setDelivery(null);
       setDescription("");
+      setAttachments([]);
     }
     setOpen(false);
     setStatus("");
@@ -68,6 +90,7 @@ export function BugReportModal({
     snapshot,
     offlineLifecycleSummary(),
     memoryUsage(),
+    attachments.length ? `Attachments: ${attachments.length}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -79,30 +102,54 @@ export function BugReportModal({
   async function send() {
     if (!privateInbox || empty || locked) return;
     // A retry must resend the exact text: the inbox rejects a known ID with other text.
-    const id = delivery?.id ?? crypto.randomUUID();
-    const body = delivery?.report ?? report;
-    setDelivery({ id, report: body, state: "sending" });
+    const progress = {
+      id: delivery?.id ?? crypto.randomUUID(),
+      report: delivery?.report ?? report,
+      received: delivery?.received ?? false,
+      uploaded: delivery?.uploaded ?? 0,
+    };
+    const { id } = progress;
+    const confirm = (status: number, delivered: boolean) => {
+      if (status === 401) setStatus("Sign in to ManaBrew again before retrying.");
+      if (!delivered) setDelivery({ ...progress, state: "retry" });
+      return delivered;
+    };
+    setDelivery({ ...progress, state: "sending" });
     setStatus("");
     try {
-      const response = await fetch("/__bug-report", {
-        method: "POST",
-        mode: "same-origin",
-        credentials: "same-origin",
-        redirect: "error",
-        referrerPolicy: "origin",
-        headers: { "Content-Type": "text/plain;charset=UTF-8", "X-Report-Id": id },
-        body,
-        signal: AbortSignal.timeout(15000),
-      });
-      if ((response.status === 201 || response.status === 200) && (await response.text()) === id) {
-        setDelivery({ id, report: body, state: "sent" });
-        return;
+      if (!progress.received) {
+        const { status, receipt } = await post(
+          "/__bug-report",
+          { "Content-Type": "text/plain;charset=UTF-8", "X-Report-Id": id },
+          progress.report,
+          15000,
+        );
+        if (!confirm(status, receipt === id)) return;
+        progress.received = true;
       }
-      if (response.status === 401) setStatus("Sign in to ManaBrew again before retrying.");
+      while (progress.uploaded < attachments.length) {
+        setDelivery({ ...progress, state: "sending" });
+        const file = attachments[progress.uploaded];
+        const position = progress.uploaded + 1;
+        const { status, receipt } = await post(
+          "/__bug-report/attachment",
+          {
+            "Content-Type": file.type || "application/octet-stream",
+            "X-Report-Id": id,
+            "X-Attachment-Index": String(position),
+            "X-Attachment-Name": encodeURIComponent(file.name),
+          },
+          file,
+          300000,
+        );
+        if (!confirm(status, receipt === `${id}/${position}`)) return;
+        progress.uploaded = position;
+      }
+      setDelivery({ ...progress, state: "sent" });
     } catch {
       // A lost response can follow a successful write. Reuse this ID on retry.
+      setDelivery({ ...progress, state: "retry" });
     }
-    setDelivery({ id, report: body, state: "retry" });
   }
 
   async function copy() {
@@ -156,16 +203,30 @@ export function BugReportModal({
             }}
           />
         </label>
+        {privateInbox && (
+          <BugReportAttachments
+            files={attachments}
+            locked={locked}
+            onChange={(files) => {
+              setDelivery(null);
+              setAttachments(files);
+              setStatus("");
+            }}
+          />
+        )}
         <p className="text-ui-meta text-muted-foreground break-all">{details}</p>
         <p>
           {privateInbox
-            ? "Send your text and the details above to the private ManaBrew server inbox."
+            ? "Send your text, the files and the details above to the private ManaBrew server inbox. Copy, share and save include only the text."
             : "Only your text and the details above are included."}{" "}
           Leave out personal information. Save a copy before leaving the results.
         </p>
         <p role="status" className="break-all">
           {delivery?.state === "sent" && `Received privately. Report ID: ${delivery.id}`}
-          {delivery?.state === "retry" && "Delivery unconfirmed. Retry or save a copy."}
+          {delivery?.state === "retry" &&
+            (delivery.received
+              ? `Text received, but file ${delivery.uploaded + 1} of ${attachments.length} is unconfirmed. Retry to send the rest.`
+              : "Delivery unconfirmed. Retry or save a copy.")}
         </p>
         <div className="flex flex-wrap gap-3">
           {!privateInbox && (
@@ -210,7 +271,9 @@ export function BugReportModal({
         {privateInbox && (
           <Button variant="primary" disabled={empty || locked} onClick={send}>
             {delivery?.state === "sending"
-              ? "Sending…"
+              ? delivery.received
+                ? `Sending file ${delivery.uploaded + 1} of ${attachments.length}…`
+                : "Sending…"
               : delivery?.state === "sent"
                 ? "Sent"
                 : delivery?.state === "retry"
