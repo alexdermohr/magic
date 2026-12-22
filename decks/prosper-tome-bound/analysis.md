@@ -1,6 +1,36 @@
 # Prosper, Tome-Bound — Schatzkammer aus dem Exil
 
-**Stand:** 18.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 / Clash · **Farben:** Schwarz/Rot (Rakdos) · **Version:** B3 v1
+**Stand:** 18.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 / Clash · **Farben:** Schwarz/Rot (Rakdos) · **Version:** B3 v2 (Manabasis 22.12.2026)
+
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-22-b3-v1](versions/2026-12-22-b3-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Swamp | **Badlands** |
+| Mountain | **Mana Confluence** |
+| Swamp | **City of Brass** |
+| Restless Vents | **Blackcleave Cliffs** |
+| Swamp | **Verdant Catacombs** |
+| Swamp | **Marsh Flats** |
+| Mountain | **Scalding Tarn** |
+| Mountain | **Arid Mesa** |
+| Smoldering Marsh | **Blazemire Verge** |
+
+18 von 33 Ländern waren Standardländer mit nur einer Farbe. Restless Vents kam immer getappt. Smoldering Marsh braucht zwei Standardländer, und davon gibt es jetzt weniger; Blazemire Verge kommt immer ungetappt.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 99,2 % | **99,9 %** |
+| Durchschnitt aller Zaubersprüche | 97,2 % | **98,9 %** |
+| Quellen Schwarz / Rot | 22 / 22 | 25 / 26 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Etwas mehr Lebenspunktverlust durch neue Fetchländer oder Schmerzländer und mehr Anfälligkeit für Hass auf Nichtstandardländer.
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
 
 ## Warum dieses Deck
 
@@ -8,7 +38,7 @@ Prosper spielt jede Runde eine zusätzliche Karte aus dem Exil und macht aus jed
 
 ## Aufbau
 
-`current.txt`: **100 Karten, 83 Namen** — 1 Commander, 24 weitere Kreaturen, 14 Hexereien, 13 Spontanzauber, 8 Verzauberungen, 7 Artefakte, 1 Planeswalker, **33 Länder** (15 Nichtstandard, 9 Swamp, 9 Mountain). Durchschnittlicher Manawert der 66 Nichtländer ohne Commander: **3,18** (MV1: 5, MV2: 19, MV3: 21, MV4: 13, MV5: 4, MV6: 2, MV7: 2, MV9: 1 — Blasphemous Act wird praktisch deutlich billiger).
+`current.txt`: **100 Karten, 91 Namen** — 1 Commander, 24 weitere Kreaturen, 14 Hexereien, 13 Spontanzauber, 8 Verzauberungen, 7 Artefakte, 1 Planeswalker, **33 Länder** (22 Nichtstandard, 5 Swamp, 6 Mountain). Durchschnittlicher Manawert der 66 Nichtländer ohne Commander: **3,18** (MV1: 5, MV2: 19, MV3: 21, MV4: 13, MV5: 4, MV6: 2, MV7: 2, MV9: 1 — Blasphemous Act wird praktisch deutlich billiger).
 
 Nur 33 Länder sind bewusst: sechs Manasteine plus über zwanzig Schatzquellen. Theater of Horrors ist eine Verzauberung, kein Land, und zählt nicht dazu.
 

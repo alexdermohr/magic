@@ -1,6 +1,32 @@
 # Riku of Many Paths — Upper Bracket 3, V2
 
-Stand: 2026-12-13. Aktive Liste: `current.txt`; identischer unveränderlicher Snapshot: [V2](versions/2026-12-13-upper-b3-v2.txt). Ausgangspunkt: [V1](versions/2026-12-10-b3-v1.txt), SHA256 `f21510a79e0c5a413c3747325b60aa9b68ce421c8c32c023ae2dd702c8e52718`. V2 SHA256 `1b6e13600b88d92c6ddda1b24f540f14cf0e9b26c078152e2c06dbb99e1ecb30`.
+Stand: 2026-12-13. Aktive Liste: `current.txt` (seit 22.12.2026 mit neuer Manabasis); unveränderlicher Snapshot vor dem Update: [V2](versions/2026-12-13-upper-b3-v2.txt). Ausgangspunkt: [V1](versions/2026-12-10-b3-v1.txt), SHA256 `f21510a79e0c5a413c3747325b60aa9b68ce421c8c32c023ae2dd702c8e52718`. V2 SHA256 `1b6e13600b88d92c6ddda1b24f540f14cf0e9b26c078152e2c06dbb99e1ecb30`.
+
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-13-upper-b3-v2](versions/2026-12-13-upper-b3-v2.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Rejuvenating Springs | **Tropical Island** |
+| Training Center | **Volcanic Island** |
+| Spire Garden | **Taiga** |
+| Mountain | **City of Brass** |
+| Island | **Mana Confluence** |
+
+Die drei Original-Duals ersetzen Länder mit denselben Farben, haben aber Standardlandtypen: Fetchländer finden sie, und Tropical Island und Taiga gelten für Nature's Lore, Three Visits, Arbor Elf und Utopia Sprawl als Forest. City of Brass und Mana Confluence ersetzen je ein einfarbiges Standardland.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 93,9 % | **95,2 %** |
+| Durchschnitt aller Zaubersprüche | 94,9 % | **96,0 %** |
+| Quellen Blau / Rot / Grün | 24 / 23 / 25 | 25 / 24 / 27 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Etwas mehr Lebenspunktverlust durch neue Fetchländer oder Schmerzländer und mehr Anfälligkeit für Hass auf Nichtstandardländer. Earthcraft enttappt nur Standardländer; davon bleiben 10 statt 12.
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
 
 ## Ziele und Änderungen
 

@@ -74,13 +74,13 @@
 1 Scalding Tarn
 1 Prismatic Vista
 1 Marsh Flats
-1 Luxury Suite
-1 Morphic Pool
-1 Training Center
+1 Badlands
+1 Underground Sea
+1 Volcanic Island
 1 Drowned Catacomb
 1 Dragonskull Summit
 1 Sulfur Falls
-1 Shipwreck Marsh
+1 Misty Rainforest
 1 Haunted Ridge
 1 Mana Confluence
 1 City of Brass
@@ -90,6 +90,7 @@
 1 High Market
 1 Otawara, Soaring City
 1 Takenuma, Abandoned Mire
-3 Island
+1 Arid Mesa
+2 Island
 3 Swamp
 2 Mountain

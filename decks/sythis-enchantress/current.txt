@@ -65,16 +65,25 @@
 1 Command Tower
 1 Temple Garden
 1 Sunpetal Grove
-1 Canopy Vista
+1 Hushwood Verge
 1 Fortified Village
 1 Brushland
 1 Horizon Canopy
-1 Scattered Groves
+1 Bountiful Promenade
 1 Windswept Heath
 1 Krosan Verge
 1 Prismatic Vista
 1 Hall of Heliod's Generosity
 1 Myriad Landscape
 1 Overgrown Farmland
-11 Forest
-11 Plains
+1 Savannah
+1 Wooded Foothills
+1 Verdant Catacombs
+1 Mana Confluence
+1 Boseiju, Who Endures
+6 Forest
+1 Razorverge Thicket
+1 Flooded Strand
+1 Marsh Flats
+1 Eiganjo, Seat of the Empire
+7 Plains

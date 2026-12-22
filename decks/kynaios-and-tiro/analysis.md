@@ -2,6 +2,34 @@
 
 **Stand:** 2026-10-12 · **Commander:** Kynaios and Tiro of Meletis · **Ziel:** starkes, politisches Bracket 3, kein Bracket 4.
 
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-10-12-b3-v3](versions/2026-10-12-b3-v3.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Sea of Clouds | **Tundra** |
+| Bountiful Promenade | **Savannah** |
+| Rejuvenating Springs | **Tropical Island** |
+| Training Center | **Volcanic Island** |
+| Spectator Seating | **Plateau** |
+| Spire Garden | **Taiga** |
+| Forest | **Verdant Catacombs** |
+
+Sechs Tausche ohne Farbverlust: gleiche Farben, aber mit Standardlandtypen und auch bei nur einem verbliebenen Gegner ungetappt. Dadurch gibt es drei neue Forest-Duals für Nature's Lore, Three Visits und Skyshroud Claim, mehr Ziele für alle Fetchländer und mehr Domain für Collective Restraint. Verdant Catacombs statt des zweiten Forest bringt einen weiteren Landfall-Auslöser und einen eigenen Namen für Field of the Dead.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 90,0 % | **91,2 %** |
+| Durchschnitt aller Zaubersprüche | 96,4 % | **96,8 %** |
+| Quellen Weiß / Blau / Rot / Grün | 22 / 23 / 21 / 24 | 23 / 24 / 22 / 24 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Ein Fetchland zählt für jede Farbe, die es finden kann. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Etwas mehr Lebenspunktverlust durch neue Fetchländer oder Schmerzländer und mehr Anfälligkeit für Hass auf Nichtstandardländer. Cultivate hat nur noch vier Standardländer als Ziel, eines pro Farbe.
+
+Game Changer unverändert. Die neuen Länder stehen nicht auf der Game-Changer- oder Bannliste der Repo-Policy vom 14.12.2026.
+
 ## 1. Idee und Prioritäten
 
 Die Geschichte des Commanders steht für Befreiung von tyrannischer Macht und Aufbau einer neuen Gesellschaft in Meletis. Die Magic-Mechanik spiegelt Teile von Elinor Ostroms Commons-Theorie metaphorisch: offene Ressourcen, Gruppenentscheidungen, freiwillige Kooperation und wirksame eigene Regeln. „Mehr schenken“ ist nicht dasselbe wie „Commons besser verwalten“. Die Weiterentwicklung soll deshalb **Landfall, Farbstabilität und eigene Wertschöpfung** verbessern und zugleich Kernkarten für Politik und Wahrhaftigkeit behalten.

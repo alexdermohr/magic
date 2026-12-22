@@ -80,5 +80,13 @@
 1 Training Center
 1 Mystic Sanctuary
 1 Reliquary Tower
-9 Island
-9 Mountain
+1 Polluted Delta
+1 Bloodstained Mire
+1 Otawara, Soaring City
+6 Island
+1 Volcanic Island
+1 Mana Confluence
+1 City of Brass
+1 Misty Rainforest
+1 Flooded Strand
+4 Mountain
