@@ -1103,12 +1103,9 @@ export const useScryfallStore = create<ScryfallState>()(
               canUseCardAssetWorker() &&
               typeof fetchImageBlobData === "function"
             ) {
-              const decode = async () =>
-                decodeCardBlobOffThread(
-                  await fetchImageBlobData(targetUrl),
-                  variant === "full",
-                  CARD_RADIUS / CARD_W,
-                );
+              const blob = await fetchImageBlobData(targetUrl);
+              const decode = () =>
+                decodeCardBlobOffThread(blob, variant === "full", CARD_RADIUS / CARD_W);
               const bitmap = await decode();
               if (bitmap) {
                 const source = new ImageSource({ resource: bitmap });
