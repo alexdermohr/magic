@@ -6,7 +6,8 @@
  * singleton exports, so a single import protects the whole app.
  */
 
-import { Application, RenderGroup, TexturePool } from "pixi.js";
+import { Application, CanvasTextSystem, RenderGroup, TexturePool } from "pixi.js";
+import type { Container, Text } from "pixi.js";
 
 /**
  * Tear down a Pixi `Application` without releasing resources shared by other
@@ -41,6 +42,7 @@ export function installPixiPatches(): void {
   if (patched) return;
   patched = true;
   patchRenderGroupOnRender();
+  patchContextRestore();
 
   // Pixi v8 crashes with `undefined is not an object (evaluating
   // 'this._texturePool[key].push')` when a texture is returned whose
@@ -102,5 +104,41 @@ export function patchRenderGroupOnRender(): void {
       if (typeof callback === "function") callback.call(entry, renderer);
       else entries.splice(i--, 1);
     }
+  };
+}
+
+type RestorableRenderer = {
+  lastObjectRendered?: Container | null;
+  renderPipes?: {
+    text?: {
+      _managedTexts: { items: Record<string, (Text & { _didTextUpdate: boolean }) | null> };
+    };
+  };
+};
+
+/**
+ * After a lost WebGL context Pixi uploads every texture again from its source.
+ * That blanks two kinds: text, whose drawing canvas went back to a shared pool
+ * right after the first upload, and `cacheAsTexture` containers, which only
+ * ever existed on the GPU. iPadOS drops the context mid-game, leaving a board
+ * without life totals, counters or placeholder names. Pixi calls this method
+ * on every system, for each renderer, once the context is back.
+ */
+export function patchContextRestore(): void {
+  const proto = CanvasTextSystem.prototype as unknown as {
+    contextChange(this: { _renderer: RestorableRenderer }): void;
+  };
+  proto.contextChange = function contextChange() {
+    const { lastObjectRendered, renderPipes } = this._renderer;
+    for (const text of Object.values(renderPipes?.text?._managedTexts.items ?? {})) {
+      if (!text || text.destroyed) continue;
+      text.unload();
+      text._didTextUpdate = true;
+    }
+    const redrawCaches = (container: Container): void => {
+      if (container.isCachedAsTexture) container.updateCacheTexture();
+      for (const child of container.children) redrawCaches(child);
+    };
+    if (lastObjectRendered && !lastObjectRendered.destroyed) redrawCaches(lastObjectRendered);
   };
 }
