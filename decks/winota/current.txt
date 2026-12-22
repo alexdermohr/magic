@@ -36,21 +36,21 @@
 1 Myrel, Shield of Argive
 1 Seasoned Pyromancer
 1 Captain of the Watch
-1 Greymond, Avacyn's Stalwart
+1 Adeline, Resplendent Cathar
 1 Professional Face-Breaker
 1 Loran of the Third Path
 1 Palace Jailer
 1 Voice of Victory
 1 Delney, Streetwise Lookout
-1 Thalia's Lieutenant
+1 Zealous Conscripts
 1 Sol Ring
 1 Arcane Signet
 1 Talisman of Conviction
 1 Springleaf Drum
 1 Skullclamp
-1 Dolmen Gate
+1 Reconnaissance
 1 Lightning Greaves
-1 Idol of Oblivion
+1 Cloud, Midgar Mercenary
 1 Legion's Landing // Adanto, the First Fort
 1 Chivalric Alliance
 1 Chandra, Acolyte of Flame
@@ -89,8 +89,7 @@
 1 Plaza of Heroes
 1 Eiganjo, Seat of the Empire
 1 Sokenzan, Crucible of Defiance
-1 Shinka, the Bloodsoaked Keep
-3 Plains
+4 Plains
 2 Mountain
 1 Sunbillow Verge
 1 Arena of Glory
