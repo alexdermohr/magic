@@ -1,8 +1,27 @@
-# Malcolm, Keen-Eyed Navigator + Breeches, Brazen Plunderer – Die Piraten der endlosen Beute (V23)
+# Malcolm, Keen-Eyed Navigator + Breeches, Brazen Plunderer – Die Piraten der endlosen Beute (V24)
+
+## V24 – Misty Rainforest statt Thousand-Year Elixir (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [Clash-Fassung](versions/2026-12-14-clash-v1.txt) · [V24](versions/2026-12-22-b3-v24.txt).
+
+**Direkter Nutzerauftrag, einziger Tausch:** **Thousand-Year Elixir → Misty Rainforest.**
+
+- **Gewinn:** 32 statt 31 feste Länder, dazu weiterhin Glasspool Shore als Landoption. Misty Rainforest sucht jede Insel: Volcanic Island, Steam Vents, Thundering Falls oder eines der fünf Island.
+- **Preis:** Lightning-Rig Crew, Mary Read and Anne Bonny und Oaken Siren verlieren die Haste-artige Aktivierung und das zusätzliche Enttappen für {1}. Sting, the Glinting Dagger bleibt als Haste- und Enttapp-Quelle. Das Elixir war in V15 ausdrücklich gewünscht und ist jetzt ausdrücklich gestrichen.
+
+Rohwahrscheinlichkeiten für 98 Bibliothekskarten, Glasspool Shore mitgezählt, ohne Mulligans und Ramp:
+
+| Landoptionen | vorher (32) | V24 (33) |
+| --- | ---: | ---: |
+| Mindestens zwei in 7 Karten | 73,4 % | **75,3 %** |
+| Mindestens drei in 10 Karten | 69,7 % | **72,2 %** |
+| Mindestens vier in 11 Karten | 51,2 % | **54,3 %** |
+
+100 Karten, beide Commander unverändert, weiterhin drei Game Changer (Rhystic Study, Cyclonic Rift, Jeska's Will). Die Combo-Datenbank wurde für V24 nicht neu abgefragt; Testpartien liegen nicht vor.
 
 ## V23 – Bracket-3-Korrektur (6. Dezember 2026)
 
-Aktive Liste: [current.txt](current.txt) · [V22](versions/2026-12-01-b3-v22.txt) · [V23](versions/2026-12-06-b3-v23.txt).
+Damalige Fassung: [V22](versions/2026-12-01-b3-v22.txt) · [V23](versions/2026-12-06-b3-v23.txt).
 
 **Curiosity → Mask of Memory.** Die tatsächliche Spellbook-Kombo [1089-6428](https://commanderspellbook.com/combo/1089-6428/) mit Magmakin Artillerist löst bei übervollem Handkartenlimit im Cleanup wiederholt Abwerfen, Schaden an allen Gegnern und erneutes Kartenziehen aus. EDHREC bewertet sie mit Bracket 4 (23 Stimmen, nicht kontrovers). Magmakin bleibt als zentraler Pirate-Discard-Schadensmotor erhalten; der bisherige sehr effiziente Curiosity-Nichtkampfschaden-Draw weicht dem bereits mehrfach als sinnvoll dokumentierten Mask of Memory.
 

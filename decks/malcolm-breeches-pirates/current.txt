@@ -39,7 +39,6 @@ Deck
 1 Patchwork Banner
 1 Glasspool Mimic
 1 Departed Deckhand
-1 Thousand-Year Elixir
 1 Swiftfoot Boots
 1 Deadeye Quartermaster
 1 Aqueous Form
@@ -85,6 +84,7 @@ Deck
 1 Scalding Tarn
 1 Polluted Delta
 1 Flooded Strand
+1 Misty Rainforest
 1 Exotic Orchard
 1 Mana Confluence
 1 Otawara, Soaring City
