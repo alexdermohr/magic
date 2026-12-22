@@ -10,6 +10,7 @@ import secrets
 import socket
 import sqlite3
 import sys
+from urllib.parse import quote
 from uuid import uuid4
 import subprocess
 import tempfile
@@ -97,7 +98,26 @@ def check_reports(directory, gateway=None, session=None):
         finally:
             client.close()
 
+    image = os.urandom(3 * 1024 * 1024)
+
+    def attach(body, index="1", key=request_id, cookie=session, site=origin):
+        client = UnixHTTP(gateway or endpoint)
+        headers = {"Content-Type": "image/png", "Origin": site, "X-Report-Id": key,
+                   "X-Attachment-Index": index,
+                   "X-Attachment-Name": quote("../Bildschirmfoto 🃏.png", safe="")}
+        if cookie:
+            headers["Cookie"] = cookie
+        try:
+            client.request("POST", "/__bug-report/attachment", body=body, headers=headers)
+            response = client.getresponse()
+            return response.status, response.read()
+        finally:
+            client.close()
+
     if gateway:
+        assert attach(b"x", cookie=None)[0] == 401
+        assert attach(b"x", site="https://other.commonthing.net")[0] == 403
+        assert request(gateway, "/__bug-report/attachment", {"Cookie": session})[0] == 405
         assert post(data, cookie=None)[0] == 401
         assert post(data, site="https://other.commonthing.net")[0] == 403
         assert request(gateway, "/__bug-report", {"Cookie": session})[0] == 405
@@ -108,7 +128,7 @@ def check_reports(directory, gateway=None, session=None):
         listener.settimeout(8)
 
         def serve():
-            for _ in range(6):
+            for _ in range(12):
                 connection, _ = listener.accept()
                 with connection:
                     subprocess.run([sys.executable, "-IB", str(ROOT / "bug-report.py")],
@@ -123,15 +143,29 @@ def check_reports(directory, gateway=None, session=None):
             assert post(data, key="invalid")[0] == 400
             assert post(b"  ")[0] == 400
             assert post(b"bad-utf8-\xff")[0] == 400
-            worker.result(timeout=12)
+            assert attach(image) == (201, f"{request_id}/1".encode())
+            assert attach(image) == (200, f"{request_id}/1".encode())
+            assert attach(b"different")[0] == 409
+            assert attach(image, key=str(uuid4()))[0] == 404
+            assert attach(b"x", index="6")[0] == 400
+            assert attach(b"")[0] == 413
+            worker.result(timeout=20)
+    stored = private / "attachments" / f"{request_id}-1"
+    assert [path.name for path in stored.parent.iterdir()] == [stored.name]
+    assert stored.read_bytes() == image
+    assert stored.stat().st_mode & 0o777 == 0o600
+    assert stored.parent.stat().st_mode & 0o777 == 0o700
     db_path = private / "reports.sqlite3"
     assert db_path.stat().st_mode & 0o777 == 0o600
     db = sqlite3.connect(db_path)
     try:
         assert db.execute("SELECT id, report FROM reports").fetchall() == [(request_id, data.decode())]
+        assert db.execute("SELECT report_id, position, name, type, size, sha256 FROM attachments"
+                          ).fetchall() == [(request_id, 1, "../Bildschirmfoto 🃏.png", "image/png",
+                                            len(image), hashlib.sha256(image).hexdigest())]
     finally:
         db.close()
-    print("PASS: private report write, retry, conflict, input validation and durable readback")
+    print("PASS: private report and attachment write, retry, conflict, input validation and durable readback")
 
 
 def run():
