@@ -2,6 +2,20 @@
 
 **Stand:** 31.10.2026. **Commander:** Ardenn, Intrepid Archaeologist + Rograkh, Son of Rohgahh (Partner, rot/weiß). **Aktive Liste nach Merge:** [current.txt](current.txt). **Budget:** unbegrenzt. **Ziel:** strategisch stark und flexibel am oberen Rand von Bracket 3, nicht cEDH.
 
+## Update: dritter Game Changer (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Robe of Stars | **Teferi's Protection** |
+
+Seit Ancient Tomb am 14.12. ging, war ein Game-Changer-Platz frei. Robe of Stars schützt nur ihren Träger und braucht vorher Mana zum Wirken und Anlegen. Teferi's Protection schützt das ganze Brett samt Ausrüstung, auch vor Massen-Exil, und Sunforger kann sie suchen.
+
+**Dagegen spricht:** Robe of Stars war als Ausrüstung mit Steelshaper's Gift, Stoneforge Mystic und Open the Armory suchbar und jede Runde nutzbar. Teferi's Protection wirkt einmal und geht danach ins Exil.
+
+**Game Changer jetzt:** Enlightened Tutor, Jeska's Will, Teferi's Protection. Das ist das Maximum für Bracket 3. Es gibt keine Testpartien dazu.
+
 ## Deckidee und Prioritäten
 
 Rograkh ist eine kostenlose 0/1-Kreatur mit Erstschlag, Bedrohlich und Trampelschaden. Ardenn kann **zu Beginn jedes unserer Kampfsegmente** beliebig viele von uns kontrollierte Auren und Ausrüstungen **an ein einziges legales Ziel** anlegen. Dadurch entfallen Equip-Kosten, **nicht** Ausspielkosten oder Zielbeschränkungen. Hauptplan: einen geschützten Angriff mit mindestens 21 Commander-Schaden auf **denselben Gegner** durchbringen. Ardenn selbst ist ein zweiter eigenständiger Commander-Schadenspfad (sein Schaden wird separat gezählt). Kediss verbreitet normalen, nicht Commander-relevanten Schaden an übrige Gegner.
@@ -89,13 +103,13 @@ Den Ranger-Captain kann man ohne Tappen opfern, auch im Zug, in dem er ins Spiel
 
 **Sunforger ({R}{W} und abtrennen)** findet weiß/rote Instants mit Mana-Wert höchstens 4, insbesondere **Akroma's Will**, **Legion Leadership**, Swords to Plowshares, Boros Charm, Galadriel's Dismissal, Blacksmith's Skill, Deflecting Swat, Flawless Maneuver, Chaos Warp, Wear // Tear, Generous Gift. **Jeska's Will ist eine Hexerei und nicht Sunforger-suchbar.** Sunforgers +4 Stärke entfällt sofort beim Abtrennen als Aktivierungskosten: nicht fälschlich in Legion-Leadership-Rechnungen addieren. Ohne Magnetic Theft ist eine weitere Sunforger-Aktivierung erst nach erneutem Anlegen möglich, beispielsweise zu Beginn des Kampfes mit Ardenn oder über Puresteel Paladin/Bruenor Battlehammer; sie kostet erneut {R}{W}. Mistveil Plains recycelt unter Bedingungen bereits eingesetzte Instants.
 
-**Schutz und Rekursion:** Grand Abolisher, Conqueror's Flail, **Ranger-Captain of Eos**, Mother of Runes, Skrelv, Swiftfoot Boots, Blacksmith's Skill, Flawless Maneuver, Deflecting Swat, Boros Charm, Galadriel's Dismissal, Robe of Stars, Mithril Coat und situationsabhängig Akroma's Will. Gegen massenhaftes **Exil** bleibt nach dem Entfernen von Clever Concealment insbesondere das Phasing über Galadriel's Dismissal/Robe of Stars wichtig. Sevinne's Reclamation und Forge Anew helfen nach Equipment-Verlust; Sevinne holt zusätzlich Inkmoth Nexus und Urza's Saga zurück. Mantle of the Ancients und Buried Ruin wurden in V6 ersetzt. Bruenor Battlehammer und Puresteel Paladin legen selbst bei fehlendem Ardenn teures Equipment an. Reaver Cleaver erzeugt Tresore abhängig vom echten Kampfschaden; Mask of Memory, Sram, Puresteel, Akiri, Buster Sword, Adaptive Omnitool und Pip-Boy liefern Kartennachschub.
+**Schutz und Rekursion:** Grand Abolisher, Conqueror's Flail, **Ranger-Captain of Eos**, Mother of Runes, Skrelv, Swiftfoot Boots, Blacksmith's Skill, Flawless Maneuver, Deflecting Swat, Boros Charm, Galadriel's Dismissal, Teferi's Protection, Mithril Coat und situationsabhängig Akroma's Will. Gegen massenhaftes **Exil** bleibt nach dem Entfernen von Clever Concealment insbesondere das Phasing über Galadriel's Dismissal und Teferi's Protection wichtig. Sevinne's Reclamation und Forge Anew helfen nach Equipment-Verlust; Sevinne holt zusätzlich Inkmoth Nexus und Urza's Saga zurück. Mantle of the Ancients und Buried Ruin wurden in V6 ersetzt. Bruenor Battlehammer und Puresteel Paladin legen selbst bei fehlendem Ardenn teures Equipment an. Reaver Cleaver erzeugt Tresore abhängig vom echten Kampfschaden; Mask of Memory, Sram, Puresteel, Akiri, Buster Sword, Adaptive Omnitool und Pip-Boy liefern Kartennachschub.
 
 **Mulligan:** weiße Manaquelle, zwei tatsächlich funktionierende Manaquellen (Mox Opal ohne Metalcraft nicht mitzählen), günstiges Equipment oder Tutor, möglichst ein günstiger Schutz. Kein ungeschütztes 4+-Mana-Equipment auf Verdacht behalten. Starthand-Leyline-Axe ohne Ardenn/Sigarda's Aid/Puresteel ist noch kein ausgerüsteter Angreifer.
 
 ## Bracket- und Regelprüfung
 
-**Genau drei Game Changers:** **Ancient Tomb**, **Enlightened Tutor**, **Jeska's Will**. **The One Ring** ist entfernt. **Deflecting Swat** ist nach der Wizards-Aktualisierung vom 21.10.2025 kein Game Changer. Die Wizards-Aktualisierung vom 09.02.2026 ergänzt Farewell, was wir nicht spielen. Kein absichtliches frühes Zweikarten-Infinite, keine Extra-Turn-Schleife, keine Massen-Landzerstörung. Das Ziel ist eine außergewöhnlich effiziente, aufeinander abgestimmte Bracket-3-Liste; hohe Schlagkraft kann dennoch eine entsprechende Absprache vor dem Spiel verlangen.
+**Genau drei Game Changers:** **Enlightened Tutor**, **Jeska's Will**, **Teferi's Protection**. **The One Ring** ist entfernt. **Deflecting Swat** ist nach der Wizards-Aktualisierung vom 21.10.2025 kein Game Changer. Die Wizards-Aktualisierung vom 09.02.2026 ergänzt Farewell, was wir nicht spielen. Kein absichtliches frühes Zweikarten-Infinite, keine Extra-Turn-Schleife, keine Massen-Landzerstörung. Das Ziel ist eine außergewöhnlich effiziente, aufeinander abgestimmte Bracket-3-Liste; hohe Schlagkraft kann dennoch eine entsprechende Absprache vor dem Spiel verlangen.
 
 **Quellen und aktuelle Geltung:** [Wizards Commander/Bracket](https://magic.wizards.com/en/formats/commander), [Wizards Game Changers Oktober 2025](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-october-21-2025), [Wizards Game Changers Februar 2026](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026), [Wizards Commander Bannliste](https://magic.wizards.com/en/banned-restricted-list), [offizielle Erklärung zu Schutz vor Kreaturen](https://magic.wizards.com/en/news/feature/saturday-school-2-2002-11-02). Kartentexte anhand öffentlicher Oracle-Spiegel abgeglichen, darunter [mtg.wtf](https://mtg.wtf/). Repo-Konventionen: [CONTRIBUTING](../../CONTRIBUTING.md).
 

@@ -2,6 +2,20 @@
 
 **Erstellt:** 2026-10-08 · **Farben:** Blau/Rot · **100 Karten** · **35 Länder**
 
+## Update: dritter Game Changer (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-22-manabasis](versions/2026-12-22-manabasis.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Sudden Impact | **Jeska's Will** |
+
+Seit Ancient Tomb am 14.12. ging, war ein Game-Changer-Platz frei. Das Deck füllt den Gegnern die Hände, und genau dafür gibt Jeska's Will je Handkarte ein rotes Mana. Mit Ian im Spiel kommen drei Karten dazu.
+
+**Dagegen spricht:** Sudden Impact war ein direkter Abschluss gegen eine volle Hand. Runeflare Trap und Cerebral Vortex bleiben dafür. Nach einem Wheel mit leeren Gegnerhänden bringt Jeska's Will wenig Mana.
+
+**Game Changer jetzt:** Cyclonic Rift, Fierce Guardianship, Jeska's Will. Das ist das Maximum für Bracket 3. Es gibt keine Testpartien dazu.
+
 ## Manabasis-Update (22. Dezember 2026)
 
 Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
@@ -41,13 +55,13 @@ Das Deck erzeugt freiwillige Situationen mit dem fremden Kartensatz – **gewinn
 3. Toms exilierte Karten: nur ausspielen, wenn offensichtlich sinnvoll. Ansonsten ignorieren.
 4. Erst Schadensverursacher wie Psychosis Crawler, Scrawling Crawler, Guttersnipe, Brallin oder Niv-Mizzet entwickeln.
 5. Mit Wheel of Fortune, Windfall, Reforge the Soul, Echo of Eons oder Magus of the Wheel große Kartenschübe erzeugen, sobald sie selbst Schaden machen.
-6. Runeflare Trap, Sudden Impact oder Cerebral Vortex beenden Partien bei großen gegnerischen Händen. The Locust God plus Impact Tremors erzeugt Insekten und zusätzlichen Schaden.
+6. Runeflare Trap oder Cerebral Vortex beenden Partien bei großen gegnerischen Händen. The Locust God plus Impact Tremors erzeugt Insekten und zusätzlichen Schaden.
 
 **Tipp:** Mehr symmetrischer Draw ist nicht automatisch besser. Du schenkst Tom dieselben zusätzlichen Karten.
 
 ## Bracket-3-Nachweis
 
-Drei Game Changer: **Ancient Tomb, Fierce Guardianship, Cyclonic Rift**. Keine weiteren Karten der aktuellen Game-Changer-Liste; keine absichtlichen frühen Zwei-Karten-Infinite-Combos; keine Extra-Turn-Ketten; kein Mass Land Denial. Niv-Mizzet + Curiosity/Ophidian Eye wurde ausdrücklich ausgeschlossen. Das Deck ist stärker als ein normales Precon, soll aber nicht in Bracket 4 kippen.
+Drei Game Changer: **Cyclonic Rift, Fierce Guardianship, Jeska's Will**. Keine weiteren Karten der aktuellen Game-Changer-Liste; keine absichtlichen frühen Zwei-Karten-Infinite-Combos; keine Extra-Turn-Ketten; kein Mass Land Denial. Niv-Mizzet + Curiosity/Ophidian Eye wurde ausdrücklich ausgeschlossen. Das Deck ist stärker als ein normales Precon, soll aber nicht in Bracket 4 kippen.
 
 Das Bracket ist eine Spielabsprache und nicht automatisch ein Beweis für gleiche 1v1-Spielstärke.
 
@@ -72,7 +86,7 @@ Das Bracket ist eine Spielabsprache und nicht automatisch ein Beweis für gleich
 
 **Geringe Verwaltung außer:** ein Haufen Insekten-Tokens von The Locust God, Treasures durch Storm-Kiln Artist und Marken von Brallin. Solphim verdoppelt Schaden, nicht bloßen Lebensverlust (Scrawling/Psychosis Crawler).
 
-**Budgettausch:** Volcanic Island → Temple of Epiphany; Wheel of Fortune → Tolarian Winds (schwächer und nur eigene Hand); Ancient Tomb → Island; Fierce Guardianship → Negate; Cyclonic Rift → River's Rebuke. Die Tauschkarten stehen **nicht** in der aktuellen Liste.
+**Budgettausch:** Volcanic Island → Temple of Epiphany; Wheel of Fortune → Tolarian Winds (schwächer und nur eigene Hand); Jeska's Will → Sudden Impact; Fierce Guardianship → Negate; Cyclonic Rift → River's Rebuke. Die Tauschkarten stehen **nicht** in der aktuellen Liste.
 
 ## Primärquellen und Referenzen
 

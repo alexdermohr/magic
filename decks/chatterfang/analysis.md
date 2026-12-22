@@ -2,11 +2,25 @@
 
 **Stand:** 14.10.2026 · **Aktuelle Fassung:** v4 · **Format:** Commander · **Ziel:** Bracket 3 / Upgraded · **Farbidentität:** Grün/Schwarz · **Budget:** nicht begrenzt.
 
+## Update: dritter Game Changer (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Champion of Lambholt | **Orcish Bowmasters** |
+
+Seit Gaea's Cradle am 14.12. ging, war ein Game-Changer-Platz frei. Orcish Bowmasters kosten zwei Mana, schießen beim Eintritt und bringen einen Orc-Token; mit Chatterfang kommt dazu ein Eichhörnchen. Jede zusätzliche Karte, die ein Gegner zieht, löst sie erneut aus. Mit Orc-Armee im Spiel legt Amass nur noch Marken darauf und erzeugt keinen neuen Token.
+
+**Dagegen spricht:** Champion of Lambholt war auf breitem Brett ein eigener Siegweg. Craterhoof Behemoth, Beastmaster Ascension und Eldrazi Monument bleiben. An Tischen, die wenig Extrakarten ziehen, sind Bowmasters nur ein kleiner Spruch.
+
+**Game Changer jetzt:** Demonic Tutor, Natural Order, Orcish Bowmasters. Das ist das Maximum für Bracket 3. Es gibt keine Testpartien dazu.
+
 ## Verifizierter Zustand
 
-100 Karten, davon **35 Kreaturen einschließlich Commander**, **36 Länder**, **4 Nichtkreatur-Artefakte**, **7 Verzauberungen**, **10 Spontanzauber** und **8 Hexereien**. Academy Manufactor zählt als Artefaktkreatur nur zur Kreaturen-Kategorie. **95 verschiedene Kartennamen**; nur Forest (5×) und Swamp (2×) sind mehrfach vorhanden. Vollständige Liste am 14.10.2026 frisch mit Scryfalls Cards-Collection-API überprüft: 95/95 erkannt, alle Commander-legal, sämtliche Farbidentitäten in {B,G}, genau drei Game Changer. Der Kartentitel für Growing Rites of Itlimoc ist als Vorderseite einer doppelseitigen Karte importierbar.
+100 Karten, davon **35 Kreaturen einschließlich Commander**, **36 Länder**, **4 Nichtkreatur-Artefakte**, **7 Verzauberungen**, **10 Spontanzauber** und **8 Hexereien**. Academy Manufactor zählt als Artefaktkreatur nur zur Kreaturen-Kategorie. **95 verschiedene Kartennamen**; nur Forest (5×) und Swamp (2×) sind mehrfach vorhanden. Vollständige Liste am 14.10.2026 frisch mit Scryfalls Cards-Collection-API überprüft: 95/95 erkannt, alle Commander-legal, sämtliche Farbidentitäten in {B,G}, genau drei Game Changer (Stand Oktober; aktuelle Liste siehe Update oben). Der Kartentitel für Growing Rites of Itlimoc ist als Vorderseite einer doppelseitigen Karte importierbar.
 
-Die genau **drei Game Changer** sind weiterhin:
+Die **drei Game Changer** im Oktober waren:
 - **Gaea's Cradle:** mit vielen eigenen Eichhörnchen immense Mengen grünes Mana; allein auf leerem Spielfeld erzeugt es kein Mana.
 - **Natural Order:** für vier Mana plus Opfer einer grünen Kreatur den Craterhoof Behemoth direkt ins Spiel holen, sofern genug Angreifer vorhanden sind.
 - **Demonic Tutor:** flexibler Zugriff auf notwendige Token-Engine, Interaktion oder Finisher.
@@ -41,7 +55,7 @@ Referenzen: https://magic.wizards.com/en/formats/commander · https://magic.wiza
 
 **Ziele beantworten und überleben.** Assassin's Trophy kann jede gegnerische bleibende Karte zerstören, einschließlich eines Landes. Tear Asunder exiliert störende Artefakte/Verzauberungen und mit Kicker andere Nichtländer; Deadly Rollick entfernt Kreaturen, Force of Vigor Artefakte/Verzauberungen, Pest Infestation entfernt mehrere Artefakte/Verzauberungen und erzeugt Token. Heroic Intervention schützt gegen Zerstörung und gezieltes Entfernen, aber nicht gegen Exil-Boardwipes oder allgemeine -X/-X-Effekte. Swarmyard hilft spezifisch bei zerstörbaren Eichhörnchen. Saw in Half verdoppelt nützliche ETB-Kreaturen; eine **unzerstörbare** eigene Kreatur (etwa durch Eldrazi Monument) wird durch Saw in Half **nicht** zerstört und erzeugt folglich keine Kopien.
 
-**Enden.** Natural Order oder Finale of Devastation finden Craterhoof Behemoth und beenden auf ausreichend breitem Board das Spiel mittels +X/+X und Trampelschaden. Beastmaster Ascension, Eldrazi Monument und Champion of Lambholt eröffnen weitere Angriffe. Valley Rotcaller entzieht allen Gegnern beim eigenen Angriff Leben abhängig von **anderen** passenden Tierkreaturen. Mirkwood Bats verursacht **keinen Schaden**, sondern lässt alle Gegner bei **Erzeugen oder Opfern** eigener Tokens Leben verlieren. Nadier's Nightblade reagiert breiter auf das **Verlassen des Spielfelds** eigener Tokens (auch Exil/Zerstörung); Zulaport Cutthroat und Marionette Apprentice bestrafen Tote beziehungsweise geopferte Kreaturen/Artefakte.
+**Enden.** Natural Order oder Finale of Devastation finden Craterhoof Behemoth und beenden auf ausreichend breitem Board das Spiel mittels +X/+X und Trampelschaden. Beastmaster Ascension und Eldrazi Monument eröffnen weitere Angriffe. Valley Rotcaller entzieht allen Gegnern beim eigenen Angriff Leben abhängig von **anderen** passenden Tierkreaturen. Mirkwood Bats verursacht **keinen Schaden**, sondern lässt alle Gegner bei **Erzeugen oder Opfern** eigener Tokens Leben verlieren. Nadier's Nightblade reagiert breiter auf das **Verlassen des Spielfelds** eigener Tokens (auch Exil/Zerstörung); Zulaport Cutthroat und Marionette Apprentice bestrafen Tote beziehungsweise geopferte Kreaturen/Artefakte.
 
 ## Komborisiken und Bracket 3
 

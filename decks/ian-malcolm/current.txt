@@ -59,7 +59,7 @@
 1 Vandalblast
 1 Blasphemous Act
 1 Runeflare Trap
-1 Sudden Impact
+1 Jeska's Will
 1 Cerebral Vortex
 1 Impact Tremors
 1 Teferi's Ageless Insight

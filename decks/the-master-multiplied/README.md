@@ -9,7 +9,7 @@
 | [versions/](versions/) | Historische Fassungen V1–V6; V6 ist der bytegenaue Stand vor V7. |
 | [validate.py](validate.py) | Struktur-, Historien- und optionaler Live-Oracle-Validator. |
 
-**Mana:** 36 Landkarten plus Malakir Rebirth als optionales getapptes Land, neun echte Mana-Artefakte plus Ruby Medallion als Kostenreduzierer, Ancient Tomb und Treasure-Engines. **Game Changer (drei):** Ancient Tomb, Demonic Tutor, Jeska's Will. Bracket 3 ist ein Spielziel, keine empirisch belegte Winrate.
+**Mana:** 36 Landkarten plus Malakir Rebirth als optionales getapptes Land, neun echte Mana-Artefakte plus Ruby Medallion als Kostenreduzierer und Treasure-Engines. **Game Changer (drei):** Demonic Tutor, Jeska's Will, Necropotence. Bracket 3 ist ein Spielziel, keine empirisch belegte Winrate.
 
 ## V7: Synergie statt Zufalls-Gegenzauber
 

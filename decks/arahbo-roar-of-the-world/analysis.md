@@ -2,14 +2,28 @@
 
 Stand: 2026-11-05. Hauptliste: `current.txt`. Commander: Arahbo, Roar of the World (Selesnya).
 
+## Update: dritter Game Changer (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Jungle Lion | **Enlightened Tutor** |
+
+Enlightened Tutor blieb bisher draußen, weil alle drei Game-Changer-Plätze belegt waren. Seit Gaea's Cradle am 14.12. ging, ist einer frei. Er findet Umezawa's Jitte, Skullclamp, The Great Henge, Shadowspear oder Sylvan Library.
+
+**Dagegen spricht:** Es bleiben sechs statt sieben Katzen für ein Mana; der Angriff ab Zug 1 wird etwas seltener. Der Tutor legt die Karte auf die Bibliothek und kostet damit eine Handkarte. Jungle Lion ist die schwächste der sieben, weil er nicht blocken kann.
+
+**Game Changer jetzt:** Aura Shards, Enlightened Tutor, Teferi's Protection. Das ist das Maximum für Bracket 3. Es gibt keine Testpartien dazu.
+
 ## Konzept und Kartenverteilung
 
 **Eminence-Aggro mit kleinem Voltron-Paket statt Token-Schwarm.**
-Arahbo gibt vom Kommandobereich aus zu Beginn des eigenen Kampfes einer ANDEREN Katze +3/+3. Die Katzen sollen deshalb ab Zug 1 angreifen, während Schutz, Ausweichen und Kartennachschub bereitstehen. Arahbo selbst ist kein Pflichtspielzug; seine zweite Fähigkeit kann bei viel Mana (insbesondere Gaea's Cradle) die angreifende Katze für {1}{G}{W} mit Trampelschaden und einem weiteren +X/+X ausstatten.
+Arahbo gibt vom Kommandobereich aus zu Beginn des eigenen Kampfes einer ANDEREN Katze +3/+3. Die Katzen sollen deshalb ab Zug 1 angreifen, während Schutz, Ausweichen und Kartennachschub bereitstehen. Arahbo selbst ist kein Pflichtspielzug; seine zweite Fähigkeit kann bei viel Mana die angreifende Katze für {1}{G}{W} mit Trampelschaden und einem weiteren +X/+X ausstatten.
 
 - 100 Karten: 1 Commander, 32 weitere Kreaturen (davon 26 Katzen/Changeling), 32 andere Nichtlandkarten, 35 Länder.
-- Sieben Katzen für ein Mana: Ocelot Pride, Loam Lion, Sacred Cat, Steppe Lynx, Savannah Lions, Jungle Lion, Wild Nacatl.
-- Neun klassische Rampkarten: drei Mana-Kreaturen (Birds, Avacyn's Pilgrim, Delighted Halfling), Sol Ring, Arcane Signet, Utopia Sprawl, Wild Growth, Nature's Lore, Three Visits. Dazu Gaea's Cradle, Three Tree City und der Schatz von Jewel Thief.
+- Sechs Katzen für ein Mana: Ocelot Pride, Loam Lion, Sacred Cat, Steppe Lynx, Savannah Lions, Wild Nacatl.
+- Neun klassische Rampkarten: drei Mana-Kreaturen (Birds, Avacyn's Pilgrim, Delighted Halfling), Sol Ring, Arcane Signet, Utopia Sprawl, Wild Growth, Nature's Lore, Three Visits. Dazu Three Tree City und der Schatz von Jewel Thief.
 - Frühe Kernkreaturen: Adorned Pouncer (Doppelschlag), Scythecat Cub (Trampelschaden, Landfall), Qasali Pridemage (Removal), Bronzehide Lion (Schutz), Skyknight Squire (dauerhafte +1/+1-Marken und später Flugfähigkeit durch neue Kreaturen), Kutzil (Karten und Schutz des eigenen Zuges), Mirri (Blockerbegrenzung).
 - Neuere Karten: Bast, Panther Goddess (2026; unzerstörbar, kampfbezogene Verstärkung). Statt Solarium Sentry (2026; 3/3 für GW, defensiver Lebensgewinn) ist Skyknight Squire enthalten: Der Squire wird durch nachfolgende Kreaturen und Katzen-Spielsteine dauerhaft größer und erhält ab drei +1/+1-Marken Flugfähigkeit.
 - Zusätzliche Verstärker: Arahbo, the First Fang, King of the Pride, Feline Sovereign, Kaheera, Sovereign Okinec Ahau.
@@ -17,11 +31,11 @@ Arahbo gibt vom Kommandobereich aus zu Beginn des eigenen Kampfes einer ANDEREN 
 
 ## Die drei Game Changer
 
-Genau: **Gaea's Cradle**, **Aura Shards**, **Teferi's Protection**. Die anderen hier naheliegenden Game Changer (Worldly Tutor, Enlightened Tutor, Survival of the Fittest, Crop Rotation, Natural Order, Ancient Tomb, Chrome Mox, Mox Diamond, Mana Vault) bleiben bewusst draußen. Aura Shards löst bei jeder eigenen Kreatur aus; es braucht keine Spielsteinarmee. Arahbo-Eminence kann NICHT die eigene Commander-Karte im Kommandobereich als Ziel bestimmen ("another target Cat").
+Genau: **Aura Shards**, **Enlightened Tutor**, **Teferi's Protection**. Die anderen hier naheliegenden Game Changer (Worldly Tutor, Survival of the Fittest, Crop Rotation, Natural Order, Ancient Tomb, Chrome Mox, Mox Diamond, Mana Vault) bleiben bewusst draußen. Aura Shards löst bei jeder eigenen Kreatur aus; es braucht keine Spielsteinarmee. Arahbo-Eminence kann NICHT die eigene Commander-Karte im Kommandobereich als Ziel bestimmen ("another target Cat").
 
 ## Spielzüge und Interaktionen
 
-- Zug 1 Savannah Lions oder Jungle Lion, Zug 2: Eminence auf diese Katze ergibt 5 Stärke beim Angriff, ohne dass der Commander ausgespielt wurde.
+- Zug 1 Savannah Lions, Zug 2: Eminence auf diese Katze ergibt 5 Stärke beim Angriff, ohne dass der Commander ausgespielt wurde.
 - Zug 1 Ocelot Pride, Zug 2: +3/+3 macht daraus 4/4 mit Erstschlag und Lebensverknüpfung. Ein Treffer ermöglicht den end-of-turn Cat-Token (bei erfüllter Lebensgewinnbedingung).
 - Adorned Pouncer ist 1/1 mit Doppelschlag. Eminence macht daraus 4/4; ohne Blocker sind das insgesamt **8** Schaden. +1/+1 durch Kaheera: 5/5, insgesamt **10**. Mit Berserk vor dem Kampfschadenssegment: +X/+0, Trampelschaden und doppelter Kampfschaden, aber die Kreatur wird am Ende des Zugs zerstört, falls sie angegriffen hat.
 - Pendelhaven kann eine 1/1-Katze noch vor Beginn des Kampfes verstärken; nach Eminence gilt die zusätzliche Stärke weiter.

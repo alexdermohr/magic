@@ -33,7 +33,7 @@ Deck
 1 Pip-Boy 3000
 1 Adaptive Omnitool
 1 Mithril Coat
-1 Robe of Stars
+1 Teferi's Protection
 1 Sunforger
 1 The Reaver Cleaver
 1 Mask of Memory
