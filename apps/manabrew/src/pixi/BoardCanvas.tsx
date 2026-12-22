@@ -36,6 +36,7 @@ import { overlayResolution } from "./overlay/overlayRuntime";
 import { HandCardActions } from "@/components/game/zones/HandCardActions";
 import { useCardFaces } from "@/hooks/useCardFaces";
 import { useKeybindings } from "@/hooks/useKeybindings";
+import { refreshCardBitmaps } from "@/stores/useScryfallStore";
 import { useGameDevStore } from "@/stores/useGameDevStore";
 import { useServerStore } from "@/stores/useServerStore";
 import { boardBackgroundDarken, boardBackgroundUrl } from "@/pixi/board/boardBackgrounds";
@@ -323,6 +324,7 @@ export function BoardCanvasSurface({
         };
         const onRestored = () => {
           restored++;
+          void refreshCardBitmaps();
         };
         canvas.addEventListener("webglcontextlost", onLost);
         canvas.addEventListener("webglcontextrestored", onRestored);
