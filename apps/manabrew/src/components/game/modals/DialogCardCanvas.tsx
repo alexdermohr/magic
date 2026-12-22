@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Application } from "pixi.js";
 import type { CardDto } from "@/protocol/game";
 import { CardSprite, setCardSpriteTheme } from "@/pixi/CardSprite";
-import { useContextRebuild, withContextRebuild } from "@/pixi/contextRebuild";
 import { destroyPixiApp, installPixiPatches } from "@/pixi/pixiPatches";
 import { OverlayRenderScheduler, overlayResolution } from "@/pixi/overlay/overlayRuntime";
 import { useTheme } from "@/hooks/useTheme";
@@ -29,9 +28,8 @@ interface Props {
   highlight?: string;
 }
 
-function CardSurface(props: Props) {
+export function DialogCardCanvas(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { initFailed } = useContextRebuild(canvasRef);
   const updateRef = useRef<(() => void) | null>(null);
   const latest = useRef(props);
   useLayoutEffect(() => {
@@ -171,10 +169,7 @@ function CardSurface(props: Props) {
         canvas.addEventListener("wheel", request);
         update();
       } catch (cause) {
-        if (!disposed) {
-          setError(cause instanceof Error ? cause.message : String(cause));
-          initFailed();
-        }
+        if (!disposed) setError(cause instanceof Error ? cause.message : String(cause));
       }
     })();
     return () => {
@@ -189,7 +184,7 @@ function CardSurface(props: Props) {
       sprite?.destroy({ children: true });
       if (initialized) destroyPixiApp(app);
     };
-  }, [initFailed]);
+  }, []);
   useEffect(() => {
     updateRef.current?.();
   }, [props.card, props.state.rules, props.state.face, props.state.rotated, props.highlight]);
@@ -204,5 +199,3 @@ function CardSurface(props: Props) {
     </div>
   );
 }
-
-export const DialogCardCanvas = withContextRebuild(CardSurface);

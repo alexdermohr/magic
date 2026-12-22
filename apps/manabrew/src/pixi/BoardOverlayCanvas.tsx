@@ -8,7 +8,6 @@ import { hasActiveVirtualTextInput, isEditableTarget } from "@/lib/keybindings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Application, Graphics } from "pixi.js";
 import { useLingui } from "@lingui/react";
-import { useContextRebuild, withContextRebuild } from "./contextRebuild";
 import { destroyPixiApp, installPixiPatches } from "./pixiPatches";
 
 installPixiPatches();
@@ -279,7 +278,7 @@ function syncRulesPreviewActionGlow(
   state.visible = true;
 }
 
-function OverlaySurface({
+export function BoardOverlayCanvasSurface({
   scene = null,
   stackSpec,
   onTargetSpell,
@@ -309,7 +308,6 @@ function OverlaySurface({
   const stackCardStyle = usePreferencesStore((state) => state.stackCardStyle);
   const themeRef = useRef(theme);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { initFailed } = useContextRebuild(canvasRef);
   const previewGlowRef = useRef<HTMLDivElement>(null);
   const appRef = useRef<Application | null>(null);
   const arrowRef = useRef<ArrowLayer | null>(null);
@@ -690,10 +688,7 @@ function OverlaySurface({
         schedulerRef.current = scheduler;
         scheduler.request();
       } catch (error) {
-        if (active) {
-          console.error("[pixi] BoardOverlayCanvas init failed:", error);
-          initFailed();
-        }
+        if (active) console.error("[pixi] BoardOverlayCanvas init failed:", error);
         teardown();
       }
     };
@@ -705,7 +700,7 @@ function OverlaySurface({
       if (initialized) teardown();
       else if (appRef.current === app) appRef.current = null;
     };
-  }, [createPromptLayer, compactStack, initFailed]);
+  }, [createPromptLayer, compactStack]);
 
   useEffect(() => {
     stackSpecRef.current = stackSpec;
@@ -1279,5 +1274,3 @@ function OverlaySurface({
     </>
   );
 }
-
-export const BoardOverlayCanvasSurface = withContextRebuild(OverlaySurface);

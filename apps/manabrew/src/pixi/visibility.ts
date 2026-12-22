@@ -1,5 +1,4 @@
 import type { Application } from "pixi.js";
-import { contextStats } from "./contextRebuild";
 
 const apps = new Set<Application>();
 let installed = false;
@@ -56,7 +55,7 @@ export function observeBoard(read: () => string): () => void {
 
 export function boardDiagnostics(): string {
   try {
-    return readBoard?.() ?? `Board unavailable, contexts ${JSON.stringify(contextStats)}`;
+    return readBoard?.() ?? "Board unavailable";
   } catch {
     return "Board diagnostics unavailable";
   }

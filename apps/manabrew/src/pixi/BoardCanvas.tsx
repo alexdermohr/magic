@@ -2,7 +2,6 @@
 
 import { useRef, useEffect, useCallback, useMemo, useState } from "react";
 import { CardSprite } from "./CardSprite";
-import { contextStats, useContextRebuild, withContextRebuild } from "./contextRebuild";
 import { observeBoard } from "./visibility";
 import { Application } from "pixi.js";
 import { useLingui } from "@lingui/react";
@@ -130,37 +129,12 @@ interface BoardCanvasSurfaceProps extends BoardCanvasProps {
   syncScenePresentation?: (scene: BoardScene, canvas: HTMLCanvasElement) => void;
 }
 
-/**
- * Frame pacing for bug reports: a slow frame is one a player sees as a stutter.
- * Per-minute counts show whether stutter grows over a long game.
- */
-function createBoardStats() {
-  const started = performance.now();
-  return {
-    started,
-    lost: 0,
-    restored: 0,
-    hiddenMs: 0,
-    hiddenSince: document.hidden ? started : (null as number | null),
-    frames: {
-      count: 0,
-      slow: 0,
-      worstMs: 0,
-      hangs: 0,
-      longestHangMs: 0,
-      perMinute: [0],
-      minuteStart: started,
-    },
-  };
-}
-let boardStats: ReturnType<typeof createBoardStats> | null = null;
-
 interface HandHoverState {
   card: CardDto;
   bounds: ScreenBounds;
 }
 
-function BoardSurface({
+export function BoardCanvasSurface({
   regions,
   hand,
   arrowSpecs,
@@ -199,7 +173,6 @@ function BoardSurface({
   const { i18n } = useLingui();
   const locale = i18n.locale;
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { generation, initFailed } = useContextRebuild(canvasRef);
   const appRef = useRef<Application | null>(null);
   const wakeRef = useRef<(() => void) | null>(null);
   // Every render carries a new board state or layout; render it at full rate.
@@ -343,24 +316,36 @@ function BoardSurface({
         wakeRef.current = wake;
         wake();
         unregisterVisibility = registerPixiApp(app);
-        // A rebuilt canvas continues the counts of the same game board.
-        const stats = generation > 0 && boardStats ? boardStats : createBoardStats();
-        boardStats = stats;
-        const { started, frames } = stats;
+        let lost = 0;
+        let restored = 0;
         const onLost = () => {
-          stats.lost++;
+          lost++;
         };
         const onRestored = () => {
-          stats.restored++;
+          restored++;
         };
-        const onVisibility = () => {
-          const now = performance.now();
-          if (stats.hiddenSince !== null) stats.hiddenMs += now - stats.hiddenSince;
-          stats.hiddenSince = document.hidden ? now : null;
-        };
-        document.addEventListener("visibilitychange", onVisibility);
         canvas.addEventListener("webglcontextlost", onLost);
         canvas.addEventListener("webglcontextrestored", onRestored);
+        const started = performance.now();
+        // Frame pacing for bug reports: a slow frame is one a player sees as a
+        // stutter. Per-minute counts show whether stutter grows over a long game.
+        const frames = {
+          count: 0,
+          slow: 0,
+          worstMs: 0,
+          hangs: 0,
+          longestHangMs: 0,
+          perMinute: [0],
+          minuteStart: started,
+        };
+        let hiddenMs = 0;
+        let hiddenSince = document.hidden ? started : null;
+        const onVisibility = () => {
+          const now = performance.now();
+          if (hiddenSince !== null) hiddenMs += now - hiddenSince;
+          hiddenSince = document.hidden ? now : null;
+        };
+        document.addEventListener("visibilitychange", onVisibility);
         const countFrame = () => {
           // deltaMS is capped at 100 ms by minFPS; elapsedMS is the real gap.
           const delta = app.ticker.elapsedMS;
@@ -370,7 +355,7 @@ function BoardSurface({
             frames.minuteStart = now;
           }
           // The ticker restarts its clock after a hidden tab, so a longer gap is a
-          // hang or an app suspended without notice. Keep it apart from stutter.
+          // hang or an app suspended without a visibility event.
           if (delta > 1000) {
             frames.hangs++;
             if (delta > frames.longestHangMs) frames.longestHangMs = delta;
@@ -387,16 +372,14 @@ function BoardSurface({
         const unregister = observeBoard(() => {
           const renderer = app.renderer;
           const gl = (renderer as unknown as { gl?: WebGLRenderingContext }).gl;
+          const stats = CardSprite.battlefieldHealth(renderer.uid, gl);
           return JSON.stringify({
             seconds: Math.round((performance.now() - started) / 1000),
             hiddenSeconds: Math.round(
-              (stats.hiddenMs +
-                (stats.hiddenSince === null ? 0 : performance.now() - stats.hiddenSince)) /
-                1000,
+              (hiddenMs + (hiddenSince === null ? 0 : performance.now() - hiddenSince)) / 1000,
             ),
-            lost: stats.lost,
-            restored: stats.restored,
-            contexts: contextStats,
+            lost,
+            restored,
             contextLost: gl?.isContextLost(),
             frames: frames.count,
             slowFrames: frames.slow,
@@ -404,7 +387,7 @@ function BoardSurface({
             hangs: frames.hangs,
             longestHangMs: Math.round(frames.longestHangMs),
             slowFramesPerMinute: frames.perMinute,
-            ...CardSprite.battlefieldHealth(renderer.uid, gl),
+            ...stats,
           });
         });
         stopDiagnostics = () => {
@@ -487,10 +470,7 @@ function BoardSurface({
       } catch (err) {
         initSettled = true;
         release();
-        if (!disposed) {
-          console.error("[pixi] BoardCanvas init failed:", err);
-          initFailed();
-        }
+        if (!disposed) console.error("[pixi] BoardCanvas init failed:", err);
       }
     })();
 
@@ -500,7 +480,7 @@ function BoardSurface({
       if (appRef.current === app) appRef.current = null;
       if (initSettled) release();
     };
-  }, [cancelHandHoverClear, createScene, generation, initFailed]);
+  }, [cancelHandHoverClear, createScene]);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !scene) return;
@@ -979,5 +959,3 @@ function BoardSurface({
     </div>
   );
 }
-
-export const BoardCanvasSurface = withContextRebuild(BoardSurface);
