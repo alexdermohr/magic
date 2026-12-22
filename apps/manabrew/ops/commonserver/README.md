@@ -324,6 +324,11 @@ retained rooms, journals or authority defer activation. Unknown shared or
 relay/protocol changes require separate compatibility qualification and
 must not silently replace the durable relay.
 
+Files under `src/pixi/` count as web-only: the board draws state and answers
+prompts through the generated protocol types, but opens no connection and
+defines no wire message. Changes under `src/protocol/`, `src/platform/`,
+`src/stores/` and every other `src/` path still require the relay review.
+
 Known ordinary Marvo/play-plumbing Java regression files and the existing
 accessible-board browser regression are qualification inputs, not production
 artifact inputs. Qualify their changes before integration with the existing

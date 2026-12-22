@@ -91,6 +91,7 @@ QUALIFICATION_ONLY_FILES = {
     "src/lib/appInit.test.ts",
     "src/components/prompts/internal/informational.test.ts",
 }
+PIXI_BOARD = "src/pixi/"
 RENDER_FILES = {
     "src/api/scryfall.ts", "src/lib/cardLayout.ts",
     "src/lib/cardRenderFace.ts", "src/pixi/CardSprite.ts",
@@ -330,6 +331,11 @@ def impact(path, source=None, baseline=None, target=None):
             return {"relay-review"}
         # Reviewed rendering/accessibility modules do not feed the relay.
         if rel in RENDER_FILES:
+            return {"web"}
+        # The Pixi board only draws state and forwards prompt answers through
+        # the generated protocol types; it opens no connection and defines no
+        # wire message. Protocol, platform and store changes keep the gate.
+        if rel.startswith(PIXI_BOARD):
             return {"web"}
         if rel == "src/lib/appInit.ts" and reviewed_transition(
                 source, baseline, target, path, REVIEWED_COVER_PRELOAD_REMOVAL):
