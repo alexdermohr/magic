@@ -2,6 +2,31 @@
 
 Stand: 13.11.2026. Aktive Deckliste: [current.txt](current.txt). Budget unbegrenzt. Grundlage: die bereits in `main` integrierte Erstfassung aus PR #95. **Optimierung v2, ohne behauptete Testpartien.** Konkrete Alternativen und die Rückkehrmöglichkeiten für entfernte Karten stehen in [card-pool.md](card-pool.md).
 
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Plains | **Tundra** |
+| Swamp | **Badlands** |
+| Forest | **Savannah** |
+| Mountain | **Volcanic Island** |
+
+Zehn Fetchländer suchen schon Standardlandtypen, aber kein einziges Original-Dual war im Deck. Die vier Duals ersetzen einfarbige Standardländer und bringen je eine zweite Farbe.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 100,0 % | **100,0 %** |
+| Durchschnitt aller Zaubersprüche | 98,7 % | **99,1 %** |
+| Quellen Weiß / Blau / Schwarz / Rot / Grün | 24 / 23 / 23 / 23 / 23 | 25 / 25 / 23 / 24 / 23 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Als einziges Standardland bleibt Island. Hass auf Nichtstandardländer trifft das Deck härter, und nach einem gegnerischen Path to Exile findet es nur noch einmal ein Land. Der Farbgewinn ist klein.
+
+Game Changer unverändert.
+
 ## Grundidee und Zusammensetzung
 
 Das Deck bleibt eine **Myr-Artefaktmaschine**, keine generische Fünffarben-Goodstuff-Liste. Für Myr-Zauber produziert Urtet zusätzliche Myr-Spielsteine. Mana-Myr, Tokens, kontrolliertes Enttappen und zuverlässiger Kartennachschub finanzieren seine WUBRG-Aktivierung. Der Sieg kommt über Angriffe, +1/+1-Marken oder die wenigen bewusst beibehaltenen mehrteiligen Artefaktkombinationen.
