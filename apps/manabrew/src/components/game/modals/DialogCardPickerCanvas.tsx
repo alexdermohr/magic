@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTheme } from "@/hooks/useTheme";
 import { setCardSpriteTheme } from "@/pixi/CardSprite";
+import { useContextRebuild, withContextRebuild } from "@/pixi/contextRebuild";
 import { installPixiPatches } from "@/pixi/pixiPatches";
 import { DialogCardPickerScene, type DialogCardPickerSceneProps } from "./DialogCardPickerScene";
 
@@ -8,8 +9,9 @@ installPixiPatches();
 
 type DialogCardPickerCanvasProps = DialogCardPickerSceneProps;
 
-export function DialogCardPickerCanvas(props: DialogCardPickerCanvasProps) {
+function PickerSurface(props: DialogCardPickerCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { initFailed } = useContextRebuild(canvasRef);
   const sceneRef = useRef<DialogCardPickerScene | null>(null);
   const theme = useTheme();
   const [error, setError] = useState<string | null>(null);
@@ -26,14 +28,17 @@ export function DialogCardPickerCanvas(props: DialogCardPickerCanvasProps) {
   }, [theme]);
 
   useEffect(() => {
-    const scene = new DialogCardPickerScene(canvasRef.current!, latestProps.current, setError);
+    const scene = new DialogCardPickerScene(canvasRef.current!, latestProps.current, (message) => {
+      setError(message);
+      initFailed();
+    });
     sceneRef.current = scene;
     void scene.init();
     return () => {
       sceneRef.current = null;
       scene.destroy();
     };
-  }, []);
+  }, [initFailed]);
 
   return (
     <>
@@ -50,3 +55,5 @@ export function DialogCardPickerCanvas(props: DialogCardPickerCanvasProps) {
     </>
   );
 }
+
+export const DialogCardPickerCanvas = withContextRebuild(PickerSurface);
