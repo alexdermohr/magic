@@ -690,6 +690,29 @@ const pendingSetPrefetches = new Map<string, Promise<void>>();
 let setTexturePrefetchQueue = Promise.resolve();
 let setPrefetchGeneration = 0;
 
+const bitmapDecoders = new WeakMap<Texture, () => Promise<ImageBitmap | null>>();
+let bitmapRefreshGeneration = 0;
+
+/** WebKit can lose ImageBitmap pixels together with the WebGL context, so decode them again. */
+export async function refreshCardBitmaps(): Promise<void> {
+  const generation = ++bitmapRefreshGeneration;
+  for (const texture of [...textureCache.values()].reverse()) {
+    const bitmap = await bitmapDecoders
+      .get(texture)?.()
+      .catch(() => null);
+    if (!bitmap) continue;
+    if (texture.destroyed || texture.source.destroyed) {
+      bitmap.close();
+      continue;
+    }
+    const previous = texture.source.resource as ImageBitmap;
+    texture.source.resource = bitmap;
+    texture.source.update();
+    previous.close();
+    if (generation !== bitmapRefreshGeneration) return;
+  }
+}
+
 const getCachedTexture = (url: string): Texture | undefined => {
   const texture = textureCache.get(url);
   if (!texture || texture.destroyed || texture.source.destroyed) {
@@ -1081,15 +1104,14 @@ export const useScryfallStore = create<ScryfallState>()(
               typeof fetchImageBlobData === "function"
             ) {
               const blob = await fetchImageBlobData(targetUrl);
-              const bitmap = await decodeCardBlobOffThread(
-                blob,
-                variant === "full",
-                CARD_RADIUS / CARD_W,
-              );
+              const decode = () =>
+                decodeCardBlobOffThread(blob, variant === "full", CARD_RADIUS / CARD_W);
+              const bitmap = await decode();
               if (bitmap) {
                 const source = new ImageSource({ resource: bitmap });
-                source.once("destroy", () => bitmap.close());
+                source.once("destroy", () => (source.resource as ImageBitmap | null)?.close());
                 texture = new Texture({ source });
+                bitmapDecoders.set(texture, decode);
               }
             }
             if (!texture) {
