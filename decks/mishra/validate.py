@@ -128,6 +128,11 @@ def fetch_oracle(names: list[str]) -> dict[str, dict]:
     return cards
 
 
+def front_types(card: dict) -> str:
+    """Card types of the front face only; a transforming card is not a land slot."""
+    return card.get("type_line", "").split(" // ", 1)[0].split(" — ", 1)[0]
+
+
 def run_oracle(names: list[str]) -> None:
     cards = fetch_oracle(names)
     bad_legality = [
@@ -141,8 +146,8 @@ def run_oracle(names: list[str]) -> None:
     ]
     no_gc_flag = [n for n, card in cards.items() if "game_changer" not in card]
     gc = {n for n, card in cards.items() if card.get("game_changer") is True}
-    lands = [n for n, card in cards.items() if "Land" in card.get("type_line", "").split(" — ")[0]]
-    artifacts = [n for n, card in cards.items() if "Artifact" in card.get("type_line", "").split(" — ")[0]]
+    lands = [n for n, card in cards.items() if "Land" in front_types(card)]
+    artifacts = [n for n, card in cards.items() if "Artifact" in front_types(card)]
     assert_ok(not bad_legality, f"not Commander legal: {bad_legality}")
     assert_ok(not wrong_colors, f"outside Grixis: {wrong_colors}")
     assert_ok(not no_gc_flag, f"missing live game_changer flags: {no_gc_flag}")
