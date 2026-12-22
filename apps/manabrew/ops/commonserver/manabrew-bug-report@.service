@@ -7,5 +7,5 @@ StandardInput=socket
 StandardOutput=null
 UMask=0077
 NoNewPrivileges=yes
-RuntimeMaxSec=15
+RuntimeMaxSec=300
 MemoryMax=64M
