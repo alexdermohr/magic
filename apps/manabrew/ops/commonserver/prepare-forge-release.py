@@ -384,6 +384,9 @@ def impact(path, source=None, baseline=None, target=None):
             return {"native"}
         if rel == "scripts/build-forge-wasm.sh":
             return {"web", "webimage"}
+        # Only writes dist/personal-decks.json; neither engine build reads it.
+        if rel == "scripts/generate-ipad-personal-decks.py":
+            return {"web", "decks"}
         # This shared probe is explicitly run in BOTH build paths. A probe-only
         # change must rerun the web overlay tests, but does not change the
         # native runtime jar or OCI contents. Preserve its tested native image.
