@@ -54,6 +54,7 @@ import {
   FLOATER_LIFETIME_FRAMES,
   FLOATER_RISE_PER_FRAME,
   FPS_SAMPLE_INTERVAL_MS,
+  PIXI_TICKER_IDLE_FPS,
   STACK_SEED_TTL_MS,
   Z_STAGED_REGION,
   Z_COMBAT_GUEST,
@@ -2589,7 +2590,8 @@ export class BoardScene {
     if (ticker.deltaMS < 250) {
       this.perfSessionFrames += 1;
       this.perfSessionDelta += ticker.deltaMS;
-      if (ticker.deltaMS > 1000 / 45) this.perfJankFrames += 1;
+      if (ticker.deltaMS > 1000 / 45 && ticker.maxFPS > PIXI_TICKER_IDLE_FPS)
+        this.perfJankFrames += 1;
     }
     const fps = ticker.FPS;
     if (fps < this.perfMinFps) this.perfMinFps = fps;

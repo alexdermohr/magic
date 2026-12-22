@@ -1,5 +1,6 @@
 import { useImperativeHandle, useState, type Ref } from "react";
 import { boardDiagnostics } from "@/pixi/visibility";
+import { offlineLifecycleSummary } from "@/lib/offlineResumeDiagnostics";
 import { Button } from "@/components/ui/button";
 import { openExternal } from "@/lib/openExternal";
 import { Modal } from "./Modal";
@@ -17,6 +18,12 @@ const privateInbox = window.location.origin === "https://magic.commonthing.net";
 const NEW_ISSUE = "https://github.com/alexdermohr/magic/issues/new";
 const COPY_FAILED = "Could not copy. Select the report below and copy it manually.";
 
+// Chromium only; WebKit exposes no heap size to pages.
+function memoryUsage(): string | null {
+  const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+  return memory ? `JS heap ${Math.round(memory.usedJSHeapSize / 1048576)} MB` : null;
+}
+
 export function BugReportModal({
   ref,
   round,
@@ -30,16 +37,17 @@ export function BugReportModal({
   const [status, setStatus] = useState("");
   const [delivery, setDelivery] = useState<{
     id: string;
+    report: string;
     state: "sending" | "sent" | "retry";
   } | null>(null);
   const [snapshot, setSnapshot] = useState("");
   useImperativeHandle(
     ref,
     () => () => {
-      if (graphics && !delivery) setSnapshot("Round " + round + " · " + boardDiagnostics());
+      if (!delivery) setSnapshot(boardDiagnostics());
       setOpen(true);
     },
-    [graphics, delivery, round],
+    [delivery],
   );
 
   if (!open) return null;
@@ -55,8 +63,11 @@ export function BugReportModal({
     `ManaBrew ${__APP_BUILD_ID__}`,
     multiplayer ? "Multiplayer" : "Single player",
     `${players} players`,
-    graphics ? snapshot : `Final round: ${round}`,
+    graphics ? `Round ${round}` : `Final round: ${round}`,
     crashed ? "Engine crashed" : null,
+    snapshot,
+    offlineLifecycleSummary(),
+    memoryUsage(),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -67,8 +78,10 @@ export function BugReportModal({
 
   async function send() {
     if (!privateInbox || empty || locked) return;
+    // A retry must resend the exact text: the inbox rejects a known ID with other text.
     const id = delivery?.id ?? crypto.randomUUID();
-    setDelivery({ id, state: "sending" });
+    const body = delivery?.report ?? report;
+    setDelivery({ id, report: body, state: "sending" });
     setStatus("");
     try {
       const response = await fetch("/__bug-report", {
@@ -78,18 +91,18 @@ export function BugReportModal({
         redirect: "error",
         referrerPolicy: "origin",
         headers: { "Content-Type": "text/plain;charset=UTF-8", "X-Report-Id": id },
-        body: report,
+        body,
         signal: AbortSignal.timeout(15000),
       });
       if ((response.status === 201 || response.status === 200) && (await response.text()) === id) {
-        setDelivery({ id, state: "sent" });
+        setDelivery({ id, report: body, state: "sent" });
         return;
       }
       if (response.status === 401) setStatus("Sign in to ManaBrew again before retrying.");
     } catch {
       // A lost response can follow a successful write. Reuse this ID on retry.
     }
-    setDelivery({ id, state: "retry" });
+    setDelivery({ id, report: body, state: "retry" });
   }
 
   async function copy() {
