@@ -1,10 +1,16 @@
 
 # Erweiterter Kreis – Mishra, Eminent One (Bracket 3)
 
-**Stand:** 20. November 2026 · **Verbindliche aktive Liste:** [current.txt](current.txt) · [Analyse](analysis.md) · [Ersetzbarkeitsmatrix](replaceability.md). Historische Commit-Verweise betreffen nur frühere Fassungen.
+**Stand:** 22. Dezember 2026 · **Verbindliche aktive Liste:** [current.txt](current.txt) · [Analyse](analysis.md) · [Ersetzbarkeitsmatrix](replaceability.md). Historische Commit-Verweise betreffen nur frühere Fassungen.
 
 
-## Aktueller Tausch: Mana Vault und Manifold Key entfernt (20.11.2026)
+## Aktueller Tausch: Kartennachschub und Schutz (22.12.2026)
+
+Raus: Moonsnare Prototype, Strionic Resonator, An Offer You Can't Refuse, Drossforge Bridge. Rein: The Everflowing Well, Fateful Discovery, Fierce Guardianship (alle bisher B) und Mistvault Bridge. Mox Opal und Mishra's Workshop sind seit dem Clash-Update vom 14.12.2026 draußen und hier nachgetragen.
+
+**Aktuelle Bilanz:** 52 historische Cuts (A) + 95 weitere Alternativen (B) = 147 ausgeschlossene Karten.
+
+## Vorangegangener Tausch: Mana Vault und Manifold Key entfernt (20.11.2026)
 
 **Aktive B3-Liste:** Mana Vault und Manifold Key verlassen [current.txt](current.txt). Mystic Forge (bisher B) und Whir of Invention (bisher A) kommen hinzu. Ohne Vault verliert Key die stärkste Untap-Synergie, bleibt aber für Resonator/Effigy und unblockbare Nautiloid-Warforms grundsätzlich nützlich. Whir bietet stattdessen einen echten Artefakt-Feldtutor; Forge erlaubt wiederkehrenden Zugriff auf Artefakte von oben, nicht aber Vaults Frühmana. Top + Forge + Kostenreduzierer können eine Drei-Karten-Draw-Schleife bilden.
 
@@ -91,11 +97,11 @@ Der **Erweiterte Kreis** ist die zentrale Warteliste/Archiv für Mishra-B3-Karte
 3. `replaceability.md` betrifft nur die 100 **aktuellen** Karten; der Erweiterte Kreis verwaltet die Alternativen. Bei neuen Reviews beide Dateien auf die neue aktive `current.txt` synchronisieren.
 4. Historische Ausschlüsse sind **keine ewigen Verbote**, außer wenn sie wie Sundial (Manabrew-Probleme), Coveted Jewel (Kontrollverlust) oder Kreaturenwipes ausdrücklich unerwünscht sind. Auch sie bleiben hier dokumentiert, falls sich Rahmenbedingungen ändern.
 
-**Vollständigkeit der historisch geführten B3-Karten (aktueller Inventarstand):** Die **100 aktuell aktiven** Karten in [current.txt](current.txt) und **46 verschiedene derzeit gestrichene Karten** aus Abschnitt A ergeben **146 unterschiedliche jemals aktiv geführte B3-Kartennamen**. Abschnitt B enthält **98 weitere derzeit nicht aufgenommene Alternativen**. Damit umfasst der erweiterte Kreis **46 + 98 = 144 eindeutig ausgeschlossene Kartennamen**, ohne Überschneidung zur aktiven Liste; insgesamt sind **244 unterschiedliche Namen** in Deck und erweitertem Kreis dokumentiert. Dies ist eine nachprüfbare Inventur, nicht der gesamte Magic-Kartenkatalog.
+**Vollständigkeit der historisch geführten B3-Karten (aktueller Inventarstand):** Die **100 aktuell aktiven** Karten in [current.txt](current.txt) und **52 verschiedene derzeit gestrichene Karten** aus Abschnitt A ergeben **152 unterschiedliche jemals aktiv geführte B3-Kartennamen**. Abschnitt B enthält **95 weitere derzeit nicht aufgenommene Alternativen**. Damit umfasst der erweiterte Kreis **52 + 95 = 147 eindeutig ausgeschlossene Kartennamen**, ohne Überschneidung zur aktiven Liste; insgesamt sind **247 unterschiedliche Namen** in Deck und erweitertem Kreis dokumentiert. Dies ist eine nachprüfbare Inventur, nicht der gesamte Magic-Kartenkatalog.
 
 Legende: **Rückkehr möglich** = sinnvoller künftiger Test; **historisch gestrichen** = bisher kein überzeugender Mehrwert; **metagameabhängig** = nur bei passendem Umfeld; **bewusst draußen** = scheidet unter heutigen Bedingungen aus. Bei Alternativen: **hoher Testwert**, **weiterer Kandidat**, **niedrige Priorität**, **bewusst draußen**.
 
-## A. Früher in Mishra B3, jetzt gestrichen (46)
+## A. Früher in Mishra B3, jetzt gestrichen (52)
 
 | Karte | Aktuelle Einstufung | Grund für Streichung / mögliche Neubewertung |
 |---|---|---|
@@ -145,12 +151,17 @@ Legende: **Rückkehr möglich** = sinnvoller künftiger Test; **historisch gestr
 | **Treasure Vault** | Rückkehr möglich | Artefaktland mit spätem Treasure-Mana-Sink, produziert früh nur farblos. |
 | **Bolas's Citadel** | am 12.10.2026 ersetzt | {3}{B}{B}{B}-Artefakt und Game Changer, konnte über Arcum oder Welder starke Topdeck-Zauberketten erzeugen. Ohne Reservoir fehlen aber ein zuverlässiger Lebensgewinn und ein sofortiger Abschluss; regulär Triple-Schwarz und hoher Lebensverbrauch. Durch **Memory Jar** ersetzt; erneute Aufnahme nur bei bewiesener höherer Nettoleistung. |
 | **Buried Ruin** | am 12.10.2026 ersetzt | Farbloses Land mit einmaliger Rückholung einer Artefaktkarte aus dem Friedhof gegen {2}, {T} und Selbstopfer. **Mishra's Workshop** gewährt stattdessen wesentlich mehr Tempo beim Wirken von Artefaktzaubern, kann jedoch keinerlei Nichtartefaktzauber und keine Aktivierungen bezahlen. Rückkehr bei fehlender Recursion oder zu starkem Farblos-Landslot. |
+| **Moonsnare Prototype** | am 22.12.2026 ersetzt | Kam erst mit dem Clash-Update für Mox Opal. Ein Mana, muss für {C} aber ein weiteres Artefakt tappen. **Rückkehr:** wenn das Mana zu langsam wird oder ein drittes Saga-Ziel fehlt. |
+| **Strionic Resonator** | am 22.12.2026 ersetzt | Zusätzlicher Mishra-Auslöser für {2} pro Zug. Bildet mit Mishra und Ashnod's Altar eine Endlosschleife. **Rückkehr:** wenn mehr Auslöser wichtiger sind als Karten und die Schleife gewollt ist. |
+| **An Offer You Can't Refuse** | am 22.12.2026 ersetzt | Ein-Mana-Konter, schenkt dem Gegner aber zwei Treasures. **Rückkehr:** wenn der Game-Changer-Platz von Fierce Guardianship anders gebraucht wird. |
+| **Drossforge Bridge** | am 22.12.2026 ersetzt | B/R-Artefaktland; Mistvault Bridge liefert stattdessen Blau. **Rückkehr:** wenn Rot häufiger fehlt als Blau. |
+| **Mox Opal** | am 14.12.2026 ersetzt | Permanent Fast Mana, in Bracket 3 nicht mehr erlaubt. |
+| **Mishra's Workshop** | am 14.12.2026 ersetzt | Permanent Fast Mana, in Bracket 3 nicht mehr erlaubt. |
 
-## B. Konkret geprüft, aber nicht Teil der aktuellen B3-Liste (99)
+## B. Konkret geprüft, aber nicht Teil der aktuellen B3-Liste (95)
 
 | Karte | Priorität | Grund für Nichtaufnahme / mögliche Rückkehr |
 |---|---|---|
-| **Fateful Discovery** | hoher Testwert | Zieht bei jedem Artefakt-ETB inklusive Warforms/Maps. **Gegenargument für Aufnahme:** UU und fünf Mana, Konkurrenz zu Jhoira, Mystic Remora und Mephitic Draught; nach der Streichung von Rhystic Study als möglicher Draw-Nachschub sogar interessanter, aber weiterhin mit Mana Value fünf und {U}{U}. **Rückkehr:** wenn viele gleichzeitige Artefakt-ETBs regelmäßig verfügbar sind und Jhoiras Cast-Draw nachweisbar schwächer ist. |
 | **Repurposing Bay** | hoher Testwert | Wiederholbarer Feld-Tutor: benötigt Opfer, Sorcery-Timing und **genau einen um 1 höheren Manawert** (kein beliebiges Ziel). **Gegenargument für Aufnahme:** Arcum, Whir, Demonic Tutor und Engineer decken Tutoring bereits ab. **Rückkehr:** nur bei dokumentierter brauchbarer MV-Kurve und gewinnenden Tutor-Sequenzen. |
 | **Shuri, Wakandan Inventor** | hoher Testwert | Zweimana-Artefaktkostenreduktion und **nur bis Zugende** wirksames Umkopieren eines liegenden Artefakts für {1}, Tap **nur als Hexerei**; das Umkopieren ist **kein ETB**. **Gegenargument:** Shuri ist selbst kein Artefakt, Etherium Sculptor stärkt Metalcraft/Affinity. **Rückkehr:** wenn ein konkreter permanenter Kopiernutzen einen bestehenden Reducer ersetzt. |
 | **Soul-Guide Lantern** | hoher Testwert | Einmana-Urza's-Saga-Ziel mit gegnerweitem Friedhofsexil oder Draw. **Gegenargument für Aufnahme:** Nautiloid Ship exiliert bereits einen Friedhof und jeder Slot kostet wiederholbaren Wert; Lantern ist nicht dieselbe Warform-Reanimation. **Rückkehr:** graveyardlastiges Umfeld oder Manabrew-Fehler beim Ship. |
@@ -187,7 +198,6 @@ Legende: **Rückkehr möglich** = sinnvoller künftiger Test; **historisch gestr
 | **Tezzeret, Betrayer of Flesh** | weiterer Kandidat | Senkt erste Artefakt-Aktivierung je Zug und filtert Hand, verlangt UU und Planeswalker-Schutz. |
 | **The Reality Chip** | weiterer Kandidat | Topdeck-Cast bei Reconfigure auf eine Kreatur, braucht Equipment-Setup. |
 | **The Stasis Coffin** | weiterer Kandidat | Kurzzeitiger Schutz vor allem für den Spieler, kostet drei plus zwei und Exil. |
-| **The Everflowing Well** | weiterer Kandidat | Legendäres {2}{U}-Artefakt mit ETB Mill 2 und Draw 2, auch kopierbar mit Mishra; bei Descend 8 wird es zum Artefaktland The Myriad Pools mit weiterer Kopierfunktion. **Gegenargument:** teurer als Mephitic Draught, transformiert vom ETB-Draw weg, und die doppelseitige Manabrew-Unterstützung ist nicht nachgewiesen. **Rückkehr:** Wenn die Transform-/Kopiermechanik im Spiel tatsächlich funktioniert und mehr Wert als Draught bringt. |
 | **Thopter Spy Network** | weiterer Kandidat | Langsame, wiederholbare Thopter und Combat-Draw, vier Mana. |
 | **Trading Post** | weiterer Kandidat | Vielfältiges Opfer, Rückholen und Kartenziehen, aber vier Mana und Tap-Aktivierungen. |
 | **Transmute Artifact** | weiterer Kandidat | Sucht beliebiges Artefakt aus dem Deck unter Opfern und möglicher Manadifferenzzahlung, UU. |
@@ -234,7 +244,6 @@ Legende: **Rückkehr möglich** = sinnvoller künftiger Test; **historisch gestr
 | **Wondrous Crucible** | niedrige Priorität | Ward 2 für Permanents und zufällige kostenlose GY-Kopie, sieben Mana. |
 | **Chrome Mox** | bewusst draußen | Weitere Game-Changer-Karte, würde ohne GC-Tausch Bracket 3 verlassen; kostet Imprint-Handkarte. |
 | **Dance of the Manse** | bewusst draußen | Weiße Farbidentität außerhalb von Mishras Grixis, nicht Commander-legal in dieser Liste. |
-| **Fierce Guardianship** | bewusst draußen | Starker kostenloser Counter, als zusätzlicher Game Changer würde 3er-Grenze überschreiten. |
 | **Gonti's Aether Heart** | bewusst draußen | Kann mit Warform-ETBs Extraschritte/Züge ermöglichen; Extra-Turn-Loops unerwünscht in B3. |
 | **Karn's Sylex** | bewusst draußen | Globaler Boardwipe; widerspricht dem gewünschten Deck ohne Kreaturenwipes. |
 | **Mox Diamond** | bewusst draußen | Weitere Game-Changer-Karte, würde ohne GC-Tausch Bracket 3 verlassen; braucht Landabwurf. |
@@ -251,9 +260,9 @@ Legende: **Rückkehr möglich** = sinnvoller künftiger Test; **historisch gestr
 
 ## Gegenwärtige Testreihenfolge (nicht automatisch eingebaut)
 
-Für spätere Tests verdienen **The Master, Multiplied**, **Repurposing Bay**, **Soul-Guide Lantern**, **Fateful Discovery**, **Shuri, Wakandan Inventor** und **The Mycosynth Gardens** eine spätere gezielte Gegenprobe.
+Für spätere Tests verdienen **The Master, Multiplied**, **Repurposing Bay**, **Soul-Guide Lantern**, **Shuri, Wakandan Inventor** und **The Mycosynth Gardens** eine spätere gezielte Gegenprobe.
 
-Dabei weiterhin beachten: keine zusätzlichen Kreaturenwipes; Sundial erst bei funktionierender Manabrew-Implementierung; keine riskanten Kontrollübergaben wie Coveted Jewel/Wishclaw; die drei Game-Changer-Plätze sind derzeit **Demonic Tutor, Mana Vault und Mishra's Workshop**. Bolas's Citadel und The One Ring bleiben ausgeschlossen. Karten mit Game-Changer-Einstufung dürfen nicht einfach als vierter Slot übernommen werden. Nicht-Grixis-Karten wie Dance of the Manse bleiben für Mishra unzulässig.
+Dabei weiterhin beachten: keine zusätzlichen Kreaturenwipes; Sundial erst bei funktionierender Manabrew-Implementierung; keine riskanten Kontrollübergaben wie Coveted Jewel/Wishclaw; die drei Game-Changer-Plätze sind derzeit **Demonic Tutor, Mana Drain und Fierce Guardianship**. Bolas's Citadel und The One Ring bleiben ausgeschlossen. Karten mit Game-Changer-Einstufung dürfen nicht einfach als vierter Slot übernommen werden. Nicht-Grixis-Karten wie Dance of the Manse bleiben für Mishra unzulässig.
 
 ## Quellen und Nachvollziehbarkeit
 

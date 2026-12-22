@@ -1,14 +1,60 @@
 # Mishra, Eminent One — einzige gepflegte Bracket-3-Fassung
 
-**Stand:** 2026-11-20
+**Stand:** 2026-12-22
 
 **Verbindliche B3-Liste:** [current.txt](current.txt)
 
 **Ersetzbarkeitsmatrix (100 aktuelle Einzelurteile und dokumentierte historische Tauschhypothesen):** [replaceability.md](replaceability.md)
-**Erweiterter Kreis (45 historische Cuts, 99 zurückgestellte Karten):** [erweiterter-kreis.md](erweiterter-kreis.md)
+**Erweiterter Kreis (52 historische Cuts, 95 zurückgestellte Karten):** [erweiterter-kreis.md](erweiterter-kreis.md)
 
 
-## Aktuelle Optimierung: Mystic Forge und Whir of Invention (20.11.2026)
+## Aktuelle Optimierung: Kartennachschub und Schutz (22.12.2026)
+
+Alex hat um die Optimierung gebeten; die Kartenauswahl stammt von Claude.
+
+| Raus | Rein | Gewinn | Preis |
+|---|---|---|---|
+| **Moonsnare Prototype** | **The Everflowing Well** | Billiges Kopierziel: jede Warform zieht zwei Karten. Die zwei gemillten Karten füttern Welder, Emry und Mishra, Tamer. | Eine Manaquelle und ein Suchziel für Urza's Saga weniger. Ab acht bleibenden Karten im Friedhof wird der Well im Versorgungssegment zum Land und ist kein Zieh-Ziel mehr. |
+| **Strionic Resonator** | **Fateful Discovery** | Zieht bei jedem eigenen Artefakt, das ins Spiel kommt, auch bei Warforms, Maps, Treasures und Artefaktländern. | Fünf Mana mit {U}{U}, kein Artefakt. Der zusätzliche Mishra-Auslöser für {2} entfällt. |
+| **An Offer You Can't Refuse** | **Fierce Guardianship** | Kostenloser Schutz, sobald ein Commander liegt, auch im Zug, in dem Mishra das ganze Mana kostet. Keine Treasures für den Gegner. | Ohne Commander drei Mana statt einem. Belegt den dritten Game-Changer-Platz. |
+| **Drossforge Bridge** (B/R) | **Mistvault Bridge** (U/B) | Blau ist die meistgefragte Farbe des Decks. | Eine rote Quelle weniger. |
+
+### Ausgangslage
+
+- Seit der Policy vom 14.12.2026 ist **Mana Drain** ein Game Changer. Mit Demonic Tutor waren damit zwei von drei Plätzen belegt. Fierce Guardianship war bisher nur wegen der Dreiergrenze ausgeschlossen.
+- Mishra braucht ein lohnendes Kopierziel, wenn er liegt. In der Simulation fehlte es beim ersten Kampf in gut der Hälfte der Spiele.
+- Mishra + Strionic Resonator + Ashnod's Altar ist eine Endlosschleife aus dem Commander und nur zwei Karten. Mit Fateful Discovery würde sie zusätzlich beliebig viele Karten ziehen. Ohne den Resonator entfällt sie.
+
+### Zahlen
+
+Goldfish-Simulation, je 40.000 Spiele über acht Züge, ohne Gegner:
+
+| | Vorher | Nachher |
+|---|---:|---:|
+| Zusätzlich gezogene Karten | 7,8 | **10,7** |
+| Lohnendes Kopierziel im ersten Mishra-Kampf | 45 % | **51 %** |
+| Mishra spätestens in Zug 5 | 86,0 % | 85,1 % |
+
+Das Modell prüft keine Farben, kein Removal und keine Konter. Es kennt weder Rekursion noch Scrap Trawler und sagt nichts über Fierce Guardianship oder den Landtausch. Das Umklappen des Well ist enthalten. Der Kartenzuwachs ist eine Modellzahl, keine gemessene Siegquote.
+
+### Geprüft und verworfen
+
+- **Jhoira raus für Discovery:** bringt in der Simulation nur rund 0,8 statt 1,6 Karten, weil Jhoira selbst viel zieht.
+- **Experimental Synthesizer oder Elsewhere Flask für das Prototype:** ein Kopierziel mehr, aber deutlich weniger Karten als der Well.
+- **Thoughtcast für Scrap Trawler:** im Modell etwas besser, aber der Trawler ist dort nicht abgebildet. Er bleibt.
+- **The Master, Multiplied:** hält Warforms dauerhaft, kostet aber sechs Mana und ist in Manabrew ungetestet. Weiter der nächste Testkandidat.
+- **Rhystic Study als dritter Game Changer:** auf früheren Wunsch von Alex entfernt und deshalb nicht zurückgeholt.
+
+### Grenzen
+
+- Neue Drei-Karten-Schleife: Fateful Discovery + Sensei's Divining Top + Etherium Sculptor oder Enthusiastic Mechanaut zieht beliebig viele Karten. Sie steht neben der bekannten Schleife mit Mystic Forge und sollte vor dem Spiel genannt werden. Discovery zieht verpflichtend; bei kleiner Bibliothek ist das ein Risiko.
+- 100 Karten, 35 Länder, 47 Artefaktkarten, 11 benannte Mana-Artefakte, drei Game Changer (Demonic Tutor, Mana Drain, Fierce Guardianship), kein Permanent Fast Mana, keine namentlich gebannte Karte laut Repo-Policy vom 14.12.2026.
+- Kartentexte und Farben stammen aus den Forge-Kartendaten. Scryfall und Commander Spellbook waren nicht erreichbar, Testpartien gibt es nicht.
+- Die Begleitdateien standen noch auf dem 20.11.2026. Sie sind jetzt auch auf den Clash-Stand vom 14.12.2026 nachgezogen (Mox Opal und Mishra's Workshop raus).
+
+---
+
+## Vorangegangene Optimierung: Mystic Forge und Whir of Invention (20.11.2026)
 
 **Verbindlicher Nutzerwunsch:** **Mana Vault → Mystic Forge**, **Manifold Key → Whir of Invention**. Beide abgegebenen Artefakte sind aus [current.txt](current.txt) entfernt. Lightning Greaves, Sensei's Divining Top, Sculpting Steel, Brudiclad, Ashnod's Altar, Nautiloid Ship und Spine of Ish Sah bleiben.
 

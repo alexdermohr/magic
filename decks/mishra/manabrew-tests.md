@@ -2,7 +2,16 @@
 
 **Stand:** 13.10.2026 · **Eingangsrevision früherer A–C-Tests:** [`52899aa`](https://github.com/alexdermohr/magic/commit/52899aa979e11b8365fff0a90af5e297a0061f31) · **jetzt maßgebliche aktive Liste:** [current.txt](current.txt). Aktive neue Karten: Thousand-Year Elixir, Mephitic Draught, Tezzeret, Master of the Bridge sowie Game Changer Mana Vault und Mishra's Workshop, plus die nicht-GC Memory Jar. Nicht aktive frühere Karten: Thought Monitor, Chromatic Lantern, Reckless Fireweaver, Rhystic Study und Cyclonic Rift.
 
-## H – Neuer Diabolic-Intent-Tausch (13.10.2026; aktuelle Liste)
+## I – Neue Karten vom 22.12.2026 (aktuelle Liste)
+
+**Status I1–I4: NICHT AUSGEFÜHRT.** Erwartung nach Kartentext:
+
+1. **I1 – Well-Warform:** Mishra kopiert The Everflowing Well. Erwartung: zwei Karten millen, dann zwei ziehen; die Legendenregel greift nicht, weil die Kopie Mishra's Warform heißt.
+2. **I2 – Well klappt um:** Mit acht bleibenden Karten im Friedhof wird das Original im eigenen Versorgungssegment zu The Myriad Pools.
+3. **I3 – Fateful Discovery:** Warform, Map, Treasure und Artefaktland lösen je einmal aus.
+4. **I4 – Fierce Guardianship:** kostenlos, solange Mishra liegt; sonst {2}{U}.
+
+## H – Diabolic-Intent-Tausch (13.10.2026)
 
 **Testvoraussetzung:** In [current.txt](current.txt) steht **Diabolic Intent** anstelle von Marionette Apprentice. **Determined Iteration, Mishra, Ashnod's Altar und Brudiclad bleiben aktiv.** Der Austausch ist legal; **H1–H5: NICHT AUSGEFÜHRT** in Manabrew.
 

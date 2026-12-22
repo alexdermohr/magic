@@ -33,9 +33,9 @@
 1 Mishra, Tamer of Mak Fawa
 1 Ashnod's Altar
 1 Idol of Oblivion
-1 Strionic Resonator
+1 Fateful Discovery
 1 Spine of Ish Sah
-1 Moonsnare Prototype
+1 The Everflowing Well
 1 Mephitic Draught
 1 Panharmonicon
 1 Scrap Trawler
@@ -51,7 +51,7 @@
 1 Memory Jar
 1 Whir of Invention
 1 Mana Drain
-1 An Offer You Can't Refuse
+1 Fierce Guardianship
 1 Chaos Warp
 1 Deflecting Swat
 1 Deadly Rollick
@@ -76,7 +76,7 @@
 1 Flooded Strand
 1 Marsh Flats
 1 Academy Ruins
-1 Drossforge Bridge
+1 Mistvault Bridge
 1 Inventors' Fair
 1 Urza's Saga
 1 Otawara, Soaring City
