@@ -137,7 +137,11 @@ export function writeDeckStorage(name: string, json: string): void {
   localStorage.setItem(name, compact);
 }
 
-type Artwork = { uris?: { normal?: string; art_crop?: string }; backFace?: Artwork };
+type Artwork = {
+  identity?: Record<string, unknown>;
+  uris?: { normal?: string; art_crop?: string };
+  backFace?: Artwork;
+};
 type CatalogDeck = Record<string, unknown> & {
   name: string;
   cards: Artwork[];
@@ -145,6 +149,7 @@ type CatalogDeck = Record<string, unknown> & {
   editor?: { version: number; tags: unknown[]; layouts: unknown[] };
 };
 type LocalEntry = { id: string; deck: CatalogDeck; savedAt: number; accountDeckId?: string };
+type CatalogEntry = LocalEntry & { slug: string; sourceHash: string; previousLists?: string[] };
 type DeckManifest = { version: string; files: { url: string; bytes: number; sha256: string }[] };
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>) {
@@ -226,6 +231,56 @@ function normalizeLegacyArtwork(currentDeck: CatalogDeck, generatedDeck: Catalog
   return corrected ? normalized : null;
 }
 
+const LOCAL_COPY_SUFFIX = / \((?:local|lokal)\)$/;
+const CATALOG_DECK_FIELDS = new Set([
+  "name",
+  "description",
+  "format",
+  "cards",
+  "commanders",
+  "coverCardName",
+  "version",
+]);
+const CATALOG_IDENTITY_FIELDS = new Set(["id", "name", "setCode", "cardNumber", "oracleId"]);
+
+function isEmptyValue(value: unknown): boolean {
+  return !value || (typeof value === "object" && Object.values(value).every(isEmptyValue));
+}
+
+// generate-ipad-personal-decks.py writes previousLists with this same hash.
+async function deckListHash(deck: CatalogDeck) {
+  const lines = (["commanders", "cards"] as const).flatMap((section) =>
+    (deck[section] ?? []).map(({ identity }) =>
+      [section, identity?.name, identity?.setCode, identity?.cardNumber].join("\t"),
+    ),
+  );
+  return sha256(new TextEncoder().encode(JSON.stringify(lines.sort())));
+}
+
+async function isUneditedCopy(copy: CatalogDeck, { deck, previousLists = [] }: CatalogEntry) {
+  const editor = copy.editor;
+  const customized =
+    copy.name.replace(LOCAL_COPY_SUFFIX, "") !== deck.name ||
+    copy.description !== deck.description ||
+    copy.format !== deck.format ||
+    copy.coverCardName !== deck.coverCardName ||
+    (editor && !isEmptyValue({ ...editor, version: undefined })) ||
+    Object.entries(copy).some(
+      ([field, value]) =>
+        field !== "editor" && !CATALOG_DECK_FIELDS.has(field) && !isEmptyValue(value),
+    ) ||
+    [...(copy.cards ?? []), ...(copy.commanders ?? [])].some(
+      ({ identity }) =>
+        !identity ||
+        Object.entries(identity).some(
+          ([field, value]) => !CATALOG_IDENTITY_FIELDS.has(field) && !isEmptyValue(value),
+        ),
+    );
+  if (customized) return false;
+  const list = await deckListHash(copy);
+  return list === (await deckListHash(deck)) || previousLists.includes(list);
+}
+
 async function loadPersonalCatalog(manifest: DeckManifest) {
   const files = manifest.files.filter((file) => file.url === "/personal-decks.json");
   if (files.length !== 1 || !manifest.version)
@@ -237,7 +292,7 @@ async function loadPersonalCatalog(manifest: DeckManifest) {
   if (bytes.length !== file.bytes || (await sha256(bytes)) !== file.sha256) {
     throw new Error("Deckdatei passt nicht zur Version.");
   }
-  const { decks }: { decks: (LocalEntry & { slug: string; sourceHash: string })[] } = JSON.parse(
+  const { decks }: { decks: CatalogEntry[] } = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(bytes),
   );
   if (!Array.isArray(decks) || !decks.length) throw new Error("Deckdatei ist leer.");
@@ -300,7 +355,17 @@ export async function syncPersonalDecks(
   let added = 0,
     updated = 0,
     preserved = 0;
-  for (const { id, deck, savedAt, sourceHash } of decks) {
+  const duplicates = new Set<LocalEntry>();
+  const isDuplicate = async (entry: LocalEntry, catalog: CatalogEntry) =>
+    entry.id !== persisted.state.currentDeckId && (await isUneditedCopy(entry.deck, catalog));
+  for (const entry of saved) {
+    if (!entry.id.startsWith("local-github:") || entry.accountDeckId) continue;
+    const name = entry.deck.name.replace(LOCAL_COPY_SUFFIX, "");
+    const catalog = decks.find(({ deck }) => deck.name === name);
+    if (catalog && (await isDuplicate(entry, catalog))) duplicates.add(entry);
+  }
+  for (const catalog of decks) {
+    const { id, deck, savedAt, sourceHash } = catalog;
     const expected = await deckHash(deck);
     baselines[id] = { sourceHash, deckHash: expected };
     const indices = byId.get(id) ?? [];
@@ -322,6 +387,13 @@ export async function syncPersonalDecks(
         next[index] = { ...current, deck, savedAt };
         found = true;
         updated++;
+      } else if (await isDuplicate(current, catalog)) {
+        if (found) duplicates.add(current);
+        else {
+          next[index] = { ...current, deck, savedAt };
+          found = true;
+          updated++;
+        }
       } else {
         const localId = "local-github:" + crypto.randomUUID();
         next[index] = {
@@ -342,19 +414,21 @@ export async function syncPersonalDecks(
       added++;
     }
   }
+  const kept = next.filter((entry) => !duplicates.has(entry));
+  const removed = duplicates.size;
   const write = () => {
     if (localStorage.getItem(key) !== before || localStorage.getItem(baselineKey) !== baselineRaw)
       throw new Error("Deckspeicher wurde zwischenzeitlich geändert.");
-    if (added || updated || preserved) {
-      persisted.state.savedDecks = next;
+    if (added || updated || preserved || removed) {
+      persisted.state.savedDecks = kept;
       writeDeckStorage(key, JSON.stringify(persisted));
     }
   };
-  if (commit) commit(next, write, !!(added || updated || preserved));
+  if (commit) commit(kept, write, !!(added || updated || preserved || removed));
   else write();
   const after = JSON.stringify(baselines);
   if (baselineRaw !== after) localStorage.setItem(baselineKey, after);
   if (localStorage.getItem("manabrew-ipad-imported-version") !== manifest.version)
     localStorage.setItem("manabrew-ipad-imported-version", manifest.version);
-  return { count: decks.length, added, updated, preserved, total: next.length };
+  return { count: decks.length, added, updated, preserved, removed, total: kept.length };
 }

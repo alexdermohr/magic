@@ -71,13 +71,14 @@ function usePersonalDeckSync(route: string | null) {
           setMessage("Decks unavailable. Finish any edits and try again.");
           return;
         }
-        const { count, added, updated, preserved } = result;
+        const { count, added, updated, preserved, removed } = result;
         setMessage(
           [
             `${count} GitHub decks verified`,
             added && `${added} added`,
             updated && `${updated} updated`,
             preserved && `${preserved} local copies kept`,
+            removed && `${removed} unedited duplicates removed`,
           ]
             .filter(Boolean)
             .join(" · "),
