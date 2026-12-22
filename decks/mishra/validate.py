@@ -12,16 +12,16 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-EXPECTED_GC = {"Demonic Tutor", "Mishra's Workshop"}
-REQUIRED_CURRENT = {"Brudiclad, Telchor Engineer", "Ashnod's Altar", "Determined Iteration", "Diabolic Intent", "Mystic Forge", "Whir of Invention", "Machine God's Effigy", "Lightning Greaves", "Sculpting Steel", "Sensei's Divining Top", "Nautiloid Ship", "Memory Jar", "Mishra's Workshop"}
-FORBIDDEN_CURRENT = {"Aetherflux Reservoir", "Krark-Clan Ironworks", "Lich's Relic", "Bolas's Citadel", "The One Ring", "Buried Ruin", "Marionette Apprentice", "Copy Artifact", "Demonic Junker", "Mana Vault", "Manifold Key"}
+EXPECTED_GC = {"Demonic Tutor", "Mana Drain", "Fierce Guardianship"}
+REQUIRED_CURRENT = {"Brudiclad, Telchor Engineer", "Ashnod's Altar", "Determined Iteration", "Diabolic Intent", "Mystic Forge", "Whir of Invention", "Machine God's Effigy", "Lightning Greaves", "Sculpting Steel", "Sensei's Divining Top", "Nautiloid Ship", "Memory Jar"}
+FORBIDDEN_CURRENT = {"Aetherflux Reservoir", "Krark-Clan Ironworks", "Lich's Relic", "Bolas's Citadel", "The One Ring", "Buried Ruin", "Marionette Apprentice", "Copy Artifact", "Demonic Junker", "Mana Vault", "Manifold Key", "Mox Opal", "Mishra's Workshop"}
 # Explicitly excluded sweepers from erweiterter-kreis.md; not an exhaustive semantic wipe classifier.
 EXPLICITLY_EXCLUDED_WIPES = {"Blasphemous Act", "The Meathook Massacre", "Karn's Sylex", "Toxic Deluge", "Nevinyrral's Disk"}
 EXPECTED_ROCKS = {
     "Sol Ring", "Arcane Signet", "Fellwar Stone",
     "Dimir Signet", "Izzet Signet", "Rakdos Signet",
     "Talisman of Dominance", "Talisman of Creativity", "Talisman of Indulgence",
-    "Mind Stone", "Liquimetal Torque", "Mox Opal",
+    "Mind Stone", "Liquimetal Torque",
 }
 USER_AGENT = "MishraB3Validator/1.0 (https://github.com/alexdermohr/magic)"
 
@@ -65,11 +65,11 @@ def names_and_docs() -> list[str]:
     pattern = r"^\|\s*\*\*(.*?)\*\*\s*\|"
     historic = re.findall(pattern, section_a, re.MULTILINE)
     alternatives = re.findall(pattern, section_b, re.MULTILINE)
-    assert_ok(len(historic) == 46, f"expected 46 historical cuts, found {len(historic)}")
-    assert_ok(len(alternatives) == 98, f"expected 98 external candidates, found {len(alternatives)}")
+    assert_ok(len(historic) == 53, f"expected 53 historical cuts, found {len(historic)}")
+    assert_ok(len(alternatives) == 95, f"expected 95 external candidates, found {len(alternatives)}")
     outside = historic + alternatives
-    assert_ok(len(outside) == 144 and len(set(outside)) == 144,
-              "extended circle must contain 144 unique excluded names")
+    assert_ok(len(outside) == 148 and len(set(outside)) == 148,
+              "extended circle must contain 148 unique excluded names")
     assert_ok(not (set(outside) & set(names)), "excluded card still active")
     completeness = next(
         (line for line in extra.splitlines()
@@ -87,7 +87,7 @@ def names_and_docs() -> list[str]:
     assert_ok(EXPECTED_GC.issubset(set(names)), "required Game Changer removed")
     assert_ok(REQUIRED_CURRENT.issubset(set(names)), "required Mishra core plus Key/Effigy/Greaves/Sculpting Steel package missing")
     assert_ok(not (FORBIDDEN_CURRENT & set(names)), "rejected or newly removed Mishra card present")
-    assert_ok(EXPECTED_ROCKS.issubset(set(names)), "one of 13 required mana artifacts removed")
+    assert_ok(EXPECTED_ROCKS.issubset(set(names)), "one of 11 required mana artifacts removed")
     assert_ok(not (EXPLICITLY_EXCLUDED_WIPES & set(names)),
               "explicitly excluded creature/permanent sweeper present")
     print(f"STRUCTURE PASS: 100 singleton / matrix 100 / extended {len(historic)} historical + {len(alternatives)} alternatives = {len(outside)} disjoint")
@@ -128,6 +128,11 @@ def fetch_oracle(names: list[str]) -> dict[str, dict]:
     return cards
 
 
+def front_types(card: dict) -> str:
+    """Card types of the front face only; a transforming card is not a land slot."""
+    return card.get("type_line", "").split(" // ", 1)[0].split(" — ", 1)[0]
+
+
 def run_oracle(names: list[str]) -> None:
     cards = fetch_oracle(names)
     bad_legality = [
@@ -141,17 +146,17 @@ def run_oracle(names: list[str]) -> None:
     ]
     no_gc_flag = [n for n, card in cards.items() if "game_changer" not in card]
     gc = {n for n, card in cards.items() if card.get("game_changer") is True}
-    lands = [n for n, card in cards.items() if "Land" in card.get("type_line", "").split(" — ")[0]]
-    artifacts = [n for n, card in cards.items() if "Artifact" in card.get("type_line", "").split(" — ")[0]]
+    lands = [n for n, card in cards.items() if "Land" in front_types(card)]
+    artifacts = [n for n, card in cards.items() if "Artifact" in front_types(card)]
     assert_ok(not bad_legality, f"not Commander legal: {bad_legality}")
     assert_ok(not wrong_colors, f"outside Grixis: {wrong_colors}")
     assert_ok(not no_gc_flag, f"missing live game_changer flags: {no_gc_flag}")
     assert_ok(gc == EXPECTED_GC, f"Game Changer set differs: {sorted(gc)}")
     assert_ok(len(lands) == 35, f"lands {len(lands)} not 35")
-    assert_ok(len(artifacts) == 47, f"artifacts {len(artifacts)} not 47")
-    assert_ok(len(EXPECTED_ROCKS & set(names)) == 12, "mana artifacts not 12")
+    assert_ok(len(artifacts) == 48, f"artifacts {len(artifacts)} not 48")
+    assert_ok(len(EXPECTED_ROCKS & set(names)) == 11, "mana artifacts not 11")
     print("SCRYFALL PASS: 100 names Commander-legal; Grixis color identities")
-    print("COUNTS PASS: 35 lands; 47 artifacts; 12 named mana rocks; 2 Game Changers")
+    print("COUNTS PASS: 35 lands; 48 artifacts; 11 named mana rocks; 3 Game Changers")
     print("GAME CHANGERS:", ", ".join(sorted(gc)))
 
 

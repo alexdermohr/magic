@@ -1,10 +1,12 @@
 # Mishra, Eminent One – aktuelle Ersetzbarkeitsprüfung (optimiertes Bracket 3)
 
-**Aktive Version:** 20. November 2026 · [current.txt](current.txt) · [Erweiterter Kreis – 144 nicht aktive Karten](erweiterter-kreis.md) · [Gesamtanalyse](analysis.md). Alte Commit-Links sind keine Referenz auf die aktuelle Liste.
+**Aktive Version:** 22. Dezember 2026 · [current.txt](current.txt) · [Erweiterter Kreis – 148 nicht aktive Karten](erweiterter-kreis.md) · [Gesamtanalyse](analysis.md). Alte Commit-Links sind keine Referenz auf die aktuelle Liste.
 
-**Struktur der aktuellen B3-Fassung mit Workshop/Memory Jar/Brudiclad/Ashnod/Mystic Forge und Sensei's Top:** 100 Singleton-Karten einschließlich Commander, **35 Länder**, **47 Artefaktkarten**, **12 Mana-Artefakte** und **zwei Game Changer** (Demonic Tutor, Mishra's Workshop). The Mightstone and Weakstone, Sculpting Steel, Jhoira, Lightning Greaves und Brudiclad bleiben.
+**Struktur der aktuellen B3-Fassung:** 100 Singleton-Karten einschließlich Commander, **35 Länder**, **48 Artefaktkarten**, **11 benannte Mana-Artefakte** und **drei Game Changer** (Demonic Tutor, Mana Drain, Fierce Guardianship).
 
-**Aktuelle Revision (20.11.2026):** **Mana Vault → Mystic Forge**, **Manifold Key → Whir of Invention**. Der Key enttappt ohne Vault nur noch situative Artefakte bzw. ermöglicht Unblockbarkeit; Whir findet stattdessen direkt ein gewünschtes Artefakt. Forge gewinnt Card-Advantage von der Bibliotheksoberseite, ist aber vier Mana teuer und ersetzt den frühen Vault-Ramp nicht. Top + Forge + Etherium Sculptor (oder Enthusiastic Mechanaut) ermöglichen eine wiederholbare Drei-Karten-Draw-Linie. **100 Singleton, 35 Länder, 47 Artefakte, 12 benannte Mana-Artefakte und 2 Game Changer**. Neubewertung Forge **2** statt Vault **1**, Whir **2** statt Key **2**: **20 × 1, 57 × 2, 23 × 3, 0 × 4**. Kein empirischer Manabrew-Siegquotennachweis.
+**Aktuelle Revision (22.12.2026):** Moonsnare Prototype → The Everflowing Well, Strionic Resonator → Fateful Discovery, An Offer You Can't Refuse → Fierce Guardianship, Drossforge Bridge → Mistvault Bridge, Vandalblast → Elsewhere Flask. Gründe in [analysis.md](analysis.md).
+
+**Vorangegangene Revision (20.11.2026):** **Mana Vault → Mystic Forge**, **Manifold Key → Whir of Invention**. Der Key enttappt ohne Vault nur noch situative Artefakte bzw. ermöglicht Unblockbarkeit; Whir findet stattdessen direkt ein gewünschtes Artefakt. Forge gewinnt Card-Advantage von der Bibliotheksoberseite, ist aber vier Mana teuer und ersetzt den frühen Vault-Ramp nicht. Top + Forge + Etherium Sculptor (oder Enthusiastic Mechanaut) ermöglichen eine wiederholbare Drei-Karten-Draw-Linie. **100 Singleton, 35 Länder, 47 Artefakte, 12 benannte Mana-Artefakte und 2 Game Changer**. Neubewertung Forge **2** statt Vault **1**, Whir **2** statt Key **2**: **20 × 1, 57 × 2, 23 × 3, 0 × 4**. Kein empirischer Manabrew-Siegquotennachweis.
 
 **Vorangegangene Revision (14.11.2026):** **Demonic Junker → Machine God's Effigy** und **Whir of Invention → Manifold Key**. Die zuvor im noch offenen PR vorgeschlagene Aufnahme von **Copy Artifact** sowie das Streichen von **Lightning Greaves** wurden verworfen. **Lightning Greaves, Sensei's Divining Top und Sculpting Steel bleiben.** Die zusätzliche Effigy schafft eine Kreaturkopie als Nichtkreatur-Artefakt und Manifold Key ermöglicht Enttappen oder unblockbare Nautiloid-Warforms. Der Preis sind die universelle Instant-Artefaktsuche von Whir und das gezielte Kreaturenremoval des Junkers. Die zwei ehemaligen Stufe-4-Karten werden durch Stufe-2-Karten ersetzt: **21 × 1, 56 × 2, 23 × 3, 0 × 4**. Die damalige Deckstruktur umfasste 100 Karten, 35 Länder, **48 Artefakte**, 13 benannte Mana-Artefakte und 3 Game Changer.
 
@@ -22,8 +24,8 @@
 | Stufe | Bedeutung | Karten |
 |:---:|---|---:|
 | 1 | Zentrale, schwer ersetzbare Rolle | 20 |
-| 2 | Hoher Deckbeitrag | 57 |
-| 3 | Vergleichsslot, alternative Funktion denkbar | 23 |
+| 2 | Hoher Deckbeitrag | 59 |
+| 3 | Vergleichsslot, alternative Funktion denkbar | 21 |
 | 4 | Theoretisch zuerst auf dem Prüfstand | 0 |
 | 5 | Kein eindeutig funktionsloser Platz | 0 |
 | **Gesamt** | **100 aktuelle Einzelbewertungen** | **100** |
@@ -143,9 +145,9 @@
 | 33 | Mishra, Tamer of Mak Fawa | **2** | Fünfmana-Nichtartefakt: Ward—Sacrifice a permanent für alle eigenen Permanents inklusive Mishra. Artefaktkarten im eigenen Friedhof bekommen Unearth {1}{B}{R}, inklusive Portal; Exil bei Endsegment/Verlassen. |
 | 34 | Ashnod's Altar | **2** | {3}-Artefakt mit kostenfreier Opferfähigkeit für **Kreaturen**, besonders Mishra-Warforms sowie Brudiclad-/Sai-Tokens; liefert {C}{C}, triggert Esoteric Duplicator und andere Todeseffekte. Billiger als KCI und als Mishra-Ziel kopierbar; Nichtkreatur-Artefakte kann es nicht opfern. |
 | 35 | Idol of Oblivion | **2** | Mishra erzeugt regelmäßig Tokens, dadurch günstige wiederkehrende Karte; braucht überlebendes Artefakt und Tap-Fenster. |
-| 36 | Strionic Resonator | **3** | Wiederholbare zusätzliche Mishra-Trigger für {2}, Tap. Repurposing Bay konkurriert als direkter Feld-Tutor. |
+| 36 | Fateful Discovery | **2** | Zieht bei jedem eigenen Artefakt-ETB, auch bei Warforms, Maps, Treasures und Artefaktländern. Fünf Mana mit {U}{U}, kein Artefakt und kein Mishra-Kopierziel. |
 | 37 | Spine of Ish Sah | **2** | {7}-Nichtkreatur-Artefakt als Mishra-Kopierziel: Jede Warform zerstört beim Eintritt eine beliebige bleibende Karte als Ziel. Nur das Original kommt nach dem Gang vom Spielfeld in den Friedhof zurück auf die Hand; Token-Warforms nicht. Wiederholbare universelle Interaktion, aber hohe reguläre Kosten und fehlendes Elixir-Tempo. |
-| 38 | Mox Opal | **2** | Kostenloser Artefakt-Rock und mit Metalcraft farbiges Mana, vor zwei weiteren Artefakten im Frühspiel noch funktionslos. |
+| 38 | The Everflowing Well | **2** | {2}{U}-Artefakt: ETB millt zwei und zieht zwei Karten, mit jeder Warform erneut. Ab acht bleibenden Karten im Friedhof wird es im Versorgungssegment zum Land. |
 | 39 | Mephitic Draught | **2** | {1}{B}-Artefakt mit Draw 1/Leben −1 beim ETB und erneut beim Gang in den Friedhof. Eine regulär geopferte Mishra-Warform liefert so zwei Karten für insgesamt 2 Leben; Panharmonicon verdoppelt nur den ETB. Billiges Nichtkreatur-Kopierziel und Welder-Futter, aber wiederholter Lebensverlust ist ein echter Preis. |
 | 40 | Panharmonicon | **2** | Verdoppelt ETB-Effekte von Wellspring, Blade, Paladin und anderen; ohne ETB-Ziele vier Mana ohne unmittelbaren Effekt. |
 | 41 | Scrap Trawler | **3** | Artefakt-Tode bringen jeweils eine kleinere Artefaktkarte aus dem Friedhof auf die Hand zurück. Starker Boardwipe-Rückgriff, setzt echte Artefaktkarten im GY voraus. |
@@ -165,18 +167,18 @@
 | 50 | Determined Iteration | **3** | Mit richtiger Combat-Trigger-Reihenfolge populiert es gerade erzeugte Warforms; ebenfalls verzögertes Opfer, kein Artefakt. |
 | 51 | Memory Jar | **2** | {5}-Nichtkreatur-Artefakt mit {T}, Opfer: Alle Spieler erhalten **vorübergehend 7 Karten**, legen ihr ursprüngliches Blatt beiseite und werfen die neuen Karten am nächsten Endsegment ab, danach kehrt die alte Hand zurück. Mit Mishra jeden Kampfbeginn eine hasty Warform-Kopie opfern und in Hauptphase zwei die 7 Karten ausspielen; Original bleibt. Besonders gute wiederholbare Ziehengine; Gegner ziehen ebenfalls, graveyardbasierte Strategien profitieren möglicherweise. |
 | 52 | Whir of Invention | **2** | {X}{U}{U}{U} mit Improvise: sucht Artefakt bis Manawert X und legt es ins Spiel; Improvise deckt ausschließlich generische Kosten. Instant-Tutor für Jar, Portal und Kopierziele, aber kein eigenes Mishra-Kopierziel und teure UUU-Anforderung. |
-| 53 | Mana Drain | **2** | Sehr billiger Schutz mit späterem Mana-Burst; verlangt früh doppeltes Blau. |
-| 54 | An Offer You Can't Refuse | **3** | Effizienter Schutz vor Nichtkreatur-Zaubern, schenkt aber zwei gegnerische Treasures und ist gegen Kreaturen unbrauchbar. |
+| 53 | Mana Drain | **2** | Sehr billiger Schutz mit späterem Mana-Burst; verlangt früh doppeltes Blau. Game Changer seit dem 14.12.2026. |
+| 54 | Fierce Guardianship | **1** | Kostenloser Konter gegen Nichtkreatur-Zauber, solange ein Commander liegt; schützt Mishra auch ohne offenes Mana. Game Changer. |
 | 55 | Chaos Warp | **2** | Sehr flexible Antwort auch auf störende Verzauberungen; zufälliges neues gegnerisches Permanent bleibt Risiko. |
 | 56 | Deflecting Swat | **3** | Mit Commander oft kostenlose Umlenkung, schützt situationsbedingt; kein Game Changer seit Oktober 2025. |
 | 57 | Deadly Rollick | **2** | Mit Commander kostenloses Kreaturen-Exil; ohne Mishra vier Mana und kein Zugriff auf Nichtkreaturen. |
 | 58 | Feed the Swarm | **3** | Wichtige Antwort auf Verzauberungen in Grixis, aber Sorcery und Lebenspunktverlust; bei genügend anderem Removal prüfbar. |
-| 59 | Vandalblast | **3** | Einseitiger Massen-Artefakthass, lässt die eigenen Artefakte stehen; metagameabhängig, aber einzigartig im Slot. |
+| 59 | Elsewhere Flask | **2** | Zwei-Mana-Kopierziel: zieht beim Eintritt eine Karte und lässt sich ohne Mana opfern. Zieht nicht erneut, wenn es stirbt. |
 | 60 | Oni-Cult Anvil | **2** | {B}{R}-Nichtkreatur-Artefakt und Mishra-Kopierziel: Beim ersten eigenen Artefakt-Verlassen je Zug erzeugt es einen 1/1-Artefakt-Construct; für Tappen und Opfer eines Artefakts verursacht es 1 Schaden an allen Gegnern und gewinnt 1 Leben. Liefert Opfer-/Token-/Duplicator-Synergien sowie zusätzliche Artefaktmasse für Tezzerets +2, benötigt aber Artefakte. |
 | 61 | Mystic Remora | **2** | Früher Multiplayer-Kartennachschub; kumulative Unterhaltskosten und kreaturenlastige Gegner schränken ein. |
 | 62 | Arcum Dagsson | **2** | {3}{U}-Artificer und wiederholbarer Feld-Tutor: Tap, eigene Artefaktkreatur (bevorzugt eine Warform) als Ziel opfern und ein beliebiges Nichtkreatur-Artefakt ohne Manawertgrenze direkt aus der Bibliothek holen. Muss normalerweise erst eine Runde überleben; weniger sofort zuverlässig als Fabricate. |
 | 63 | Lightning Greaves | **2** | {2}-Artefakt-Ausrüstung mit Equip {0}; verleiht einer ausgerüsteten Kreatur Eile und Shroud. Schützt Mishra vor zielender Interaktion und macht Goblin Welder, Goblin Engineer, Arcum Dagsson und Master Transmuter im Ausspielzug nutzbar. Shroud blockiert auch eigene zielende Zauber/Fähigkeiten; für gezielte Kopien muss die Ausrüstung ggf. umgelegt werden. |
-| 64 | Demonic Tutor | **1** | Sehr günstiger universeller Zugriff auf das jeweils fehlende Teil; Game Changer 2/3. |
+| 64 | Demonic Tutor | **1** | Sehr günstiger universeller Zugriff auf das jeweils fehlende Teil; Game Changer. |
 | 65 | Tithing Blade | **1** | Zweimana-Artefakt; jede Mishra-Kopie lässt JEDEN Gegner eine Kreatur opfern, ohne zu zielen. Gegen Token-Armeen schwächer. |
 
 ### Länder
@@ -192,13 +194,13 @@
 | 72 | Seat of the Synod | **2** | Blaues Artefaktland für Affinity, Metalcraft und Urza; gleichzeitig anfällig gegen Artefakt-Hass. |
 | 73 | Vault of Whispers | **2** | Schwarzes Artefaktland für Metalcraft und Opfer-/Artefakt-Synergien; anfällig gegen Artefakt-Hass. |
 | 74 | Great Furnace | **2** | Rotes Artefaktland für Metalcraft und Opfer-/Artefakt-Synergien; anfällig gegen Artefakt-Hass. |
-| 75 | Darksteel Citadel | **3** | Unzerstörbares Artefaktland sichert früh Metalcraft/Mox Opal und unterstützt Affinity auch nach schnellen Opferspielzügen; produziert nur {C}. Tower/Gardens bieten Utility, senken Artefaktanzahl weiter. |
+| 75 | Darksteel Citadel | **3** | Unzerstörbares Artefaktland, unterstützt Affinity auch nach Opferspielzügen; produziert nur {C}. |
 | 76 | Flooded Strand | **2** | Findet Insel-Duals trotz fehlender Plains; fetchbare Farbwahl gegen einen Lebenspunkt. |
 | 77 | Marsh Flats | **2** | Findet Swamp-Duals trotz fehlender Plains; fetchbare Farbwahl gegen einen Lebenspunkt. |
 | 78 | Academy Ruins | **2** | Regelmäßige Friedhofsrekursion für Artefaktkarten auf Bibliotheksoberseite; kostet Tempo und farbiges Mana. |
-| 79 | Mishra's Workshop | **1** | Land/Game Changer: liefert {C}{C}{C} **nur zum Wirken von Artefaktzaubern** (nicht für Mishra selbst, Aktivierungen oder andere Nichtartefaktzauber). Enttappt normal, kostet kein Leben, ersetzt den einzigen farblosen Landrekursionsslot Buried Ruin; besonders stark für Memory Jar, Fahrzeuge und teure Artefaktkopierziele. Starkes Tempo, aber generischer Manabedarf des Commanders bleibt ungedeckt. |
+| 79 | Mistvault Bridge | **3** | Unzerstörbares U/B-Artefaktland; kommt getappt ins Spiel. |
 | 80 | Inventors' Fair | **3** | Tutor für beliebiges Artefakt bei Metalcraft und gelegentlich Lebensgewinn; farbloses Land und teure Aktivierung. |
-| 81 | Urza's Saga | **1** | Sucht **Manifold Key** ({1}), **Sensei's Divining Top** ({1}), **Sol Ring** ({1}), **Mana Vault** ({1}) oder **Mox Opal** ({0}). Das Saga-Suchkriterium gilt nur für aufgedruckte Manakosten exakt {0} oder {1}; erzeugt außerdem Constructs. |
+| 81 | Urza's Saga | **1** | Sucht **Sensei's Divining Top** oder **Sol Ring** (aufgedruckte Manakosten exakt {0} oder {1}); erzeugt außerdem Constructs. |
 | 82 | Otawara, Soaring City | **2** | Ungetappte blaue Quelle oder schwer konterbares Channel-Bounce; nahezu ohne Deckbaupreis. |
 | 83 | Takenuma, Abandoned Mire | **2** | Ungetappte schwarze Quelle mit möglicher Kreaturen-Rekursion; passt zu Friedhofsplan. |
 | 84 | Sokenzan, Crucible of Defiance | **3** | Rote Quelle mit spätem Token-Futter für Ashnod's Altar/Diabolic Intent; sonst gewöhnliches Farbland. |
@@ -226,8 +228,6 @@
 
 | Priorität | Möglicher Cut | Potenziell rein | Nutzen | Stärkstes Gegenargument | Struktur |
 |:---:|---|---|---|---|---|
-| A | **Strionic Resonator** | **Repurposing Bay** | Für {2}, Tap und Artefaktopfer gezieltes Nichtkreatur-/Kreatur-Artefakt mit MV um exakt eins höher direkt suchen; verwertet Warforms nach Kampf. | Resonator verdoppelt Mishras Kampfauslöser ohne Opfer; Bay braucht Sorcery-Timing, Tap und passende MV-Stufe. | Artefakte 47, Länder/Ramp unverändert |
-| B | **Jhoira, Weatherlight Captain** | **Fateful Discovery** | Zieht bei jedem Artefakt-ETB inklusive Warform und Worldwalker-Helm-Map; Set *The Hobbit*, 14.08.2026. | Jhoira zieht früher bei Historic-Casts, auch ohne Mishra; Discovery hat MV 5 und UU und ist kein Artefakt. | Kein Artefaktunterschied, schwerere Kurve |
 | B | **Darksteel Citadel** | **Phyrexian Tower** | Opfert Warforms für BB und kann Duplicator/Trawler auslösen. | Entfernt einen der verbliebenen Artefaktland-/Metalcraft-Bausteine; Ashnod's Altar übernimmt Opfer bereits. | Länder 35, Artefakte 47→46 |
 | C | **Mishra, Tamer of Mak Fawa** | **Padeem, Consul of Innovation** | Schützt Artefakte mit Hexproof und kann Karten ziehen, billiger. | Schützt Mishra selbst nicht und verliert Unearth für teure Artefakte. | Nichtartefakt gegen Nichtartefakt |
 

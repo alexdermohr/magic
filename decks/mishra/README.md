@@ -13,7 +13,23 @@ Mishra hat genau **eine aktive Bracket-3-Deckliste**. Alle vom Deck ausgeschloss
 | **Manabrew-Funktionsprüfung / Testfälle** | [manabrew-tests.md](manabrew-tests.md) |
 | **Reproduzierbare Struktur-/Scryfall-Validierung** | [validate.py](validate.py) (`python3 decks/mishra/validate.py --oracle`) |
 
-## Aktuelle B3-Revision: Mana Vault und Manifold Key entfernt (20.11.2026)
+## Aktuelle B3-Revision: Kartennachschub und Schutz (22.12.2026)
+
+| Raus | Rein | Gewinn | Preis |
+|---|---|---|---|
+| **Moonsnare Prototype** | **The Everflowing Well** | Billiges Kopierziel: jede Warform zieht zwei Karten. Die zwei gemillten Karten füttern Welder, Emry und Mishra, Tamer. | Eine Manaquelle und ein Suchziel für Urza's Saga weniger. Ab acht bleibenden Karten im Friedhof wird der Well im Versorgungssegment zum Land und ist kein Zieh-Ziel mehr. |
+| **Strionic Resonator** | **Fateful Discovery** | Zieht bei jedem eigenen Artefakt, das ins Spiel kommt, auch bei Warforms, Maps, Treasures und Artefaktländern. | Fünf Mana mit {U}{U}, kein Artefakt. Der zusätzliche Mishra-Auslöser für {2} entfällt. |
+| **An Offer You Can't Refuse** | **Fierce Guardianship** | Kostenloser Schutz, sobald ein Commander liegt, auch im Zug, in dem Mishra das ganze Mana kostet. Keine Treasures für den Gegner. | Ohne Commander drei Mana statt einem. Belegt den dritten Game-Changer-Platz. |
+| **Drossforge Bridge** (B/R) | **Mistvault Bridge** (U/B) | Blau ist die meistgefragte Farbe des Decks. | Eine rote Quelle weniger. |
+| **Vandalblast** | **Elsewhere Flask** | Günstiges Kopierziel, das beim Eintritt eine Karte zieht. Lässt sich ohne Mana opfern, etwa für Scrap Trawler, Oni-Cult Anvil und Esoteric Duplicator. | Keine einseitige Massenzerstörung von Artefakten mehr. |
+
+**Struktur:** 100 Singleton-Karten, **35 Länder, 48 Artefaktkarten, 11 benannte Mana-Artefakte, drei Game Changer** (Demonic Tutor, Mana Drain, Fierce Guardianship). Im [Erweiterten Kreis](erweiterter-kreis.md) stehen **53 historische Cuts + 95 weitere Alternativen**. Zahlen, verworfene Tausche und Grenzen: [analysis.md](analysis.md).
+
+## Vorangegangene Clash-Revision (14.12.2026)
+
+Mox Opal → Moonsnare Prototype und Mishra's Workshop → Drossforge Bridge, weil Bracket 3 seither kein Permanent Fast Mana erlaubt.
+
+## Vorangegangene B3-Revision: Mana Vault und Manifold Key entfernt (20.11.2026)
 
 | Raus | Rein | Gewinn | Verzicht |
 |---|---|---|---|
