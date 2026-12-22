@@ -230,20 +230,34 @@ def deck_card(source_slug, name, nth):
         obj["isDoubleFaced"] = True
     return obj
 
-def previous_lists(path):
-    # deckListHash in src/lib/deckStorageCodec.ts must produce the same hash.
-    hashes = set()
+archived_lists = {}
+for path, _ in decks:
+    archived_lists[path] = []
     for version in sorted((path.parent / "versions").glob("*.txt")):
         try:
-            entries = read_list(version)
+            archived_lists[path].append(read_list(version))
         except ValueError as error:
             print("Skipped archived list:", error, flush=True)
-            continue
-        if any(card_key(entry["name"]) not in cache for entry in entries):
+
+# Not saved to the cache: prepare-ipad-card-art.py packages images for every cached card.
+archived_cards = {}
+missing = sorted({entry["name"].split(" // ")[0] for lists in archived_lists.values()
+                  for entries in lists for entry in entries if card_key(entry["name"]) not in cache})
+for start in range(0, len(missing), 75):
+    answer = api("/cards/collection", {"identifiers": [{"name": name} for name in missing[start:start + 75]]})
+    archived_cards.update({card_key(card["name"]): card for card in answer.get("data", [])})
+    time.sleep(0.16)
+
+def previous_lists(path):
+    # deckListHash in src/lib/deckStorageCodec.ts must produce the same hash.
+    known = {**archived_cards, **cache}
+    hashes = set()
+    for entries in archived_lists[path]:
+        if any(card_key(entry["name"]) not in known for entry in entries):
             continue
         lines = []
         for entry in entries:
-            card = cache[card_key(entry["name"])]
+            card = known[card_key(entry["name"])]
             section = "commanders" if entry["section"] == "commanders" else "cards"
             line = "\t".join((section, card["name"].split(" // ")[0], card["set"], card["collector_number"]))
             lines.extend([line] * entry["count"])
