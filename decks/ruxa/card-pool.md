@@ -37,7 +37,7 @@ Kandidaten und Entscheidungen, **nicht** Teil der 100 Karten von `current.txt`, 
 - **Worldly Tutor:** Game Changer und starke Option. Der dritte Platz ging am 23.12.2026 an The One Ring. Der Tutor kostet eine Handkarte und überschneidet sich mit Chord of Calling, Finale of Devastation und Natural Order.
 - **Second Harvest:** Am 23.12.2026 für Seedborn Muse gestrichen. Wiedereinbau, falls ein schneller Abschluss fehlt.
 - **Shamanic Revelation:** Am 23.12.2026 für The One Ring gestrichen. Wiedereinbau, falls das Brett in echten Partien zuverlässig breit steht.
-- **Saproling Symbiosis:** Am 23.12.2026 für Nissa, Who Shakes the World gestrichen. Wiedereinbau, falls Nissa zu oft sofort stirbt.
+- **Nissa, Who Shakes the World:** Am 23.12.2026 geprüft und von Alex verworfen. Ihre animierten Länder haben Fähigkeiten und profitieren deshalb nicht von Ruxa. Übrig bliebe nur das zusätzliche Mana.
 - **Squirrel Nest + Earthcraft:** Bekannte Zweikarten-Endlosschleife; nicht zum beabsichtigten Bracket-3-Spielplan passend.
 
 ## Weitere Testkandidaten (noch nicht aufgenommen)

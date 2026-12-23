@@ -8,7 +8,7 @@ Die aktive v6-Liste setzt die Vier-Spieler-Optimierung fort: Nature's Will liefe
 
 ## Aktive Version
 
-- `current.txt`: Stand 23.12.2026 mit The One Ring, Nissa und Mosswort Bridge, Vorgänger `versions/2026-12-23-seedborn-muse.txt`. Game Changer: Natural Order, Seedborn Muse, The One Ring.
+- `current.txt`: Stand 23.12.2026 mit The One Ring und Mosswort Bridge, Vorgänger `versions/2026-12-23-seedborn-muse.txt`. Game Changer: Natural Order, Seedborn Muse, The One Ring.
 - 100 Karten / 35 reine Länder + 1 modale Land-/Zauberkarte / 19 Kreaturen einschließlich Ruxa / 3 echte Vanilla-Kreaturenkarten / drei Game Changer
 - **V6-Verifikation (19.11.2026):** alle 73 unterschiedlichen Kartennamen über Scryfall gefunden, 0 Commander-illegale Karten, 0 Farbidentitätsfehler, genau drei Game Changer (Ancient Tomb, Gaea's Cradle, Natural Order), 18 Kreaturen einschließlich Ruxa. Ein isolierter Durchlauf des **echten Manabrew-iPad-Deckgenerators** mit v6 bestand (99 Hauptkarten + Commander, eindeutige Karten-IDs, MDFC-Rückseite korrekt erkannt; Grabowski-Job `a89538ea2de4`). Deckstruktur-CI und echtes Forge-/Vier-Spieler-Spiel sind getrennt zu bewerten.
 - Bracket-3-Eignung nach veröffentlichten Wizards-Kriterien geprüft; keine tatsächliche Gewinnrate oder manabrew.app-Umsetzung gemessen.
