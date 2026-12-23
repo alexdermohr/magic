@@ -60,6 +60,15 @@ export class SeatError extends Error {
   }
 }
 
+// config.js is a script: web-entrypoint.sh writes the relay as a property of one object, the
+// Commonserver file assigns it afterwards. The last one wins, as in the browser. Never evaluate it.
+export function relayKey(config) {
+  const relay = [...config.matchAll(/\brelay["']?\s*[:=]\s*(\{[^{}]*\})/g)].at(-1)?.[1];
+  const literal = relay?.match(/["']?password["']?\s*:\s*("(?:[^"\\]|\\.)*")/)?.[1];
+  if (!literal) throw new SeatError("siteError", "The site configuration names no relay");
+  return JSON.parse(literal);
+}
+
 const invalid = (message) => new SeatError("invalidAnswer", message);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -612,14 +621,11 @@ class Seat {
   async relayAccess() {
     if (this.relay) return { url: this.relay, key: this.credential.key, headers: {} };
     const config = await (await this.siteFetch("/config.js")).text();
-    const relay = config.match(/["']?relay["']?\s*:\s*\{[^{}]*\}/)?.[0];
-    const literal = relay?.match(/["']?password["']?\s*:\s*("(?:[^"\\]|\\.)*")/)?.[1];
-    if (!literal) throw new SeatError("siteError", "The site configuration names no relay");
     const url = new URL("/__relay", this.base);
     url.protocol = this.base.protocol === "https:" ? "wss:" : "ws:";
     return {
       url: url.href,
-      key: JSON.parse(literal),
+      key: relayKey(config),
       headers: { Cookie: this.credential.cookie, Origin: new URL(DEFAULT_URL).origin },
     };
   }
