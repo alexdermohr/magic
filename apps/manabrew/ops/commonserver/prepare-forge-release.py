@@ -53,6 +53,7 @@ TOOL_FILES = {
     "ops/commonserver/manabrew-deck-reconcile.timer",
     "ops/commonserver/qualify-forge-release.mjs",
     "ops/commonserver/seat-client.mjs",
+    "ops/commonserver/seat-client.test.mjs",
     "ops/commonserver/README.md",
     # Installed by hand on Commonserver; no web, node or relay build reads them.
     "ops/commonserver/Caddyfile",
