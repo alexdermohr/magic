@@ -7,11 +7,13 @@ Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](ve
 
 | Raus | Rein |
 | --- | --- |
-| Deeproot Wayfinder | **Kindred Discovery** |
+| Tributary Instructor | **Kindred Discovery** |
 
-Kindred Discovery (Merfolk) zieht bei jedem eintretenden und jedem angreifenden Merfolk eine Karte. Deeproot Waters, Deeproot Pilgrimage und Emperor Mihail II erzeugen laufend Merfolk-Token, die ebenfalls zählen. Deeproot Wayfinder braucht einen eigenen Kampftreffer für höchstens ein Land.
+Kindred Discovery (Merfolk) zieht bei jedem eintretenden und jedem angreifenden Merfolk eine Karte. Deeproot Waters, Deeproot Pilgrimage und Emperor Mihail II erzeugen laufend Merfolk-Token, die ebenfalls zählen. Tributary Instructor kostet vier Mana und zieht nur, wenn eigene Kreaturen mit Marke sterben.
 
-**Dagegen spricht:** Fünf Mana mit UU sind viel in einem Deck mit so niedriger Kurve, und das Ziehen ist Pflicht: Bei einem sehr breiten Angriff kann die Bibliothek knapp werden. Ein Merfolk-Körper für zwei Mana fällt weg. Ohne Brett tut die Karte nichts.
+Zuerst wich Deeproot Wayfinder. Alex möchte ihn behalten (23.12.2026).
+
+**Dagegen spricht:** Fünf Mana mit UU sind viel in einem Deck mit so niedriger Kurve, und das Ziehen ist Pflicht: Bei einem sehr breiten Angriff kann die Bibliothek knapp werden. Mit Tributary Instructor fallen ein 4/4-Merfolk und der Kartennachschub nach einem Boardwipe weg. Ohne Brett tut die Karte nichts.
 
 **Game Changer jetzt:** Cyclonic Rift, Mana Drain, Rhystic Study. Das ist das Maximum für Bracket 3. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
 
@@ -21,7 +23,7 @@ Günstige Merfolk/Changelings zuerst, Hakbal vor dem Kampf (möglichst Runde 3�
 ## Entwicklung, Angriff und Wiederaufbau
 Cenote Scout, Mindspring Merfolk, Benthic Biomancer, Cursecatcher, Kumena's Speaker und Mist-Cloaked Herald sind günstige Stammeskörper; Birds, Llanowar Elves, Halfling, 5 weitere frühe Ramp-Karten beschleunigen Hakbal. Stonybrook Banneret und Merrow Reejerey sparen situativ Mana. Die farbintensive UU/GU-Kurve braucht verlässliche Quellen: Fetchlands für Tropical Island, Breeding Pool, Hedge Maze und Basics; Cavern/Secluded nur bedingt für Nichtkreaturen, Cradle ohne Körper und Mutavault keine zuverlässigen farbigen Quellen. Mutable Explorer ist selbst ein Changeling und erzeugt eine weitere getappte Manaquelle, die vor Kampfbeginn gegen 1 zu einem erkundenden Merfolk wird. Keine auf Masse-Landverweigerung ausgerichteten Karten.
 
-Silvergill Mentor, Daughter of the Deep, Deeproot Pilgrimage, Deeproot Waters und Springleaf Parade erhöhen die Körperzahl. Pilgrimage triggert einmal pro gemeinsamem Tap-Ereignis, nur bei Nichttoken-Merfolk; tokens haben nicht automatisch Haste. Kumena kann auch neu eingetretene Merfolk für seine Fähigkeiten tappen, denn das ist kein eigener T-Symbol-Kosten-Einsatz der getappten Kreatur. Parade gibt Kreaturentokens eine Mana-Fähigkeit, unterliegt bei diesen aber Einsatzverzögerung. Svyelun, Silvergill Adept, Emperor Mihail II, Realmwalker, Mindspring, Cold-Eyed Selkie und Seafloor Oracle ermöglichen unabhängigen Kartenfluss. Explore-Nichtländer auf dem Friedhof sind mit Deeproot Historian wieder als Merfolk-/Druid-Spells via Retrace spielbar, solange Historian liegt; zusätzliche Länder aus Explore werden zur Ressource. Tributary Instructor zieht bei Tod eigener markierter Kreaturen; The Ozolith konserviert Marken, falls er liegen bleibt. Beide helfen nicht pauschal gegen Exil, Bounce oder das Entfernen der Engine selbst.
+Silvergill Mentor, Daughter of the Deep, Deeproot Pilgrimage, Deeproot Waters und Springleaf Parade erhöhen die Körperzahl. Pilgrimage triggert einmal pro gemeinsamem Tap-Ereignis, nur bei Nichttoken-Merfolk; tokens haben nicht automatisch Haste. Kumena kann auch neu eingetretene Merfolk für seine Fähigkeiten tappen, denn das ist kein eigener T-Symbol-Kosten-Einsatz der getappten Kreatur. Parade gibt Kreaturentokens eine Mana-Fähigkeit, unterliegt bei diesen aber Einsatzverzögerung. Svyelun, Silvergill Adept, Emperor Mihail II, Realmwalker, Mindspring, Cold-Eyed Selkie und Seafloor Oracle ermöglichen unabhängigen Kartenfluss. Explore-Nichtländer auf dem Friedhof sind mit Deeproot Historian wieder als Merfolk-/Druid-Spells via Retrace spielbar, solange Historian liegt; zusätzliche Länder aus Explore werden zur Ressource. The Ozolith konserviert Marken, falls er liegen bleibt. Er hilft nicht pauschal gegen Exil, Bounce oder das Entfernen der Engine selbst.
 
 Master of the Pearl Trident gibt Inselwanderung (nicht gegen jedes Deck); Herald of Secret Streams schließt diese Lücke für markierte Kreaturen. Merfolk Cave-Diver wird bei Explore unblockbar, wächst für den Zug; Cold-Eyed Selkie nutzt permanente Marken für massive Kartenzahl. Overwhelming Stampede und überlastetes Cyclonic Rift als endliche Multiplayer-Finisher. Hakbal kann alternativ mit 21 Commander-Schaden gewinnen. Starker Gegnerdruck früh priorisieren, nicht ohne Not das gesamte Board in einen Wipe entwickeln.
 

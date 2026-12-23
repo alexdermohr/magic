@@ -40,7 +40,7 @@ Deck
 1 Thieving Skydiver
 1 Tishana's Tidebinder
 1 Topography Tracker
-1 Tributary Instructor
+1 Deeproot Wayfinder
 1 Vodalian Hexcatcher
 1 An Offer You Can't Refuse
 1 Arcane Signet

@@ -53,7 +53,7 @@ Deck
 1 Wear // Tear
 1 Boros Charm
 1 Deflecting Swat
-1 Flawless Maneuver
+1 Genji Glove
 1 Galadriel's Dismissal
 1 Reconnaissance
 1 Blacksmith's Skill
