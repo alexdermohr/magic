@@ -23,6 +23,8 @@ jobs:
         run: python3 scripts/manabrew-delta.py check
       - name: Check local patch table
         run: python3 scripts/manabrew-patch-table.py check
+      - name: Check seat client
+        run: node --test apps/manabrew/ops/commonserver/seat-client.test.mjs
       - name: Test Commonserver web activation
         run: python3 -B -m unittest discover -s apps/manabrew/ops/commonserver -p test_web_release.py
       - name: Test Commonserver deck reconciliation
