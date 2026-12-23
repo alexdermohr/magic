@@ -1,11 +1,16 @@
 import { create } from "zustand";
 
 import {
+  deleteAccountDeck,
+  updatePaperAssignments,
+  updatePaperDeck,
   fetchAccountCollection,
   HubRequestError,
   HubRequestNotDispatchedError,
   saveAccountCollection,
 } from "@/api/hub";
+import type { CardCollection, PaperAssignment } from "@/api/hubTypes";
+import { moveCollectionCopies } from "@/lib/collection";
 import { useAuthStore } from "@/stores/useAuthStore";
 
 const LOCAL_COLLECTION_KEY = "manabrew-card-collection";
@@ -76,12 +81,30 @@ function mergeDeviceCollection(device: Quantities, remote: Quantities): Quantiti
   return quantities;
 }
 
-async function readAccountCollection() {
-  const { version, cards } = await fetchAccountCollection();
+function accountSnapshot({ version, cards, paperDeckIds = [], assignments = [] }: CardCollection) {
   return {
     version: version ?? 0,
+    paperDeckIds,
+    assignments,
     quantities: Object.fromEntries(cards.map(({ cardKey, quantity }) => [cardKey, quantity])),
   };
+}
+
+async function readAccountCollection() {
+  return accountSnapshot(await fetchAccountCollection());
+}
+
+function checkStock(quantities: Quantities, assignments: PaperAssignment[]) {
+  const reserved = new Map<string, number>();
+  for (const { cardKey, quantity } of assignments) {
+    const total = (reserved.get(cardKey) ?? 0) + quantity;
+    if (total > (quantities[cardKey] ?? 0)) {
+      throw new CollectionReplacementError(
+        "Return assigned copies from paper decks before reducing this quantity.",
+      );
+    }
+    reserved.set(cardKey, total);
+  }
 }
 
 function readLocalCollection(): Record<string, number> {
@@ -212,13 +235,19 @@ function applyCollectionDelta(changes: CollectionChanges, remote: Quantities): Q
 }
 
 function setAccountSnapshot(
-  version: number,
-  syncedQuantities: Quantities,
+  {
+    version,
+    paperDeckIds,
+    assignments,
+    quantities: syncedQuantities,
+  }: ReturnType<typeof accountSnapshot>,
   quantities = syncedQuantities,
 ) {
   useCollectionStore.setState({
     accountLoaded: true,
     version,
+    paperDeckIds,
+    assignments,
     syncedQuantities,
     quantities,
     loadError: null,
@@ -260,7 +289,8 @@ function rebaseDraft(
 
 async function uploadDraft(accountId: string, generation: number, draft: PendingAccountCollection) {
   requireCurrentAccount(accountId, generation);
-  let { quantities, syncedQuantities, version } = useCollectionStore.getState();
+  let { quantities, syncedQuantities, version, paperDeckIds, assignments } =
+    useCollectionStore.getState();
   for (let attempt = 0; ; attempt++) {
     const uncertain = draft.attemptedVersion !== undefined;
     // Matching counts cannot identify an additive write without a request identity.
@@ -289,6 +319,11 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
       (!uncertain || draft.attemptedVersion !== version)
     )
       break;
+    try {
+      checkStock(quantities, assignments);
+    } catch {
+      throw new CollectionSyncUnconfirmedError();
+    }
     const sending = {
       quantities,
       syncedQuantities,
@@ -300,6 +335,8 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
       const saved = await saveAccountCollection(toPayload(quantities, version));
       draft = sending;
       version = saved.version ?? version + 1;
+      paperDeckIds = saved.paperDeckIds ?? paperDeckIds;
+      assignments = saved.assignments ?? assignments;
       break;
     } catch (error) {
       const previous = uncertain ? draft : { quantities, syncedQuantities, changes: draft.changes };
@@ -337,12 +374,14 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
           quantities = rebaseDraft(draft, remote.quantities, remote.version);
           syncedQuantities = remote.quantities;
           version = remote.version;
-          setAccountSnapshot(version, syncedQuantities, quantities);
+          paperDeckIds = remote.paperDeckIds;
+          assignments = remote.assignments;
+          setAccountSnapshot(remote, quantities);
           if (attempt === 0) continue;
           throw error;
         }
         const desired = rebaseDraft(sending, remote.quantities, remote.version);
-        setAccountSnapshot(remote.version, remote.quantities, desired);
+        setAccountSnapshot(remote, desired);
         if (
           remote.version !== version &&
           !Object.values(collectionChanges(sending)).some((change) => "add" in change) &&
@@ -351,6 +390,8 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
           draft = sending;
           version = remote.version;
           quantities = remote.quantities;
+          paperDeckIds = remote.paperDeckIds;
+          assignments = remote.assignments;
           break;
         }
         throw new CollectionSyncUnconfirmedError("Collection write could not be confirmed");
@@ -365,7 +406,7 @@ async function uploadDraft(accountId: string, generation: number, draft: Pending
     // The persisted attempt still has its original version, so it cannot overwrite newer rows on retry.
   }
   if (isCurrentAccount(accountId, generation)) {
-    setAccountSnapshot(version, quantities);
+    setAccountSnapshot({ version, quantities, paperDeckIds, assignments });
     useCollectionStore.setState({ pendingSync: false, syncError: null });
   }
 }
@@ -396,6 +437,7 @@ function editCollection(
     }
     const previous = verifyObservedPending(expectedAccountId, state.pendingSync);
     const { quantities, changes: edits } = update(state.quantities);
+    checkStock(quantities, state.assignments);
     if (
       Object.keys(edits).length === 0 ||
       (equalQuantities(quantities, state.quantities) && !state.pendingSync)
@@ -449,6 +491,18 @@ function editCollection(
 interface CollectionState {
   accountId: string | null;
   accountLoaded: boolean;
+  paperDeckIds: string[];
+  assignments: PaperAssignment[];
+  setPaperDeck: (id: string, enabled: boolean, version: number) => Promise<void>;
+  deletePaperDeck: (id: string, version: number) => Promise<void>;
+  saveAssignments: (assignments: PaperAssignment[], version: number) => Promise<void>;
+  changePrinting: (
+    source: string,
+    destination: string,
+    count: number,
+    moves: PaperAssignment[],
+    version: number,
+  ) => Promise<void>;
   version: number;
   quantities: Record<string, number>;
   syncedQuantities: Record<string, number>;
@@ -458,7 +512,7 @@ interface CollectionState {
   pendingSync: boolean;
   replacing: boolean;
   discardUnconfirmedChanges: (accountId: string) => Promise<void>;
-  initialize: (accountId: string | null) => Promise<void>;
+  initialize: (accountId: string | null, force?: boolean) => Promise<void>;
   setQuantity: (
     cardKey: string,
     quantity: number,
@@ -476,9 +530,24 @@ interface CollectionState {
   ) => Promise<void>;
 }
 
+export function paperReady(state: CollectionState): boolean {
+  return (
+    !!state.accountId &&
+    state.accountId === useAuthStore.getState().account?.id &&
+    state.accountLoaded &&
+    !state.loading &&
+    !state.loadError &&
+    !state.pendingSync &&
+    !state.syncError &&
+    !state.replacing
+  );
+}
+
 export const useCollectionStore = create<CollectionState>((set, get) => ({
   accountId: null,
   accountLoaded: false,
+  paperDeckIds: [],
+  assignments: [],
   version: 0,
   quantities: {},
   syncedQuantities: {},
@@ -487,7 +556,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
   syncError: null,
   pendingSync: false,
   replacing: false,
-  initialize: async (accountId) => {
+  initialize: async (accountId, force = false) => {
     if (accountId !== (useAuthStore.getState().account?.id ?? null)) return;
     const previous = get();
     const sameAccount = previous.accountId === accountId;
@@ -498,6 +567,8 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       set({
         accountId: null,
         accountLoaded: false,
+        paperDeckIds: [],
+        assignments: [],
         version: 0,
         quantities: readLocalCollection(),
         syncedQuantities: {},
@@ -510,6 +581,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       return;
     }
     if (
+      !force &&
       sameAccount &&
       previous.accountLoaded &&
       !previous.loadError &&
@@ -524,6 +596,8 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       set({
         accountId,
         accountLoaded: false,
+        paperDeckIds: [],
+        assignments: [],
         version: 0,
         quantities: {},
         syncedQuantities: {},
@@ -551,7 +625,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
         const quantities = draft
           ? rebaseDraft(draft, remote.quantities, remote.version)
           : remote.quantities;
-        setAccountSnapshot(remote.version, remote.quantities, quantities);
+        setAccountSnapshot(remote, quantities);
         set({ pendingSync: !!draft, syncError: "storage" });
         return;
       }
@@ -564,7 +638,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
           try {
             writePendingAccountCollection(accountId, draft, null);
           } catch {
-            setAccountSnapshot(remote.version, remote.quantities);
+            setAccountSnapshot(remote);
             set({ syncError: "storage" });
             return;
           }
@@ -578,7 +652,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       const quantities = draft
         ? rebaseDraft(draft, remote.quantities, remote.version)
         : remote.quantities;
-      setAccountSnapshot(remote.version, remote.quantities, quantities);
+      setAccountSnapshot(remote, quantities);
       set({ pendingSync: !!draft });
       if (!draft) {
         set({ syncError: null });
@@ -652,68 +726,131 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
     accountId = useAuthStore.getState().account?.id,
     expectedVersion = get().version,
   ) => {
-    const generation = collectionGeneration;
     const quantities = Object.fromEntries(
       Object.entries(replacement)
         .map(([key, quantity]) => [key.toLowerCase(), Math.floor(quantity)] as const)
         .filter(([, quantity]) => quantity > 0),
     );
-    return enqueue(async () => {
-      if (!accountId || !isCurrentAccount(accountId, generation)) {
-        throw new CollectionReplacementError("Sign in to the same account to continue.");
-      }
-      const state = get();
-      if (!state.accountLoaded || state.loadError || state.pendingSync || state.syncError) {
-        throw new CollectionReplacementError(
-          "Load your collection and sync pending changes first.",
-        );
-      }
-      verifyObservedPending(accountId, state.pendingSync);
-      if (state.version !== expectedVersion) {
-        throw new CollectionReplacementError(
-          "Your collection changed. Review it before trying again.",
-        );
-      }
-      set({ replacing: true });
-      try {
-        try {
-          const saved = await saveAccountCollection(toPayload(quantities, state.version));
-          if (isCurrentAccount(accountId, generation)) {
-            setAccountSnapshot(saved.version ?? state.version + 1, quantities);
-          }
-          return;
-        } catch (error) {
-          const failure = syncFailure(error);
-          if (failure === "rejected" || failure === "rate-limit") {
-            throw new CollectionReplacementError(
-              failure === "rate-limit"
-                ? "Too many sync requests. Wait a moment, then try again."
-                : "The server rejected this change. Check the collection or import list before trying again.",
-            );
-          }
-          const conflict = error instanceof HubRequestError && error.status === 409;
-          let remote;
-          try {
-            requireCurrentAccount(accountId, generation);
-            remote = await readAccountCollection();
-            requireCurrentAccount(accountId, generation);
-          } catch (readError) {
-            if (isCurrentAccount(accountId, generation)) set({ loadError: syncFailure(readError) });
-            throw new CollectionReplacementError(
-              "Couldn’t confirm the change. Reload your collection before trying again.",
-            );
-          }
-          setAccountSnapshot(remote.version, remote.quantities);
-          if (!conflict && equalQuantities(quantities, remote.quantities)) return;
-          throw new CollectionReplacementError(
-            conflict
-              ? "Your collection changed on another device. Review the latest collection before trying again."
-              : "The change wasn’t confirmed. Review your collection before trying again.",
-          );
-        }
-      } finally {
-        if (isCurrentAccount(accountId, generation)) set({ replacing: false });
-      }
-    });
+    return commitCollection(
+      expectedVersion,
+      (state) => {
+        checkStock(quantities, state.assignments);
+        return saveAccountCollection(toPayload(quantities, state.version)).then((saved) => ({
+          version: saved.version ?? state.version + 1,
+          quantities,
+          assignments: saved.assignments ?? state.assignments,
+          paperDeckIds: saved.paperDeckIds ?? state.paperDeckIds,
+        }));
+      },
+      accountId,
+      quantities,
+    );
   },
+  setPaperDeck: (id, enabled, version) =>
+    commitCollection(version, () => updatePaperDeck(id, enabled, version).then(accountSnapshot)),
+  deletePaperDeck: (id, version) =>
+    commitCollection(version, async (state) => {
+      await deleteAccountDeck(id, version);
+      return {
+        version: version + 1,
+        quantities: state.quantities,
+        paperDeckIds: state.paperDeckIds.filter((deckId) => deckId !== id),
+        assignments: state.assignments.filter((row) => row.deckId !== id),
+      };
+    }),
+  saveAssignments: (assignments, version) =>
+    commitCollection(version, () =>
+      updatePaperAssignments({ assignments, version }).then(accountSnapshot),
+    ),
+  changePrinting: (source, destination, count, moves, version) =>
+    commitCollection(version, (state) => {
+      if (
+        source === destination ||
+        moves.some(
+          (row) =>
+            row.cardKey !== source || !Number.isSafeInteger(row.quantity) || row.quantity <= 0,
+        ) ||
+        moves.reduce((n, row) => n + row.quantity, 0) > count
+      ) {
+        throw new CollectionReplacementError("Review the copies to change before saving.");
+      }
+      const { cards } = toPayload(
+        moveCollectionCopies(state.quantities, source, destination, count),
+        version,
+      );
+      const assignments = moves.flatMap(({ deckId, zone, quantity }) => {
+        const held = (key: string) =>
+          state.assignments.find(
+            (row) => row.deckId === deckId && row.zone === zone && row.cardKey === key,
+          )?.quantity ?? 0;
+        return [
+          { deckId, zone, cardKey: source, quantity: held(source) - quantity },
+          { deckId, zone, cardKey: destination, quantity: held(destination) + quantity },
+        ];
+      });
+      return updatePaperAssignments({ version, cards, assignments }).then(accountSnapshot);
+    }),
 }));
+
+function commitCollection(
+  expectedVersion: number,
+  save: (state: CollectionState) => Promise<ReturnType<typeof accountSnapshot>>,
+  accountId = useAuthStore.getState().account?.id,
+  replacement?: Quantities,
+) {
+  const generation = collectionGeneration;
+  const { getState: get, setState: set } = useCollectionStore;
+  return enqueue(async () => {
+    if (!accountId || !isCurrentAccount(accountId, generation)) {
+      throw new CollectionReplacementError("Sign in to the same account to continue.");
+    }
+    const state = get();
+    if (!paperReady(state)) {
+      throw new CollectionReplacementError("Load your collection and sync pending changes first.");
+    }
+    verifyObservedPending(accountId, state.pendingSync);
+    if (state.version !== expectedVersion) {
+      throw new CollectionReplacementError(
+        "Your collection changed. Review it before trying again.",
+      );
+    }
+    set({ replacing: true });
+    try {
+      const snapshot = await save(state);
+      requireCurrentAccount(accountId, generation);
+      setAccountSnapshot(snapshot);
+    } catch (error) {
+      if (error instanceof CollectionReplacementError || error instanceof RangeError) throw error;
+      const failure = syncFailure(error);
+      if (failure === "rejected" || failure === "rate-limit") {
+        if (!replacement && error instanceof HubRequestError && error.status === 422) throw error;
+        throw new CollectionReplacementError(
+          failure === "rate-limit"
+            ? "Too many sync requests. Wait a moment, then try again."
+            : "The server rejected this change. Check the collection or import list before trying again.",
+        );
+      }
+      const conflict = error instanceof HubRequestError && error.status === 409;
+      let remote;
+      try {
+        requireCurrentAccount(accountId, generation);
+        remote = await readAccountCollection();
+        requireCurrentAccount(accountId, generation);
+      } catch (readError) {
+        if (isCurrentAccount(accountId, generation)) set({ loadError: syncFailure(readError) });
+        throw new CollectionReplacementError(
+          "Couldn’t confirm the change. Reload your collection before trying again.",
+        );
+      }
+      setAccountSnapshot(remote);
+      if (!conflict && replacement && equalQuantities(replacement, remote.quantities)) return;
+      throw new CollectionReplacementError(
+        conflict
+          ? "Your collection changed on another device. Review the latest collection before trying again."
+          : "The change wasn’t confirmed. Review your collection before trying again.",
+      );
+    } finally {
+      if (isCurrentAccount(accountId, generation)) set({ replacing: false });
+    }
+  });
+}
