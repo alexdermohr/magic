@@ -46,6 +46,7 @@
     "format:all": "prettier --write src && cargo fmt --all",
     "fix:all": "eslint . --fix && prettier --write src && cargo fmt --all && yarn typecheck",
     "preview": "vite preview",
+    "seat": "node scripts/seat-client.mjs",
     "build:harness": "node scripts/harness.mjs build",
     "test:forge-supervisor": "node --test packages/forge-wasm/forge-engine.worker.test.mjs packages/forge-wasm/node-worker.test.mjs",
     "test:offline-resume-diagnostics": "vitest run --config vitest.diagnostics.config.mjs",
