@@ -54,6 +54,12 @@ export class OverlayRenderScheduler {
     this.schedule();
   }
 
+  /** Pixi hit-tests against the last render, so containers rebuilt since then cannot be tapped. */
+  flushBeforeInput(): void {
+    if (this.frameId === null || this.disposed || this.contextLost) return;
+    this.app.render();
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
