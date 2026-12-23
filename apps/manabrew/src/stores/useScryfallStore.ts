@@ -21,6 +21,7 @@ import {
 import { canUseCardAssetWorker, decodeCardBlobOffThread } from "@/lib/cardAssetWorker";
 import { waitForInteractionQuiet } from "@/lib/interactionQuiet";
 import { getPlatformType } from "@/platform";
+import { cardMemoryBudget } from "@/lib/cardWorkerBudget";
 import { clearScryfallImageCache } from "@/lib/scryfallImageSource";
 import type {
   ScryfallCard,
@@ -682,7 +683,12 @@ const createTextureFromImage = async (
 };
 
 const MAX_TEXTURE_CACHE_ENTRIES = 640;
+const { cardImageBytes: MAX_TEXTURE_CACHE_BYTES } = cardMemoryBudget(
+  typeof navigator === "undefined" ? undefined : navigator,
+);
 const textureCache = new Map<string, Texture>();
+// A sprite can still hold an evicted texture, and a context restore has to reach it.
+const evictedTextures = new Set<WeakRef<Texture>>();
 const pendingTexturePromises = new Map<string, Promise<Texture>>();
 let textureCacheGeneration = 0;
 const SET_TEXTURE_PREFETCH_BATCH_SIZE = 6;
@@ -696,7 +702,8 @@ let bitmapRefreshGeneration = 0;
 /** WebKit can lose ImageBitmap pixels together with the WebGL context, so decode them again. */
 export async function refreshCardBitmaps(onRefresh?: () => void): Promise<void> {
   const generation = ++bitmapRefreshGeneration;
-  for (const texture of [...textureCache.values()].reverse()) {
+  const evicted = [...evictedTextures].flatMap((ref) => ref.deref() ?? []);
+  for (const texture of [...textureCache.values(), ...evicted].reverse()) {
     const bitmap = await bitmapDecoders
       .get(texture)?.()
       .catch(() => null);
@@ -725,14 +732,39 @@ const getCachedTexture = (url: string): Texture | undefined => {
   return texture;
 };
 
+const textureBytes = ({ source }: Texture): number =>
+  source ? source.pixelWidth * source.pixelHeight * 4 : 0;
+
+const isOnGpu = ({ source }: Texture): boolean =>
+  Object.values((source as unknown as { _gpuData?: Record<number, unknown> })?._gpuData ?? {}).some(
+    Boolean,
+  );
+
+export function cardImageStats() {
+  const textures = [...textureCache.values()];
+  return {
+    images: textures.length,
+    imagesOnGpu: textures.filter(isOnGpu).length,
+    imageMB: Math.round(
+      textures.reduce((sum, texture) => sum + textureBytes(texture), 0) / 2 ** 20,
+    ),
+  };
+}
+
 const cacheTexture = (url: string, texture: Texture): void => {
   textureCache.delete(url);
   textureCache.set(url, texture);
-  while (textureCache.size > MAX_TEXTURE_CACHE_ENTRIES) {
-    const oldestKey = textureCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    textureCache.delete(oldestKey);
+  let bytes = 0;
+  for (const cached of textureCache.values()) bytes += textureBytes(cached);
+  for (const [key, cached] of textureCache) {
+    const overCount = textureCache.size > MAX_TEXTURE_CACHE_ENTRIES;
+    if (cached === texture || (!overCount && bytes <= MAX_TEXTURE_CACHE_BYTES)) break;
+    if (!overCount && isOnGpu(cached)) continue;
+    textureCache.delete(key);
+    bytes -= textureBytes(cached);
+    if (!cached.destroyed) evictedTextures.add(new WeakRef(cached));
   }
+  for (const ref of evictedTextures) if (!ref.deref()) evictedTextures.delete(ref);
 };
 
 const pickTextureUrl = (
