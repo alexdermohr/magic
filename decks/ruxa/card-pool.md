@@ -33,7 +33,9 @@ Kandidaten und Entscheidungen, **nicht** Teil der 100 Karten von `current.txt`, 
 
 - **Garruk's Uprising / Garruks Aufstand:** Gewährt **allen** eigenen Kreaturen Trampelschaden. Auch Vanilla-Spielsteine bekommen dadurch eine Fähigkeit und verlieren Ruxas Bonus + Schadenszuweisung. Trotz Kartenziehen hier typischerweise schlechter als Mask of Memory, Idol of Oblivion oder Toski.
 - **Moldervine Reclamation:** Schwarz-grüne Farbidentität, für mono-grünen Ruxa nicht Commander-legal.
-- **Seedborn Muse, Worldly Tutor:** Starke Optionen, aber laut Wizards Game Changer. Die drei Plätze sind bereits durch Ancient Tomb, Gaea's Cradle und Natural Order belegt.
+- **Seedborn Muse:** Seit 23.12.2026 im Deck, nachdem Ancient Tomb und Gaea's Cradle am 14.12. gingen.
+- **Worldly Tutor:** Game Changer und starke Option. Ein Platz wäre frei, aber der Tutor kostet eine Handkarte und überschneidet sich mit Chord of Calling, Finale of Devastation und Natural Order.
+- **Second Harvest:** Am 23.12.2026 für Seedborn Muse gestrichen. Wiedereinbau, falls ein schneller Abschluss fehlt.
 - **Squirrel Nest + Earthcraft:** Bekannte Zweikarten-Endlosschleife; nicht zum beabsichtigten Bracket-3-Spielplan passend.
 
 ## Weitere Testkandidaten (noch nicht aufgenommen)

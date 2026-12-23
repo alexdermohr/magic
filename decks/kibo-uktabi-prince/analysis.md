@@ -2,6 +2,20 @@
 
 Stand 2026-12-11. Ziel: interaktive Viererpartien, maximale belastbare Spielstärke innerhalb Bracket 3, Affen- und Artefaktökonomie statt generischem Combo-Goodstuff.
 
+## Update: Jeska's Will (23. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Tamiyo's Safekeeping | **Jeska's Will** |
+
+Seit Gaea's Cradle am 14.12. ging, war ein Game-Changer-Platz frei. Kibo kostet nur drei Mana und liegt deshalb oft früh. Dann gibt Jeska's Will beide Modi: rotes Mana für jede Handkarte eines Gegners und drei Karten aus dem Exil. Als Schutz bleiben Heroic Intervention, Deflecting Swat, Legolas's Quick Reflexes und Swiftfoot Boots.
+
+**Dagegen spricht:** Tamiyo's Safekeeping schützte für ein Mana auch Seedborn Muse oder The Great Henge vor gezieltem Removal. Jeska's Will gibt nur rotes Mana, das Deck braucht vor allem Grün. Ohne Kibo oder gegen leere Hände ist die Karte schwach.
+
+**Game Changer jetzt:** Jeska's Will, Seedborn Muse, Survival of the Fittest. Das ist das Maximum für Bracket 3. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
+
 ## v3 – Artefaktökonomie mit beidseitigem Druck
 
 Die v2 bleibt unverändert unter [versions/2026-12-04-upper-b3-v2.txt](versions/2026-12-04-upper-b3-v2.txt) archiviert. v3: [versions/2026-12-11-upper-b3-v3.txt](versions/2026-12-11-upper-b3-v3.txt).

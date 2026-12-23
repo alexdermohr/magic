@@ -11,7 +11,7 @@ Deck
 1 Daughter of the Deep
 1 Deeproot Elite
 1 Deeproot Historian
-1 Deeproot Wayfinder
+1 Kindred Discovery
 1 Delighted Halfling
 1 Emperor Mihail II
 1 Floodpits Drowner

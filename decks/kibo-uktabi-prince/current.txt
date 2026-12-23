@@ -55,7 +55,7 @@ Deck
 1 Heroic Intervention
 1 Deflecting Swat
 1 Inspiring Call
-1 Tamiyo's Safekeeping
+1 Jeska's Will
 1 Greater Good
 1 Return of the Wildspeaker
 1 Terrasymbiosis

@@ -2,6 +2,20 @@
 
 Stand: 9. November 2026. **Aktive importierbare Liste:** [current.txt](current.txt); **weitere erwogene Karten:** [card-pool.md](card-pool.md). Budget: unbegrenzt. Ziel: oberer Rand des sozialen Commander-Brackets 3, nicht cEDH.
 
+## Update: Aura Shards (23. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Fleetfoot Panther | **Aura Shards** |
+
+Seit Gaea's Cradle am 14.12. ging, war ein Game-Changer-Platz frei. Aura Shards stand im Kartenpool als Wiedereinbaukandidat. Jeder Kreatureneintritt, auch durch Token, zerstört damit ein Artefakt oder eine Verzauberung. Rin und Seri erzeugen mit fast jedem Kreaturenzauber einen zusätzlichen Token.
+
+**Dagegen spricht:** Fleetfoot Panther war eine Katze mit Aufblitzen, löste Rin und Seri aus und rettete eine Kreatur auf die Hand. Whitemane Lion, Temur Sabertooth und Cloudstone Curio bleiben für diese Rolle. Gegen Decks mit wenigen Artefakten und Verzauberungen tut Aura Shards wenig, und sie zieht Aufmerksamkeit auf sich.
+
+**Game Changer jetzt:** Aura Shards, Enlightened Tutor, Seedborn Muse. Das ist das Maximum für Bracket 3. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
+
 ## Konzeptentscheidung
 
 | Variante | Stärke | Schwäche | Urteil |
@@ -18,7 +32,7 @@ Das Deck setzt auf die **drei unterschiedlichen Ressourcen** (Kreaturenanzahl, K
 - **100 Karten:** 1 Commander, 34 weitere Kreaturen, 29 Nichtkreaturenzauber, 36 Länder.
 - **Kreaturen einschließlich Commander:** 16 Katzen (Rin und Seri sind zugleich ein Hund), 5 reine Hunde, 4 Changelings, 10 weitere Synergiekreaturen.
 - **Drei Token-Verdoppler:** Anointed Procession, Parallel Lives, Mondrak, Glory Dominus. Doubling Season ist als vierter teurer Verdoppler weniger effizient als die im Deck enthaltenen Interaktions- und Card-Advantage-Slots.
-- **Genau drei Game Changer (Scryfall/Bracket-Liste):** Gaea's Cradle, Enlightened Tutor, Seedborn Muse. Insbesondere Teferi's Protection, Ancient Tomb, Worldly Tutor, Aura Shards, Jeska's Will oder Smothering Tithe würden dieses Limit überschreiten, solange nicht gezielt ausgetauscht.
+- **Genau drei Game Changer (Scryfall/Bracket-Liste):** Aura Shards, Enlightened Tutor, Seedborn Muse (Stand 23.12.2026). Insbesondere Teferi's Protection, Ancient Tomb, Worldly Tutor, Jeska's Will oder Smothering Tithe würden dieses Limit überschreiten, solange nicht gezielt ausgetauscht.
 - **Keine absichtliche schnelle Zweikarten-Endlosschleife**, keine Extrazugschleifen, keine Massenlandzerstörung.
 
 ## Regeltechnik – unbedingt beachten
@@ -45,10 +59,10 @@ Das Deck setzt auf die **drei unterschiedlichen Ressourcen** (Kreaturenanzahl, K
 
 - **Tutor:** Enlightened Tutor sucht für {W} ein Artefakt oder eine Verzauberung und legt die Karte oben auf die Bibliothek (nicht auf die Hand). Ziele: Skullclamp, Maskwood Nexus, Beastmaster Ascension, Cloudstone Curio, Purphoros, God of the Forge oder Anointed Procession, abhängig vom Spielstand. Optimal am Ende des gegnerischen Zuges vor dem eigenen Kartenziehen. Er erhöht die Zuverlässigkeit, aber erzeugt für sich genommen keinen Kartenvorteil.
 - **Nachschub:** Skullclamp (1/1-Tokens), Realmwalker (von oben spielen), Guardian Project (nontoken-ETB), Rite of Harmony (Tokens als Kartenzieher), Bennie Bracks (end-step-Draw), Toski (Kampftreffer), Helpful Hunter und Spirited Companion (ETB). **Caretaker's Talent** zieht bei Spielsteineintritten einmal pro Zug eine Karte, kann auf Stufe 2 einen eigenen Spielstein kopieren und verstärkt auf Stufe 3 alle Kreaturenspielsteine um +2/+2.
-- **Bezahlte Rückführung:** Whitemane Lion, Fleetfoot Panther, Temur Sabertooth und Cloudstone Curio. Sie erhalten die Cast-Trigger am Laufen; Cloudstone lässt Token-Eintritte zu neuen Kreaturenzaubern werden.
+- **Bezahlte Rückführung:** Whitemane Lion, Temur Sabertooth und Cloudstone Curio. Sie erhalten die Cast-Trigger am Laufen; Cloudstone lässt Token-Eintritte zu neuen Kreaturenzaubern werden.
 - **Beschleunigung:** Birds of Paradise, Delighted Halfling, Bloom Tender, Utopia Sprawl, Sol Ring, Arcane Signet, Nature's Lore, Three Visits, Growing Rites of Itlimoc sowie Gaea's Cradle. Die fast ausschließlich ungetappten, gefetchten drei Farben sichern {R}{G}{W} sowohl beim Cast als auch beim Aktivieren.
 - **Schutz:** Selfless Savior, Flawless Maneuver, Heroic Intervention, Clever Concealment und bedarfsweise Temur Sabertooth. Clever Concealment kann auch Kreaturenspielsteine phasen lassen und damit Exil-Boardwipes vermeiden.
-- **Interaktion:** Swords to Plowshares, Path to Exile, Chaos Warp, Feline Sovereign, Qasali Slingers, Masked Vandal und Boseiju, Who Endures. **Qasali Slingers bleibt ausdrücklich wegen Reichweite (blockt Flieger) und wiederholbarer Artefakt-/Verzauberungsentfernung bei Katzen-Eintritten.** Auch Rin-und-Seri-Schaden trifft Kreaturen und Planeswalker.
+- **Interaktion:** Swords to Plowshares, Path to Exile, Chaos Warp, Aura Shards, Feline Sovereign, Qasali Slingers, Masked Vandal und Boseiju, Who Endures. **Qasali Slingers bleibt ausdrücklich wegen Reichweite (blockt Flieger) und wiederholbarer Artefakt-/Verzauberungsentfernung bei Katzen-Eintritten.** Auch Rin-und-Seri-Schaden trifft Kreaturen und Planeswalker.
 
 ## Wesentliche Ausschlüsse
 

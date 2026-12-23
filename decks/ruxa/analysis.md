@@ -5,6 +5,20 @@
 **Snapshot:** [versions/2026-11-19-upper-b3-four-player-v6.txt](versions/2026-11-19-upper-b3-four-player-v6.txt)
 **Vorige Liste:** [versions/2026-11-19-upper-b3-four-player-v5.txt](versions/2026-11-19-upper-b3-four-player-v5.txt)
 
+## Update: Seedborn Muse (23. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Second Harvest | **Seedborn Muse** |
+
+Seedborn Muse blieb laut Kartenpool nur draußen, weil alle Game-Changer-Plätze belegt waren. Seit dem 14.12. sind zwei frei. Sie enttappt Länder und Kreaturen in jedem gegnerischen Zug. Damit lässt sich Sprout Swarm mit Rückkauf in jedem Zug wirken, und Idol of Oblivion, War Room und Chord of Calling sind mehrfach nutzbar. Second Harvest braucht dagegen schon ein breites Token-Brett.
+
+**Dagegen spricht:** Second Harvest konnte ein großes Brett sofort verdoppeln; dieser schnelle Abschluss fällt weg. Die Muse kostet fünf Mana, stirbt an jedem Removal und bringt ohne Instants oder Aktivierungen in der Hand wenig. Sie hat Fähigkeiten und profitiert deshalb nicht von Ruxa.
+
+**Game Changer jetzt:** Natural Order, Seedborn Muse. Ein Platz bleibt frei. Worldly Tutor kostet eine Handkarte und überschneidet sich mit Chord of Calling, Finale of Devastation und Natural Order. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
+
 ## Ziel und Verifikationsgrenze
 
 Ruxa wird auf **vier Spieler**, nicht mehr auf 1v1 ausgerichtet. Ziel ist der obere Rand des regulären **Commander Bracket 3**: längere Partien überstehen, drei Gegner kontrollieren bzw. überrennen können, nach Removal wieder aufbauen und die fähigkeitslosen Token als Druckmittel nutzen.
@@ -73,7 +87,7 @@ Der exakte PR-Quellstand `974fe540ecb7e8088ae22c50dd9542fac32c4523` (Ruxa-`curre
 - Der Wegfall von Verdant Force senkt die Acht-Mana-Dichte (Ezuri's Predation bleibt teuer). Der Wegfall von Regal Force kostet einen tutorbaren sofortigen Massenzieher; Elemental Bond braucht nachfolgende Kreatureneintritte und kann ohne Token-Engine wenig leisten. Nature's Will ist kampfabhängig und kann in offenen Vier-Spieler-Partien zusätzliche Gegenreaktionen auslösen. Die Beschleunigung durch Earthcraft, Gaea's Cradle, Growing Rites of Itlimoc und Circle of Dreams Druid bleibt unangetastet.
 - Weniger gedruckte Vanilla-Kreaturen reduzieren die Ziele für Ruxas Friedhofsrückholung auf drei; diese bleiben bewusst groß. Die meisten Tokens selbst werden nicht von Ruxa aus dem Friedhof zurückgebracht.
 - Fresh Meat zählt alle Kreaturen, die in diesem Zug vom Spielfeld in den eigenen Friedhof gelangt sind (inkl. Token, auch durch -X/-X). Gegen Exil und Bounce hilft es nicht.
-- **Kein** Moldervine Reclamation: enthält ein schwarzes Manasymbol (Golgari-Farbidentität) und ist daher in Ruxa unzulässig. **Kein** Garruk's Uprising wegen Antisynergie. **Kein** Worldly Tutor oder Seedborn Muse, weil die vorhandenen drei Game-Changer-Slots belegt sind.
+- **Kein** Moldervine Reclamation: enthält ein schwarzes Manasymbol (Golgari-Farbidentität) und ist daher in Ruxa unzulässig. **Kein** Garruk's Uprising wegen Antisynergie. **Kein** Worldly Tutor (Begründung im Update oben).
 - **Ausstehend:** reproduzierbare echte Vier-Spieler-Testspiele auf v6 inklusive Gegenproben gegen frühe Boardwipes, Flying-Decks und Removal-lastige Gruppen. Der v6-Importgenerator-Test ist oben bestanden; ein früherer Test mit altem Node-Forge-Paket (v5) erreichte innerhalb des Timeouts keine nachgewiesene Spielentscheidung und ist kein Nachweis eines Deckfehlers. Ein zusätzlicher Abgleich gegen Wizards Gatherer kann bei strittigen Einzelfällen sinnvoll sein; die komplette Scryfall-Legalitäts-/Farbidentitätsprüfung wurde bereits durchgeführt. Erfolgsbewertung: mehrere echte Partien mit stabilem Nachzug und Gewinnwegen gegen drei Gegner.
 
 ## Belege für Neueinbauten und Brackets

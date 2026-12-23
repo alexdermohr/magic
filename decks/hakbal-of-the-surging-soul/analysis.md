@@ -1,6 +1,20 @@
 # Hakbal – Surging Shoal (Upper Bracket 3 v1)
 Stand 2026-12-14. Vierersitz-Commander, Simic, maximale thematische Kampfschaden-Stärke ohne absichtliche Infinite-/Extrazug-Linie oder Mass Land Denial.
 
+## Update: Kindred Discovery (23. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Deeproot Wayfinder | **Kindred Discovery** |
+
+Kindred Discovery (Merfolk) zieht bei jedem eintretenden und jedem angreifenden Merfolk eine Karte. Deeproot Waters, Deeproot Pilgrimage und Emperor Mihail II erzeugen laufend Merfolk-Token, die ebenfalls zählen. Deeproot Wayfinder braucht einen eigenen Kampftreffer für höchstens ein Land.
+
+**Dagegen spricht:** Fünf Mana mit UU sind viel in einem Deck mit so niedriger Kurve, und das Ziehen ist Pflicht: Bei einem sehr breiten Angriff kann die Bibliothek knapp werden. Ein Merfolk-Körper für zwei Mana fällt weg. Ohne Brett tut die Karte nichts.
+
+**Game Changer jetzt:** Cyclonic Rift, Mana Drain, Rhystic Study. Das ist das Maximum für Bracket 3. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
+
 ## Architektur
 Günstige Merfolk/Changelings zuerst, Hakbal vor dem Kampf (möglichst Runde 3–4), danach jede Runde den Explore-Multiplikator sichern. Explore ist kein Kartenziehen: Land in die Hand, Nichtland +1/+1-Marke und Wahl zwischen Bibliothek und Friedhof. Ein gutes Nichtland oben lassen, um alle folgenden Kreaturen wachsen zu lassen; schwache Karten ablegen, um neue Informationen/Länder zu finden. Nicanzil löst pro Explore aus: Land aus der Hand getappt aufs Feld (auch das gerade erkundete Land), Nichtland Marke auf Nicanzil. Hakbal greift separat an und legt ein Land (nicht zwingend getappt) oder zieht eine Karte. Topography Tracker ersetzt jeden Explore durch zwei; Roaming Throne (Merfolk) verdoppelt ausgelöste Fähigkeiten anderer Merfolk, nicht den Ersatz-Effekt des Trackers; Spark Double kann Hakbal nichtlegendär kopieren. Mit zwei Hakbals, Throne und Tracker vier Explore-Trigger und acht Explores je Merfolk pro eigenem Kampfbeginn. Kein zusätzlicher Kampf/Extrazug nötig. Hardened Scales erhöht jeden einzelnen +1/+1-Marken-Vorgang um eine Marke und ist günstiger als Branching Evolution für einzelne Explore-Marken.
 
@@ -12,8 +26,8 @@ Silvergill Mentor, Daughter of the Deep, Deeproot Pilgrimage, Deeproot Waters un
 Master of the Pearl Trident gibt Inselwanderung (nicht gegen jedes Deck); Herald of Secret Streams schließt diese Lücke für markierte Kreaturen. Merfolk Cave-Diver wird bei Explore unblockbar, wächst für den Zug; Cold-Eyed Selkie nutzt permanente Marken für massive Kartenzahl. Overwhelming Stampede und überlastetes Cyclonic Rift als endliche Multiplayer-Finisher. Hakbal kann alternativ mit 21 Commander-Schaden gewinnen. Starker Gegnerdruck früh priorisieren, nicht ohne Not das gesamte Board in einen Wipe entwickeln.
 
 ## Interaktion und Game Changer
-Genau drei Scryfall-Game-Changer: Gaea's Cradle (breite Körperzahl zu Mana), Rhystic Study (unabhängiger Kartenfluss nach Wipes), Cyclonic Rift (flexible Antwort/überlasteter asymmetrischer Reset). Kein weiterer GC. Kein beabsichtigter schneller Zwei-Karten-Combo-Kill, keine Extrazugkarten, keine Mass Land Denial. Bracket 3 ist Spielabsprache und kein durch die reine GC-Anzahl bewiesenes Gütesiegel.
-Swan Song, Counterspell, An Offer You Can't Refuse, Cursecatcher und Vodalian Hexcatcher schützen vor relevanten gegnerischen Sprüchen; Tidebinder stoppt Nichtmana-Fähigkeiten und schaltet gegebenenfalls das zugehörige Permanent ab. Pongify/Rapid Hybridization/Beast Within, Masked Vandal, Chomping Changeling, Thieving Skydiver, Floodpits Drowner und Kanal-Länder decken verschiedene Permanente ab. Heroic Intervention schützt vor Zerstörung und Zielzaubern, nicht vor Exil oder Opfer; Inspiring Call nur markierte Kreaturen vor Zerstörung, zieht Karten; Ripples of Potential phast nur eigene Permanente aus, die bei Proliferate eine Marke erhalten haben, hilft dann auch gegen ungezielten Exil-Wipe. Tamiyo's Safekeeping schützt ein Schlüsselpermanent gezielt.
+Genau drei Game Changer: Mana Drain (Konter, seit 14.12. gelistet), Rhystic Study (unabhängiger Kartenfluss nach Wipes), Cyclonic Rift (flexible Antwort/überlasteter asymmetrischer Reset). Kein weiterer GC. Kein beabsichtigter schneller Zwei-Karten-Combo-Kill, keine Extrazugkarten, keine Mass Land Denial. Bracket 3 ist Spielabsprache und kein durch die reine GC-Anzahl bewiesenes Gütesiegel.
+Swan Song, Mana Drain, An Offer You Can't Refuse, Cursecatcher und Vodalian Hexcatcher schützen vor relevanten gegnerischen Sprüchen; Tidebinder stoppt Nichtmana-Fähigkeiten und schaltet gegebenenfalls das zugehörige Permanent ab. Pongify/Rapid Hybridization/Beast Within, Masked Vandal, Chomping Changeling, Thieving Skydiver, Floodpits Drowner und Kanal-Länder decken verschiedene Permanente ab. Heroic Intervention schützt vor Zerstörung und Zielzaubern, nicht vor Exil oder Opfer; Inspiring Call nur markierte Kreaturen vor Zerstörung, zieht Karten; Ripples of Potential phast nur eigene Permanente aus, die bei Proliferate eine Marke erhalten haben, hilft dann auch gegen ungezielten Exil-Wipe. Tamiyo's Safekeeping schützt ein Schlüsselpermanent gezielt.
 Kiora's Follower wurde vor der finalen v1 explizit durch Llanowar Elves ersetzt: zwei Follower durch Spark Double plus Deeproot Pilgrimage können einander unbegrenzt enttappen und Token erzeugen. Llanowar beschleunigt ab Zug 1, ist aber kein Merfolk. Keine beabsichtigte Endlosschleife in der Endliste; vollständige formale Kombofreiheit wird nicht behauptet.
 
 ## Kandidaten / Gegenhypothese
