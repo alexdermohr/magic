@@ -963,6 +963,7 @@ export function BoardOverlayCanvasSurface({
       if (event.pointerType === "touch") hasPointer = false;
       dismissedClickPointerId = null;
       const hit = hitAt(event.clientX, event.clientY);
+      if (hit.stack || hit.prompt || hit.preview) schedulerRef.current?.flushBeforeInput();
       const canvasOwnsDirectPointer =
         event.pointerType !== "touch" && event.composedPath().includes(canvas);
       if (canvasOwnsDirectPointer || hit.stack || hit.prompt || hit.preview) {
