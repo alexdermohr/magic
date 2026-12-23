@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import { useGameStore } from "@/stores/useGameStore";
 import { usePromptPreferencesStore } from "@/stores/usePromptPreferencesStore";
+import { useRememberedAnswers } from "@/stores/useRememberedAnswersStore";
 import { resolvePrompt } from "./promptHandlers";
 
 export function useAutoResolvePrompt(paused = false): void {
@@ -9,6 +10,7 @@ export function useAutoResolvePrompt(paused = false): void {
   const respond = useGameStore((s) => s.respond);
 
   const showOverrides = usePromptPreferencesStore((s) => s.show);
+  const rememberedAnswers = useRememberedAnswers();
 
   useLayoutEffect(() => {
     if (paused) return;
@@ -17,6 +19,7 @@ export function useAutoResolvePrompt(paused = false): void {
 
     const result = resolvePrompt(currentPrompt, {
       prefs: { show: showOverrides },
+      rememberedAnswers,
     });
     if (result.kind !== "auto") return;
 
@@ -24,5 +27,5 @@ export function useAutoResolvePrompt(paused = false): void {
       console.debug(`[prompt-resolver] auto-respond ${currentPrompt.input.type}: ${result.reason}`);
     }
     void respond(result.respond);
-  }, [paused, currentPrompt, isWaitingForResponse, respond, showOverrides]);
+  }, [paused, currentPrompt, isWaitingForResponse, respond, showOverrides, rememberedAnswers]);
 }

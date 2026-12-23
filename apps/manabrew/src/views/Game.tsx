@@ -13,6 +13,8 @@ import { useKeybindings } from "@/hooks/useKeybindings";
 import { playSound } from "@/lib/soundRuntime";
 import { usePreferencesStore } from "@/stores/usePreferencesStore";
 import { usePromptPreferencesStore } from "@/stores/usePromptPreferencesStore";
+import { findRememberedAnswer } from "@/lib/rememberedAnswers";
+import { useRememberedAnswers } from "@/stores/useRememberedAnswersStore";
 import { useAutoResolvePrompt } from "@/components/prompts/internal/useAutoResolvePrompt";
 import { isAiCantPlayCardsReveal } from "@/components/prompts/internal/informational";
 import { useShallow } from "zustand/react/shallow";
@@ -397,8 +399,12 @@ export default function Game({ exitTo }: GameProps = {}) {
     return () => window.removeEventListener(MODAL_OPEN_EVENT, syncModal);
   }, []);
   const [boardSurfaceEl, setBoardSurfaceEl] = useState<HTMLDivElement | null>(null);
+  const rememberedAnswers = useRememberedAnswers();
   const activePrompt =
-    manualApi || (currentPrompt != null && isAiCantPlayCardsReveal(currentPrompt))
+    manualApi ||
+    (currentPrompt != null &&
+      (isAiCantPlayCardsReveal(currentPrompt) ||
+        findRememberedAnswer(currentPrompt, rememberedAnswers) !== undefined))
       ? null
       : currentPrompt;
   const promptType = activePrompt?.input.type;

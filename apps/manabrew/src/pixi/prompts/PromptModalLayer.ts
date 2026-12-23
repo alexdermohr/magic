@@ -46,6 +46,9 @@ import type {
   SelectionOption,
   TargetRef,
 } from "@/protocol";
+import { toast } from "sonner";
+import { rememberedAnswerKey } from "@/lib/rememberedAnswers";
+import { useRememberedAnswersStore } from "@/stores/useRememberedAnswersStore";
 import { animationsEnabled } from "@/pixi/effects/enabled";
 import { noteUserInteraction } from "@/lib/interactionQuiet";
 import { gsap } from "@/pixi/effects/gsap";
@@ -167,6 +170,9 @@ export abstract class PromptModalLayer extends PromptLayerBase {
   protected rematchBadges: Array<{ container: Container; face: Container; baseY: number }> = [];
   protected announcedRematchRequests = new Set<string>();
   protected cardGrid: CardGridState | null = null;
+  protected rememberAnswer = false;
+  protected rememberToggleFocused = false;
+  protected toggleRememberAnswer: (() => void) | null = null;
 
   private get successForeground(): string {
     return ensureTextContrast(
@@ -944,31 +950,122 @@ export abstract class PromptModalLayer extends PromptLayerBase {
     confirmLabel: string,
   ): void {
     const width = this.modalPromptWidth(520);
-    const height = Math.min(280, this.viewportHeight - 24);
-    const footerHeight = 64;
-    const buttonHeight = 44;
     const availableWidth = width - PANEL_PADDING * 2;
+    this.toggleRememberAnswer = null;
+    this.rememberToggleFocused = false;
+    const rememberRow = rememberedAnswerKey(this.spec!.currentPrompt!)
+      ? this.createRememberAnswerRow(availableWidth)
+      : null;
+    const rememberHeight = rememberRow ? rememberRow.height + ROW_GAP : 0;
+    const height = Math.min(280 + rememberHeight, this.viewportHeight - 24);
+    const buttonHeight = 44;
     const buttonWidth = Math.min(160, (availableWidth - ROW_GAP) / 2);
     const { footer } = this.createModalShell(
       width,
       height,
       presentation,
       true,
-      footerHeight,
-      buttonHeight,
+      64 + rememberHeight,
+      buttonHeight + rememberHeight,
     );
+    if (rememberRow) footer.addChild(rememberRow);
     const buttons = [
-      this.makeButton(denyLabel, () => this.spec!.respond({ type: "decision", value: false }), {
+      this.makeButton(denyLabel, () => this.answerBoolean(false), {
         outline: true,
         width: buttonWidth,
         height: buttonHeight,
       }),
-      this.makeButton(confirmLabel, () => this.spec!.respond({ type: "decision", value: true }), {
+      this.makeButton(confirmLabel, () => this.answerBoolean(true), {
         width: buttonWidth,
         height: buttonHeight,
       }),
     ];
-    this.addButtonRow(footer, buttons, 0, availableWidth);
+    this.addButtonRow(footer, buttons, rememberHeight, availableWidth);
+  }
+
+  protected answerBoolean(value: boolean): void {
+    const prompt = this.spec!.currentPrompt!;
+    const remember = this.rememberAnswer;
+    this.spec!.respond({ type: "decision", value });
+    const key = remember ? rememberedAnswerKey(prompt) : null;
+    if (!key) return;
+    const store = useRememberedAnswersStore.getState();
+    store.remember(prompt, value);
+    const answer = useRememberedAnswersStore.getState().answers[key];
+    if (!answer) return;
+    toast.info(`${answer.sourceName}: always "${answer.answerLabel}" in this game`, {
+      description: "Undo it any time in the game menu under Remembered answers.",
+      action: { label: "Undo", onClick: () => store.forget(key) },
+    });
+  }
+
+  private createRememberAnswerRow(width: number): Container {
+    const row = new Container();
+    const boxSize = 20;
+    const label = promptRichText(
+      "Always choose this answer in this game",
+      13,
+      this.theme.appTheme.foreground,
+      width - boxSize - 10,
+      { role: "body" },
+    );
+    const rowHeight = Math.max(32, getUiControlFloor(), label.height);
+    const boxY = (rowHeight - boxSize) / 2;
+    const background = new Graphics();
+    const box = new Graphics();
+    const check = this.makeIcon(
+      "lucide-check",
+      14,
+      readableTextColor(
+        this.theme.gameTheme.cardSelection,
+        this.theme.gameTheme.canvas.shadow,
+        this.theme.gameTheme.textOnTinted,
+      ),
+    );
+    check.position.set(boxSize / 2, rowHeight / 2);
+    label.position.set(boxSize + 10, (rowHeight - label.height) / 2);
+    row.addChild(background, box, check, label);
+    row.eventMode = "static";
+    row.cursor = "pointer";
+    row.hitArea = new Rectangle(0, 0, width, rowHeight);
+    row.accessible = true;
+    row.tabIndex = 0;
+    const draw = (hover: boolean) => {
+      const selected = this.rememberAnswer;
+      const selection = hexToNum(this.theme.gameTheme.cardSelection);
+      background
+        .clear()
+        .rect(0, 0, width, rowHeight)
+        .fill({ color: hexToNum(this.theme.appTheme.card), alpha: 0 });
+      box
+        .clear()
+        .roundRect(1, boxY + 1, boxSize - 2, boxSize - 2, 4)
+        .fill({ color: selected ? selection : hexToNum(this.theme.appTheme.background) })
+        .stroke({
+          color: selected || hover ? selection : hexToNum(this.theme.appTheme["muted-foreground"]),
+          width: 2,
+        });
+      check.visible = selected;
+      row.accessibleTitle = `Always choose this answer in this game, ${selected ? "on" : "off"}`;
+      this.callbacks.onRenderRequested?.();
+    };
+    this.toggleRememberAnswer = () => {
+      this.rememberAnswer = !this.rememberAnswer;
+      draw(true);
+    };
+    row.on("pointertap", () => this.toggleRememberAnswer?.());
+    row.on("pointerover", () => draw(true));
+    row.on("pointerout", () => draw(false));
+    row.on("focusin", () => {
+      this.rememberToggleFocused = true;
+      draw(true);
+    });
+    row.on("focusout", () => {
+      this.rememberToggleFocused = false;
+      draw(false);
+    });
+    draw(false);
+    return row;
   }
 
   protected renderSelection(
