@@ -22,6 +22,7 @@ import { canUseCardAssetWorker, decodeCardBlobOffThread } from "@/lib/cardAssetW
 import { waitForInteractionQuiet } from "@/lib/interactionQuiet";
 import { getPlatformType } from "@/platform";
 import { cardMemoryBudget } from "@/lib/cardWorkerBudget";
+import { countBlankCardImages } from "@/lib/cardRenderTypes";
 import { clearScryfallImageCache } from "@/lib/scryfallImageSource";
 import type {
   ScryfallCard,
@@ -698,6 +699,15 @@ let setPrefetchGeneration = 0;
 
 const bitmapDecoders = new WeakMap<Texture, () => Promise<ImageBitmap | null>>();
 let bitmapRefreshGeneration = 0;
+
+export function countBlankCardBitmaps(): number {
+  const bitmaps = [...textureCache.values()].flatMap((texture) => {
+    if (!bitmapDecoders.has(texture) || texture.destroyed) return [];
+    const bitmap = texture.source.resource as ImageBitmap | null;
+    return bitmap?.width ? [bitmap] : [];
+  });
+  return countBlankCardImages(bitmaps);
+}
 
 /** WebKit can lose ImageBitmap pixels together with the WebGL context, so decode them again. */
 export async function refreshCardBitmaps(onRefresh?: () => void): Promise<void> {
