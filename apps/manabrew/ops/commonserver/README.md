@@ -413,3 +413,8 @@ first. Use an exact ID for the report. At 5000 rows the inbox rejects new IDs
 until reviewed reports are archived privately. An identical retry is safe.
 Rollback restores the previous gateway first, then disables the report socket.
 Preserve the database. Manual export works without the receiver.
+
+## Seat client
+
+`seat-client.mjs` lets a machine-operated guest hold one ordinary seat at the private table. No image
+contains it. See [SEAT_CLIENT.md](../../../../docs/manabrew/SEAT_CLIENT.md).
