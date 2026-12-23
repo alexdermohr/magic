@@ -701,10 +701,12 @@ const bitmapDecoders = new WeakMap<Texture, () => Promise<ImageBitmap | null>>()
 let bitmapRefreshGeneration = 0;
 
 export function countBlankCardBitmaps(): number {
-  const bitmaps = [...textureCache.values()]
-    .filter((texture) => bitmapDecoders.has(texture) && !texture.destroyed)
-    .map(({ source }) => source.resource as ImageBitmap | null);
-  return countBlankCardImages(bitmaps.filter((bitmap) => bitmap !== null && bitmap.width > 0));
+  const bitmaps = [...textureCache.values()].flatMap((texture) => {
+    if (!bitmapDecoders.has(texture) || texture.destroyed) return [];
+    const bitmap = texture.source.resource as ImageBitmap | null;
+    return bitmap?.width ? [bitmap] : [];
+  });
+  return countBlankCardImages(bitmaps);
 }
 
 /** WebKit can lose ImageBitmap pixels together with the WebGL context, so decode them again. */
