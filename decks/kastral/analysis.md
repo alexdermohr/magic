@@ -2,6 +2,20 @@
 
 **Stand:** 14.10.2026 · **Format:** Commander · **Ziel:** Bracket 3 / Upgraded · **Farben:** Weiß/Blau (Azorius) · **Version:** B3 v3 (kritische Überprüfung der v2 mit fünf Tauschen)
 
+## Update: Skullclamp (23. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-23-vor-skullclamp](versions/2026-12-23-vor-skullclamp.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Harrier Strix | **Skullclamp** |
+
+12 Vögel im Deck haben gedruckt Widerstandskraft 1, dazu kommen die 1/1-Token von Battle Screech, Migratory Route und Falcon and Redwing. Mit Skullclamp wird jeder davon für {1} zu zwei Karten, und Kastral kann die gestorbenen Vogelkarten aus dem Friedhof zurückholen. Harrier Strix filterte für drei Mana nur eine Karte.
+
+**Dagegen spricht:** Ein fliegender Vogel für ein Mana weniger; der frühe Kampfschaden wird etwas seltener. Skullclamp ist kein Vogel und kostet beim Ziehen Angreifer. Mit Empyrean Eagle oder Murmuration überleben die kleinen Vögel das Anlegen, dann zieht Skullclamp erst bei deren Tod.
+
+**Game Changer jetzt:** Cyclonic Rift, Rhystic Study, Teferi's Protection. Das ist das Maximum für Bracket 3. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
+
 ## Befund und Prüfstatus
 
 **Die v2 war nicht optimal ausbalanciert:** Für einen Commander, der fünf Mana kostet und erst beim Kampfschaden Ressourcen erzeugt, standen zu viel reaktive Absicherung, ein umständlicher Bounce-Vogel und mehrere selbständige teure Flugkörper zu wenig direkt nutzbarer früher Beschleunigung gegenüber. Gleichzeitig fehlten Falcon and Redwing als besonders passender, mit +1/+1-Marken skalierender Bird-Token-Erzeuger und Eagle of Deliverance als über Kastral reanimierbarer dauerhafter Schutz.
@@ -14,7 +28,7 @@
 
 ## Spielplan
 
-1. **Züge 1–3 – Einmana-Flieger plus Mana.** Healer's Hawk, Battlefield Raptor, Judge's Familiar, Harrier Strix und die übrigen günstigen Birds eröffnen die Flugangriffe. Sol Ring, Arcane Signet, Azorius Signet, Talisman of Progress, Fellwar Stone, der zurückgenommene **Mind Stone** und Patchwork Banner bilden sieben direkte Mana-Artefakte. **Sword of the Animist** gibt bei jedem Angriff der ausgerüsteten Kreatur ein Standardland getappt dazu (kein Kampfschaden nötig). Watcher of the Spheres, Warden of Evos Isle, Stormscape Familiar und **Urza's Incubator** machen Bird-Zauber günstiger. Inkubator reduziert Kastral selbst um {2}, also von {3}{W}{U} auf {1}{W}{U}. Mit einem günstigen Bird und früh gelegtem Mana möglichst den Commander ohne verzögernden Umweg in Zug 4–5 erreichen.
+1. **Züge 1–3 – Einmana-Flieger plus Mana.** Healer's Hawk, Battlefield Raptor, Judge's Familiar und die übrigen günstigen Birds eröffnen die Flugangriffe. Sol Ring, Arcane Signet, Azorius Signet, Talisman of Progress, Fellwar Stone, der zurückgenommene **Mind Stone** und Patchwork Banner bilden sieben direkte Mana-Artefakte. **Sword of the Animist** gibt bei jedem Angriff der ausgerüsteten Kreatur ein Standardland getappt dazu (kein Kampfschaden nötig). Watcher of the Spheres, Warden of Evos Isle, Stormscape Familiar und **Urza's Incubator** machen Bird-Zauber günstiger. Inkubator reduziert Kastral selbst um {2}, also von {3}{W}{U} auf {1}{W}{U}. Mit einem günstigen Bird und früh gelegtem Mana möglichst den Commander ohne verzögernden Umweg in Zug 4–5 erreichen.
 2. **Kastral durch Kampfschaden auslösen.** Seine Fähigkeit löst einmal je betroffenem Spieler und Kampfschadens-Ereignis aus, wenn **mindestens ein** eigener Vogel dem Spieler Kampfschaden zufügt; nicht einmal je Vogel. Mehrere angegriffene Spieler und getrennte Erstschlag-/normale Kampfschadenssegmente können mehrere Auslöser erzeugen. Mit **Shrike Force** oder **Duelist's Heritage** ermöglicht Doppelschlag, dass ein durchkommender Bird zweimal trifft. **Roaming Throne** wählt Bird und verdoppelt ausgelöste Fähigkeiten von eigenen Bird-Kreaturen, darunter Kastral.
 3. **Kastrals drei Modi richtig priorisieren.** Ein Bird-Creature-Card lässt sich aus Hand oder Friedhof mit einer **Finalitätsmarke** ins Spiel bringen; alternativ erhalten **alle eigenen Vögel je eine +1/+1-Marke** oder du ziehst eine Karte. Finalität schickt die Kreatur ins Exil, falls sie andernfalls vom Spielfeld in den Friedhof gehen würde. Der vorbereitete Spruch von **Skycoach Conductor / All Aboard** kann eine eigene Nicht-Pilot-Kreatur exilieren und direkt zurückbringen: Ihre Finalitätsmarke verschwindet beim Zonenwechsel, aber auch sämtliche +1/+1-Marken. Das ist für reanimierte große Vögel und ETB-Wiederholungen interessant.
 4. **Token-Wert und Evasion multiplizieren.** **Falcon and Redwing** ist selbst ein Bird und kostet nur {2}{W}. Die Kreatur beginnt als 1/2-Flieger: Wenn sie Kampfschaden an einem Spieler verursacht, erzeugt sie **so viele 1/1-Bird-Flieger-Token wie tatsächlich zugefügten Schaden** und erhält eine +1/+1-Marke. Die mit Kastral verteilten Marken, Patchwork Banner, Empyrean Eagle und Duelist's Heritage helfen ihr stark, doch *später* verteilte Marken verändern den bereits verursachten Schaden nicht rückwirkend. Mit Doppelschlag entstehen bei erfolgreichem Treffen zwei separate Token-Trigger. **Nesting Dovehawk** kann die Vogel-Spielsteine vermehren; **Curiosity Crafter** zieht für durchkommende eigene Kreaturen-Spielsteine nach. **Murmuration**, **Battle Screech**, **Migratory Route**, **Wingmate Roc** und **The Eagles Are Coming!** stellen weitere fliegende Angreifer bereit. **Kindred Discovery** ist bei Bird besonders stark, da die Karte sowohl beim Bird-Eintritt als auch bei Bird-Angriffen zieht. Rhystic Study, Reconnaissance Mission, Wan Shi Tong und Kastrals Ziehmodus halten die Hand gefüllt.

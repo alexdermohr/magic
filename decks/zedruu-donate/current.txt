@@ -66,16 +66,16 @@
 1 March of Otherworldly Light
 1 Command Tower
 1 Exotic Orchard
-1 Mystic Monastery
+1 Raugrin Triome
 1 Flooded Strand
 1 Scalding Tarn
 1 Arid Mesa
 1 Hallowed Fountain
 1 Sacred Foundry
 1 Steam Vents
-1 Sea of Clouds
-1 Training Center
-1 Spectator Seating
+1 Tundra
+1 Volcanic Island
+1 Plateau
 1 Glacial Fortress
 1 Sulfur Falls
 1 Clifftop Retreat
@@ -92,6 +92,9 @@
 1 Eiganjo, Seat of the Empire
 1 Sokenzan, Crucible of Defiance
 1 Hall of Heliod's Generosity
-3 Island
-2 Plains
+1 Mana Confluence
+1 Polluted Delta
+1 Island
+1 City of Brass
+1 Plains
 1 Mountain

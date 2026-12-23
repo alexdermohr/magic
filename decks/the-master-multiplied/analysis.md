@@ -1,5 +1,19 @@
 # Analyse: The Master, Multiplied — Bracket 3, V7 (2. Dezember 2026)
 
+## Update: dritter Game Changer (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v2](versions/2026-12-14-clash-v2.txt).
+
+| Raus | Rein |
+| --- | --- |
+| Night's Whisper | **Necropotence** |
+
+Die Analyse unten schloss Necropotence aus, weil alle drei Game-Changer-Plätze belegt waren. Seit Ancient Tomb am 14.12. ging, ist einer frei. Necropotence füllt die Hand, während das Deck auf seinen Sechs-Mana-Commander hinarbeitet; Night's Whisper zog nur zwei Karten.
+
+**Dagegen spricht:** Necropotence kostet BBB. Die Länder geben das in einem Zweifarbendeck in 79 % der Fälle her, sobald drei Länder da sind; Night's Whisper war viel leichter zu wirken. Der normale Ziehschritt entfällt, abgeworfene Karten gehen ins Exil, und Fable und Bitter Reunion füllen den Friedhof dann nicht mehr für Reanimate.
+
+**Game Changer jetzt:** Demonic Tutor, Jeska's Will, Necropotence. Das ist das Maximum für Bracket 3. Es gibt keine Testpartien dazu.
+
 ## Aktueller Stand V7 — ein gezielter Wechsel (2. Dezember 2026)
 
 **Tibalt's Trickery → Return the Favor** auf ausdrücklichen Nutzerwunsch nach erster Partie mit V6. Return the Favor kopiert Spontanzauber, Hexereien sowie aktivierte oder ausgelöste Fähigkeiten; der zweite Modus ändert das Ziel eines Zaubers oder einer Fähigkeit mit genau einem Ziel, wenn ein anderes legales Ziel existiert. Im Viererspiel liefert ein kopierter Myriad-Trigger des Masters zwei weitere Tokenkopien, sofern die Gegner noch im Spiel sind. Kosten {1}{R}{R} bzw. {2}{R}{R} für beide Modi, mit Ruby Medallion um {1} reduziert. Gegenargument: kein universeller Counter gegen nicht zielende Boardwipes; zwei rote Mana erforderlich. [Kartentext und Rulings](https://mtg.wtf/card/otj/142/Return-the-Favor). Alle übrigen 99 Slots bleiben unverändert. V6 ist bytegenau in `versions/2026-12-02-b3-v6.txt` archiviert.
@@ -94,7 +108,7 @@ Jeder dieser Master-Tokens hat selbst die legendäre Ausnahme und das Präventio
 - **Bloodthirster:** Kampfschadensabhängige Extraphasen sind mächtig, aber eine weitere Sechs-Mana-Bedrohung mit zusätzlichem Setup; mit Rionya wurde bewusst keine triviale Angriffskette gebaut.
 - **Eldrazi Monument:** Unzerstörbarkeit und Flying wären stark; der Upkeep-Opfertrigger lässt uns jedoch unter dem Master **keine Kreaturentoken** opfern und kann gerade das ursprüngliche (nontokenhafte) Master-Objekt erzwingen.
 - **Cybermen Squadron:** Sieben Mana, verteilt Myriad nur an **nichtlegendäre Artefaktkreaturen**. Die meisten gewählten Angriffsträger sind keine solche Kreaturen.
-- **The One Ring / Mana Vault / Necropotence:** Starke Game Changer, würden aber die drei fest belegten GC-Plätze neu aufteilen; Ancient Tomb beschleunigt wiederholt, Demonic Tutor findet Schutz und Kombo-Payoff, Jeska's Will gibt Burst-Mana und Optionen.
+- **The One Ring / Mana Vault / Necropotence:** Starke Game Changer, würden aber die drei fest belegten GC-Plätze neu aufteilen (Stand vor dem 22.12.; Necropotence ist seither im Deck); Ancient Tomb beschleunigt wiederholt, Demonic Tutor findet Schutz und Kombo-Payoff, Jeska's Will gibt Burst-Mana und Optionen.
 
 ## Prüfung von drei vorhandenen PR-Reviewhinweisen (Oracle-Stand 18.10.2026)
 
@@ -122,7 +136,7 @@ Diese drei Aussagen wurden gegen die derzeitigen Scryfall-Oracle-Texte vergliche
 
 1. **Tempo und Farbkosten:** Ein Sechs-Mana-Commander plus mehrfach 5–6-Mana-Kreaturen bleibt anspruchsvoll. 36 Länder, jetzt **acht Mana-Artefakte**, Ancient Tomb/Arena of Glory, Jeska's Will und Treasure-Synergien tragen die Beschleunigung. Triple Black für Massacre Wurm und {B}{R}{R} für Ingris erfordern bewusstes Farbmanagement; Liquimetal Torque liefert **farbloses**, kein Rakdos-Mana.
 2. **Boardwipes und Exil:** Nach Wegfall von Dolmen Gate ist das geblockte **Original** anfälliger; Master-Tokens können sich durch ihre eigene statische Fähigkeit weiterhin halten. Lightning Greaves, Swiftfoot Boots, Deflecting Swat und Malakir Rebirth helfen gegen einzelne Antworten. Plumb the Forbidden verwandelt ein verloren gehendes Board in Karten; Goblin Bombardment wandelt bedrohte Tokens in Schaden um. Saw in Half kann ein **einzelnes zerstörbares Zielwesen** in zwei Tokens umwandeln, schützt aber nicht gegen einen anschließend resolvierenden Mass-Wipe. Exilierende Boardwipes bleiben gefährlich.
-3. **Kartennachschub:** Black Market Connections, Idol of Oblivion, Professional Face-Breaker, Ob Nixilis, Night's Whisper, Jeska's Will, Plumb, Fable, **Wheel of Fortune** und War Room. Ingris ersetzt Grenzo und liefert **Schaden, keinen Kartenzugriff**. Wenn in wirklichen Partien Karten fehlen, wäre **Phyrexian Arena statt Splinter Twin** eine klare Alternative (wenn Twin häufig durch Removal einen 2-für-1-Nachteil produziert), oder **Valakut Awakening statt Command Beacon**, falls Commander-Recasts kaum nötig sind; im zweiten Fall sinkt die Zahl der Land-Vorderseiten auf 35. Diese Swaps wurden **nicht** umgesetzt.
+3. **Kartennachschub:** Black Market Connections, Idol of Oblivion, Professional Face-Breaker, Ob Nixilis, Necropotence, Jeska's Will, Plumb, Fable, **Wheel of Fortune** und War Room. Ingris ersetzt Grenzo und liefert **Schaden, keinen Kartenzugriff**. Wenn in wirklichen Partien Karten fehlen, wäre **Phyrexian Arena statt Splinter Twin** eine klare Alternative (wenn Twin häufig durch Removal einen 2-für-1-Nachteil produziert), oder **Valakut Awakening statt Command Beacon**, falls Commander-Recasts kaum nötig sind; im zweiten Fall sinkt die Zahl der Land-Vorderseiten auf 35. Diese Swaps wurden **nicht** umgesetzt.
 4. **Angriffsgelegenheiten:** Myriad löst beim Deklarieren, *vor* Blockern aus; Shizo und die günstige **Brotherhood Regalia** sichern Treffer, Samut/Bitter/Greaves/Boots/Arena bieten Eile. Entscheidend ist das Überleben von mindestens einem Master bis zum Aufräumen, nicht zwingend das erste Durchkommen.
 5. **Meta-Abhängigkeit:** Splinter Twin ist eine Aura mit 2-für-1-Risiko; Reanimate benötigt passende Friedhöfe. Gegen removalstarkes Meta kann Twin zu langsam werden, während Wheel dem Gegner neue Antworten liefert. Hate/Removal und Game-Changer-Begrenzungen gelten weiter.
 6. **Spielgeschwindigkeit:** Keine dokumentierten Partietests, keine Behauptung über genaue Siegrunde oder Winrate. Beobachte in einer Serie von Viererpartien Anteil Spiele mit farblich rechtzeitigem Master, erster nützlicher Kopie bis Zug 6, Draw-Versorgung bis Zug 8, durchschnittlich durch Wheel an Gegner vergebene Karten und durch Wipes verlorene Boards.
@@ -196,7 +210,7 @@ Alle 100 aktuellen V7-Kartenslots, inklusive mehrfacher Basisländer, sind berü
 | 61 | Deflecting Swat | Schützt kritische Zauber/Ziele situativ ohne Mana | Ohne tatsächlichen Commander kostet es Mana |
 | 62 | Malakir Rebirth | Schützt eine echte Kreatur gegen Töten und ist als Land spielbar | Keine Rettung gegen Exil; Land kommt getappt |
 | 63 | Plumb the Forbidden | Im Wipe-Fall bedrohte Kreaturen in Karten umwandeln | Opfern als zusätzliche Kosten; verbraucht eigene Token |
-| 64 | Night's Whisper | Zwei frühe Karten für zwei Mana unabhängig vom Commander | Zwei Lebenspunkte Verlust |
+| 64 | Necropotence | Füllt die Hand gegen Lebenspunkte, unabhängig vom Commander | BBB, kein normaler Ziehschritt, einer der drei Game Changer |
 | 65 | Command Tower | Perfekte doppelfarbige Commander-Landquelle | Kein eigener Zusatznutzen |
 | 66 | Badlands | Fetchbare ungetappte Rakdos-Doppelfarbe | Nonbasic-Hate kann treffen |
 | 67 | Blood Crypt | Fetchbares zweites Schock-Dual | Zwei Leben oder getapptes Land |

@@ -2,7 +2,7 @@
 1 Academy Manufactor
 1 Birds of Paradise
 1 Camellia, the Seedmiser
-1 Champion of Lambholt
+1 Orcish Bowmasters
 1 Craterhoof Behemoth
 1 Deep Forest Hermit
 1 Delighted Halfling
@@ -16,7 +16,7 @@
 1 Llanowar Elves
 1 Marionette Apprentice
 1 Mirkwood Bats
-1 Nadier's Nightblade
+1 Champion of Lambholt
 1 Ophiomancer
 1 Peregrin Took
 1 Ravenous Squirrel

@@ -96,8 +96,8 @@ Deck
 1 Temple Garden
 1 Steam Vents
 1 Godless Shrine
-1 Plains
+1 Tundra
 1 Island
-1 Swamp
-1 Mountain
-1 Forest
+1 Badlands
+1 Volcanic Island
+1 Savannah

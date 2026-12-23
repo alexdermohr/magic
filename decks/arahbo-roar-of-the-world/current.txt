@@ -7,7 +7,7 @@ Deck
 1 Sacred Cat
 1 Steppe Lynx
 1 Savannah Lions
-1 Jungle Lion
+1 Enlightened Tutor
 1 Wild Nacatl
 1 Adorned Pouncer
 1 Scythecat Cub

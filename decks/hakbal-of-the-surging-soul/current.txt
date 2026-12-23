@@ -11,7 +11,7 @@ Deck
 1 Daughter of the Deep
 1 Deeproot Elite
 1 Deeproot Historian
-1 Deeproot Wayfinder
+1 Kindred Discovery
 1 Delighted Halfling
 1 Emperor Mihail II
 1 Floodpits Drowner
@@ -40,7 +40,7 @@ Deck
 1 Thieving Skydiver
 1 Tishana's Tidebinder
 1 Topography Tracker
-1 Tributary Instructor
+1 Deeproot Wayfinder
 1 Vodalian Hexcatcher
 1 An Offer You Can't Refuse
 1 Arcane Signet

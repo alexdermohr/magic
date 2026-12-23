@@ -1,6 +1,34 @@
 # Zedruu the Greathearted — Geschenke
 
-**Stand:** 21.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 · **Farben:** Weiß/Blau/Rot (Jeskai) · **Version:** v2 (Alex' Liste, optimiert mit drittem Game Changer)
+**Stand:** 22.12.2026 · **Format:** Commander · **Ziel:** Bracket 3 · **Farben:** Weiß/Blau/Rot (Jeskai) · **Version:** v3 (Alex' Liste, optimiert mit drittem Game Changer; Manabasis vom 22.12.2026)
+
+## Manabasis-Update (22. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-22-b3-v1](versions/2026-12-22-b3-v1.txt). Nur Länder wurden getauscht, die Landzahl bleibt gleich.
+
+| Raus | Rein |
+| --- | --- |
+| Sea of Clouds | **Tundra** |
+| Training Center | **Volcanic Island** |
+| Spectator Seating | **Plateau** |
+| Mystic Monastery | **Raugrin Triome** |
+| Island | **Mana Confluence** |
+| Plains | **City of Brass** |
+| Island | **Polluted Delta** |
+
+Zedruus Fähigkeit und Zauber wie Counterspell und Role Reversal brauchen mehrere Farben zugleich. Die drei Original-Duals machen dieselben Farben wie ihre Vorgänger, sind aber mit Fetchländern suchbar und auch bei nur einem verbliebenen Gegner ungetappt. Außerdem erfüllen sie die Bedingung von Glacial Fortress, Sulfur Falls und Clifftop Retreat. Raugrin Triome kommt getappt wie Mystic Monastery, ist aber suchbar und lässt sich später abwerfen, um eine Karte zu ziehen.
+
+| Farben stimmen, sobald genug Länder da sind | vorher | jetzt |
+| --- | ---: | ---: |
+| Commander im Zug seines Manawerts | 97,9 % | **99,2 %** |
+| Durchschnitt aller Zaubersprüche | 96,3 % | **97,4 %** |
+| Quellen Weiß / Blau / Rot | 22 / 23 / 22 | 24 / 24 / 25 |
+
+100.000 simulierte Starthände mit zwei bis fünf Ländern, ohne Manasteine und Manakreaturen. Getappte Länder bremsen im Modell nicht. Es ist eine Rechnung, keine Siegquote; Partien gibt es dazu nicht.
+
+**Preis:** Nur noch drei Standardländer: je eines pro Farbe. City of Brass und Mana Confluence kosten bei jeder Nutzung Leben, Zedruu gleicht das teilweise aus. Hass auf Nichtstandardländer trifft das Deck härter.
+
+Game Changer unverändert.
 
 ## Worum es geht
 
@@ -8,7 +36,7 @@ Zedruu verschenkt eigene bleibende Karten an Gegner ({U}{R}{W}) und zieht in jed
 
 ## Aufbau
 
-`current.txt`: **100 Karten, 97 Zeilen** — 1 Commander, 12 weitere Kreaturen, 19 Spontanzauber, 9 Hexereien, 16 Artefakte, 8 Verzauberungen, **35 Länder** (29 Nichtstandard einschließlich Rainbow Vale, 3 Island, 2 Plains, 1 Mountain). Durchschnittlicher Manawert der 64 Nichtländer ohne Commander (X = 0): **2,88**.
+`current.txt`: **100 Karten, 100 Zeilen** — 1 Commander, 12 weitere Kreaturen, 19 Spontanzauber, 9 Hexereien, 16 Artefakte, 8 Verzauberungen, **35 Länder** (32 Nichtstandard einschließlich Rainbow Vale, 1 Island, 1 Plains, 1 Mountain). Durchschnittlicher Manawert der 64 Nichtländer ohne Commander (X = 0): **2,88**.
 
 **Game Changers laut Repo-Policy vom 14.12.2026: genau 3** — Smothering Tithe, Teferi's Protection, Rhystic Study. Kein Permanent Fast Mana, keine Bannkarte, keine B3-Konflikte. Geprüft mit `scripts/audit_commander_brackets.py` (`assess_names`). Esper Sentinel und Coveted Jewel stehen in dieser Policy **nicht** auf der Game-Changer-Liste.
 
