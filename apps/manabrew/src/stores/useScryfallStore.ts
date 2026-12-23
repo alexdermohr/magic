@@ -694,7 +694,7 @@ const bitmapDecoders = new WeakMap<Texture, () => Promise<ImageBitmap | null>>()
 let bitmapRefreshGeneration = 0;
 
 /** WebKit can lose ImageBitmap pixels together with the WebGL context, so decode them again. */
-export async function refreshCardBitmaps(): Promise<void> {
+export async function refreshCardBitmaps(onRefresh?: () => void): Promise<void> {
   const generation = ++bitmapRefreshGeneration;
   for (const texture of [...textureCache.values()].reverse()) {
     const bitmap = await bitmapDecoders
@@ -709,6 +709,7 @@ export async function refreshCardBitmaps(): Promise<void> {
     texture.source.resource = bitmap;
     texture.source.update();
     previous.close();
+    onRefresh?.();
     if (generation !== bitmapRefreshGeneration) return;
   }
 }

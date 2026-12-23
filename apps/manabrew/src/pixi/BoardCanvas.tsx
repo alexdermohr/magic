@@ -2,7 +2,7 @@
 
 import { useRef, useEffect, useCallback, useMemo, useState } from "react";
 import { CardSprite } from "./CardSprite";
-import { observeBoard } from "./visibility";
+import { notifyCardTextureRefresh, observeBoard } from "./visibility";
 import { Application } from "pixi.js";
 import { useLingui } from "@lingui/react";
 import { destroyPixiApp, installPixiPatches } from "./pixiPatches";
@@ -37,6 +37,7 @@ import { HandCardActions } from "@/components/game/zones/HandCardActions";
 import { useCardFaces } from "@/hooks/useCardFaces";
 import { useKeybindings } from "@/hooks/useKeybindings";
 import { refreshCardBitmaps } from "@/stores/useScryfallStore";
+import { generatedCardHealth, refreshGeneratedCardTextures } from "./generatedCardTexture";
 import { useGameDevStore } from "@/stores/useGameDevStore";
 import { useServerStore } from "@/stores/useServerStore";
 import { boardBackgroundDarken, boardBackgroundUrl } from "@/pixi/board/boardBackgrounds";
@@ -324,7 +325,8 @@ export function BoardCanvasSurface({
         };
         const onRestored = () => {
           restored++;
-          void refreshCardBitmaps();
+          void refreshCardBitmaps(notifyCardTextureRefresh);
+          void refreshGeneratedCardTextures();
         };
         canvas.addEventListener("webglcontextlost", onLost);
         canvas.addEventListener("webglcontextrestored", onRestored);
@@ -390,6 +392,7 @@ export function BoardCanvasSurface({
             longestHangMs: Math.round(frames.longestHangMs),
             slowFramesPerMinute: frames.perMinute,
             ...stats,
+            ...generatedCardHealth(),
           });
         });
         stopDiagnostics = () => {

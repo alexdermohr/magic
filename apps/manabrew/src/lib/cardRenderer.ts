@@ -32,6 +32,7 @@ import {
   terminateCardRenderWorker,
 } from "@/lib/cardCompositionWorker";
 import { disposeCardComposition } from "@/lib/cardComposition";
+import type { CardCompositionInput, CardCompositionResult } from "@/lib/cardComposition";
 import { cardArtworkStats, clearCardArtworkCache } from "@/lib/cardRenderArtwork";
 import type { CardSemanticPalette } from "@/lib/cardSemanticLayout";
 import { cardScratchStats } from "@/lib/cardRasterScratch";
@@ -64,6 +65,8 @@ const inputIndex = new Map<string, { key: string; faceKey: string }>();
 const baseFaceIndex = new Map<string, { key: string; faceKey: string }>();
 const decisions = new WeakMap<CardRaster, CardRenderDecision>();
 const restoring = new Map<string, Promise<void>>();
+const rebuilders = new WeakMap<CardRaster, () => Promise<CardRaster>>();
+let rasterGeneration = 0;
 const compositions = new WeakMap<
   PreparedCard,
   CardGlintFace & {
@@ -121,6 +124,20 @@ export function clearCardRenderCache(): boolean {
   clearCardArtworkCache();
   terminateCardRenderWorker();
   return true;
+}
+
+/** Call after the GPU process lost its pixels: every raster made before is blank. */
+export function discardRenderedCards(): void {
+  rasterGeneration++;
+  for (const entry of finished.values()) entry.release();
+  finished.clear();
+  finishedBytes = 0;
+  clearCardArtworkCache();
+  terminateCardRenderWorker();
+}
+
+export function cardRasterRebuilder(raster: CardRaster): (() => Promise<CardRaster>) | undefined {
+  return rebuilders.get(raster);
 }
 
 function cacheFinished(
@@ -223,17 +240,20 @@ async function restoreFinished(
   composition: NonNullable<ReturnType<typeof compositions.get>>,
   rulesText: boolean,
   tier: CardRenderTier,
+  rebuild: () => Promise<CardRaster>,
 ): Promise<void> {
   const { face, decision, faceKey, key, palette } = composition;
+  const generation = rasterGeneration;
   const raster = await restoredRaster(faceKey, key, tier);
   if (!raster) return;
-  if (finished.has(key)) {
+  if (finished.has(key) || generation !== rasterGeneration) {
     raster.close();
     return;
   }
   attachCardRenderGeometry(raster, face, prepared.faceIndex);
   registerCardOpticalSource(raster, face, prepared.artUrls, rulesText, tier, palette);
   decisions.set(raster, decision);
+  rebuilders.set(raster, rebuild);
   const bytes = raster.width * raster.height * 4;
   ownCardRaster(raster, bytes);
   if (!cacheFinished(key, raster, bytes, () => releaseCardRaster(raster)))
@@ -384,6 +404,22 @@ export function peekAnyRulesCard(
   });
 }
 
+async function composeCurrentGeneration(
+  input: CardCompositionInput,
+  signal: AbortSignal,
+): Promise<CardCompositionResult> {
+  for (;;) {
+    const generation = rasterGeneration;
+    try {
+      const result = await composeCardOffThread(input, signal);
+      if (generation === rasterGeneration || signal.aborted) return result;
+      disposeCardComposition(result);
+    } catch (error) {
+      if (generation === rasterGeneration || signal.aborted) throw error;
+    }
+  }
+}
+
 function composeCard(
   request: CardRenderRequest,
   prepared: PreparedCard,
@@ -429,10 +465,35 @@ function composeCard(
     );
     return Promise.resolve(cached);
   }
+  return produceCard(
+    request,
+    prepared,
+    composition,
+    rulesText,
+    priority,
+    standardFrameFallback,
+    tier,
+    signal,
+  );
+}
+
+function produceCard(
+  request: CardRenderRequest,
+  prepared: PreparedCard,
+  composition: NonNullable<ReturnType<typeof compositions.get>>,
+  rulesText: boolean,
+  priority: CardRenderPriority,
+  standardFrameFallback: boolean,
+  tier: CardRenderTier,
+  signal?: AbortSignal,
+): Promise<CardRaster> {
+  const rebuild = async () =>
+    takeFinished(composition.key) ??
+    produceCard(request, prepared, composition, rulesText, "visible", standardFrameFallback, tier);
   const restoringKey = composition.key;
   let restore = restoring.get(restoringKey);
   if (!restore) {
-    restore = restoreFinished(prepared, composition, rulesText, tier)
+    restore = restoreFinished(prepared, composition, rulesText, tier, rebuild)
       .catch(() => undefined)
       .finally(() => restoring.delete(restoringKey));
     restoring.set(restoringKey, restore);
@@ -456,7 +517,7 @@ function composeCard(
       async (compositionSignal) => {
         try {
           counters[`${tier}Compositions`]++;
-          const result = await composeCardOffThread(
+          const result = await composeCurrentGeneration(
             {
               key,
               face,
@@ -478,6 +539,7 @@ function composeCard(
             attachCardRenderGeometry(raster, face, prepared.faceIndex);
             registerCardOpticalSource(raster, face, prepared.artUrls, rulesText, tier, palette);
             decisions.set(raster, decision);
+            rebuilders.set(raster, rebuild);
             setCardLiveHighlights(raster, result.highlights);
           } catch (error) {
             disposeCardComposition(result);

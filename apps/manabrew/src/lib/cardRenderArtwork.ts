@@ -16,6 +16,7 @@ interface ImageEntry {
   bytes: number;
   promise: Promise<ImageLease>;
   lease?: ImageLease;
+  stale?: boolean;
 }
 const images = new Map<string, ImageEntry>();
 let imageBytes = 0;
@@ -57,12 +58,12 @@ export function cardArtworkStats() {
 }
 
 export function clearCardArtworkCache(): void {
-  for (const [url, entry] of images) {
-    if (entry.refs || !entry.lease) continue;
-    images.delete(url);
+  for (const entry of images.values()) {
+    entry.stale = true;
     imageBytes -= entry.bytes;
-    entry.lease.dispose();
+    if (!entry.refs) entry.lease?.dispose();
   }
+  images.clear();
 }
 
 function trimImages(): void {
@@ -100,11 +101,11 @@ async function acquireImage(url: string, artwork: boolean): Promise<AcquiredImag
             (sum, image) => sum + image.width * image.height * 4,
             0,
           );
-          imageBytes += created.bytes;
+          if (!created.stale) imageBytes += created.bytes;
           return lease;
         })
         .catch((error: unknown) => {
-          images.delete(url);
+          if (images.get(url) === created) images.delete(url);
           throw error;
         }),
     };
@@ -122,6 +123,7 @@ async function acquireImage(url: string, artwork: boolean): Promise<AcquiredImag
         if (released) return;
         released = true;
         retained.refs -= 1;
+        if (retained.stale && !retained.refs) lease.dispose();
         trimImages();
       },
     };
