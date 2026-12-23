@@ -22,7 +22,7 @@
 1 Greater Good
 1 Return of the Wildspeaker
 1 Rishkar's Expertise
-1 Shamanic Revelation
+1 The One Ring
 1 Beast Within
 1 Song of the Dryads
 1 Kenrith's Transformation
@@ -69,4 +69,5 @@
 1 War Room
 1 Yavimaya, Cradle of Growth
 1 Bala Ged Recovery // Bala Ged Sanctuary
-29 Snow-Covered Forest
+1 Mosswort Bridge
+28 Snow-Covered Forest

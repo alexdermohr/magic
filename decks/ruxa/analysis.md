@@ -1,13 +1,40 @@
 # Ruxa – Bracket 3 Multiplayer Token-Value v6
 
-**Stand:** 2026-11-19
+**Stand:** 2026-12-23
 **Aktive Liste:** [current.txt](current.txt)
-**Snapshot:** [versions/2026-11-19-upper-b3-four-player-v6.txt](versions/2026-11-19-upper-b3-four-player-v6.txt)
+**v6-Snapshot:** [versions/2026-11-19-upper-b3-four-player-v6.txt](versions/2026-11-19-upper-b3-four-player-v6.txt)
 **Vorige Liste:** [versions/2026-11-19-upper-b3-four-player-v5.txt](versions/2026-11-19-upper-b3-four-player-v5.txt)
+
+## Update: The One Ring und Mosswort Bridge (23. Dezember 2026)
+
+Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-23-seedborn-muse](versions/2026-12-23-seedborn-muse.txt).
+
+| Raus | Rein | Grund | Dagegen spricht |
+| --- | --- | --- | --- |
+| Shamanic Revelation | **The One Ring** | Schützt eine Runde lang vor allem und zieht jede Runde mehr Karten, auch ohne Kreaturen. Seedborn Muse enttappt den Ring in jedem gegnerischen Zug. | Kostet jede Runde mehr Leben, vor allem mit der Muse. Auf breitem Brett zog Revelation sofort mehr Karten. |
+| 1 Snow-Covered Forest | **Mosswort Bridge** | Ein kostenloser Zauber, sobald die eigenen Kreaturen zusammen Stärke 10 haben. | Kommt getappt und ist kein Forest, zählt also ohne Yavimaya nicht für Arbor Elf und Beacon of Creation. |
+
+**Modellrechnung:** 60.000 simulierte Partien ohne Gegner, mit vereinfachten Spielregeln.
+
+- In 36 % der Partien liegen in Zug 6 höchstens drei Kreaturen. Shamanic Revelation zieht dann höchstens drei Karten. Gegnerisches Removal ist dabei nicht eingerechnet.
+- Birds of Paradise statt Rampant Growth bringt nichts (Ruxa bis Zug 3: 61,2 statt 60,9 %) und wurde verworfen.
+
+**Game Changer jetzt:** Natural Order, Seedborn Muse, The One Ring. Das ist das Maximum für Bracket 3. Geprüfte Alternativen für den dritten Platz:
+
+- **Worldly Tutor:** kostet eine Handkarte und überschneidet sich mit Chord of Calling, Finale of Devastation und Natural Order.
+- **Survival of the Fittest:** braucht Kreaturenkarten auf der Hand, das Deck hat aber nur 18 neben Ruxa.
+- **Sylvan Primordial:** starkes Ziel für Natural Order, kostet aber sieben Mana, und Craterhoof Behemoth beendet das Spiel.
+- **Crop Rotation, Field of the Dead:** Seit Gaea's Cradle weg ist, fehlt das starke Ziel. Mit 28 gleichen Standardländern löst Field of the Dead kaum aus.
+
+**Verworfen: Nissa, Who Shakes the World statt Saproling Symbiosis.** Nissas animierte Länder haben Wachsamkeit, Eile und ihre Manafähigkeit. Sie sind also nicht fähigkeitslos und bekommen weder den Bonus von Ruxa noch den von Muraganda Petroglyphs. Übrig bliebe das Mana (im Modell 8,1 statt 7,3 in Zug 8). Saproling Symbiosis macht dagegen fähigkeitslose Kreaturen und bleibt deshalb im Deck.
+
+**Offenlegen vor der Partie:** Earthcraft, Sprout Swarm mit Rückkauf, Parallel Lives oder Doubling Season sowie Wild Growth und Utopia Sprawl auf demselben Standard-Forest bilden eine Endlosschleife. Zwei neue Saprolinge enttappen das Land zweimal, das ergibt sechs Mana für fünf Mana Kosten. Liegen beide Token-Verdoppler, reicht eine der beiden Auren. Das sind jeweils fünf Karten und keine Zwei-Karten-Kombo. Die Schleife war schon vor diesem Update im Deck.
+
+Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
 
 ## Update: Seedborn Muse (23. Dezember 2026)
 
-Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
+Liste danach: [2026-12-23-seedborn-muse](versions/2026-12-23-seedborn-muse.txt) · Vorgänger: [2026-12-14-clash-v1](versions/2026-12-14-clash-v1.txt).
 
 | Raus | Rein |
 | --- | --- |
@@ -17,7 +44,7 @@ Seedborn Muse blieb laut Kartenpool nur draußen, weil alle Game-Changer-Plätze
 
 **Dagegen spricht:** Second Harvest konnte ein großes Brett sofort verdoppeln; dieser schnelle Abschluss fällt weg. Die Muse kostet fünf Mana, stirbt an jedem Removal und bringt ohne Instants oder Aktivierungen in der Hand wenig. Sie hat Fähigkeiten und profitiert deshalb nicht von Ruxa.
 
-**Game Changer jetzt:** Natural Order, Seedborn Muse. Ein Platz bleibt frei. Worldly Tutor kostet eine Handkarte und überschneidet sich mit Chord of Calling, Finale of Devastation und Natural Order. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
+**Game Changer danach:** Natural Order, Seedborn Muse. Den dritten Platz füllt das Update oben. Zählungen und Prüfberichte weiter unten beziehen sich auf die früheren Listen. Es gibt keine Testpartien dazu.
 
 ## Ziel und Verifikationsgrenze
 
