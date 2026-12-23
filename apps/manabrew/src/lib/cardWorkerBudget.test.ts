@@ -34,6 +34,7 @@ describe("cardMemoryBudget", () => {
       expect(cardMemoryBudget(mobile)).toEqual({
         finishedCards: 256,
         finishedBytes: 64 * 1024 * 1024,
+        cardImageBytes: 128 * 1024 * 1024,
         rendererResolutionCap: 1.5,
       });
     }
@@ -43,6 +44,7 @@ describe("cardMemoryBudget", () => {
     const normal = {
       finishedCards: 1024,
       finishedBytes: 256 * 1024 * 1024,
+      cardImageBytes: Infinity,
       rendererResolutionCap: 2,
     };
     expect(cardMemoryBudget(device)).toEqual(normal);

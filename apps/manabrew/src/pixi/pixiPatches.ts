@@ -6,7 +6,14 @@
  * singleton exports, so a single import protects the whole app.
  */
 
-import { Application, CanvasPool, CanvasTextSystem, RenderGroup, TexturePool } from "pixi.js";
+import {
+  Application,
+  CanvasPool,
+  CanvasTextSystem,
+  GCSystem,
+  RenderGroup,
+  TexturePool,
+} from "pixi.js";
 import type { Container, Text } from "pixi.js";
 
 /**
@@ -43,6 +50,7 @@ export function installPixiPatches(): void {
   patched = true;
   patchRenderGroupOnRender();
   patchContextRestore();
+  patchGcUnload();
 
   // Pixi v8 crashes with `undefined is not an object (evaluating
   // 'this._texturePool[key].push')` when a texture is returned whose
@@ -143,5 +151,49 @@ export function patchContextRestore(): void {
       for (const child of container.children) redrawCaches(child);
     };
     if (lastObjectRendered && !lastObjectRendered.destroyed) redrawCaches(lastObjectRendered);
+  };
+}
+
+type CollectableResource = {
+  autoGarbageCollect: boolean;
+  renderGroup?: { structureDidChange: boolean } | null;
+  parentRenderGroup?: { structureDidChange: boolean } | null;
+  _gcLastUsed: number;
+  _gcData: unknown;
+  unload(): void;
+};
+type ManagedHash = {
+  context: Record<string, Record<string, CollectableResource | null>>;
+  hash: string;
+  type: string;
+};
+
+/**
+ * Pixi 8.18 forgets an unused resource before unloading it, so its owner finds
+ * nothing to release: textures and buffers are never deleted from the GPU and
+ * text never returns its pooled texture. Unload first, as Pixi 8.19 does.
+ */
+export function patchGcUnload(): void {
+  const proto = GCSystem.prototype as unknown as {
+    maxUnusedTime: number;
+    updateRenderableGCTick(resource: CollectableResource, now: number): void;
+    runOnHash(entry: ManagedHash, now: number): void;
+  };
+  const original = proto.runOnHash;
+  proto.runOnHash = function runOnHash(entry, now) {
+    const items = entry.context[entry.hash];
+    for (const key in items) {
+      const resource = items[key];
+      if (!resource?.autoGarbageCollect || resource._gcLastUsed === -1) continue;
+      if (entry.type === "renderable") this.updateRenderableGCTick(resource, now);
+      if (now - resource._gcLastUsed < this.maxUnusedTime) continue;
+      const group = resource.renderGroup ?? resource.parentRenderGroup;
+      if (entry.type === "renderable" && group) group.structureDidChange = true;
+      resource.unload();
+      resource._gcData = null;
+      resource._gcLastUsed = -1;
+      items[key] = null;
+    }
+    original.call(this, entry, now);
   };
 }

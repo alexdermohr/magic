@@ -3,7 +3,7 @@
 import { useRef, useEffect, useCallback, useMemo, useState } from "react";
 import { CardSprite } from "./CardSprite";
 import { notifyCardTextureRefresh, observeBoard } from "./visibility";
-import { Application } from "pixi.js";
+import { Application, UPDATE_PRIORITY } from "pixi.js";
 import { useLingui } from "@lingui/react";
 import { destroyPixiApp, installPixiPatches } from "./pixiPatches";
 
@@ -36,7 +36,8 @@ import { overlayResolution } from "./overlay/overlayRuntime";
 import { HandCardActions } from "@/components/game/zones/HandCardActions";
 import { useCardFaces } from "@/hooks/useCardFaces";
 import { useKeybindings } from "@/hooks/useKeybindings";
-import { refreshCardBitmaps } from "@/stores/useScryfallStore";
+import { cardImageStats, refreshCardBitmaps } from "@/stores/useScryfallStore";
+import { getCardRenderStats } from "@/lib/cardRenderer";
 import { generatedCardHealth, refreshGeneratedCardTextures } from "./generatedCardTexture";
 import { useGameDevStore } from "@/stores/useGameDevStore";
 import { useServerStore } from "@/stores/useServerStore";
@@ -320,8 +321,15 @@ export function BoardCanvasSurface({
         unregisterVisibility = registerPixiApp(app);
         let lost = 0;
         let restored = 0;
+        const memory = () => ({
+          ...cardImageStats(),
+          composedMB: Math.round(getCardRenderStats().finishedBytes / 2 ** 20),
+        });
+        const losses: object[] = [];
         const onLost = () => {
           lost++;
+          losses.push({ at: Math.round((performance.now() - started) / 1000), ...memory() });
+          if (losses.length > 5) losses.shift();
         };
         const onRestored = () => {
           restored++;
@@ -336,7 +344,10 @@ export function BoardCanvasSurface({
         const frames = {
           count: 0,
           slow: 0,
+          slowBoard: 0,
+          idleSlips: 0,
           worstMs: 0,
+          worstBoardMs: 0,
           hangs: 0,
           longestHangMs: 0,
           perMinute: [0],
@@ -350,6 +361,15 @@ export function BoardCanvasSurface({
           hiddenSince = document.hidden ? now : null;
         };
         document.addEventListener("visibilitychange", onVisibility);
+        let boardStart = 0;
+        let boardMs = 0;
+        const startBoardWork = () => {
+          boardStart = performance.now();
+        };
+        const endBoardWork = () => {
+          boardMs = performance.now() - boardStart;
+          if (boardMs > frames.worstBoardMs) frames.worstBoardMs = boardMs;
+        };
         const countFrame = () => {
           // deltaMS is capped at 100 ms by minFPS; elapsedMS is the real gap.
           const delta = app.ticker.elapsedMS;
@@ -366,13 +386,19 @@ export function BoardCanvasSurface({
             return;
           }
           frames.count++;
-          if (delta > 50) {
+          // At the idle rate one late refresh already makes a 50 ms gap.
+          if (delta > 50 && delta < 60 && app.ticker.maxFPS === PIXI_TICKER_IDLE_FPS) {
+            frames.idleSlips++;
+          } else if (delta > 50) {
             frames.slow++;
+            if (boardMs > delta / 2) frames.slowBoard++;
             frames.perMinute[frames.perMinute.length - 1]++;
           }
           if (delta > frames.worstMs) frames.worstMs = delta;
         };
-        app.ticker.add(countFrame);
+        app.ticker.add(countFrame, undefined, UPDATE_PRIORITY.INTERACTION);
+        app.ticker.add(startBoardWork, undefined, UPDATE_PRIORITY.INTERACTION);
+        app.ticker.add(endBoardWork, undefined, UPDATE_PRIORITY.UTILITY);
         const unregister = observeBoard(() => {
           const renderer = app.renderer;
           const gl = (renderer as unknown as { gl?: WebGLRenderingContext }).gl;
@@ -387,10 +413,15 @@ export function BoardCanvasSurface({
             contextLost: gl?.isContextLost(),
             frames: frames.count,
             slowFrames: frames.slow,
+            slowBoardFrames: frames.slowBoard,
+            idleSlips: frames.idleSlips,
+            worstBoardMs: Math.round(frames.worstBoardMs),
             worstFrameMs: Math.round(frames.worstMs),
             hangs: frames.hangs,
             longestHangMs: Math.round(frames.longestHangMs),
             slowFramesPerMinute: frames.perMinute,
+            losses,
+            ...memory(),
             ...stats,
             ...generatedCardHealth(),
           });
@@ -401,6 +432,8 @@ export function BoardCanvasSurface({
           for (const type of inputEvents) window.removeEventListener(type, wake, { capture: true });
           if (wakeRef.current === wake) wakeRef.current = null;
           app.ticker?.remove(countFrame);
+          app.ticker?.remove(startBoardWork);
+          app.ticker?.remove(endBoardWork);
           document.removeEventListener("visibilitychange", onVisibility);
           canvas.removeEventListener("webglcontextlost", onLost);
           canvas.removeEventListener("webglcontextrestored", onRestored);
