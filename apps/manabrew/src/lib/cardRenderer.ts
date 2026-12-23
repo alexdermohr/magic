@@ -15,6 +15,7 @@ import {
   CARD_RENDER_TIERS,
   CARD_RENDER_TIER_WIDTH,
   cardRasterStats,
+  countBlankCardImages,
   ownCardRaster,
   releaseCardRaster,
   retainCardRaster,
@@ -124,6 +125,10 @@ export function clearCardRenderCache(): boolean {
   clearCardArtworkCache();
   terminateCardRenderWorker();
   return true;
+}
+
+export function countBlankRenderedCards(): number {
+  return countBlankCardImages([...finished.values()].map(({ raster }) => raster));
 }
 
 /** Call after the GPU process lost its pixels: every raster made before is blank. */

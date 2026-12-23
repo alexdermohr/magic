@@ -86,6 +86,21 @@ export function isBlankCardImage(
   return context.getImageData(0, 0, 1, 1).data[3] === 0;
 }
 
+/** Reads every centre pixel back at once, since each readback waits for the GPU. */
+export function countBlankCardImages(images: readonly (ImageBitmap | HTMLCanvasElement)[]): number {
+  if (images.length === 0) return 0;
+  const canvas = document.createElement("canvas");
+  canvas.width = images.length;
+  canvas.height = 1;
+  const context = canvas.getContext("2d");
+  if (!context) return 0;
+  images.forEach((image, x) =>
+    context.drawImage(image, image.width >> 1, image.height >> 1, 1, 1, x, 0, 1, 1),
+  );
+  const { data } = context.getImageData(0, 0, images.length, 1);
+  return images.filter((_, x) => data[x * 4 + 3] === 0).length;
+}
+
 export const CARD_RENDER_TIER_WIDTH = { table: 244, native: 488, inspect: 732 } as const;
 export const CARD_RENDER_TIERS: readonly CardRenderTier[] = ["table", "native", "inspect"];
 
