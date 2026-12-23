@@ -420,6 +420,7 @@ export class PromptLayer extends PromptModalLayer {
     this.activePromptCard = null;
     this.activePromptCardId = null;
     this.selectedIds.clear();
+    this.rememberAnswer = false;
     this.counts.clear();
     this.choiceSearchInput?.blur();
     if (this.choiceSearchInput) this.choiceSearchInput.value = "";
@@ -3027,7 +3028,8 @@ export class PromptLayer extends PromptModalLayer {
     if (!primaryActionKey || event.repeat) return;
     if (input.type === "chooseBoolean") {
       event.preventDefault();
-      this.spec.respond({ type: "decision", value: true });
+      if (event.code === "Space" && this.rememberToggleFocused) this.toggleRememberAnswer?.();
+      else this.answerBoolean(true);
       return true;
     } else if (input.type === "revealCards") {
       event.preventDefault();

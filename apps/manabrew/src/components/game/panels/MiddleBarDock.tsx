@@ -4,6 +4,7 @@ import {
   Flag,
   Image as ImageIcon,
   Info,
+  ListChecks,
   LogOut,
   Maximize2,
   Minimize2,
@@ -28,6 +29,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useGameStore } from "@/stores/useGameStore";
+import {
+  useRememberedAnswers,
+  useRememberedAnswersStore,
+} from "@/stores/useRememberedAnswersStore";
 import { getPlatformType } from "@/platform";
 import { useKeybindings } from "@/hooks/useKeybindings";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -83,6 +88,8 @@ export function MiddleBarDock({
   const isWeb = getPlatformType() === "web";
   const hiddenPlaymats = useGameStore((s) => s.hiddenPlaymats);
   const togglePlaymatHidden = useGameStore((s) => s.togglePlaymatHidden);
+  const rememberedAnswers = Object.entries(useRememberedAnswers());
+  const forgetAnswer = useRememberedAnswersStore((s) => s.forget);
   const { isFullscreen, toggleFullscreen } = useBrowserFullscreen();
   useKeybindings({ "toggle-fullscreen": toggleFullscreen });
   const FullscreenIcon = isFullscreen ? Minimize2 : Maximize2;
@@ -139,6 +146,34 @@ export function MiddleBarDock({
             <Swords className="mr-2 h-4 w-4" />
             Combat breakdown
           </DropdownMenuItem>
+        )}
+        {rememberedAnswers.length > 0 && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <ListChecks className="mr-2 h-4 w-4" />
+              Remembered answers ({rememberedAnswers.length})
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-w-80">
+              <DropdownMenuLabel>Uncheck to be asked again</DropdownMenuLabel>
+              {rememberedAnswers.map(([key, answer]) => (
+                <DropdownMenuCheckboxItem
+                  key={key}
+                  checked
+                  onCheckedChange={() => forgetAnswer(key)}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  <span className="min-w-0">
+                    <span className="block">
+                      {answer.sourceName}: {answer.answerLabel}
+                    </span>
+                    <span className="block text-ui-meta text-muted-foreground">
+                      {answer.question}
+                    </span>
+                  </span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
         )}
         {players.length > 0 && (
           <DropdownMenuSub>

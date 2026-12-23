@@ -1,5 +1,6 @@
 import type { PromptType } from "@/protocol";
 import type { Prompt } from "@/protocol";
+import type { RememberedAnswers } from "@/lib/rememberedAnswers";
 import type {
   PromptInput,
   PromptOutput,
@@ -20,6 +21,7 @@ export type AutoResolution =
 
 export interface ResolveCtx {
   prefs: PromptPreferencesSnapshot;
+  rememberedAnswers?: RememberedAnswers;
 }
 
 export interface PromptPreferencesSnapshot {
