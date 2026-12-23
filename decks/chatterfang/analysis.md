@@ -8,11 +8,13 @@ Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](ve
 
 | Raus | Rein |
 | --- | --- |
-| Champion of Lambholt | **Orcish Bowmasters** |
+| Nadier's Nightblade | **Orcish Bowmasters** |
 
 Seit Gaea's Cradle am 14.12. ging, war ein Game-Changer-Platz frei. Orcish Bowmasters kosten zwei Mana, schießen beim Eintritt und bringen einen Orc-Token; mit Chatterfang kommt dazu ein Eichhörnchen. Jede zusätzliche Karte, die ein Gegner zieht, löst sie erneut aus. Mit Orc-Armee im Spiel legt Amass nur noch Marken darauf und erzeugt keinen neuen Token.
 
-**Dagegen spricht:** Champion of Lambholt war auf breitem Brett ein eigener Siegweg. Craterhoof Behemoth, Beastmaster Ascension und Eldrazi Monument bleiben. An Tischen, die wenig Extrakarten ziehen, sind Bowmasters nur ein kleiner Spruch.
+Zuerst wich Champion of Lambholt. Alex hat das am 23.12.2026 anders entschieden: Champion bleibt, Bowmasters auch. Stattdessen geht Nadier's Nightblade, weil es drei Mana kostet und sich mit Zulaport Cutthroat, Marionette Apprentice und Mirkwood Bats überschneidet.
+
+**Dagegen spricht:** Nadier's Nightblade reagierte auch, wenn Token ins Exil oder auf die Hand gehen, und gab dabei Leben. Das können die drei verbliebenen Karten so nicht. An Tischen, die wenig Extrakarten ziehen, sind Bowmasters nur ein kleiner Spruch.
 
 **Game Changer jetzt:** Demonic Tutor, Natural Order, Orcish Bowmasters. Das ist das Maximum für Bracket 3. Es gibt keine Testpartien dazu.
 
@@ -55,7 +57,7 @@ Referenzen: https://magic.wizards.com/en/formats/commander · https://magic.wiza
 
 **Ziele beantworten und überleben.** Assassin's Trophy kann jede gegnerische bleibende Karte zerstören, einschließlich eines Landes. Tear Asunder exiliert störende Artefakte/Verzauberungen und mit Kicker andere Nichtländer; Deadly Rollick entfernt Kreaturen, Force of Vigor Artefakte/Verzauberungen, Pest Infestation entfernt mehrere Artefakte/Verzauberungen und erzeugt Token. Heroic Intervention schützt gegen Zerstörung und gezieltes Entfernen, aber nicht gegen Exil-Boardwipes oder allgemeine -X/-X-Effekte. Swarmyard hilft spezifisch bei zerstörbaren Eichhörnchen. Saw in Half verdoppelt nützliche ETB-Kreaturen; eine **unzerstörbare** eigene Kreatur (etwa durch Eldrazi Monument) wird durch Saw in Half **nicht** zerstört und erzeugt folglich keine Kopien.
 
-**Enden.** Natural Order oder Finale of Devastation finden Craterhoof Behemoth und beenden auf ausreichend breitem Board das Spiel mittels +X/+X und Trampelschaden. Beastmaster Ascension und Eldrazi Monument eröffnen weitere Angriffe. Valley Rotcaller entzieht allen Gegnern beim eigenen Angriff Leben abhängig von **anderen** passenden Tierkreaturen. Mirkwood Bats verursacht **keinen Schaden**, sondern lässt alle Gegner bei **Erzeugen oder Opfern** eigener Tokens Leben verlieren. Nadier's Nightblade reagiert breiter auf das **Verlassen des Spielfelds** eigener Tokens (auch Exil/Zerstörung); Zulaport Cutthroat und Marionette Apprentice bestrafen Tote beziehungsweise geopferte Kreaturen/Artefakte.
+**Enden.** Natural Order oder Finale of Devastation finden Craterhoof Behemoth und beenden auf ausreichend breitem Board das Spiel mittels +X/+X und Trampelschaden. Beastmaster Ascension, Eldrazi Monument und Champion of Lambholt eröffnen weitere Angriffe. Valley Rotcaller entzieht allen Gegnern beim eigenen Angriff Leben abhängig von **anderen** passenden Tierkreaturen. Mirkwood Bats verursacht **keinen Schaden**, sondern lässt alle Gegner bei **Erzeugen oder Opfern** eigener Tokens Leben verlieren. Zulaport Cutthroat und Marionette Apprentice bestrafen Tote beziehungsweise geopferte Kreaturen/Artefakte.
 
 ## Komborisiken und Bracket 3
 

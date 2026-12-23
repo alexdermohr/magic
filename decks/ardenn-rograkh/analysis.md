@@ -8,11 +8,13 @@ Aktive Liste: [current.txt](current.txt) · Vorgänger: [2026-12-14-clash-v1](ve
 
 | Raus | Rein |
 | --- | --- |
-| Robe of Stars | **Teferi's Protection** |
+| Genji Glove | **Teferi's Protection** |
 
-Seit Ancient Tomb am 14.12. ging, war ein Game-Changer-Platz frei. Robe of Stars schützt nur ihren Träger und braucht vorher Mana zum Wirken und Anlegen. Teferi's Protection schützt das ganze Brett samt Ausrüstung, auch vor Massen-Exil, und Sunforger kann sie suchen.
+Seit Ancient Tomb am 14.12. ging, war ein Game-Changer-Platz frei. Teferi's Protection schützt das ganze Brett samt Ausrüstung, auch vor Massen-Exil, und Sunforger kann sie suchen.
 
-**Dagegen spricht:** Robe of Stars war als Ausrüstung mit Steelshaper's Gift, Stoneforge Mystic und Open the Armory suchbar und jede Runde nutzbar. Teferi's Protection wirkt einmal und geht danach ins Exil.
+Zuerst wich Robe of Stars. Alex möchte sie behalten (23.12.2026), deshalb geht stattdessen Genji Glove. Der Handschuh kostet fünf Mana und ist damit die teuerste Ausrüstung im Deck. Doppelschlag geben auch Leyline Axe, Halvar, Reyav und Akroma's Will.
+
+**Dagegen spricht:** Genji Glove gab als einzige Ausrüstung eine zusätzliche Kampfphase. Mit Colossus Hammer konnte ein Träger so zwei Gegner in einem Zug treffen. Teferi's Protection wirkt einmal und geht danach ins Exil.
 
 **Game Changer jetzt:** Enlightened Tutor, Jeska's Will, Teferi's Protection. Das ist das Maximum für Bracket 3. Es gibt keine Testpartien dazu.
 
@@ -103,7 +105,7 @@ Den Ranger-Captain kann man ohne Tappen opfern, auch im Zug, in dem er ins Spiel
 
 **Sunforger ({R}{W} und abtrennen)** findet weiß/rote Instants mit Mana-Wert höchstens 4, insbesondere **Akroma's Will**, **Legion Leadership**, Swords to Plowshares, Boros Charm, Galadriel's Dismissal, Blacksmith's Skill, Deflecting Swat, Flawless Maneuver, Chaos Warp, Wear // Tear, Generous Gift. **Jeska's Will ist eine Hexerei und nicht Sunforger-suchbar.** Sunforgers +4 Stärke entfällt sofort beim Abtrennen als Aktivierungskosten: nicht fälschlich in Legion-Leadership-Rechnungen addieren. Ohne Magnetic Theft ist eine weitere Sunforger-Aktivierung erst nach erneutem Anlegen möglich, beispielsweise zu Beginn des Kampfes mit Ardenn oder über Puresteel Paladin/Bruenor Battlehammer; sie kostet erneut {R}{W}. Mistveil Plains recycelt unter Bedingungen bereits eingesetzte Instants.
 
-**Schutz und Rekursion:** Grand Abolisher, Conqueror's Flail, **Ranger-Captain of Eos**, Mother of Runes, Skrelv, Swiftfoot Boots, Blacksmith's Skill, Flawless Maneuver, Deflecting Swat, Boros Charm, Galadriel's Dismissal, Teferi's Protection, Mithril Coat und situationsabhängig Akroma's Will. Gegen massenhaftes **Exil** bleibt nach dem Entfernen von Clever Concealment insbesondere das Phasing über Galadriel's Dismissal und Teferi's Protection wichtig. Sevinne's Reclamation und Forge Anew helfen nach Equipment-Verlust; Sevinne holt zusätzlich Inkmoth Nexus und Urza's Saga zurück. Mantle of the Ancients und Buried Ruin wurden in V6 ersetzt. Bruenor Battlehammer und Puresteel Paladin legen selbst bei fehlendem Ardenn teures Equipment an. Reaver Cleaver erzeugt Tresore abhängig vom echten Kampfschaden; Mask of Memory, Sram, Puresteel, Akiri, Buster Sword, Adaptive Omnitool und Pip-Boy liefern Kartennachschub.
+**Schutz und Rekursion:** Grand Abolisher, Conqueror's Flail, **Ranger-Captain of Eos**, Mother of Runes, Skrelv, Swiftfoot Boots, Blacksmith's Skill, Flawless Maneuver, Deflecting Swat, Boros Charm, Galadriel's Dismissal, Teferi's Protection, Robe of Stars, Mithril Coat und situationsabhängig Akroma's Will. Gegen massenhaftes **Exil** bleibt nach dem Entfernen von Clever Concealment insbesondere das Phasing über Galadriel's Dismissal und Teferi's Protection wichtig. Sevinne's Reclamation und Forge Anew helfen nach Equipment-Verlust; Sevinne holt zusätzlich Inkmoth Nexus und Urza's Saga zurück. Mantle of the Ancients und Buried Ruin wurden in V6 ersetzt. Bruenor Battlehammer und Puresteel Paladin legen selbst bei fehlendem Ardenn teures Equipment an. Reaver Cleaver erzeugt Tresore abhängig vom echten Kampfschaden; Mask of Memory, Sram, Puresteel, Akiri, Buster Sword, Adaptive Omnitool und Pip-Boy liefern Kartennachschub.
 
 **Mulligan:** weiße Manaquelle, zwei tatsächlich funktionierende Manaquellen (Mox Opal ohne Metalcraft nicht mitzählen), günstiges Equipment oder Tutor, möglichst ein günstiger Schutz. Kein ungeschütztes 4+-Mana-Equipment auf Verdacht behalten. Starthand-Leyline-Axe ohne Ardenn/Sigarda's Aid/Puresteel ist noch kein ausgerüsteter Angreifer.
 

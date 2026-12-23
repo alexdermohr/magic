@@ -24,7 +24,7 @@ Deck
 1 Sentinel's Eyes
 1 Two-Handed Axe
 1 Leyline Axe
-1 Genji Glove
+1 Robe of Stars
 1 Brotherhood Regalia
 1 Shadowspear
 1 Commander's Plate
