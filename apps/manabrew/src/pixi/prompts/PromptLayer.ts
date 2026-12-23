@@ -482,6 +482,7 @@ export class PromptLayer extends PromptModalLayer {
     }
   }
   protected rebuild(): void {
+    this.callbacks.onRenderRequested?.();
     this.promptCardLongPress.reset();
     this.promptCardPointerId = null;
     this.stopWaitingAnimation();
