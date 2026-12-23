@@ -36,8 +36,12 @@ import { overlayResolution } from "./overlay/overlayRuntime";
 import { HandCardActions } from "@/components/game/zones/HandCardActions";
 import { useCardFaces } from "@/hooks/useCardFaces";
 import { useKeybindings } from "@/hooks/useKeybindings";
-import { cardImageStats, refreshCardBitmaps } from "@/stores/useScryfallStore";
-import { getCardRenderStats } from "@/lib/cardRenderer";
+import {
+  cardImageStats,
+  countBlankCardBitmaps,
+  refreshCardBitmaps,
+} from "@/stores/useScryfallStore";
+import { countBlankRenderedCards, getCardRenderStats } from "@/lib/cardRenderer";
 import { generatedCardHealth, refreshGeneratedCardTextures } from "./generatedCardTexture";
 import { useGameDevStore } from "@/stores/useGameDevStore";
 import { useServerStore } from "@/stores/useServerStore";
@@ -331,11 +335,17 @@ export function BoardCanvasSurface({
           losses.push({ at: Math.round((performance.now() - started) / 1000), ...memory() });
           if (losses.length > 5) losses.shift();
         };
-        const onRestored = () => {
-          restored++;
+        const refreshCards = () => {
           void refreshCardBitmaps(notifyCardTextureRefresh);
           void refreshGeneratedCardTextures();
         };
+        const onRestored = () => {
+          restored++;
+          refreshCards();
+        };
+        // A loss while no board was open fires no event here but leaves blank cards cached.
+        const blankAtStart = countBlankCardBitmaps() + countBlankRenderedCards();
+        if (blankAtStart > 0) refreshCards();
         canvas.addEventListener("webglcontextlost", onLost);
         canvas.addEventListener("webglcontextrestored", onRestored);
         const started = performance.now();
@@ -421,6 +431,7 @@ export function BoardCanvasSurface({
             longestHangMs: Math.round(frames.longestHangMs),
             slowFramesPerMinute: frames.perMinute,
             losses,
+            blankAtStart,
             ...memory(),
             ...stats,
             ...generatedCardHealth(),
