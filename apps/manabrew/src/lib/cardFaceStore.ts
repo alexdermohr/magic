@@ -1,6 +1,6 @@
 import { APP_VERSION } from "@/lib/constants";
 import { CARD_GLINT_CACHE, offlineCacheAvailable } from "@/lib/cardGlintAssetCache";
-import { retainCardRaster, type CardRaster } from "@/lib/cardRenderTypes";
+import { isBlankCardImage, retainCardRaster, type CardRaster } from "@/lib/cardRenderTypes";
 import {
   canUseCardAssetWorker,
   clearCardFaceStoreOffThread,
@@ -78,7 +78,9 @@ export async function readStoredCardFace(key: string): Promise<ImageBitmap | und
 async function storeOnMainThread(entry: PendingStore): Promise<void> {
   let canvas: OffscreenCanvas;
   try {
-    canvas = new OffscreenCanvas(entry.raster.width, entry.raster.height);
+    const { width, height } = entry.raster;
+    if (isBlankCardImage(entry.raster, width, height)) throw new Error("Card face is blank");
+    canvas = new OffscreenCanvas(width, height);
     canvas.getContext("2d")!.drawImage(entry.raster, 0, 0);
   } catch {
     counters.storeFailures++;

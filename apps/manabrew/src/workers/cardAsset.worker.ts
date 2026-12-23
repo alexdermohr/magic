@@ -127,6 +127,11 @@ async function persistFace(
       storeCtx.clearRect(0, 0, width, height);
     }
     storeCtx.drawImage(bitmap, 0, 0);
+    // A lost GPU process blanks the bitmap or this canvas; never persist that.
+    if (storeCtx.getImageData(width >> 1, height >> 1, 1, 1).data[3] === 0) {
+      storeCanvas = null;
+      return false;
+    }
   } finally {
     bitmap.close();
   }

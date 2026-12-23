@@ -6,7 +6,7 @@
  * singleton exports, so a single import protects the whole app.
  */
 
-import { Application, CanvasTextSystem, RenderGroup, TexturePool } from "pixi.js";
+import { Application, CanvasPool, CanvasTextSystem, RenderGroup, TexturePool } from "pixi.js";
 import type { Container, Text } from "pixi.js";
 
 /**
@@ -121,7 +121,8 @@ type RestorableRenderer = {
  * That blanks two kinds: text, whose drawing canvas went back to a shared pool
  * right after the first upload, and `cacheAsTexture` containers, which only
  * ever existed on the GPU. iPadOS drops the context mid-game, leaving a board
- * without life totals, counters or placeholder names. Pixi calls this method
+ * without life totals, counters or placeholder names. The pooled canvases are
+ * dropped because they lost their state too. Pixi calls this method
  * on every system, for each renderer, once the context is back.
  */
 export function patchContextRestore(): void {
@@ -130,6 +131,8 @@ export function patchContextRestore(): void {
   };
   proto.contextChange = function contextChange() {
     const { lastObjectRendered, renderPipes } = this._renderer;
+    const pool = CanvasPool as unknown as { _canvasPool: Record<string, unknown[]> };
+    for (const canvases of Object.values(pool._canvasPool)) canvases.length = 0;
     for (const text of Object.values(renderPipes?.text?._managedTexts.items ?? {})) {
       if (!text || text.destroyed) continue;
       text.unload();

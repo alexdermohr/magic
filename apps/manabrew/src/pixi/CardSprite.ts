@@ -49,6 +49,7 @@ import {
   releaseCardRaster,
   selectCardRenderTier,
   type CardRenderTier,
+  isBlankCardImage,
 } from "@/lib/cardRenderTypes";
 import { createGeneratedCardTexture, getGeneratedCardArtWindows } from "./generatedCardTexture";
 import { writeCardTextureUvs } from "./cardTextureUvs";
@@ -395,6 +396,7 @@ export class CardSprite extends Container {
       loaded: 0,
       invalid: 0,
       emptyBitmap: 0,
+      blank: 0,
       resident: 0,
       invalidGL: 0,
     };
@@ -418,6 +420,11 @@ export class CardSprite extends Container {
       const resource = texture.source.resource;
       if (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap && !resource.width)
         stats.emptyBitmap++;
+      else if (
+        resource &&
+        isBlankCardImage(resource, texture.source.pixelWidth, texture.source.pixelHeight)
+      )
+        stats.blank++;
       // Observe existing bindings only. Asking Pixi to bind would upload missing images.
       const source = texture.source as unknown as {
         _gpuData?: Record<number, { texture?: WebGLTexture }>;

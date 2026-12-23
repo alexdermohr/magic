@@ -57,6 +57,7 @@ export class CardLiveHighlight extends Container {
   private readonly parentMatrix = new Matrix();
   private sourceSprite: Sprite | null = null;
   private sourceTexture: Texture | null = null;
+  private stopWatchingSource?: () => void;
   private layers: CardLiveHighlightLayers | undefined;
   private releaseRaster?: () => void;
   private pulse: gsap.core.Tween | null = null;
@@ -97,6 +98,8 @@ export class CardLiveHighlight extends Container {
       this.sourceSprite?.off("added", this.bindAncestors);
       this.sourceSprite?.off("removed", this.bindAncestors);
       this.sourceTexture?.off("destroy", this.clearSource);
+      this.stopWatchingSource?.();
+      this.stopWatchingSource = undefined;
       this.sourceSprite = nextSource;
       this.sourceTexture = nextSource ? texture : null;
       this.sourceSprite?.on("visibleChanged", this.syncAnimation);
@@ -104,6 +107,9 @@ export class CardLiveHighlight extends Container {
       this.sourceSprite?.on("added", this.bindAncestors);
       this.sourceSprite?.on("removed", this.bindAncestors);
       this.sourceTexture?.on("destroy", this.clearSource);
+      const watched = this.sourceTexture?.source;
+      watched?.on("update", this.reloadSource);
+      this.stopWatchingSource = () => watched?.off("update", this.reloadSource);
       this.bindAncestors();
     }
     if (this.layers !== layers) {
@@ -208,6 +214,10 @@ export class CardLiveHighlight extends Container {
 
   private readonly clearSource = (): void => {
     this.setSource(null);
+  };
+
+  private readonly reloadSource = (): void => {
+    this.setSource(this.sourceSprite);
   };
 
   private readonly bindAncestors = (): void => {

@@ -2,6 +2,7 @@ import type { Application } from "pixi.js";
 import { isCoarsePointer } from "@/lib/responsive";
 import { cardMemoryBudget } from "@/lib/cardWorkerBudget";
 import { PIXI_MAX_FPS } from "../constants";
+import { onCardTextureRefresh } from "../generatedCardTexture";
 
 const MAX_BACKING_PIXELS = 8_388_608;
 const FRAME_JITTER_TOLERANCE_MS = 1.5;
@@ -36,6 +37,7 @@ export class OverlayRenderScheduler {
   private contextLost = false;
   private readonly app: Application;
   private readonly update: FrameUpdate;
+  private readonly stopRefresh: () => void;
 
   constructor(app: Application, update: FrameUpdate) {
     this.app = app;
@@ -43,6 +45,7 @@ export class OverlayRenderScheduler {
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     app.canvas.addEventListener("webglcontextlost", this.onContextLost);
     app.canvas.addEventListener("webglcontextrestored", this.onContextRestored);
+    this.stopRefresh = onCardTextureRefresh(() => this.request());
   }
 
   request(): void {
@@ -54,6 +57,7 @@ export class OverlayRenderScheduler {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.stopRefresh();
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     this.app.canvas.removeEventListener("webglcontextlost", this.onContextLost);
     this.app.canvas.removeEventListener("webglcontextrestored", this.onContextRestored);

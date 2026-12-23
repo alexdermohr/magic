@@ -72,6 +72,20 @@ export function cardRasterStats(cachedSources?: ReadonlySet<CardRaster>) {
   };
 }
 
+/** Card faces are opaque in the middle, so a clear centre pixel means the image was lost. */
+export function isBlankCardImage(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): boolean {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d");
+  if (!context) return false;
+  context.drawImage(source, width >> 1, height >> 1, 1, 1, 0, 0, 1, 1);
+  return context.getImageData(0, 0, 1, 1).data[3] === 0;
+}
+
 export const CARD_RENDER_TIER_WIDTH = { table: 244, native: 488, inspect: 732 } as const;
 export const CARD_RENDER_TIERS: readonly CardRenderTier[] = ["table", "native", "inspect"];
 
