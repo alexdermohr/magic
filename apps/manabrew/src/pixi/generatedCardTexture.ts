@@ -3,6 +3,7 @@ import type { Rectangle } from "pixi.js";
 import { cardRasterRebuilder, discardRenderedCards } from "@/lib/cardRenderer";
 import { isBlankCardImage, releaseCardRaster, retainCardRaster } from "@/lib/cardRenderTypes";
 import type { CardRaster } from "@/lib/cardRenderTypes";
+import { notifyCardTextureRefresh } from "./visibility";
 import { getCardArtWindows, type CardArtWindow } from "@/lib/cardRenderGeometry";
 
 interface SharedRasterSource {
@@ -15,7 +16,6 @@ interface SharedRasterSource {
 const artworkByTexture = new WeakMap<Texture, readonly CardArtWindow[]>();
 const sourceByRaster = new WeakMap<CardRaster, SharedRasterSource>();
 const liveSources = new Set<SharedRasterSource>();
-const refreshListeners = new Set<() => void>();
 let refreshGeneration = 0;
 let refreshed = 0;
 let refreshFailed = 0;
@@ -56,15 +56,6 @@ function acquireSharedSource(raster: CardRaster): SharedRasterSource {
     release();
     throw error;
   }
-}
-
-export function onCardTextureRefresh(listener: () => void): () => void {
-  refreshListeners.add(listener);
-  return () => refreshListeners.delete(listener);
-}
-
-export function notifyCardTextureRefresh(): void {
-  for (const listener of refreshListeners) listener();
 }
 
 function replaceRaster(entry: SharedRasterSource, raster: CardRaster): void {

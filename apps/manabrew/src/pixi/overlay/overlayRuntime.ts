@@ -2,7 +2,7 @@ import type { Application } from "pixi.js";
 import { isCoarsePointer } from "@/lib/responsive";
 import { cardMemoryBudget } from "@/lib/cardWorkerBudget";
 import { PIXI_MAX_FPS } from "../constants";
-import { onCardTextureRefresh } from "../generatedCardTexture";
+import { onCardTextureRefresh } from "../visibility";
 
 const MAX_BACKING_PIXELS = 8_388_608;
 const FRAME_JITTER_TOLERANCE_MS = 1.5;

@@ -60,3 +60,14 @@ export function boardDiagnostics(): string {
     return "Board diagnostics unavailable";
   }
 }
+
+const refreshListeners = new Set<() => void>();
+
+export function onCardTextureRefresh(listener: () => void): () => void {
+  refreshListeners.add(listener);
+  return () => refreshListeners.delete(listener);
+}
+
+export function notifyCardTextureRefresh(): void {
+  for (const listener of refreshListeners) listener();
+}
