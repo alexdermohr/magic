@@ -1,6 +1,6 @@
 # Seat client
 
-`scripts/seat-client.mjs` lets a machine-operated guest hold one ordinary human seat without the
+`apps/manabrew/ops/commonserver/seat-client.mjs` lets a machine-operated guest hold one ordinary human seat without the
 graphical client. It speaks the existing relay and Forge seat protocol, contains no engine and
 decides nothing: it prints the open decision as JSON and sends the answer it is given. It needs
 Node 24 and no packages.
@@ -12,13 +12,13 @@ to it over a private Unix socket and prints one JSON line: `{"ok":true,"result":
 ## Starting
 
 ```sh
-node scripts/seat-client.mjs serve --name Dot      # as a background job
-node scripts/seat-client.mjs login FILE            # FILE holds the site access password
-node scripts/seat-client.mjs rooms
-node scripts/seat-client.mjs join ROOM_ID
-node scripts/seat-client.mjs decks
-node scripts/seat-client.mjs deck "Deck name"
-node scripts/seat-client.mjs ready
+node seat-client.mjs serve --name Dot      # as a background job
+node seat-client.mjs login FILE            # FILE holds the site access password
+node seat-client.mjs rooms
+node seat-client.mjs join ROOM_ID
+node seat-client.mjs decks
+node seat-client.mjs deck "Deck name"
+node seat-client.mjs ready
 ```
 
 The player who has been at the table longest chooses the format and starts the game: `format
@@ -40,8 +40,8 @@ not copy or print `identity.json`. Use one directory per guest.
 ## Playing
 
 ```sh
-node scripts/seat-client.mjs wait --timeout 50             # returns when a decision is open
-node scripts/seat-client.mjs answer PROMPT_ID '{"type":"act","actionId":"…"}'
+node seat-client.mjs wait --timeout 50             # returns when a decision is open
+node seat-client.mjs answer PROMPT_ID '{"type":"act","actionId":"…"}'
 ```
 
 - `prompt.input` lists the legal options, `prompt.names` resolves the ids, `prompt.answer` lists the
