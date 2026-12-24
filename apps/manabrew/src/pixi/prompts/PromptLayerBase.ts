@@ -1461,6 +1461,26 @@ export abstract class PromptLayerBase {
     this.resetDropZones();
   }
 
+  /** The invisible input covers the drawn field, so a press lands on it and the
+   *  browser itself places and keeps the focus. */
+  protected syncChoiceSearchInput(): void {
+    const input = this.choiceSearchInput;
+    if (!input) return;
+    const view = this.modalOpen ? this.selectionFilterView : null;
+    const canvas = this.app.canvas;
+    input.style.pointerEvents = view ? "auto" : "none";
+    if (!view) return;
+    const bounds = view.background.getBounds();
+    const scale = canvas.clientWidth / this.app.screen.width;
+    const right = view.clearButton.visible
+      ? view.clearButton.getBounds().x
+      : bounds.x + bounds.width;
+    input.style.left = `${canvas.offsetLeft + bounds.x * scale}px`;
+    input.style.top = `${canvas.offsetTop + bounds.y * scale}px`;
+    input.style.width = `${Math.max(1, right - bounds.x) * scale}px`;
+    input.style.height = `${bounds.height * scale}px`;
+  }
+
   protected setSelectionFilterFocused(focused: boolean): void {
     this.selectionFilterFocused = focused;
     if (!focused && this.choiceSearchInput && document.activeElement === this.choiceSearchInput)
