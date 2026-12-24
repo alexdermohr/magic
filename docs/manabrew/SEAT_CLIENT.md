@@ -127,7 +127,7 @@ callback that ChatGPT names when it subscribes.
   automatic mode answers never fire it.
 - It fires once per decision. Its id consists of game, seat and prompt id and stays the same across
   retries, reconnects and restarts of either process.
-- If that decision is still open and unattended 6 minutes after the callback accepted the event, it
+- If that decision is still open and unattended 90 seconds after the callback accepted the event, it
   fires one more time with the id suffix `-rescue`, and then never again. A `413` is not repeated, an
   expired subscription sends nothing, and a refused repeat is given up after 7 retries.
 - It carries only these three ids. The dot fetches the decision with the tool `wait` and answers with
@@ -162,7 +162,8 @@ The engine accepted that answer and the next two 134, 150 and 133 ms after they 
 does not log when a prompt opened or the clock time of an acceptance.
 
 - An earlier event, prompt 819, was also answered 200, but reached the dot during a running turn. It
-  proves no cold start.
+  proves no cold start. Its automation run started 69 s after the event, so the repeat waits 90 s. A
+  first wake that is merely slower than that costs one extra run, not a second answer.
 - Before the repeat existed, a decision whose wake got lost, or that was fetched and left unanswered,
   never fired again. Cancelling and renewing the subscription, or calling `wait`, still helps at once.
 - The 60 s pause after a call that returned a decision played no part in this wake.

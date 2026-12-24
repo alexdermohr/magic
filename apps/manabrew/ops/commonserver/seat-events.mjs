@@ -17,7 +17,7 @@ const MAX_BODY_BYTES = 256 * 1024;
 const CALLBACK_TIMEOUT_MS = 10_000;
 const SEAT_RETRY_MS = 2_000;
 const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 15_000, 30_000, 60_000, 120_000];
-const RESCUE_AFTER_MS = 6 * 60_000;
+const RESCUE_AFTER_MS = 90_000;
 const MIN_LIFETIME_MS = 5 * 60_000;
 const MAX_LIFETIME_MS = 24 * 60 * 60_000;
 
@@ -64,7 +64,7 @@ const EVENTS = [
   {
     name: EVENT,
     description:
-      "This seat has an open decision and no call is waiting for it. Fires once per decision, and once more if it stays open for minutes.",
+      "This seat has an open decision and no call is waiting for it. Fires once per decision, and once more if it stays open.",
     delivery: ["webhook"],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     payloadSchema: {
