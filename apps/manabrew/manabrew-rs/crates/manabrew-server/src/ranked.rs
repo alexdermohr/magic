@@ -238,7 +238,11 @@ impl Ledger {
             let persons: Vec<Option<usize>> =
                 game.seats.iter().map(|seat| people.person(seat)).collect();
             let winner = game.result.as_ref().and_then(|outcome| outcome.winner);
-            let winning_person = winner.and_then(|seat| persons[seat]);
+            let same_player = persons.iter().flatten().collect::<HashSet<_>>().len() < 2;
+            let winning_person = winner
+                .and_then(|seat| persons[seat])
+                .filter(|_| !same_player);
+            let mut scored = HashSet::new();
             for (seat, person) in game.seats.iter().zip(&persons) {
                 let Some(person) = person else { continue };
                 let entry = standings.entry(*person).or_insert_with(|| RankedPlayer {
@@ -253,6 +257,9 @@ impl Ledger {
                 let Some(winning_person) = winning_person else {
                     continue;
                 };
+                if !scored.insert(*person) {
+                    continue;
+                }
                 if winning_person == *person {
                     entry.wins += 1;
                 } else {
@@ -270,6 +277,7 @@ impl Ledger {
                 None if running.contains(&game.id) => continue,
                 None => RankedResult::Aborted,
                 Some(Outcome { winner: None, .. }) => RankedResult::Draw,
+                Some(_) if same_player => RankedResult::SamePlayer,
                 Some(_) if winning_person.is_none() => RankedResult::BotWon,
                 Some(_) => RankedResult::Rated,
             };
@@ -611,6 +619,44 @@ mod tests {
         assert_eq!(standing(&record, "Alex new"), (3, 0, 0, 0));
         assert_eq!(standing(&record, "dot"), (0, 3, 3, 0));
         assert_eq!(record.you.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn scores_a_person_once_when_their_devices_are_linked_later() {
+        let scratch = Scratch::new();
+        let mut ledger = Ledger::open(&scratch.0).unwrap();
+        let account = SessionIdentity::Account("account".into());
+        let tablet = seat("tablet", &[device("t")]);
+        let phone = seat("phone", &[device("p")]);
+        let dot = seat("dot", &[device("d")]);
+        for (id, seats, winner) in [
+            ("self", vec![tablet.clone(), phone.clone()], 0),
+            ("three", vec![tablet, phone, dot.clone()], 0),
+            (
+                "lost",
+                vec![
+                    seat("tablet", &[device("t")]),
+                    seat("phone", &[device("p")]),
+                    dot.clone(),
+                ],
+                2,
+            ),
+        ] {
+            ledger.append(started(id, &seats)).unwrap();
+            ledger.append(finished(id, Some(winner))).unwrap();
+        }
+        for (id, own) in [("link tablet", "t"), ("link phone", "p")] {
+            let alex = seat("alex", &[account.clone(), device(own)]);
+            ledger.append(started(id, &[alex, dot.clone()])).unwrap();
+        }
+        let record = ledger.record(&[account], &HashSet::new());
+        assert_eq!(record.players.len(), 2);
+        assert_eq!(standing(&record, "alex"), (1, 1, 0, 0));
+        assert_eq!(standing(&record, "dot"), (1, 1, 1, 1));
+        assert_eq!(
+            record.games.last().unwrap().result,
+            RankedResult::SamePlayer
+        );
     }
 
     #[test]

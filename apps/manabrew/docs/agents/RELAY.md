@@ -50,7 +50,8 @@ readiness) and it is fixed when the game starts. A rematch keeps it.
 - One relay process may own the directory. A damaged or contradictory file is not repaired: the
   relay logs the error and runs without ranked games. An unfinished last line is cut off.
 - A player is a set of identity proofs (`identity.rs`), so without an account every device counts as
-  its own player. Clients receive numbers and names, never the identities.
+  its own player. When an account later links devices, each person scores at most once per game and a
+  game between those devices no longer counts. Clients receive numbers and names, never the identities.
 - Rooms resumed without a recovery record, limited and peer-hosted games are never ranked.
 
 ## Spectators

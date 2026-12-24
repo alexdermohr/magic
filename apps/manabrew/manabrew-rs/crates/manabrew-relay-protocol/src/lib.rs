@@ -1077,6 +1077,8 @@ pub struct RankedGame {
 pub enum RankedResult {
     Rated,
     BotWon,
+    /// The players later turned out to be one person.
+    SamePlayer,
     Draw,
     Aborted,
 }

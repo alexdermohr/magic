@@ -14,6 +14,7 @@ export function rankedStatus(ranked: RankedInfo): string {
 
 const UNRATED: Record<Exclude<RankedResult, "rated">, string> = {
   botWon: "Bot won, not counted",
+  samePlayer: "One player on both sides, not counted",
   draw: "Draw, not counted",
   aborted: "Not finished, not counted",
 };
