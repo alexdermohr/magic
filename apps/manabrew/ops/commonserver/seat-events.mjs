@@ -195,6 +195,7 @@ export class SeatEvents {
 
   async run() {
     const { signal } = this.stopping;
+    let failures = 0;
     while (!signal.aborted) {
       if (!this.active()) {
         await this.pause();
@@ -215,10 +216,20 @@ export class SeatEvents {
         continue;
       }
       if (!decision || !this.active()) continue;
-      const accepted = await this.deliver(decision);
-      this.log(`${decision.prompt} ${accepted ? "accepted" : "not accepted"}`);
-      this.last = decision.prompt;
-      this.save();
+      const { subscription } = this;
+      const status = await this.deliver(subscription, decision);
+      this.log(`${decision.prompt}: callback answered ${status ?? "nothing"}`);
+      if ((status >= 200 && status < 300) || status === 413) {
+        failures = 0;
+        this.last = decision.prompt;
+        this.save();
+      } else if (status === 410) {
+        if (this.subscription === subscription) this.subscription = null;
+        this.save();
+      } else {
+        const delay = this.retryDelays[Math.min(failures++, this.retryDelays.length - 1)];
+        if (!signal.aborted) await this.pause(delay);
+      }
     }
   }
 
@@ -246,28 +257,12 @@ export class SeatEvents {
     );
   }
 
-  async deliver(data) {
+  async deliver(subscription, data) {
     const eventId = `manabrew-${data.game}-${data.seat}-${data.prompt}`;
-    const event = {
-      eventId,
-      name: EVENT,
-      timestamp: new Date().toISOString(),
-      data,
-      cursor: null,
-    };
-    for (let attempt = 0; this.active() && !this.stopping.signal.aborted; attempt++) {
-      const { subscription } = this;
-      const { status } = await this.send(subscription, eventId, event).catch(() => ({}));
-      if (status >= 200 && status < 300) return true;
-      this.log(`callback answered ${status ?? "nothing"}`);
-      if (status === 410 && this.subscription === subscription) {
-        this.subscription = null;
-        this.save();
-      }
-      if (status === 410 || status === 413 || attempt >= this.retryDelays.length) return false;
-      await this.pause(this.retryDelays[attempt]);
-    }
-    return false;
+    const timestamp = new Date().toISOString();
+    const event = { eventId, name: EVENT, timestamp, data, cursor: null };
+    const { status } = await this.send(subscription, eventId, event).catch(() => ({}));
+    return status;
   }
 
   async subscribe({ name, arguments: input, delivery, ttlMs }) {

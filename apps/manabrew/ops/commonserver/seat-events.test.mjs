@@ -102,17 +102,25 @@ test("delivers one signed event per decision", async (t) => {
   assert.equal(headers["webhook-signature"], `v1,${signature}`);
 });
 
-test("retries under the same id and remembers the decision across a restart", async (t) => {
-  const table = await rig(t, { status: (count) => (count === 2 ? 503 : 200) });
+test("keeps a refused decision until it is accepted, also across a restart", async (t) => {
+  let up = false;
+  const table = await rig(t, { status: () => (up ? 200 : 503) });
   const events = table.start();
   await subscribe(events);
-  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
-  await eventually(() => table.blocked.shift());
-  assert.deepEqual(
-    table.deliveries().map(({ payload }) => payload.eventId),
-    ["manabrew-game-player-0-game-1", "manabrew-game-player-0-game-1"],
-  );
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const open = await eventually(() => table.blocked.shift());
+    assert.equal(open.after, null);
+    open.reply(decision("game-1"));
+  }
+  assert.equal((await eventually(() => table.blocked.shift())).after, null);
   events.stop();
+  up = true;
+  const restarted = table.start();
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  assert.equal((await eventually(() => table.blocked.shift())).after, "game-1");
+  const ids = table.deliveries().map(({ payload }) => payload.eventId);
+  assert.deepEqual(ids, Array(5).fill("manabrew-game-player-0-game-1"));
+  restarted.stop();
   table.start();
   assert.equal((await eventually(() => table.blocked.shift())).after, "game-1");
 });
@@ -125,6 +133,7 @@ test("stops when the receiver is gone or unsubscribes", async (t) => {
   await eventually(() => !events.subscription);
   assert.equal(table.deliveries().length, 1);
   await subscribe(events);
+  assert.equal((await eventually(() => table.blocked.shift())).after, null);
   const delivery = { mode: "webhook", url: URL_A };
   assert.deepEqual((await call(events, "events/unsubscribe", { delivery })).result, {});
   assert.deepEqual((await call(events, "events/unsubscribe", { delivery })).result, {});
