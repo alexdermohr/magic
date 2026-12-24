@@ -154,6 +154,12 @@ class TauriServerApi implements IServerApi {
   setAllowSpectators(allow: boolean): Promise<void> {
     return this.inner.setAllowSpectators(allow);
   }
+  setRanked(enabled: boolean): Promise<void> {
+    return this.inner.setRanked(enabled);
+  }
+  requestRankedRecord(): Promise<void> {
+    return this.inner.requestRankedRecord();
+  }
   setMaxPlayers(params: SetMaxPlayersParams): Promise<void> {
     return this.inner.setMaxPlayers(params);
   }

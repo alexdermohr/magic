@@ -2043,6 +2043,14 @@ class WebServerApi implements IServerApi {
     this.send({ type: "SetAllowSpectators", allow });
   }
 
+  async setRanked(enabled: boolean): Promise<void> {
+    this.send({ type: "SetRanked", enabled });
+  }
+
+  async requestRankedRecord(): Promise<void> {
+    this.send({ type: "GetRankedRecord" });
+  }
+
   async joinRoom(params: JoinRoomParams): Promise<void> {
     this.send({
       type: "JoinRoom",
@@ -3039,6 +3047,7 @@ class WebServerApi implements IServerApi {
       ],
       RoomList: ["server:room_list", { rooms: msg.rooms }],
       PlayerList: ["server:player_list", { players: msg.players }],
+      RankedRecord: ["server:ranked_record", { record: msg.record }],
       RoomCreated: [
         "server:room_created",
         { room_id: msg.room_id, room_name: msg.room_name, room: msg.room },

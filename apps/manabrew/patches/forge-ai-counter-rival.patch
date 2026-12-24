@@ -1,0 +1,80 @@
+diff --git a/forge-ai/src/main/java/forge/ai/PlayRelevance.java b/forge-ai/src/main/java/forge/ai/PlayRelevance.java
+index 2211c9e..231a859 100644
+--- a/forge-ai/src/main/java/forge/ai/PlayRelevance.java
++++ b/forge-ai/src/main/java/forge/ai/PlayRelevance.java
+@@ -1,6 +1,8 @@
+ package forge.ai;
+ 
++import java.util.HashSet;
+ import java.util.List;
++import java.util.Set;
+ 
+ import forge.game.Game;
+ import forge.game.ability.AbilityUtils;
+@@ -206,6 +208,51 @@ public final class PlayRelevance {
+         return spell.getParamOrDefault("Defined", "").contains("Opponent");
+     }
+ 
++    /**
++     * With several opponents: removal or damage that one of them aims only at another is worth letting through when it takes
++     * out a creature that attacks the AI, or when nobody it hits is behind its caster on the table. Against a caster who is
++     * ahead of the player hit, a counterspell for the weaker side stays a sensible play.
++     */
++    public static boolean servesAi(final Player ai, final SpellAbility spell) {
++        if (!isRemovalOrDamage(spell)) {
++            return false;
++        }
++        final Player caster = spell.getActivatingPlayer();
++        final Combat combat = ai.getGame().getPhaseHandler().getCombat();
++        final Set<Player> victims = new HashSet<>();
++        boolean savesAi = false;
++        for (SpellAbility part = spell; part != null; part = part.getSubAbility()) {
++            if (!part.usesTargeting() || part.getTargets() == null) {
++                continue;
++            }
++            for (final Card c : part.getTargets().getTargetCards()) {
++                victims.add(c.getController());
++                savesAi |= combat != null && combat.isAttacking(c) && ai.equals(combat.getDefenderPlayerByAttacker(c));
++            }
++            for (final Player p : part.getTargets().getTargetPlayers()) {
++                victims.add(p);
++            }
++        }
++        if (victims.isEmpty()) {
++            return false;
++        }
++        final int casterStanding = ComputerUtil.evaluateBoardPosition(null, caster);
++        for (final Player victim : victims) {
++            if (!victim.isOpponentOf(ai) || !victim.isOpponentOf(caster)
++                    || !savesAi && ComputerUtil.evaluateBoardPosition(null, victim) < casterStanding) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    private static boolean isRemovalOrDamage(final SpellAbility spell) {
++        final ApiType api = spell.getApi();
++        return api == ApiType.Destroy || api == ApiType.DealDamage || api == ApiType.LoseLife || api == ApiType.Sacrifice
++                || api == ApiType.ChangeZone && "Battlefield".equals(spell.getParam("Origin"))
++                        && !"Battlefield".equals(spell.getParam("Destination"));
++    }
++
+     /** What an opposing spell or ability on the stack is worth to its caster, for choosing the one to counter. */
+     public static int stackValue(final Player ai, final SpellAbility spell) {
+         final Card host = spell.getHostCard();
+diff --git a/forge-ai/src/main/java/forge/ai/ability/CounterAi.java b/forge-ai/src/main/java/forge/ai/ability/CounterAi.java
+index db6d8c2..758135b 100644
+--- a/forge-ai/src/main/java/forge/ai/ability/CounterAi.java
++++ b/forge-ai/src/main/java/forge/ai/ability/CounterAi.java
+@@ -79,6 +79,10 @@ public class CounterAi extends SpellAbilityAi {
+                 return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi); // a pump on a creature that is out of the fight: a bluff
+             }
+ 
++            if (PlayRelevance.servesAi(ai, topSA)) {
++                return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi); // it weakens a rival the AI has no reason to protect
++            }
++
+             sa.resetTargets();
+             if (sa.canTargetSpellAbility(topSA)) {
+                 sa.getTargets().add(topSA);

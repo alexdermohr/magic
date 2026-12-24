@@ -3,6 +3,7 @@ import { boardBackgroundUrl } from "@/pixi/board/boardBackgrounds";
 import { LibraryBig, LogOut, Swords } from "lucide-react";
 import { OpenTableSeats } from "@/components/lobby/OpenTableSeats";
 import { tableController, tableStartsAutomatically } from "@/components/lobby/tables.utils";
+import { RankedGameToggle } from "@/components/lobby/RankedGameToggle";
 import { TableRoomHeader } from "@/components/lobby/TableRoomHeader";
 import { InvitePlayersDialog } from "@/components/lobby/InvitePlayersDialog";
 import { Button } from "@/components/ui/button";
@@ -291,6 +292,7 @@ export function TableRoom({
               }
             />
           </div>
+          <RankedGameToggle room={room} isController={isController} />
           {canChooseDeck && isController && (
             <p className="px-3 pb-3 text-center text-ui-meta text-muted-foreground">
               Select a bot to choose its deck. Hover or tap + for seat actions.

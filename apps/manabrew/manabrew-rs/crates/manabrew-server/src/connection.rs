@@ -587,6 +587,9 @@ fn advertised_features(state: &Arc<ServerState>) -> Vec<String> {
     if state.recovery.is_some() {
         features.push(crate::protocol::FEATURE_DURABLE_HOSTED_RELAY.into());
     }
+    if state.ranked.is_some() {
+        features.push(crate::protocol::FEATURE_RANKED_GAMES.into());
+    }
     features
 }
 
@@ -2076,6 +2079,19 @@ fn handle_client_message(
             }
         }
 
+        ClientMessage::SetRanked { enabled } => {
+            info!("[lobby] '{}' set ranked={}", username, enabled);
+            match lobby::set_ranked_sync(state, player_id, enabled) {
+                Ok(room_id) => publish_room_update(state, &room_id),
+                Err(error) => send_error(sender, &error),
+            }
+        }
+
+        ClientMessage::GetRankedRecord => match crate::ranked::record(state, player_id) {
+            Some(record) => send_msg(sender, &ServerMessage::RankedRecord { record }),
+            None => send_error(sender, &ServerError::RankedUnavailable),
+        },
+
         ClientMessage::StartGame { format } => {
             info!("[game] '{}' starting game", username);
             match lobby::start_game_sync(state, player_id, format) {
@@ -2217,6 +2233,7 @@ fn handle_client_message(
                     if !room.replay.as_ref().is_some_and(|replay| replay.game_id == game_id) {
                         return None;
                     }
+                    crate::ranked::finish(state, &room, &game_id, &outcome).ok()?;
                     // A reported outcome closes the retained recovery boundary.
                     // Commit its invalidation before accepting terminal evidence.
                     crate::recovery::invalidate(state, &mut room).ok()?;
@@ -3000,6 +3017,7 @@ fn msg_type_of(msg: &ServerMessage) -> &'static str {
         ServerMessage::GameStarted { .. } => "GameStarted",
         ServerMessage::StateUpdate { .. } => "StateUpdate",
         ServerMessage::TurnChanged { .. } => "TurnChanged",
+        ServerMessage::RankedRecord { .. } => "RankedRecord",
         ServerMessage::GameAborted { .. } => "GameAborted",
         ServerMessage::Error { .. } => "Error",
         ServerMessage::ServerShuttingDown { .. } => "ServerShuttingDown",
@@ -3036,6 +3054,8 @@ fn client_msg_type(msg: &ClientMessage) -> &'static str {
         ClientMessage::SetMaxPlayers { .. } => "SetMaxPlayers",
         ClientMessage::SetAutoStart { .. } => "SetAutoStart",
         ClientMessage::SetAllowSpectators { .. } => "SetAllowSpectators",
+        ClientMessage::SetRanked { .. } => "SetRanked",
+        ClientMessage::GetRankedRecord => "GetRankedRecord",
         ClientMessage::StartGame { .. } => "StartGame",
         ClientMessage::EndGame { .. } => "EndGame",
         ClientMessage::FinishGame { .. } => "FinishGame",

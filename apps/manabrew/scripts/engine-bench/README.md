@@ -154,6 +154,18 @@ an attainable kill. Build probes cover the actual legal declaration and
 negative cases in three- and four-seat games. The broad historical pressure
 overlay is now diagnostic-only; its isolated benchmark remains available.
 
+## Forge counterspells for a rival (default)
+
+Unpatched, the Forge AI chooses a counterspell by the mana value of the spell on
+the stack alone. It protects the leader's attacker from a weaker opponent's
+removal exactly as often as its own creature. The overlay lets removal or damage
+resolve when it hits only another opponent who is not behind its caster
+(`ComputerUtil.evaluateBoardPosition`), or an attacker coming for the AI. When a
+player who is ahead removes something from one who is behind, countering stays
+possible. The build probe `CounterRivalProbe` holds both directions in a
+four-seat game, including Key to the Side-Door, Path to Exile and Arcane Denial.
+It is a decision test, not a win-rate measurement.
+
 ## Forge Commander target selection (experimental)
 
 After preparing the pinned Forge source and building the JVM harness, run

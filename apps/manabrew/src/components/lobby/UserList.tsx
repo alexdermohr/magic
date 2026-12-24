@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { RankedRecordButton } from "@/components/lobby/RankedRecordButton";
 import { JoinPasswordDialog } from "@/components/lobby/JoinPasswordDialog";
 import { PLAYER_ROW_ACTION_CLASS, PlayerRow } from "@/components/lobby/PlayerRow";
 import { useInviteStore } from "@/stores/useInviteStore";
@@ -246,6 +247,7 @@ export function UserList({
         <span className="text-ui-meta text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full">
           {uniquePlayers.length}
         </span>
+        <RankedRecordButton />
       </div>
       <div className="px-3 py-2 shrink-0">
         <div className="relative">

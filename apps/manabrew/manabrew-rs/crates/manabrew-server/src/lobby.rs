@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::analytics::{self, GameEndReason};
 use crate::error::ServerError;
 use crate::protocol::{
-    DraftConfig, EngineKind, GameFormat, PlayerDeckInfo, RematchInfo, RematchIntent,
+    DraftConfig, EngineKind, GameFormat, PlayerDeckInfo, RankedInfo, RematchInfo, RematchIntent,
     RematchPlayerInfo, ResumeRoomRequest, RoomInfo, RoomStatus, SealedConfig,
 };
 use crate::replay::GameReplayCache;
@@ -159,7 +159,7 @@ pub fn create_room_sync(
         hosted_forge_reconnect_policy(),
     );
     let room_id = uuid::Uuid::new_v4().to_string();
-    let room = Room::new(
+    let mut room = Room::new(
         room_id.clone(),
         room_name,
         protocol_version,
@@ -176,6 +176,12 @@ pub fn create_room_sync(
         timeout,
         table_style,
     );
+    if state.ranked.is_some() && crate::recovery::ordinary_hosted_forge(&room) {
+        room.ranked = Some(RankedInfo {
+            enabled: true,
+            blocked: None,
+        });
+    }
     let info = room.to_room_info();
     let resume_token = room.resume_token.clone();
 
@@ -1023,6 +1029,37 @@ pub fn set_auto_start_sync(
     Ok(room_id)
 }
 
+pub fn set_ranked_sync(
+    state: &Arc<ServerState>,
+    player_id: &str,
+    enabled: bool,
+) -> Result<String, ServerError> {
+    let room_id = state
+        .players
+        .get(player_id)
+        .and_then(|p| p.room_id.clone())
+        .ok_or(ServerError::NotInRoom)?;
+    let mut room = state
+        .rooms
+        .get_mut(&room_id)
+        .ok_or_else(|| ServerError::RoomNotFound(room_id.clone()))?;
+    if !room.is_controller(player_id) {
+        return Err(ServerError::NotHost);
+    }
+    if room.status != RoomStatus::Lobby {
+        return Err(ServerError::GameAlreadyStarted);
+    }
+    let ranked = room.ranked.as_mut().ok_or(ServerError::RankedUnavailable)?;
+    if ranked.enabled != enabled {
+        ranked.enabled = enabled;
+        for player in room.players.iter_mut().filter(|p| !p.is_bot) {
+            player.ready = false;
+        }
+    }
+    drop(room);
+    Ok(room_id)
+}
+
 pub fn start_game_sync(
     state: &Arc<ServerState>,
     player_id: &str,
@@ -1104,6 +1141,10 @@ fn launch_game(state: &ServerState, room: &mut Room) -> Result<StartedGame, Serv
     );
     // Commit relay authority before publishing GameStarted to any client.
     crate::recovery::retain_start(state, room, &replay)?;
+    if let Err(error) = crate::ranked::start(state, room, &game_id) {
+        crate::recovery::invalidate(state, room)?;
+        return Err(error);
+    }
     room.status = RoomStatus::InGame;
     room.game_started = true;
     room.table_bracket = None;

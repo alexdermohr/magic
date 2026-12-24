@@ -27,6 +27,9 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   wait [--timeout S] [--change] [--brief]            until a decision is open
   card ID                                            full visible card data
   answer PROMPT JSON [--wait S] [--brief]            JSON is one of the forms in prompt.answer
+  ranked on | off                                    whether the next game counts, same player only
+  record                                             wins, losses and the latest ranked games
+  mode full | auto                                   auto answers prompts without a choice locally
   rematch GAME | concede GAME`;
 
 const DEFAULT_URL = "https://magic.commonthing.net";
@@ -36,6 +39,7 @@ const KEEPALIVE_MS = 25_000;
 const SILENCE_LIMIT_MS = 70_000;
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
 const RECONNECT_WINDOW_MS = 10 * 60_000;
+const MAX_AUTO_ANSWERS = 40;
 const STEPS = [
   "untap",
   "upkeep",
@@ -69,6 +73,11 @@ export function relayKey(config) {
   return JSON.parse(literal);
 }
 
+// The stops the web client starts with (usePhaseStopStore).
+const STOP_STEPS = STEPS.filter((step) => step !== "untap" && step !== "cleanup");
+const SELF_STOPS = ["main1", "combatDeclareAttackers", "main2"];
+const OPPONENT_STOPS = ["endOfTurn"];
+
 const invalid = (message) => new SeatError("invalidAnswer", message);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -90,6 +99,94 @@ function integer(value, min, max, label) {
   if (!Number.isInteger(value) || value < min || value > max)
     throw invalid(`${label} must be an integer from ${min} to ${max}`);
   return value;
+}
+
+// The two pass buttons of the web client: usePromptEffects and usePhaseStopStore.
+export function passTo(target, view, slot) {
+  if (!["nextStop", "endTurn"].includes(target)) throw invalid("to must be nextStop or endTurn");
+  if (!view) throw invalid("no game state to pass from yet");
+  const endTurn = target === "endTurn";
+  if (view.stack.length) return endTurn ? { exhaustStack: true } : {};
+  const order = view.players.filter((player) => player.status === "playing").map(({ id }) => id);
+  const start = order.indexOf(view.activePlayerId);
+  if (start < 0) return {};
+  const current = STOP_STEPS.indexOf(view.step);
+  for (let turn = endTurn ? 1 : 0; turn <= order.length; turn++) {
+    const playerId = order[(start + turn) % order.length];
+    const stops = playerId === slot ? SELF_STOPS : OPPONENT_STOPS;
+    const from = turn > 0 ? 0 : current < 0 ? STOP_STEPS.length : current + 1;
+    const phase = STOP_STEPS.slice(from).find((step) => stops.includes(step));
+    if (phase) return { until: { playerId, phase, throughCombat: endTurn } };
+  }
+  return {};
+}
+
+// Prompts that offer no choice, by the rules of the web client: isAutopassWindow for priority and
+// the resolvers in components/prompts/internal for the rest. seatClient.test.ts compares the two.
+const TRIVIAL = {
+  chooseAction: (input) =>
+    input.actions.every((offered) => offered.type === "activateAbility" && offered.isManaAbility) &&
+    trivial("no action except mana", { type: "pass", exhaustStack: false }),
+  chooseBoardTargets: (input) =>
+    !input.cancellable &&
+    !(input.maxTargets > input.minTargets && input.chosenTargets >= input.minTargets) &&
+    input.candidates.length === 1 &&
+    trivial("only legal target", { type: "boardTargets", chosen: [input.candidates[0]] }),
+  chooseFromSelection: ({ options, minTotal, maxTotal }) =>
+    options.length > 0 &&
+    options.every((option) => !option.canRepeat && option.weight === 1) &&
+    minTotal === maxTotal &&
+    minTotal === options.length &&
+    trivial("every option is required", {
+      type: "selectionDecision",
+      chosenIndices: options.map((_, index) => index),
+    }),
+  chooseColor: ({ validColors, amount }) =>
+    amount === 1 &&
+    validColors.length === 1 &&
+    trivial("only legal color", { type: "colorDecision", chosenColors: { [validColors[0]]: 1 } }),
+  chooseNumber: ({ min, max }) =>
+    min != null &&
+    min === max &&
+    trivial("only legal number", { type: "numberDecision", chosenNumber: min }),
+  chooseCards: ({ cards, min, max }) =>
+    (max <= 0 || min >= cards.length) &&
+    trivial(max <= 0 ? "no cards to choose" : "every card is required", {
+      type: "chooseCardsDecision",
+      chosenCardIds: max <= 0 ? [] : cards.map((card) => card.id),
+    }),
+  chooseDamageAssignmentOrder: ({ blockerIds }) =>
+    blockerIds.length <= 1 &&
+    trivial("at most one blocker", {
+      type: "damageAssignmentOrderDecision",
+      orderedBlockerIds: blockerIds,
+    }),
+  chooseCombatDamageAssignment: ({ blockerIds, defenderId, totalDamage }) => {
+    const assignees = [...blockerIds, ...(defenderId ? [defenderId] : [])];
+    return (
+      assignees.length === 1 &&
+      trivial("one recipient", {
+        type: "combatDamageAssignmentDecision",
+        assignments: [{ assigneeId: assignees[0], damage: totalDamage ?? 0 }],
+      })
+    );
+  },
+  scry: ({ cards, zones }) =>
+    cards.length === 0 &&
+    trivial("no cards", { type: "scryDecision", zoneCardIds: zones.map(() => []) }),
+  reorder: ({ items }) =>
+    items.length <= 1 &&
+    trivial("at most one item", { type: "reorderDecision", orderedIds: items.map(({ id }) => id) }),
+  revealCards: () => trivial("acknowledged", { type: "revealCardsAcknowledged" }),
+  diceRolled: () => trivial("acknowledged", { type: "diceRolledAcknowledged" }),
+};
+
+function trivial(reason, output) {
+  return { reason, output };
+}
+
+export function trivialAnswer(prompt) {
+  return TRIVIAL[prompt.input.type]?.(prompt.input) || null;
 }
 
 const PROMPTS = {
@@ -117,9 +214,11 @@ const PROMPTS = {
       { type: "pass" },
       { type: "pass", exhaustStack: true },
       { type: "pass", until: { playerId: "<player id>", phase: "<step>" } },
+      { type: "pass", to: "<nextStop|endTurn>" },
     ],
     act: action,
-    pass: (out, _input, view) => {
+    pass: (out, _input, view, slot) => {
+      if (out.to !== undefined) return passTo(out.to, view, slot);
       const result = {};
       if (out.exhaustStack !== undefined)
         result.exhaustStack = boolean(out.exhaustStack, "exhaustStack");
@@ -327,7 +426,8 @@ const PROMPTS = {
         input.cards.map((card) => card.id),
         "chosenCardIds",
       );
-      integer(chosenCardIds.length, input.min, input.max, "number of cards");
+      const min = Math.min(input.min, input.cards.length);
+      integer(chosenCardIds.length, min, input.max, "number of cards");
       return { chosenCardIds };
     },
   },
@@ -370,7 +470,7 @@ function cancel(_out, input) {
   return {};
 }
 
-export function promptAction(prompt, output, view) {
+export function promptAction(prompt, output, view, slot) {
   const rules = PROMPTS[prompt.input.type];
   if (!rules) throw invalid(`unsupported prompt type ${prompt.input.type}`);
   if (!isObject(output) || typeof output.type !== "string" || output.type === "forms")
@@ -379,7 +479,7 @@ export function promptAction(prompt, output, view) {
   if (!build) throw invalid(`${output.type} does not answer ${prompt.input.type}`);
   return {
     type: prompt.input.type,
-    output: { type: output.type, ...build(output, prompt.input, view) },
+    output: { type: output.type, ...build(output, prompt.input, view, slot) },
   };
 }
 
@@ -541,7 +641,7 @@ function unsignedToken(handle) {
   })}.`;
 }
 
-class Seat {
+export class Seat {
   constructor({ name, url, relay, decksFile, identity, saveIdentity, log }) {
     Object.assign(this, { name, relay, decksFile, identity, saveIdentity, log });
     this.base = relay ? null : new URL(url);
@@ -743,6 +843,9 @@ class Seat {
         if (seated || this.room) this.setRoom(seated ?? null);
         break;
       }
+      case "RankedRecord":
+        this.record = message.record;
+        break;
       case "RoomUpdate":
         if (this.sitsIn(message.room)) this.setRoom(message.room);
         else if (message.room.room_id === this.room?.room_id) this.setRoom(null);
@@ -800,6 +903,7 @@ class Seat {
       sent: null,
       error: null,
       over: null,
+      auto: { passes: 0, answers: [] },
     };
   }
 
@@ -851,6 +955,68 @@ class Seat {
       this.confirm(game, "prompt");
     }
     game.prompt = prompt;
+    this.answerTrivial();
+  }
+
+  setMode(mode) {
+    if (!["full", "auto"].includes(mode)) throw new SeatError("usage", "mode is full or auto");
+    this.identity.mode = mode;
+    this.saveIdentity(this.identity);
+    if (this.game?.prompt && this.ws?.readyState === WebSocket.OPEN) this.answerTrivial();
+    this.changed();
+  }
+
+  answerTrivial() {
+    const { game } = this;
+    if (this.identity.mode !== "auto") return;
+    // An automatic answer that the engine did not take is the operator's to look at.
+    const last = game.sent;
+    if (last?.auto && (last.outcome === "rejected" || (last.noEffect && last.auto !== "pass")))
+      return;
+    const answer = trivialAnswer(game.prompt);
+    if (!answer) return;
+    const prompt = compactPrompt(game);
+    const passing = prompt.type === "chooseAction";
+    try {
+      this.submit(game, answer.output, passing ? "pass" : "answer");
+    } catch (error) {
+      this.log(`left ${prompt.id} open: ${error.message}`);
+      return;
+    }
+    if (passing) {
+      game.auto.passes++;
+      return;
+    }
+    const { id, type, source, input, names } = prompt;
+    game.auto.answers.push({
+      id,
+      type,
+      reason: answer.reason,
+      ...(source ? { source: source.name } : {}),
+      ...(type === "revealCards" || type === "diceRolled"
+        ? { input, names }
+        : { answer: answer.output, names }),
+    });
+    if (game.auto.answers.length > MAX_AUTO_ANSWERS) {
+      game.auto.answers.shift();
+      game.auto.dropped = (game.auto.dropped ?? 0) + 1;
+    }
+  }
+
+  submit(game, output, auto) {
+    const { promptId, input } = game.prompt;
+    const action = promptAction(game.prompt, output, game.view, game.slot);
+    this.send({
+      type: "BroadcastState",
+      state: { kind: "response", fromPlayer: game.slot, promptId, action },
+    });
+    const shared = input.type === "diceRolled";
+    const sent = { promptId, at: Date.now(), shared, input: JSON.stringify(input), outcome: null };
+    if (auto) sent.auto = auto;
+    game.sent = sent;
+    game.prompt = null;
+    game.error = null;
+    return sent;
   }
 
   errorArrived(game, error) {
@@ -869,6 +1035,7 @@ class Seat {
     return {
       name: this.name,
       phase: this.phase,
+      mode: this.identity.mode,
       ...(this.reason ? { reason: this.reason } : {}),
       ...(this.misdelivered ? { misdelivered: this.misdelivered } : {}),
       room: room && roomSummary(room),
@@ -885,8 +1052,10 @@ class Seat {
   snapshot(brief) {
     const { game } = this;
     const { room: _room, name: _name, ...status } = this.status();
+    const auto = game?.auto;
     return {
       ...status,
+      ...(auto?.passes || auto?.answers.length ? { auto } : {}),
       prompt: game?.prompt ? compactPrompt(game) : null,
       ...(brief || !game?.view ? {} : { view: compactView(game.view, game.slot) }),
     };
@@ -988,6 +1157,22 @@ class Seat {
     );
   }
 
+  async setRanked(enabled) {
+    if (!this.requireRoom().ranked)
+      throw new SeatError("unsupported", "This table keeps no ranked record");
+    await this.command(
+      { type: "SetRanked", enabled },
+      () => this.room?.ranked?.enabled === enabled,
+      "the ranked setting",
+    );
+  }
+
+  async rankedRecord() {
+    this.record = null;
+    await this.command({ type: "GetRankedRecord" }, () => this.record, "the ranked record");
+    return this.record;
+  }
+
   async start() {
     this.requireRoom();
     const before = this.game?.id;
@@ -1062,17 +1247,9 @@ class Seat {
         { openPrompt: open },
       );
     }
-    const { promptId, input } = game.prompt;
-    const shared = input.type === "diceRolled";
-    const action = promptAction(game.prompt, output, game.view);
-    this.send({
-      type: "BroadcastState",
-      state: { kind: "response", fromPlayer: game.slot, promptId, action },
-    });
-    const sent = { promptId, at: Date.now(), shared, input: JSON.stringify(input), outcome: null };
-    game.sent = sent;
-    game.prompt = null;
-    game.error = null;
+    const sent = this.submit(game, output);
+    const { shared } = sent;
+    game.auto = { passes: 0, answers: [] };
     if (!shared) await this.until(() => sent.outcome, COMMAND_TIMEOUT_MS);
     const elapsedMs = Date.now() - sent.at;
     const result = { ...answerSummary(game, sent), elapsedMs };
@@ -1110,6 +1287,7 @@ function roomSummary(room) {
     status: room.status,
     format: room.format,
     passwordProtected: room.password_protected,
+    ...(room.ranked ? { ranked: rankedSummary(room.ranked) } : {}),
     seats: `${room.players.length}/${room.max_players}`,
     players: room.players.map((player) => ({
       name: player.username,
@@ -1119,6 +1297,11 @@ function roomSummary(room) {
       deckSelected: Boolean(player.selected_deck_name),
     })),
   };
+}
+
+// "off" by choice, "counts", or the reason why the game would not count.
+function rankedSummary({ enabled, blocked }) {
+  return enabled ? (blocked ?? "counts") : "off";
 }
 
 const COMMANDS = {
@@ -1153,6 +1336,16 @@ const COMMANDS = {
   },
   start: async (seat) => {
     await seat.start();
+    return seat.status();
+  },
+  ranked: async (seat, { ranked }) => {
+    if (!["on", "off"].includes(ranked)) throw new SeatError("usage", "ranked is on or off");
+    await seat.setRanked(ranked === "on");
+    return seat.status();
+  },
+  record: (seat) => seat.rankedRecord(),
+  mode: (seat, { mode }) => {
+    seat.setMode(mode);
     return seat.status();
   },
   leave: async (seat) => {
@@ -1196,6 +1389,7 @@ function loadIdentity(path, name) {
     name: identity.name ?? name,
     device: identity.device ?? randomBytes(24).toString("base64url"),
     roomId: identity.roomId ?? null,
+    mode: identity.mode ?? "full",
   };
   if (!result.name) throw new SeatError("usage", "serve needs --name the first time");
   if (!identity.device) saveIdentity(path, result);
@@ -1334,6 +1528,10 @@ function commandPayload(command, words, options) {
       return { deck: need(first, "a deck name") };
     case "format":
       return { format: need(first, "a format") };
+    case "ranked":
+      return { ranked: need(first, "on or off") };
+    case "mode":
+      return { mode: need(first, "full or auto") };
     case "card":
       return { card: need(first, "a card id") };
     case "rematch":
