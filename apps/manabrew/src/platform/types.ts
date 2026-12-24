@@ -188,6 +188,9 @@ export interface IServerApi {
   setFormat(params: SetFormatParams): Promise<void>;
   setMaxPlayers(params: SetMaxPlayersParams): Promise<void>;
   setAllowSpectators(allow: boolean): Promise<void>;
+  setRanked(enabled: boolean): Promise<void>;
+  /** Answered by the `server:ranked_record` event. */
+  requestRankedRecord(): Promise<void>;
   startGame(params?: StartServerGameParams): Promise<void>;
   endGame(gameId: string): Promise<void>;
   finishGame(gameId: string): Promise<void>;

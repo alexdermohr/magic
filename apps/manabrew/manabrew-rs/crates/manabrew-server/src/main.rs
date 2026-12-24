@@ -107,6 +107,13 @@ async fn main() {
             .expect("Cannot establish durable relay authority");
         tracing::info!(rooms=relay_state.rooms.len(), "Durable relay authority enabled");
     }
+    if let Some(root) = std::env::var_os("MANABREW_RANKED_DIR") {
+        // Playing must not depend on the statistics: without a record nobody is offered a ranked game.
+        match relay_state.open_ranked_record(std::path::Path::new(&root)) {
+            Ok(()) => tracing::info!("Ranked games enabled"),
+            Err(error) => tracing::error!(%error, "Ranked games disabled: cannot open the record"),
+        }
+    }
     let state = Arc::new(relay_state);
 
     // Serving art is the reason to run a relay of your own: one machine holds

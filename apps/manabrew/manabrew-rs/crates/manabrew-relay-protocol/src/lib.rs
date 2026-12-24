@@ -328,6 +328,14 @@ pub enum ClientMessage {
         enabled: bool,
     },
 
+    /// Whether the next game counts for the record. Named by [`FEATURE_RANKED_GAMES`].
+    SetRanked {
+        enabled: bool,
+    },
+
+    /// Asks for [`ServerMessage::RankedRecord`].
+    GetRankedRecord,
+
     StartGame {
         #[serde(default)]
         format: Option<GameFormat>,
@@ -564,6 +572,10 @@ pub enum ServerMessage {
         room_id: String,
     },
 
+    RankedRecord {
+        record: RankedRecord,
+    },
+
     Error {
         code: String,
         message: String,
@@ -780,6 +792,9 @@ pub struct RoomInfo {
     pub auto_start: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rematch: Option<RematchInfo>,
+    /// Absent where the relay keeps no record for this table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked: Option<RankedInfo>,
 }
 
 pub const DEFAULT_RECONNECT_TIMEOUT_S: u32 = 60;
@@ -884,6 +899,8 @@ pub const FEATURE_LIMITED_SESSION_RECOVERY: &str = "limited_session_recovery";
 pub const FEATURE_GAME_REMATCH: &str = "game_rematch";
 /// Advertised only by a relay with an open, validated persistent authority store.
 pub const FEATURE_DURABLE_HOSTED_RELAY: &str = "durable_hosted_relay";
+/// Advertised only by a relay with an open ranked record.
+pub const FEATURE_RANKED_GAMES: &str = "ranked_games";
 pub const FEATURE_ROOM_SEATS: &str = "room_seats";
 
 /// Names [`ClientMessage::AnnounceTransport`] in `AuthResult::features`.
@@ -988,6 +1005,94 @@ pub enum RematchIntent {
 pub struct RematchPlayerInfo {
     pub username: String,
     pub intent: RematchIntent,
+}
+
+/// A game counts when it is `enabled` and not `blocked`. Both are fixed at the start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lobby/index.ts")]
+pub struct RankedInfo {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked: Option<RankedBlock>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lobby/index.ts")]
+pub enum RankedBlock {
+    /// Engine bots are not players.
+    TooFewPlayers,
+    UnidentifiedPlayer,
+    SharedIdentity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lobby/index.ts")]
+pub struct RankedRecord {
+    /// The asking player's id, once they have a ranked game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub you: Option<String>,
+    pub players: Vec<RankedPlayer>,
+    /// The most recent games, newest first, without those still running.
+    pub games: Vec<RankedGame>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lobby/index.ts")]
+pub struct RankedPlayer {
+    pub id: String,
+    pub username: String,
+    pub wins: u32,
+    pub losses: u32,
+    /// Shared games that the asking player won.
+    pub your_wins: u32,
+    /// Shared games that this player won against the asking player.
+    pub your_losses: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lobby/index.ts")]
+pub struct RankedGame {
+    pub game_id: String,
+    /// Unix seconds.
+    #[ts(type = "number")]
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub ended_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turns: Option<u32>,
+    pub format: GameFormat,
+    pub result: RankedResult,
+    pub seats: Vec<RankedSeat>,
+}
+
+/// Only `Rated` changes wins and losses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lobby/index.ts")]
+pub enum RankedResult {
+    Rated,
+    BotWon,
+    /// The players later turned out to be one person.
+    SamePlayer,
+    Draw,
+    Aborted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lobby/index.ts")]
+pub struct RankedSeat {
+    pub username: String,
+    pub deck_name: String,
+    /// Absent for an engine bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub player: Option<String>,
+    pub won: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

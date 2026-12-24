@@ -4,7 +4,7 @@ use std::time::Instant;
 use crate::chat::ChatHistory;
 use crate::error::ServerError;
 use crate::protocol::{
-    DraftConfig, EngineKind, GameFormat, PlayerDeckInfo, RematchInfo, RematchIntent, RoomInfo,
+    DraftConfig, EngineKind, GameFormat, PlayerDeckInfo, RankedBlock, RankedInfo, RematchInfo, RematchIntent, RoomInfo,
     RoomPlayerInfo, RoomStatus, SealedConfig, TransportEndpoint, TransportMember,
 };
 use crate::replay::GameReplayCache;
@@ -73,6 +73,8 @@ pub struct Room {
     /// that is not a pod seat waiting to be filled, so it never reopens the table.
     pub game_started: bool,
     pub auto_start: bool,
+    /// `None` where this relay keeps no ranked record for the table.
+    pub ranked: Option<RankedInfo>,
 }
 
 impl Room {
@@ -158,6 +160,7 @@ impl Room {
             table_bracket: None,
             game_started: false,
             auto_start: false,
+            ranked: None,
         }
     }
 
@@ -192,6 +195,9 @@ impl Room {
     pub fn reset_lobby_settings(&mut self) {
         if self.draft_config.is_none() && self.sealed_config.is_none() {
             self.format = GameFormat::Any;
+            if let Some(ranked) = &mut self.ranked {
+                ranked.enabled = true;
+            }
             self.set_max_players(4);
         }
     }
@@ -583,7 +589,17 @@ impl Room {
             table_bracket: self.table_bracket,
             auto_start: self.auto_start,
             rematch: self.rematch.clone(),
+            ranked: self.ranked_info(),
         }
+    }
+
+    fn ranked_info(&self) -> Option<RankedInfo> {
+        let mut info = self.ranked.clone()?;
+        if self.status == RoomStatus::Lobby {
+            let players = self.players.iter().filter(|seat| !seat.is_bot).count();
+            info.blocked = (players < 2).then_some(RankedBlock::TooFewPlayers);
+        }
+        Some(info)
     }
 }
 

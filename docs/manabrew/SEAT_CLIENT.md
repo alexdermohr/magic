@@ -53,6 +53,24 @@ node seat-client.mjs answer PROMPT_ID '{"type":"act","actionId":"…"}'
   the same decision; for mana it usually means the cost cannot be paid, so cancel.
 - The engine asks for targets one at a time. An empty `chosen` ends the selection.
 
+### Passing
+
+A plain `{"type":"pass"}` passes once. `{"type":"pass","to":"nextStop"}` and `"to":"endTurn"` are the
+two pass buttons of the web client with its default stops: main phases and attacks on the own turn,
+the end step on other turns. The engine still asks when something can be answered on the way.
+
+### Automatic and full control
+
+`mode full` (default) hands every prompt to the operator. `mode auto` applies the rules by which the
+web client answers a prompt itself: passing when nothing except mana can be activated, the only legal
+target, color, number or selection, a single recipient of combat damage, reveals and rolls. The
+choice is stored with the seat. Everything with a second legal answer, every optional cost and every
+prompt type the client does not know goes to the operator.
+
+`auto` in the next decision lists what was answered locally since the operator's last answer, with
+the reason. A prompt that comes back unchanged or was refused is not answered automatically a second
+time. `src/components/prompts/internal/seatClient.test.ts` compares the rules with the web client.
+
 `answer.outcome` is the readback:
 
 | Outcome              | Meaning                                                                  |
@@ -66,6 +84,13 @@ node seat-client.mjs answer PROMPT_ID '{"type":"act","actionId":"…"}'
 Before sending, the client refuses a prompt that is no longer open (`stalePrompt`), was already
 answered (`duplicateAnswer`), belongs to another game, or an option that was not offered
 (`invalidAnswer`).
+
+## Ranked games
+
+`status` shows `ranked` for the table: `counts`, `off`, or the reason why the game cannot count.
+`ranked on` and `ranked off` work in the lobby for the longest-seated player and clear readiness, as
+in the web client. `record` prints wins, losses and the latest ranked games. See
+[RELAY.md](../../apps/manabrew/docs/agents/RELAY.md#ranked-games).
 
 ## What the seat can see
 

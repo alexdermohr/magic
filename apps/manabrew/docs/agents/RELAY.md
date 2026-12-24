@@ -32,6 +32,28 @@ A temporary disconnect clears that human's consent during reconnect grace. Expli
 
 Finished-room `RequestResync` still returns the completed `GameStarted` and final state. Clients distinguish that replay from a fresh launch by room status and game ID; replay must not restart the finished engine.
 
+## Ranked games
+
+With `MANABREW_RANKED_DIR` set the relay keeps a win/loss record of its hosted Forge games and
+advertises `ranked_games`. `RoomInfo.ranked` carries the setting and, if the table cannot count, the
+reason. It starts enabled, the table controller may change it in the lobby (`SetRanked`, clears
+readiness) and it is fixed when the game starts. A rematch keeps it.
+
+- A game counts with at least two seats that are not engine bots, each with a provable identity and
+  no two sharing one. Humans and seats played by a model are treated alike; `is_bot` alone decides.
+- If a player seat wins, it scores a win and every other player seat a loss, also one that left.
+  A win by an engine bot, a draw and a game without a result are listed but not scored.
+- The record is `ranked.jsonl`, an append-only file of `started` and `finished` entries, flushed to
+  disk before the game starts or its result is passed on. Standings are derived from it, so repeated
+  reports, reconnects and relay restarts cannot count a game twice. A game that ends without a result
+  is shown as aborted.
+- One relay process may own the directory. A damaged or contradictory file is not repaired: the
+  relay logs the error and runs without ranked games. An unfinished last line is cut off.
+- A player is a set of identity proofs (`identity.rs`), so without an account every device counts as
+  its own player. When an account later links devices, each person scores at most once per game and a
+  game between those devices no longer counts. Clients receive numbers and names, never the identities.
+- Rooms resumed without a recovery record, limited and peer-hosted games are never ranked.
+
 ## Spectators
 
 `FEATURE_SPECTATORS` advertises `SetAllowSpectators` and live observation. Public tables allow spectators by default; password-protected tables default off. The controller changes the setting only in Lobby, and `ResumeRoom.allow_spectators` preserves it across relay restarts (older hosts restore privately). `RoomInfo.can_spectate` requires a running Forge game with a cached public snapshot and excludes Draft/Sealed sessions and their child matches. Local games never acquire a broadcast feed from presence alone.

@@ -248,6 +248,13 @@ claiming complete recovery. Apply the relay configuration only through the
 coordinated release with an empty lobby, retained rollback and post-switch
 functional checks.
 
+## Ranked games (opt-in)
+
+Set `MANABREW_RANKED_DIR` to a private (mode 0700), persistent directory owned by the relay user and
+outside the container's writable layer. It holds `ranked.jsonl`, the only copy of the win/loss
+record: include it in backups and keep it when switching or rolling back the relay. Rules and format
+are in `docs/agents/RELAY.md`.
+
 ## Durable hosted Forge relay authority (opt-in)
 
 The relay can restore the original hosted Forge room and seat identities after

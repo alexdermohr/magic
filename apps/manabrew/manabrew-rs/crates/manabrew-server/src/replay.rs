@@ -161,9 +161,14 @@ impl GameReplayCache {
             .map(|index| format!("{PLAYER_SLOT_PREFIX}{index}"))
     }
 
-    pub fn username_for_slot(&self, slot: &str) -> Option<String> {
+    pub fn seat_index(&self, slot: &str) -> Option<usize> {
         slot.strip_prefix(PLAYER_SLOT_PREFIX)
             .and_then(|index| index.parse::<usize>().ok())
+            .filter(|index| *index < self.player_order.len())
+    }
+
+    pub fn username_for_slot(&self, slot: &str) -> Option<String> {
+        self.seat_index(slot)
             .and_then(|index| self.player_order.get(index).cloned())
     }
 

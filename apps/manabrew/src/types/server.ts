@@ -9,6 +9,8 @@ import type {
   PromptOutput,
   ProtocolError,
   QueueBracketCount,
+  RankedInfo,
+  RankedRecord,
   SealedConfig,
   StateUpdate,
 } from "@/protocol";
@@ -61,6 +63,7 @@ export interface RoomInfo {
   table_bracket?: number;
   auto_start?: boolean;
   rematch?: RematchInfo;
+  ranked?: RankedInfo;
 }
 export interface RoomPlayerInfo {
   username: string;
@@ -106,6 +109,9 @@ export interface RoomListPayload {
 }
 export interface PlayerListPayload {
   players: PlayerInfo[];
+}
+export interface RankedRecordPayload {
+  record: RankedRecord;
 }
 export interface RoomCreatedPayload {
   room_id: string;
@@ -228,6 +234,7 @@ export function isRoomRelayEnvelope(value: unknown): value is RoomRelayEnvelope 
 /** Wire features a relay lists in `AuthResult.features`. */
 export const RELAY_FEATURE = {
   Spectators: "spectators",
+  RankedGames: "ranked_games",
   LocalGame: "local_game",
   Chat: "chat",
   RoomInvites: "room_invites",

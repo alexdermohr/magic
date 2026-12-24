@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { relayKey } from "./seat-client.mjs";
+import { Seat, passTo, promptAction, relayKey } from "./seat-client.mjs";
 
 // The file as Commonserver serves it: the source comment, then one assignment per setting.
 const COMMONSERVER = `// Shape: { relay?: { host, port, password }, designSystem?: boolean }.
@@ -35,4 +35,157 @@ test("refuses a configuration without a relay", () => {
   const withoutRelay = COMMONSERVER.split("\n").slice(0, 7).join("\n");
   for (const config of ["", withoutRelay])
     assert.throws(() => relayKey(config), { code: "siteError" });
+});
+
+const VIEW = {
+  gameId: "game",
+  turn: 3,
+  step: "main1",
+  activePlayerId: "player-0",
+  priorityPlayerId: "player-0",
+  players: [
+    { id: "player-0", name: "Dot", status: "playing" },
+    { id: "player-1", name: "Bot", status: "lost" },
+    { id: "player-2", name: "Alex", status: "playing" },
+  ],
+  zones: [],
+  stack: [],
+};
+const MANA = { type: "activateAbility", isManaAbility: true, id: "tap", label: "Tap for mana" };
+const CAST = { type: "playCard", id: "cast", label: "Cast" };
+
+function table(mode) {
+  const sent = [];
+  const saved = [];
+  const seat = new Seat({
+    name: "Dot",
+    relay: "ws://127.0.0.1:1",
+    identity: { name: "Dot", device: "device", roomId: null, mode },
+    saveIdentity: (identity) => saved.push({ ...identity }),
+    log: () => {},
+  });
+  seat.ws = { readyState: WebSocket.OPEN, send: (text) => sent.push(JSON.parse(text).state) };
+  seat.phase = "online";
+  seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+  const engine = (message) => seat.receive({ type: "StateUpdate", state: message });
+  engine({ kind: "state", forPlayer: "player-0", state: { gameView: VIEW } });
+  return {
+    seat,
+    sent,
+    saved,
+    engine,
+    prompt: (promptId, input, decidingPlayerId = "player-0") =>
+      engine({
+        kind: "prompt",
+        forPlayer: "player-0",
+        prompt: { promptId, decidingPlayerId, input },
+      }),
+  };
+}
+
+test("full control leaves every decision to the operator", () => {
+  const { seat, sent, prompt } = table("full");
+  prompt(1, { type: "chooseAction", actions: [MANA] });
+  assert.deepEqual(sent, []);
+  assert.equal(seat.snapshot(true).prompt.type, "chooseAction");
+  assert.equal(seat.snapshot(true).auto, undefined);
+});
+
+test("automatic mode passes only when nothing but mana is on offer, once per prompt", () => {
+  const { seat, sent, prompt } = table("auto");
+  prompt(1, { type: "chooseAction", actions: [MANA] });
+  prompt(2, { type: "chooseAction", actions: [] });
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [1, 2],
+  );
+  assert.match(JSON.stringify(sent[0].action), /"type":"pass".*"exhaustStack":false/);
+  assert.equal(seat.game.prompt, null);
+  prompt(3, { type: "chooseAction", actions: [MANA, CAST] });
+  assert.equal(sent.length, 2);
+  assert.equal(seat.snapshot(true).auto.passes, 2);
+  assert.equal(seat.snapshot(true).prompt.type, "chooseAction");
+});
+
+test("reports what automatic mode answered and showed until the operator answers", async () => {
+  const { seat, sent, prompt } = table("auto");
+  prompt(1, { type: "diceRolled", rolls: [{ playerId: "player-2", value: 20 }] }, "player-2");
+  prompt(2, { type: "chooseNumber", min: 2, max: 2 });
+  prompt(3, { type: "chooseNumber", min: 0, max: 2 });
+  const { auto, prompt: open } = seat.snapshot(true);
+  assert.deepEqual(
+    auto.answers.map(({ type, reason }) => [type, reason]),
+    [
+      ["diceRolled", "acknowledged"],
+      ["chooseNumber", "only legal number"],
+    ],
+  );
+  assert.equal(auto.answers[0].names["player-2"], "Alex");
+  const answered = seat.answer({
+    prompt: open.id,
+    output: { type: "numberDecision", chosenNumber: 1 },
+    waitMs: 0,
+    brief: true,
+  });
+  prompt(4, { type: "chooseNumber", min: 0, max: 5 });
+  assert.equal((await answered).auto, undefined);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [1, 2, 3],
+  );
+});
+
+test("answers a redelivered prompt again and leaves a refused one to the operator", () => {
+  const { seat, sent, prompt, engine } = table("auto");
+  const forced = { type: "chooseNumber", min: 2, max: 2 };
+  prompt(1, forced);
+  seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+  prompt(1, forced);
+  assert.equal(sent.length, 2, "the first answer never reached the engine");
+  engine({ kind: "error", forPlayer: "player-0", error: { code: "invalid", message: "no" } });
+  prompt(2, forced);
+  assert.equal(sent.length, 2);
+  assert.equal(seat.snapshot(true).prompt.type, "chooseNumber");
+  assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
+});
+
+test("does not repeat an automatic answer without effect", () => {
+  const { seat, sent, prompt } = table("auto");
+  const forced = { type: "chooseNumber", min: 2, max: 2 };
+  prompt(1, forced);
+  prompt(2, forced);
+  assert.equal(sent.length, 1);
+  assert.ok(seat.snapshot(true).prompt);
+});
+
+test("switching the mode is remembered and resolves an open trivial prompt", () => {
+  const { seat, sent, saved, prompt } = table("full");
+  prompt(1, { type: "chooseAction", actions: [] });
+  seat.setMode("auto");
+  assert.equal(sent.length, 1);
+  assert.equal(saved.at(-1).mode, "auto");
+  assert.throws(() => seat.setMode("fast"), { code: "usage" });
+});
+
+test("never answers for another seat", () => {
+  const { sent, prompt } = table("auto");
+  prompt(1, { type: "chooseNumber", min: 2, max: 2 }, "player-2");
+  assert.equal(sent.length, 0);
+});
+
+test("passes to the next stop and to the end of the turn like the web buttons", () => {
+  assert.deepEqual(passTo("nextStop", VIEW, "player-0"), {
+    until: { playerId: "player-0", phase: "combatDeclareAttackers", throughCombat: false },
+  });
+  assert.deepEqual(passTo("endTurn", VIEW, "player-0"), {
+    until: { playerId: "player-2", phase: "endOfTurn", throughCombat: true },
+  });
+  const responding = { ...VIEW, stack: [{ id: "spell" }] };
+  assert.deepEqual(passTo("nextStop", responding, "player-0"), {});
+  assert.deepEqual(passTo("endTurn", responding, "player-0"), { exhaustStack: true });
+});
+
+test("accepts every remaining card when fewer are left than required", () => {
+  const prompt = { input: { type: "chooseCards", cards: [{ id: "a" }], min: 2, max: 2 } };
+  assert.ok(promptAction(prompt, { type: "chooseCardsDecision", chosenCardIds: ["a"] }));
 });

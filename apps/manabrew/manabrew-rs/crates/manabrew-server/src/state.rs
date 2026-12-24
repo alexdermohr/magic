@@ -90,6 +90,7 @@ pub struct ServerState {
     pub players: DashMap<String, ConnectedPlayer>,
     pub rooms: DashMap<String, Room>,
     pub(crate) recovery: Option<crate::recovery::Store>,
+    pub(crate) ranked: Option<Mutex<crate::ranked::Ledger>>,
     pub server_key: String,
     pub max_rooms: usize,
     pub official_key: Option<String>,
@@ -123,6 +124,7 @@ impl ServerState {
             players: DashMap::new(),
             rooms: DashMap::new(),
             recovery: None,
+            ranked: None,
             server_key,
             max_rooms,
             official_key,
@@ -146,6 +148,14 @@ impl ServerState {
         store.restore_all(&self)?;
         self.recovery = Some(store);
         Ok(self)
+    }
+
+    /// Call after [`Self::with_recovery_store`], so restored games keep their status.
+    pub fn open_ranked_record(&mut self, root: &std::path::Path) -> std::io::Result<()> {
+        let ledger = crate::ranked::Ledger::open(root)?;
+        crate::ranked::adopt_restored_rooms(self, &ledger);
+        self.ranked = Some(Mutex::new(ledger));
+        Ok(())
     }
 
     pub fn with_direct_transport(
