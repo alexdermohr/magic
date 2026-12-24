@@ -169,6 +169,7 @@ export class SeatEvents {
     this.subscription = saved.subscription ?? null;
     this.last = saved.last ?? null;
     this.stopping = new AbortController();
+    this.replaced = new AbortController();
     this.wake = () => {};
   }
 
@@ -201,30 +202,32 @@ export class SeatEvents {
         await this.pause();
         continue;
       }
+      const { replaced } = this;
       let decision;
       try {
         const reply = await request(
           this.socket,
           { command: "unattended", after: this.last },
-          signal,
+          AbortSignal.any([signal, replaced.signal]),
         );
         if (!reply.ok) throw Object.assign(new Error(reply.error.message), reply.error);
         decision = reply.result;
       } catch (error) {
+        if (replaced.signal.aborted) continue;
         if (error.code === "unknownCommand") this.log("the seat process is older than this file");
         if (!signal.aborted) await this.pause(SEAT_RETRY_MS);
         continue;
       }
-      if (!decision || !this.active()) continue;
-      const { subscription } = this;
-      const status = await this.deliver(subscription, decision);
+      if (!decision || replaced.signal.aborted || !this.active()) continue;
+      const status = await this.deliver(this.subscription, decision);
       this.log(`${decision.prompt}: callback answered ${status ?? "nothing"}`);
+      if (replaced.signal.aborted) continue;
       if ((status >= 200 && status < 300) || status === 413) {
         failures = 0;
         this.last = decision.prompt;
         this.save();
       } else if (status === 410) {
-        if (this.subscription === subscription) this.subscription = null;
+        this.subscription = null;
         this.save();
       } else {
         const delay = this.retryDelays[Math.min(failures++, this.retryDelays.length - 1)];
@@ -280,6 +283,11 @@ export class SeatEvents {
       refreshBefore: new Date(Date.now() + lifetime).toISOString(),
     };
     await this.verify(subscription);
+    if (this.subscription?.id !== id) {
+      this.last = null;
+      this.replaced.abort();
+      this.replaced = new AbortController();
+    }
     this.subscription = subscription;
     this.save();
     this.wake();

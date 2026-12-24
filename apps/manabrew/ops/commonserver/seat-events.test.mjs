@@ -150,6 +150,26 @@ test("a refresh keeps the subscription, a new receiver replaces it", async (t) =
   assert.ok(Date.parse(short.refreshBefore) <= Date.now() + 600_000);
 });
 
+test("a new receiver hears about the decision that is still open", async (t) => {
+  const table = await rig(t);
+  const events = table.start();
+  await subscribe(events);
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  await eventually(() => table.blocked.some(({ after }) => after === "game-1"));
+  await subscribe(events);
+  assert.equal(events.last, "game-1");
+  table.blocked.length = 0;
+  await subscribe(events, "https://callback.example/b");
+  const open = await eventually(() => table.blocked.shift());
+  assert.equal(open.after, null);
+  open.reply(decision("game-1"));
+  await eventually(() => table.blocked.some(({ after }) => after === "game-1"));
+  assert.deepEqual(
+    table.deliveries().map(({ url }) => url),
+    [URL_A, "https://callback.example/b"],
+  );
+});
+
 test("refuses receivers that are not public or do not prove themselves", async (t) => {
   const events = (await rig(t)).open();
   for (const url of [
