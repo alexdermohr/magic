@@ -97,7 +97,9 @@ def probe():
                     d=diag();fail=[x for x in d["events"] if x["event"]=="offline_start_failed" and x["at"]>=launch];assert not fail,fail
                     ack=[x for x in d["events"] if x["event"]=="offline_start_acknowledged" and x["at"]>prior and x["at"]>=launch][-1]
                     assert ack["instanceId"]==doc and ack["selectedRelease"]==expected,ack
-                    m=page.evaluate('()=>(window.__engineDecisions??[]).filter(x=>x.type==="mulligan").length');assert m>before["m"]
+                    # The engine sends the board, hand included, before it reports the prompt.
+                    page.wait_for_function('n=>(window.__engineDecisions??[]).filter(x=>x.type==="mulligan").length>n',arg=before["m"],timeout=15000)
+                    m=page.evaluate('()=>(window.__engineDecisions??[]).filter(x=>x.type==="mulligan").length')
                     if start_player_prompt:
                         selected+=1;print("SERIAL_START_PLAYER_SELECTED",cycle,flush=True)
                     page.wait_for_timeout(3500)
