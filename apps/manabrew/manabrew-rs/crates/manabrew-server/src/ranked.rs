@@ -426,6 +426,10 @@ pub(crate) fn finish(
     if !outcome.game_over || outcome.fatal_message.is_some() {
         return Ok(());
     }
+    // A room resumed on trust has no ranked status, and its seat order is not proven.
+    if !room.ranked.as_ref().is_some_and(|ranked| ranked.enabled) {
+        return Ok(());
+    }
     let mut ledger = lock(ledger);
     if !ledger.is_open(game_id) {
         return Ok(());

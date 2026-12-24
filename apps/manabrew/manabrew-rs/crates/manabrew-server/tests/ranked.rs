@@ -42,7 +42,14 @@ struct Relay {
 
 impl Relay {
     async fn open(directory: &Path) -> Self {
-        let mut state = ServerState::new(
+        let state = Self::state()
+            .with_recovery_store(directory.join("recovery"))
+            .unwrap();
+        Self::listen(state, directory).await
+    }
+
+    fn state() -> ServerState {
+        ServerState::new(
             "test-key".into(),
             4,
             None,
@@ -50,8 +57,9 @@ impl Relay {
             None,
             None,
         )
-        .with_recovery_store(directory.join("recovery"))
-        .unwrap();
+    }
+
+    async fn listen(mut state: ServerState, directory: &Path) -> Self {
         state.open_ranked_record(&directory.join("ranked")).unwrap();
         Self {
             state: Arc::new(state),
@@ -391,4 +399,31 @@ async fn draws_crashes_and_abandoned_games_change_no_balance() {
     let reopened = relay.state.rooms.get(&table.room).unwrap().to_room_info();
     assert!(reopened.ranked.unwrap().enabled);
     let _ = table.bot.0.close(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_room_resumed_without_its_recovery_record_cannot_report_a_result() {
+    let directory = Directory::new();
+    let relay = Relay::open(&directory.0).await;
+    let mut table = table(&relay).await;
+    let game = table.start().await;
+    let room = table.room.clone();
+    relay.crash().await;
+
+    let relay = Relay::listen(Relay::state(), &directory.0).await;
+    let mut host = relay.client("node", true).await;
+    host.send(json!({
+        "type": "ResumeRoom", "room_id": room, "resume_token": "unknown", "room_name": "Ranked fixture",
+        "max_players": 3, "format": "Commander", "hosted": true, "engine": "Forge",
+        "player_order": ["dot", "bot", "alex"], "player_decks": [], "starting_life": 40,
+        "bot_players": ["bot"], "game_id": game
+    }))
+    .await;
+    assert!(host.receive("RoomResumed").await["room"]["ranked"].is_null());
+    host.send(json!({"type": "ReportGameOutcome", "game_id": game, "outcome": won(ALEX)}))
+        .await;
+    let record = host.record().await;
+    assert_eq!(record["games"], json!([]));
+    assert_eq!(standing(&record, "alex"), json!([0, 0, 0, 0]));
+    assert!(!directory.record().contains("finished"));
 }
