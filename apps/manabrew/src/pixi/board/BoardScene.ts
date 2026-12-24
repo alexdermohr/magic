@@ -60,6 +60,7 @@ import {
   Z_COMBAT_GUEST,
 } from "../constants";
 import { type DevAnimationKind, useGameDevStore } from "@/stores/useGameDevStore";
+import { useGameStore } from "@/stores/useGameStore";
 import type {
   ArrowEndpoint,
   ArrowSpec,
@@ -85,6 +86,7 @@ import { HandController } from "./HandController";
 import { OpponentHandFan } from "./OpponentHandFan";
 import { SelectionController } from "./SelectionController";
 import { collapsedOpponentWidth, type BoardLayout, type RegionOrientation } from "./boardLayout";
+import { emptyRegionMemory, regionMemory, storeBoardLayout } from "./boardLayoutMemory";
 import type {
   BlockingRect,
   HandHost,
@@ -482,9 +484,16 @@ export class BoardScene {
     window.addEventListener("pointerup", this.pinchUpListener, { capture: true });
     window.addEventListener("pointercancel", this.pinchUpListener, { capture: true });
 
+    document.addEventListener("visibilitychange", this.storeLayoutWhenHidden);
+    window.addEventListener("pagehide", storeBoardLayout);
+
     app.ticker.add(this.tick, this);
     prewarmManaSymbols();
   }
+
+  private storeLayoutWhenHidden = (): void => {
+    if (document.hidden) storeBoardLayout();
+  };
 
   get isDestroyed(): boolean {
     return this.destroyed;
@@ -1761,8 +1770,13 @@ export class BoardScene {
   }
 
   private makeRegionHost(playerId: string, isLocal: boolean): RegionHost {
+    const unnamedGameMemory = emptyRegionMemory();
     return {
       getTheme: () => this.theme,
+      getMemory: () => {
+        const gameId = useGameStore.getState().gameView?.gameId;
+        return gameId ? regionMemory(gameId, playerId) : unnamedGameMemory;
+      },
       collectBlockers: () => [
         ...(isLocal ? this.localBlockers() : []),
         ...this.gridCapsuleBlockers(playerId, isLocal),
@@ -2855,6 +2869,8 @@ export class BoardScene {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    document.removeEventListener("visibilitychange", this.storeLayoutWhenHidden);
+    window.removeEventListener("pagehide", storeBoardLayout);
     this.zoomEscapeButton?.remove();
     this.zoomEscapeButton = null;
     this.overlayInvalidation = null;

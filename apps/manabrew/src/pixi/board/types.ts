@@ -4,6 +4,12 @@ import type { CardDto } from "@/protocol/game";
 import type { CardSprite } from "../CardSprite";
 import type { BattlefieldState, GameCanvasCallbacks, PlayZoneRect, ScreenBounds } from "../types";
 import type { PreviewPointerInput } from "@/lib/cardPreview";
+import type { RegionMemory } from "./boardLayoutMemory";
+
+export interface GridSlot {
+  col: number;
+  row: number;
+}
 
 /** Canvas-coordinate keep-out rectangle (hand fan, panels, etc.) the grid
  *  layout treats as blocked. */
@@ -122,6 +128,7 @@ export interface OverlayHost {
  *  (theme, keep-out blockers, card-entry seeds, selection, overlay, sprite
  *  event wiring) without owning them. */
 export interface RegionHost {
+  getMemory(): RegionMemory;
   getTheme(): Theme;
   collectBlockers(): BlockingRect[];
   /** Seed transform for a newly-entering battlefield sprite (mirror of a

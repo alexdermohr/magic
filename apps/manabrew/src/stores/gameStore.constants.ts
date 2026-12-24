@@ -151,7 +151,14 @@ export function applySnapshot(
     ) {
       sounds.push("priority");
     }
-    updates.currentPrompt = snapshot.prompt;
+    // A resync repeats the open prompt. Keeping its object keeps what the player
+    // has already typed or selected in it.
+    const open = get().currentPrompt;
+    const repeated =
+      !get().isWaitingForResponse &&
+      open?.promptId === snapshot.prompt.promptId &&
+      JSON.stringify(open) === JSON.stringify(snapshot.prompt);
+    updates.currentPrompt = repeated ? open : snapshot.prompt;
     updates.isWaitingForResponse = false;
     updates.relinquishedPriority = false;
   }

@@ -513,6 +513,7 @@ export class PromptLayer extends PromptModalLayer {
     if (!this.spec?.gameOver) this.announcedRematchRequests.clear();
     this.actionPulseNodes = [];
     this.modalOpen = false;
+    this.syncChoiceSearchInput();
     if (
       this.choiceSearchInput &&
       ((this.spec?.currentPrompt?.input.type !== "chooseCards" &&
@@ -3149,6 +3150,7 @@ export class PromptLayer extends PromptModalLayer {
     this.updateDragMotion(deltaMs);
     this.updateScrollMotion(deltaMs);
     this.syncActionFeedback(elapsed);
+    this.syncChoiceSearchInput();
     const wave = (period: number) =>
       motionEnabled ? Math.sin((elapsed / period) * Math.PI * 2) : 0;
     const bob = ({ container, baseY }: { container: Container; baseY: number }) => {

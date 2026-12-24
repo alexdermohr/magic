@@ -399,9 +399,20 @@ export class CardSprite extends Container {
       blank: 0,
       resident: 0,
       invalidGL: 0,
+      handStyle: 0,
+      handStyleHidden: 0,
+      handStyleEmpty: 0,
     };
     for (const sprite of CardSprite.instances) {
-      if (sprite.destroyed || sprite.kind !== "battlefield" || sprite.hasHiddenIdentity()) continue;
+      if (sprite.destroyed || sprite.hasHiddenIdentity()) continue;
+      if (sprite.kind === "hand") {
+        stats.handStyle++;
+        if (!sprite.visible || sprite.alpha === 0) stats.handStyleHidden++;
+        else if (!sprite._imageLoaded || sprite.imageSpr.texture === Texture.EMPTY)
+          stats.handStyleEmpty++;
+        continue;
+      }
+      if (sprite.kind !== "battlefield") continue;
       stats.cards++;
       if (sprite.imageLoadFailed) stats.failed++;
       if (!sprite._imageSettled) stats.pending++;
