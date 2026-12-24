@@ -40,6 +40,8 @@ const SILENCE_LIMIT_MS = 70_000;
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
 const RECONNECT_WINDOW_MS = 10 * 60_000;
 const MAX_AUTO_ANSWERS = 40;
+const DECIDING_MS = 60_000;
+const BETWEEN_CALLS_MS = 10_000;
 const STEPS = [
   "untap",
   "upkeep",
@@ -655,6 +657,8 @@ export class Seat {
     this.relayError = null;
     this.misdelivered = 0;
     this.waiters = new Set();
+    this.callers = new Set();
+    this.attendedUntil = 0;
   }
 
   changed() {
@@ -675,16 +679,20 @@ export class Seat {
       if (value) return value;
       const left = deadline - Date.now();
       if (left <= 0) return null;
-      await new Promise((done) => {
-        const wake = () => {
-          clearTimeout(timer);
-          this.waiters.delete(wake);
-          done();
-        };
-        const timer = setTimeout(wake, left);
-        this.waiters.add(wake);
-      });
+      await this.nextChange(left);
     }
+  }
+
+  nextChange(timeoutMs) {
+    return new Promise((done) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.waiters.delete(wake);
+        done();
+      };
+      const timer = timeoutMs === undefined ? undefined : setTimeout(wake, timeoutMs);
+      this.waiters.add(wake);
+    });
   }
 
   async login(secret) {
@@ -1235,6 +1243,27 @@ export class Seat {
     return { timedOut: !reached, ...this.snapshot(brief) };
   }
 
+  attended(caller, prompt) {
+    if (!this.callers.delete(caller)) return;
+    this.attendedUntil = Date.now() + (prompt ? DECIDING_MS : BETWEEN_CALLS_MS);
+    this.changed();
+  }
+
+  // The open decision that nobody attends to: no wait or answer call is pending or has just ended.
+  async unattended({ after }, caller) {
+    while (!caller.gone) {
+      const { game } = this;
+      const prompt = game?.prompt ? promptKey(game) : null;
+      let left;
+      if (prompt && prompt !== after && !this.callers.size) {
+        left = this.attendedUntil - Date.now();
+        if (left <= 0) return { game: game.id, seat: game.slot, prompt };
+      }
+      await this.nextChange(left);
+    }
+    return null;
+  }
+
   async answer({ prompt: key, output, waitMs, brief }) {
     const game = this.requireGame();
     if (game.over) throw new SeatError("gameOver", "The game is over");
@@ -1253,10 +1282,10 @@ export class Seat {
     if (!shared) await this.until(() => sent.outcome, COMMAND_TIMEOUT_MS);
     const elapsedMs = Date.now() - sent.at;
     const result = { ...answerSummary(game, sent), elapsedMs };
-    if ((shared || sent.outcome === "accepted") && waitMs)
+    if ((shared || sent.outcome === "accepted") && waitMs > elapsedMs)
       await this.until(
         () => game.prompt || game.over || this.game !== game || this.phase === "failed",
-        waitMs,
+        waitMs - elapsedMs,
       );
     return { answer: result, ...this.snapshot(brief) };
   }
@@ -1364,9 +1393,10 @@ const COMMANDS = {
   card: (seat, { card }) => seat.card(card),
   wait: (seat, request) => seat.wait(request),
   answer: (seat, request) => seat.answer(request),
+  unattended: (seat, request, caller) => seat.unattended(request, caller),
 };
 
-function stateDirectory(path) {
+export function stateDirectory(path) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   const info = lstatSync(path);
   if (!info.isDirectory() || info.uid !== process.getuid())
@@ -1396,9 +1426,9 @@ function loadIdentity(path, name) {
   return result;
 }
 
-function request(socketPath, payload) {
+export function request(socketPath, payload, signal) {
   return new Promise((done, fail) => {
-    const socket = createConnection(socketPath);
+    const socket = createConnection({ path: socketPath, signal });
     let text = "";
     socket.setEncoding("utf8");
     socket.on("connect", () => socket.write(`${JSON.stringify(payload)}\n`));
@@ -1454,7 +1484,15 @@ async function serve(paths, options) {
     let text = "";
     let handled = false;
     socket.setEncoding("utf8");
+    const caller = { gone: false };
+    const left = () => {
+      caller.gone = true;
+      seat.attended(caller);
+      seat.changed();
+    };
     socket.on("error", () => {});
+    socket.on("end", left);
+    socket.on("close", left);
     socket.on("data", async (chunk) => {
       text += chunk;
       if (handled || !text.includes("\n")) return;
@@ -1466,10 +1504,13 @@ async function serve(paths, options) {
         stop = command === "stop";
         if (!stop && !Object.hasOwn(COMMANDS, command))
           throw new SeatError("unknownCommand", "Unknown command");
-        reply = { ok: true, result: stop ? "stopped" : await COMMANDS[command](seat, payload) };
+        if (command === "wait" || command === "answer") seat.callers.add(caller);
+        const result = stop ? "stopped" : await COMMANDS[command](seat, payload, caller);
+        reply = { ok: true, result };
       } catch (error) {
         reply = failure(error);
       }
+      seat.attended(caller, reply.result?.prompt);
       socket.end(`${JSON.stringify(reply)}\n`, () => stop && process.kill(process.pid, "SIGTERM"));
     });
   });
@@ -1538,7 +1579,7 @@ function commandPayload(command, words, options) {
     case "concede":
       return { game: need(first, "the game id") };
     case "wait":
-      return { timeoutMs: seconds(options.timeout, 50), change, brief };
+      return { timeoutMs: seconds(options.timeout, 25), change, brief };
     case "answer": {
       let output;
       try {

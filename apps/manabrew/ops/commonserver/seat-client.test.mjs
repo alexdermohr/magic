@@ -189,3 +189,37 @@ test("accepts every remaining card when fewer are left than required", () => {
   const prompt = { input: { type: "chooseCards", cards: [{ id: "a" }], min: 2, max: 2 } };
   assert.ok(promptAction(prompt, { type: "chooseCardsDecision", chosenCardIds: ["a"] }));
 });
+
+test("reports an open decision only while no call attends to it", async () => {
+  const { seat, prompt } = table("auto");
+  const caller = { gone: false };
+  const next = (after) => seat.unattended({ after }, caller);
+  const within = (promise) =>
+    Promise.race([promise, new Promise((done) => setTimeout(done, 20, "pending"))]);
+  const choice = { type: "chooseAction", actions: [CAST] };
+
+  const first = next(null);
+  prompt(1, { type: "chooseAction", actions: [MANA] });
+  assert.equal(await within(first), "pending");
+  prompt(2, choice);
+  assert.deepEqual(await first, { game: "game", seat: "player-0", prompt: "game-2" });
+
+  const call = {};
+  seat.callers.add(call);
+  const second = next("game-2");
+  prompt(3, choice);
+  assert.equal(await within(second), "pending");
+  seat.attended(call, { id: "game-3" });
+  assert.equal(await within(second), "pending");
+  assert.ok(seat.attendedUntil > Date.now() + 50_000);
+  seat.attendedUntil = 0;
+  seat.changed();
+  assert.equal((await second).prompt, "game-3");
+
+  const third = next("game-3");
+  prompt(3, choice);
+  assert.equal(await within(third), "pending");
+  caller.gone = true;
+  seat.changed();
+  assert.equal(await third, null);
+});

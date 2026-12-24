@@ -1,0 +1,466 @@
+#!/usr/bin/env node
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { lookup } from "node:dns";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { BlockList, isIP } from "node:net";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { request, stateDirectory } from "./seat-client.mjs";
+
+const USAGE = "Usage: seat-events.mjs [--state DIR] [--port 18190]";
+const EVENT = "decision.needed";
+const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const MAX_BODY_BYTES = 256 * 1024;
+const CALLBACK_TIMEOUT_MS = 10_000;
+const SEAT_RETRY_MS = 2_000;
+const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 15_000, 30_000, 60_000, 120_000];
+const MIN_LIFETIME_MS = 5 * 60_000;
+const MAX_LIFETIME_MS = 24 * 60 * 60_000;
+
+const INSTRUCTIONS = `One seat in a Manabrew game. You make its decisions.
+Subscribe to ${EVENT} once per session. It fires when a decision is open and no call is waiting for it.
+On the event call wait: it returns the decision that is open now, which can be a later one. Choose, then call answer with its prompt id. The reply contains the next decision, so keep answering while it has a prompt.
+With prompt null, call wait again or end the turn: the next decision fires the event.
+stalePrompt and duplicateAnswer mean the decision is already taken. After unconfirmed call wait, never repeat the answer.`;
+
+const TOOLS = [
+  {
+    name: "wait",
+    description:
+      "Block until this seat has an open decision, then return it with its legal answers and what the seat can see.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        timeoutSeconds: { type: "integer", minimum: 0, maximum: 50, default: 25 },
+        brief: { type: "boolean", description: "Leave out the board" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "answer",
+    description:
+      "Answer the open decision once, using one of the forms in prompt.answer, and return the next decision.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "The id of the open prompt" },
+        answer: { type: "object", description: "One of the forms in prompt.answer" },
+        brief: { type: "boolean", description: "Leave out the board" },
+      },
+      required: ["prompt", "answer"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+];
+
+const EVENTS = [
+  {
+    name: EVENT,
+    description:
+      "This seat has an open decision and no call is waiting for it. Fires once per decision.",
+    delivery: ["webhook"],
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    payloadSchema: {
+      type: "object",
+      properties: {
+        game: { type: "string" },
+        seat: { type: "string" },
+        prompt: { type: "string" },
+      },
+      required: ["game", "seat", "prompt"],
+      additionalProperties: false,
+    },
+  },
+];
+
+class RpcError extends Error {
+  constructor(code, message, data) {
+    super(message);
+    this.code = code;
+    this.data = data;
+  }
+}
+
+const invalid = (message) => new RpcError(-32602, message);
+
+const internal = new BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 3],
+])
+  internal.addSubnet(address, prefix, "ipv4");
+
+const global6 = new BlockList();
+global6.addSubnet("2000::", 3, "ipv6");
+
+export function isPublic(address) {
+  if (isIP(address) === 4) return !internal.check(address, "ipv4");
+  return global6.check(address, "ipv6") && !/^(2002|2001:0{0,4}):/i.test(address);
+}
+
+function publicLookup(host, options, done) {
+  lookup(host, { ...options, all: true }, (error, found) => {
+    if (error) return done(error);
+    if (!found.length || !found.every(({ address }) => isPublic(address)))
+      return done(new Error("The callback address is not public"));
+    if (options.all) done(null, found);
+    else done(null, found[0].address, found[0].family);
+  });
+}
+
+function postPublic(url, headers, body) {
+  return new Promise((done, fail) => {
+    const call = httpsRequest(
+      url,
+      {
+        method: "POST",
+        headers: { ...headers, "content-length": Buffer.byteLength(body) },
+        lookup: publicLookup,
+        signal: AbortSignal.timeout(CALLBACK_TIMEOUT_MS),
+      },
+      (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          text += chunk;
+          if (text.length > 16_384) call.destroy(new Error("The callback answer is too long"));
+        });
+        response.on("error", fail);
+        response.on("end", () => done({ status: response.statusCode, text }));
+      },
+    );
+    call.on("error", fail);
+    call.end(body);
+  });
+}
+
+function callbackUrl(value) {
+  const url = URL.canParse(value) ? new URL(value) : null;
+  const host = url?.hostname.replace(/^\[|\]$/g, "");
+  if (url?.protocol !== "https:" || url.username || url.password || (isIP(host) && !isPublic(host)))
+    throw invalid("delivery.url must be a public https URL");
+  return url.href;
+}
+
+function signingKey(secret) {
+  const key = Buffer.from(String(secret).match(/^whsec_([A-Za-z0-9+/]+=*)$/)?.[1] ?? "", "base64");
+  if (key.length < 24 || key.length > 64) throw invalid("delivery.secret is not a whsec_ key");
+  return key;
+}
+
+export class SeatEvents {
+  constructor({ socket, store, log, post = postPublic, retryDelays = RETRY_DELAYS_MS }) {
+    Object.assign(this, { socket, store, log, post, retryDelays });
+    const saved = existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) : {};
+    this.subscription = saved.subscription ?? null;
+    this.last = saved.last ?? null;
+    this.stopping = new AbortController();
+    this.wake = () => {};
+  }
+
+  save() {
+    const temporary = `${this.store}.${process.pid}`;
+    const { subscription, last } = this;
+    writeFileSync(temporary, JSON.stringify({ subscription, last }), { mode: 0o600 });
+    renameSync(temporary, this.store);
+  }
+
+  active() {
+    return this.subscription && Date.parse(this.subscription.refreshBefore) > Date.now();
+  }
+
+  pause(ms) {
+    return new Promise((done) => {
+      const timer = ms === undefined ? null : setTimeout(done, ms);
+      this.wake = () => {
+        clearTimeout(timer);
+        done();
+      };
+    });
+  }
+
+  async run() {
+    const { signal } = this.stopping;
+    while (!signal.aborted) {
+      if (!this.active()) {
+        await this.pause();
+        continue;
+      }
+      let decision;
+      try {
+        const reply = await request(
+          this.socket,
+          { command: "unattended", after: this.last },
+          signal,
+        );
+        if (!reply.ok) throw Object.assign(new Error(reply.error.message), reply.error);
+        decision = reply.result;
+      } catch (error) {
+        if (error.code === "unknownCommand") this.log("the seat process is older than this file");
+        if (!signal.aborted) await this.pause(SEAT_RETRY_MS);
+        continue;
+      }
+      if (!decision || !this.active()) continue;
+      const accepted = await this.deliver(decision);
+      this.log(`${decision.prompt} ${accepted ? "accepted" : "not accepted"}`);
+      this.last = decision.prompt;
+      this.save();
+    }
+  }
+
+  stop() {
+    this.stopping.abort();
+    this.wake();
+  }
+
+  send({ id, url, secret }, messageId, payload) {
+    const body = JSON.stringify(payload);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = createHmac("sha256", signingKey(secret))
+      .update(`${messageId}.${timestamp}.${body}`)
+      .digest("base64");
+    return this.post(
+      url,
+      {
+        "content-type": "application/json",
+        "webhook-id": messageId,
+        "webhook-timestamp": String(timestamp),
+        "webhook-signature": `v1,${signature}`,
+        "x-mcp-subscription-id": id,
+      },
+      body,
+    );
+  }
+
+  async deliver(data) {
+    const eventId = `manabrew-${data.game}-${data.seat}-${data.prompt}`;
+    const event = {
+      eventId,
+      name: EVENT,
+      timestamp: new Date().toISOString(),
+      data,
+      cursor: null,
+    };
+    for (let attempt = 0; this.active() && !this.stopping.signal.aborted; attempt++) {
+      const { subscription } = this;
+      const { status } = await this.send(subscription, eventId, event).catch(() => ({}));
+      if (status >= 200 && status < 300) return true;
+      this.log(`callback answered ${status ?? "nothing"}`);
+      if (status === 410 && this.subscription === subscription) {
+        this.subscription = null;
+        this.save();
+      }
+      if (status === 410 || status === 413 || attempt >= this.retryDelays.length) return false;
+      await this.pause(this.retryDelays[attempt]);
+    }
+    return false;
+  }
+
+  async subscribe({ name, arguments: input, delivery, ttlMs }) {
+    if (name !== EVENT || Object.keys(input ?? {}).length) throw invalid("Unknown event");
+    if (delivery?.mode !== "webhook") throw invalid("Only webhook delivery is supported");
+    const url = callbackUrl(delivery.url);
+    signingKey(delivery.secret);
+    const id = `sub_${createHash("sha256").update(`${name}\n${url}`).digest("hex").slice(0, 32)}`;
+    const lifetime = Math.min(Math.max(ttlMs ?? MAX_LIFETIME_MS, MIN_LIFETIME_MS), MAX_LIFETIME_MS);
+    if (!Number.isFinite(lifetime)) throw invalid("ttlMs is not a number");
+    const subscription = {
+      id,
+      url,
+      secret: delivery.secret,
+      refreshBefore: new Date(Date.now() + lifetime).toISOString(),
+    };
+    await this.verify(subscription);
+    this.subscription = subscription;
+    this.save();
+    this.wake();
+    this.log(`subscribed until ${subscription.refreshBefore}`);
+    return { id, refreshBefore: subscription.refreshBefore, cursor: null, truncated: false };
+  }
+
+  async verify(subscription) {
+    const challenge = randomBytes(32).toString("base64url");
+    const refused = (reason) => new RpcError(-32015, "CallbackEndpointError", { reason });
+    let reply;
+    try {
+      reply = await this.send(subscription, `msg_${randomBytes(16).toString("hex")}`, {
+        type: "verification",
+        challenge,
+      });
+    } catch (error) {
+      throw refused((error.cause ?? error).name === "TimeoutError" ? "timeout" : "unreachable");
+    }
+    let echoed = "";
+    try {
+      echoed = String(JSON.parse(reply.text).challenge);
+    } catch {
+      echoed = "";
+    }
+    const [sent, received] = [Buffer.from(challenge), Buffer.from(echoed)];
+    if (
+      reply.status < 200 ||
+      reply.status > 299 ||
+      sent.length !== received.length ||
+      !timingSafeEqual(sent, received)
+    )
+      throw refused("challenge_failed");
+  }
+
+  unsubscribe({ delivery }) {
+    if (this.subscription && this.subscription.url === callbackUrl(delivery?.url)) {
+      this.subscription = null;
+      this.save();
+      this.log("unsubscribed");
+    }
+    return {};
+  }
+
+  async callTool({ name, arguments: input = {} }, signal) {
+    let payload;
+    if (name === "wait") {
+      const seconds = input.timeoutSeconds ?? 25;
+      if (!Number.isInteger(seconds) || seconds < 0 || seconds > 50)
+        throw invalid("timeoutSeconds must be from 0 to 50");
+      payload = { command: "wait", timeoutMs: seconds * 1000, brief: input.brief === true };
+    } else if (name === "answer") {
+      const { prompt, answer: output, brief } = input;
+      if (typeof prompt !== "string" || !output || typeof output !== "object")
+        throw invalid("answer needs prompt and answer");
+      payload = { command: "answer", prompt, output, waitMs: 25_000, brief: brief === true };
+    } else throw invalid("Unknown tool");
+    const reply = await request(this.socket, payload, signal).catch((error) => ({
+      ok: false,
+      error: { code: error.code, message: error.message },
+    }));
+    return {
+      content: [{ type: "text", text: JSON.stringify(reply.ok ? reply.result : reply.error) }],
+      isError: !reply.ok,
+    };
+  }
+
+  handle({ method, params = {} }, signal) {
+    switch (method) {
+      case "initialize":
+        return {
+          protocolVersion: PROTOCOLS.includes(params.protocolVersion)
+            ? params.protocolVersion
+            : PROTOCOLS[0],
+          capabilities: { tools: {}, events: {} },
+          serverInfo: { name: "manabrew-seat", version: "1.0.0" },
+          instructions: INSTRUCTIONS,
+        };
+      case "ping":
+        return {};
+      case "tools/list":
+        return { tools: TOOLS };
+      case "tools/call":
+        return this.callTool(params, signal);
+      case "events/list":
+        return { events: EVENTS };
+      case "events/subscribe":
+        return this.subscribe(params);
+      case "events/unsubscribe":
+        return this.unsubscribe(params);
+      default:
+        throw new RpcError(-32601, "Method not found");
+    }
+  }
+
+  async respond(message, signal) {
+    if (!message || typeof message !== "object" || typeof message.method !== "string")
+      return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
+    const { id } = message;
+    if (id === undefined) return null;
+    try {
+      return { jsonrpc: "2.0", id, result: await this.handle(message, signal) };
+    } catch (error) {
+      if (!(error instanceof RpcError)) this.log(`${message.method} failed: ${error.message}`);
+      const {
+        code,
+        message: text,
+        data,
+      } = error instanceof RpcError ? error : { code: -32603, message: "Internal error" };
+      return { jsonrpc: "2.0", id, error: { code, message: text, ...(data ? { data } : {}) } };
+    }
+  }
+
+  listen(port) {
+    const server = createServer(async (incoming, outgoing) => {
+      const reply = (status, body) => {
+        outgoing.writeHead(status, body ? { "content-type": "application/json" } : {});
+        outgoing.end(body && JSON.stringify(body));
+      };
+      const host = incoming.headers.host?.replace(/:\d+$/, "");
+      if (!["127.0.0.1", "localhost"].includes(host) || incoming.headers.origin) return reply(403);
+      if (incoming.method === "GET" && incoming.url === "/healthz") return reply(200, { ok: true });
+      if (incoming.url !== "/mcp") return reply(404);
+      if (incoming.method !== "POST") return reply(405);
+      const gone = new AbortController();
+      outgoing.on("close", () => gone.abort());
+      let text = "";
+      incoming.setEncoding("utf8");
+      try {
+        for await (const chunk of incoming) {
+          text += chunk;
+          if (text.length > MAX_BODY_BYTES) return reply(413);
+        }
+      } catch {
+        return;
+      }
+      let message;
+      try {
+        message = JSON.parse(text);
+      } catch {
+        return reply(400, {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" },
+        });
+      }
+      const answer = await this.respond(message, gone.signal);
+      if (!outgoing.destroyed) reply(answer ? 200 : 202, answer);
+    });
+    return new Promise((done, fail) =>
+      server.once("error", fail).listen(port, "127.0.0.1", () => done(server)),
+    );
+  }
+}
+
+async function main() {
+  const options = { state: join(homedir(), ".local", "state", "manabrew-seat"), port: "18190" };
+  const argv = process.argv.slice(2);
+  for (let index = 0; index < argv.length; index += 2) {
+    const name = argv[index].replace(/^--/, "");
+    if (!Object.hasOwn(options, name) || argv[index + 1] === undefined) {
+      process.stderr.write(`${USAGE}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    options[name] = argv[index + 1];
+  }
+  process.umask(0o077);
+  const directory = resolve(options.state);
+  const events = new SeatEvents({
+    socket: stateDirectory(directory).socket,
+    store: join(directory, "events.json"),
+    log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
+  });
+  await events.listen(Number(options.port));
+  await events.run();
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

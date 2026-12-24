@@ -423,5 +423,5 @@ Preserve the database. Manual export works without the receiver.
 
 ## Seat client
 
-`seat-client.mjs` lets a machine-operated guest hold one ordinary seat at the private table. No image
-contains it. See [SEAT_CLIENT.md](../../../../docs/manabrew/SEAT_CLIENT.md).
+`seat-client.mjs` lets a machine-operated guest hold one ordinary seat at the private table,
+`seat-events.mjs` wakes that guest's operator when a decision is open. No image contains them. See [SEAT_CLIENT.md](../../../../docs/manabrew/SEAT_CLIENT.md).
