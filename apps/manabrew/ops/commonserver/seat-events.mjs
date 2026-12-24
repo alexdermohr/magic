@@ -17,11 +17,12 @@ const MAX_BODY_BYTES = 256 * 1024;
 const CALLBACK_TIMEOUT_MS = 10_000;
 const SEAT_RETRY_MS = 2_000;
 const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 15_000, 30_000, 60_000, 120_000];
+const RESCUE_AFTER_MS = 6 * 60_000;
 const MIN_LIFETIME_MS = 5 * 60_000;
 const MAX_LIFETIME_MS = 24 * 60 * 60_000;
 
 const INSTRUCTIONS = `One seat in a Manabrew game. You make its decisions.
-Subscribe to ${EVENT} once per session. It fires when a decision is open and no call is waiting for it.
+Subscribe to ${EVENT} once per session. It fires when a decision is open and no call is waiting for it, and once more if that decision stays open.
 On the event call wait: it returns the decision that is open now, which can be a later one. Choose, then call answer with its prompt id. The reply contains the next decision, so keep answering while it has a prompt.
 With prompt null, call wait again or end the turn: the next decision fires the event.
 stalePrompt and duplicateAnswer mean the decision is already taken. After unconfirmed call wait, never repeat the answer.`;
@@ -63,7 +64,7 @@ const EVENTS = [
   {
     name: EVENT,
     description:
-      "This seat has an open decision and no call is waiting for it. Fires once per decision.",
+      "This seat has an open decision and no call is waiting for it. Fires once per decision, and once more if it stays open for minutes.",
     delivery: ["webhook"],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     payloadSchema: {
@@ -163,11 +164,13 @@ function signingKey(secret) {
 }
 
 export class SeatEvents {
-  constructor({ socket, store, log, post = postPublic, retryDelays = RETRY_DELAYS_MS }) {
-    Object.assign(this, { socket, store, log, post, retryDelays });
+  constructor({ socket, store, log, post = postPublic, ...timing }) {
+    const { retryDelays = RETRY_DELAYS_MS, rescueAfter = RESCUE_AFTER_MS } = timing;
+    Object.assign(this, { socket, store, log, post, retryDelays, rescueAfter });
     const saved = existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) : {};
     this.subscription = saved.subscription ?? null;
     this.last = saved.last ?? null;
+    this.rescueAt = saved.rescueAt ?? null;
     this.stopping = new AbortController();
     this.replaced = new AbortController();
     this.wake = () => {};
@@ -175,8 +178,8 @@ export class SeatEvents {
 
   save() {
     const temporary = `${this.store}.${process.pid}`;
-    const { subscription, last } = this;
-    writeFileSync(temporary, JSON.stringify({ subscription, last }), { mode: 0o600 });
+    const { subscription, last, rescueAt } = this;
+    writeFileSync(temporary, JSON.stringify({ subscription, last, rescueAt }), { mode: 0o600 });
     renameSync(temporary, this.store);
   }
 
@@ -202,12 +205,16 @@ export class SeatEvents {
         await this.pause();
         continue;
       }
-      const { replaced } = this;
+      const { replaced, last, rescueAt } = this;
       let decision;
       try {
         const reply = await request(
           this.socket,
-          { command: "unattended", after: this.last },
+          {
+            command: "unattended",
+            after: last,
+            ...(rescueAt ? { againInMs: Math.max(0, rescueAt - Date.now()) } : {}),
+          },
           AbortSignal.any([signal, replaced.signal]),
         );
         if (!reply.ok) throw Object.assign(new Error(reply.error.message), reply.error);
@@ -219,15 +226,23 @@ export class SeatEvents {
         continue;
       }
       if (!decision || replaced.signal.aborted || !this.active()) continue;
-      const status = await this.deliver(this.subscription, decision);
-      this.log(`${decision.prompt}: callback answered ${status ?? "nothing"}`);
+      const rescue = decision.prompt === last;
+      const status = await this.deliver(this.subscription, decision, rescue);
+      this.log(
+        `${decision.prompt}${rescue ? " rescue" : ""}: callback answered ${status ?? "nothing"}`,
+      );
       if (replaced.signal.aborted) continue;
       if ((status >= 200 && status < 300) || status === 413) {
         failures = 0;
         this.last = decision.prompt;
+        this.rescueAt = rescue || status === 413 ? null : Date.now() + this.rescueAfter;
         this.save();
       } else if (status === 410) {
         this.subscription = null;
+        this.save();
+      } else if (rescue && failures >= this.retryDelays.length) {
+        failures = 0;
+        this.rescueAt = null;
         this.save();
       } else {
         const delay = this.retryDelays[Math.min(failures++, this.retryDelays.length - 1)];
@@ -260,8 +275,8 @@ export class SeatEvents {
     );
   }
 
-  async deliver(subscription, data) {
-    const eventId = `manabrew-${data.game}-${data.seat}-${data.prompt}`;
+  async deliver(subscription, data, rescue) {
+    const eventId = `manabrew-${data.game}-${data.seat}-${data.prompt}${rescue ? "-rescue" : ""}`;
     const timestamp = new Date().toISOString();
     const event = { eventId, name: EVENT, timestamp, data, cursor: null };
     const { status } = await this.send(subscription, eventId, event).catch(() => ({}));
@@ -285,6 +300,7 @@ export class SeatEvents {
     await this.verify(subscription);
     if (this.subscription?.id !== id) {
       this.last = null;
+      this.rescueAt = null;
       this.replaced.abort();
       this.replaced = new AbortController();
     }

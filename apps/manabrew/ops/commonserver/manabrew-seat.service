@@ -1,0 +1,12 @@
+[Unit]
+Description=Manabrew seat of a machine-operated guest, one session per start
+
+[Service]
+ExecStart=/run/current-system/sw/bin/node %h/.local/share/manabrew-seat/seat-client.mjs serve --idle-exit 60
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/manabrew-seat

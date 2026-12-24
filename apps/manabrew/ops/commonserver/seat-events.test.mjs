@@ -11,7 +11,7 @@ const KEY = Buffer.alloc(32, 7);
 const SECRET = `whsec_${KEY.toString("base64")}`;
 const URL_A = "https://callback.example/a";
 
-async function rig(t, { status = () => 200 } = {}) {
+async function rig(t, { status = () => 200, rescueAfter } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "seat-events-"));
   const socket = join(directory, "seat.sock");
   const store = join(directory, "events.json");
@@ -24,7 +24,7 @@ async function rig(t, { status = () => 200 } = {}) {
       const payload = JSON.parse(chunk);
       requests.push(payload);
       const reply = (result) => connection.end(`${JSON.stringify({ ok: true, result })}\n`);
-      if (payload.command === "unattended") blocked.push({ after: payload.after, reply });
+      if (payload.command === "unattended") blocked.push({ ...payload, reply });
       else reply({ echoed: payload });
     });
   });
@@ -37,7 +37,8 @@ async function rig(t, { status = () => 200 } = {}) {
       return { status: 200, text: JSON.stringify({ challenge: payload.challenge }) };
     return { status: status(posts.length), text: "" };
   };
-  const open = () => new SeatEvents({ socket, store, log: () => {}, post, retryDelays: [1, 1] });
+  const timing = { retryDelays: [1, 1], rescueAfter };
+  const open = () => new SeatEvents({ socket, store, log: () => {}, post, ...timing });
   const running = [];
   t.after(async () => {
     for (const events of running) events.stop();
@@ -123,6 +124,94 @@ test("keeps a refused decision until it is accepted, also across a restart", asy
   restarted.stop();
   table.start();
   assert.equal((await eventually(() => table.blocked.shift())).after, "game-1");
+});
+
+const FIRST = "manabrew-game-player-0-game-1";
+const RESCUE = `${FIRST}-rescue`;
+const ids = (table) => table.deliveries().map(({ payload }) => payload.eventId);
+
+test("repeats a lost wake exactly once, under its own id and after the delay", async (t) => {
+  const table = await rig(t);
+  await subscribe(table.start());
+  const first = await eventually(() => table.blocked.shift());
+  assert.equal(first.againInMs, undefined);
+  first.reply(decision("game-1"));
+  const open = await eventually(() => table.blocked.shift());
+  assert.equal(open.after, "game-1");
+  assert.ok(open.againInMs > 350_000 && open.againInMs <= 360_000);
+  open.reply(decision("game-1"));
+  const spent = await eventually(() => table.blocked.shift());
+  assert.deepEqual([spent.after, spent.againInMs], ["game-1", undefined]);
+  assert.deepEqual(ids(table), [FIRST, RESCUE]);
+  assert.deepEqual(table.deliveries()[1].payload.data, decision("game-1"));
+  spent.reply(decision("game-2"));
+  assert.ok((await eventually(() => table.blocked.shift())).againInMs > 350_000);
+  assert.deepEqual(ids(table), [FIRST, RESCUE, "manabrew-game-player-0-game-2"]);
+});
+
+test("a late first answer leaves nothing to repeat", async (t) => {
+  const table = await rig(t);
+  await subscribe(table.start());
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  (await eventually(() => table.blocked.shift())).reply(decision("game-2"));
+  await eventually(() => table.blocked.shift());
+  assert.deepEqual(ids(table), [FIRST, "manabrew-game-player-0-game-2"]);
+});
+
+test("a restart keeps the pending repeat and does not renew a spent one", async (t) => {
+  const table = await rig(t, { rescueAfter: 1 });
+  const events = table.start();
+  await subscribe(events);
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  await eventually(() => table.blocked.shift());
+  events.stop();
+  const restarted = table.start();
+  const open = await eventually(() => table.blocked.shift());
+  assert.deepEqual([open.after, open.againInMs], ["game-1", 0]);
+  open.reply(decision("game-1"));
+  await eventually(() => table.blocked.shift());
+  restarted.stop();
+  table.start();
+  assert.equal((await eventually(() => table.blocked.shift())).againInMs, undefined);
+  assert.deepEqual(ids(table), [FIRST, RESCUE]);
+});
+
+test("gives up a refused repeat after its bounded retries", async (t) => {
+  const table = await rig(t, { status: (count) => (count === 2 ? 200 : 503) });
+  await subscribe(table.start());
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const open = await eventually(() => table.blocked.shift());
+    assert.notEqual(open.againInMs, undefined);
+    open.reply(decision("game-1"));
+  }
+  assert.equal((await eventually(() => table.blocked.shift())).againInMs, undefined);
+  assert.deepEqual(ids(table), [FIRST, RESCUE, RESCUE, RESCUE]);
+});
+
+test("does not repeat what the receiver called too large", async (t) => {
+  const table = await rig(t, { status: () => 413 });
+  await subscribe(table.start());
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  const next = await eventually(() => table.blocked.shift());
+  assert.deepEqual([next.after, next.againInMs], ["game-1", undefined]);
+});
+
+test("repeats only within a valid subscription, a refresh keeps the repeat", async (t) => {
+  const table = await rig(t);
+  const events = table.start();
+  await subscribe(events);
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  const open = await eventually(() => table.blocked.shift());
+  events.subscription.refreshBefore = new Date(0).toISOString();
+  open.reply(decision("game-1"));
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(table.blocked.length, 0);
+  assert.deepEqual(ids(table), [FIRST]);
+  await subscribe(events);
+  (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
+  await eventually(() => table.blocked.shift());
+  assert.deepEqual(ids(table), [FIRST, RESCUE]);
 });
 
 test("stops when the receiver is gone or unsubscribes", async (t) => {
