@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url";
 
 const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
 
-  serve --name NAME [--url https://magic.commonthing.net]
+  serve --name NAME [--url https://magic.commonthing.net] [--idle-exit MINUTES]
         [--relay ws://127.0.0.1:PORT --decks FILE]   hold the seat connection
   login FILE            read the access password (with --relay: the relay key) from FILE
   status | rooms | decks | view | stop
@@ -659,6 +659,8 @@ export class Seat {
     this.waiters = new Set();
     this.callers = new Set();
     this.attendedUntil = 0;
+    this.commandAt = 0;
+    this.returning = false;
   }
 
   changed() {
@@ -711,6 +713,7 @@ export class Seat {
         throw new SeatError("loginRefused", `The site refused the login (${response.status})`);
       this.credential = { cookie };
     }
+    this.returning = true;
     await this.connect();
   }
 
@@ -739,6 +742,7 @@ export class Seat {
   }
 
   async connect() {
+    let live;
     this.setPhase(this.phase === "reconnecting" ? "reconnecting" : "connecting");
     try {
       const { url, key, headers } = await this.relayAccess();
@@ -785,14 +789,25 @@ export class Seat {
         } else if (ws.readyState === WebSocket.OPEN) this.send({ type: "Ping" });
       }, KEEPALIVE_MS);
       this.setPhase("online");
-      if (auth.reconnected) this.send({ type: "RequestResync" });
-      else if (this.identity.roomId) {
+      live = ws;
+      const { roomId } = this.identity;
+      const kept = !this.returning || !roomId || (await this.keepsSeat(roomId));
+      if (auth.reconnected) {
+        if (!kept && this.room?.status === "Lobby") {
+          this.send({ type: "LeaveRoom" });
+          this.setRoom(null);
+        } else this.send({ type: "RequestResync" });
+      } else if (roomId) {
         this.room = null;
-        this.send({ type: "JoinRoom", room_id: this.identity.roomId, as_bot: false });
-        this.send({ type: "RequestResync" });
+        if (kept) {
+          this.send({ type: "JoinRoom", room_id: roomId, as_bot: false });
+          this.send({ type: "RequestResync" });
+        } else this.setRoom(null);
       }
+      this.returning = false;
       this.send({ type: "ListRooms" });
     } catch (error) {
+      if (live && this.ws !== live) throw error;
       const ws = this.ws;
       this.ws = null;
       ws?.close();
@@ -800,6 +815,12 @@ export class Seat {
         this.setPhase("failed", error.message);
       throw error;
     }
+  }
+
+  // A table that went back to the lobby during the pause is another session.
+  async keepsSeat(roomId) {
+    const room = (await this.listRooms()).find((entry) => entry.room_id === roomId);
+    return Boolean(room && room.status !== "Lobby" && this.sitsIn(room));
   }
 
   closed(ws) {
@@ -1231,6 +1252,21 @@ export class Seat {
       throw new SeatError("unconfirmed", "The engine did not confirm the concession");
   }
 
+  // Resolves when no game has run and no command has come for idleMs.
+  async sessionEnd(idleMs) {
+    let since = Date.now();
+    for (;;) {
+      if (this.room?.status === "InGame" || this.callers.size) {
+        await this.nextChange();
+        since = Date.now();
+        continue;
+      }
+      const left = Math.max(since, this.commandAt) + idleMs - Date.now();
+      if (left <= 0) return;
+      await this.nextChange(left);
+    }
+  }
+
   async wait({ timeoutMs, change, brief }) {
     const before = JSON.stringify([this.status(), this.game?.viewText]);
     const ready = () =>
@@ -1250,13 +1286,16 @@ export class Seat {
   }
 
   // The open decision that nobody attends to: no wait or answer call is pending or has just ended.
-  async unattended({ after }, caller) {
+  // The decision `after` was reported before; it counts again only if it is still open in againInMs.
+  async unattended({ after, againInMs }, caller) {
+    const againAt = againInMs === undefined ? Infinity : Date.now() + againInMs;
     while (!caller.gone) {
       const { game } = this;
       const prompt = game?.prompt ? promptKey(game) : null;
       let left;
-      if (prompt && prompt !== after && !this.callers.size) {
-        left = this.attendedUntil - Date.now();
+      const from = prompt === after ? againAt : 0;
+      if (prompt && from < Infinity && !this.callers.size) {
+        left = Math.max(this.attendedUntil, from) - Date.now();
         if (left <= 0) return { game: game.id, seat: game.slot, prompt };
       }
       await this.nextChange(left);
@@ -1469,6 +1508,9 @@ async function serve(paths, options) {
     if (running) throw new SeatError("alreadyServing", "This seat already has a process");
     unlinkSync(paths.socket);
   }
+  const idleMs = Number(options["idle-exit"]) * 60_000;
+  if (options["idle-exit"] !== undefined && !(idleMs > 0))
+    throw new SeatError("usage", "--idle-exit needs minutes");
   if (options.relay && !options.decks) throw new SeatError("usage", "--relay needs --decks FILE");
   const identity = loadIdentity(paths.identity, options.name);
   const seat = new Seat({
@@ -1505,6 +1547,7 @@ async function serve(paths, options) {
         if (!stop && !Object.hasOwn(COMMANDS, command))
           throw new SeatError("unknownCommand", "Unknown command");
         if (command === "wait" || command === "answer") seat.callers.add(caller);
+        if (command !== "unattended") seat.commandAt = Date.now();
         const result = stop ? "stopped" : await COMMANDS[command](seat, payload, caller);
         reply = { ok: true, result };
       } catch (error) {
@@ -1522,6 +1565,11 @@ async function serve(paths, options) {
   await new Promise((done, fail) => server.once("error", fail).listen(paths.socket, done));
   chmodSync(paths.socket, 0o600);
   seat.log(`serving ${identity.name}`);
+  if (options["idle-exit"] === undefined) return;
+  await seat.sessionEnd(idleMs);
+  if (seat.phase === "online" && seat.room) await seat.leave().catch(() => {});
+  seat.log("session over");
+  process.kill(process.pid, "SIGTERM");
 }
 
 const FLAGS = { change: false, brief: false };

@@ -56,6 +56,7 @@ TOOL_FILES = {
     "ops/commonserver/seat-client.test.mjs",
     "ops/commonserver/seat-events.mjs",
     "ops/commonserver/seat-events.test.mjs",
+    "ops/commonserver/manabrew-seat.service",
     "ops/commonserver/README.md",
     # Installed by hand on Commonserver; no web, node or relay build reads them.
     "ops/commonserver/Caddyfile",

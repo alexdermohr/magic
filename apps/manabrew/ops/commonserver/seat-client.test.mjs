@@ -223,3 +223,109 @@ test("reports an open decision only while no call attends to it", async () => {
   seat.changed();
   assert.equal(await third, null);
 });
+
+test("reports the same decision again only when asked to and still unattended", async () => {
+  const { seat, prompt } = table("auto");
+  const choice = { type: "chooseAction", actions: [CAST] };
+  const again = (againInMs) => seat.unattended({ after: "game-1", againInMs }, { gone: false });
+  const within = (promise) =>
+    Promise.race([promise, new Promise((done) => setTimeout(done, 20, "pending"))]);
+  prompt(1, choice);
+  const started = Date.now();
+  assert.equal((await again(40)).prompt, "game-1");
+  assert.ok(Date.now() - started >= 35);
+
+  const call = {};
+  seat.callers.add(call);
+  const attended = again(0);
+  assert.equal(await within(attended), "pending");
+  seat.attended(call, { id: "game-1" });
+  assert.equal(await within(attended), "pending");
+  seat.game.prompt = null;
+  seat.attendedUntil = 0;
+  seat.changed();
+  assert.equal(await within(attended), "pending");
+  prompt(1, choice);
+  assert.equal((await attended).prompt, "game-1");
+
+  const late = again(20);
+  prompt(2, choice);
+  assert.equal((await late).prompt, "game-2");
+});
+
+test("a session ends after idle time, never during a game", async () => {
+  const { seat } = table("auto");
+  const within = (promise) =>
+    Promise.race([
+      promise.then(() => "ended"),
+      new Promise((done) => setTimeout(done, 60, "running")),
+    ]);
+  seat.room = { room_id: "room", status: "InGame", players: [] };
+  const end = seat.sessionEnd(100);
+  assert.equal(await within(end), "running");
+  assert.equal(await within(end), "running");
+  seat.room = { ...seat.room, status: "Finished" };
+  seat.changed();
+  assert.equal(await within(end), "running");
+  seat.commandAt = Date.now();
+  assert.equal(await within(end), "running");
+  assert.equal(await within(end), "ended");
+});
+
+test("a login after a pause returns only to a game that still holds the seat", async (t) => {
+  const { WebSocket } = globalThis;
+  t.after(() => (globalThis.WebSocket = WebSocket));
+  const seated = [{ username: "Dot" }];
+  const room = (status, players = seated) => ({ room_id: "room", status, players });
+  const outcome = async (rooms, { login = true, reconnected = false } = {}) => {
+    const sent = [];
+    let stored = "room";
+    globalThis.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() {
+        super();
+        setTimeout(() => this.dispatchEvent(new Event("open")));
+      }
+      send(text) {
+        const message = JSON.parse(text);
+        sent.push(message.type);
+        const reply = { Authenticate: { type: "AuthResult", success: true, reconnected } };
+        reply.ListRooms = { type: "RoomList", rooms };
+        const data = JSON.stringify(reply[message.type] ?? { type: "None" });
+        setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data })));
+      }
+      close() {}
+    };
+    const seat = new Seat({
+      name: "Dot",
+      relay: "ws://127.0.0.1:1",
+      identity: { name: "Dot", device: "device", roomId: "room" },
+      saveIdentity: ({ roomId }) => (stored = roomId),
+      log: () => {},
+    });
+    if (login) await seat.login("key");
+    else {
+      seat.credential = { key: "key" };
+      seat.phase = "reconnecting";
+      await seat.connect();
+    }
+    clearInterval(seat.keepalive);
+    if (sent.includes("LeaveRoom")) assert.equal(stored, null);
+    if (!reconnected) assert.equal(stored, sent.includes("JoinRoom") ? "room" : null);
+    return sent.includes(reconnected ? "LeaveRoom" : "JoinRoom");
+  };
+  assert.equal(await outcome([room("InGame")]), true);
+  assert.equal(await outcome([room("Lobby", [])]), false);
+  assert.equal(await outcome([room("InGame", [{ username: "Alex" }])]), false);
+  assert.equal(await outcome([]), false);
+  assert.equal(await outcome([room("Lobby", [])], { login: false }), true);
+
+  const held = { reconnected: true };
+  const other = { ...room("InGame"), room_id: "other" };
+  assert.equal(await outcome([room("Lobby")], held), true);
+  assert.equal(await outcome([room("InGame")], held), false);
+  assert.equal(await outcome([room("Finished")], held), false);
+  assert.equal(await outcome([other], held), false);
+  assert.equal(await outcome([room("Lobby")], { ...held, login: false }), false);
+});

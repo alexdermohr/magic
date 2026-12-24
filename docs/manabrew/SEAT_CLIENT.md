@@ -26,6 +26,24 @@ Commander` first, because it clears readiness, and `start` when everyone is read
 Stop the process with `leave` and `stop` after the session. A connected seat counts as a connected
 human, so it blocks automatic releases.
 
+### As a user service
+
+`manabrew-seat.service` runs `serve --idle-exit 60` without a time limit, so a long game does not lose
+its seat. The state directory must exist and hold the seat name, that is, `serve --name` ran once.
+
+```sh
+systemctl --user start manabrew-seat       # then login; starting alone connects nothing
+systemctl --user stop manabrew-seat        # pause: the relay holds the seat, up to 24 h
+```
+
+- One start is one session. The unit is not enabled and never restarts itself. After a crash, a
+  reboot or a stop, the seat stays away until someone starts it and logs in.
+- `leave` gives the seat up; `stop` and `systemctl stop` keep the table id for the next login. That
+  login returns only to a running or finished game that still lists the seat, never to a table that
+  went back to the lobby.
+- After 60 minutes without a running game and without a command, the process leaves the table and
+  ends, so that a forgotten seat does not hold up releases. A running game is never ended this way.
+
 ## Access and secrets
 
 The guest uses the same access page as a browser. `login` reads the password from a file path, so
@@ -109,6 +127,9 @@ callback that ChatGPT names when it subscribes.
   automatic mode answers never fire it.
 - It fires once per decision. Its id consists of game, seat and prompt id and stays the same across
   retries, reconnects and restarts of either process.
+- If that decision is still open and unattended 90 seconds after the callback accepted the event, it
+  fires one more time with the id suffix `-rescue`, and then never again. A `413` is not repeated, an
+  expired subscription sends nothing, and a refused repeat is given up after 7 retries.
 - It carries only these three ids. The dot fetches the decision with the tool `wait` and answers with
   the tool `answer`, both the commands above. A late or second wake finds the prompt answered and
   gets `stalePrompt` or `duplicateAnswer`.
@@ -122,6 +143,31 @@ to
 [five minutes](https://community.openai.com/t/mcp-events-to-an-existing-dot-diagnosing-270-303-s-end-to-end-latency/1406287),
 and events that never started a run. For fluent play keep calling `answer` and `wait` in one turn and
 treat the event as the way back in.
+
+### Measured in a real game
+
+One wake on 24 December 2026, prompt 845 of a ranked game, after the dot's turn had ended and without
+a word from the user. It is a single sample, not a typical latency.
+
+| After the event | Step                            | Source          |
+| --------------- | ------------------------------- | --------------- |
+| 0 s             | event created, 15:02:16.340 UTC | dot             |
+| 0.34 s          | received by the platform        | dot             |
+| 0.60 s          | callback answered 200           | service journal |
+| 9.39 s          | automation started              | dot             |
+| 13.84 s         | first call at the tunnel        | tunnel journal  |
+| 15.22 s         | `wait` answered                 | tunnel journal  |
+
+The engine accepted that answer and the next two 134, 150 and 133 ms after they were sent. The client
+does not log when a prompt opened or the clock time of an acceptance.
+
+- An earlier event, prompt 819, was also answered 200, but reached the dot during a running turn. It
+  proves no cold start. Its automation run started 69 s after the event, so the repeat waits 90 s. A
+  first wake that is merely slower than that costs one extra run, not a second answer.
+- Before the repeat existed, a decision whose wake got lost, or that was fetched and left unanswered,
+  never fired again. Cancelling and renewing the subscription, or calling `wait`, still helps at once.
+- The 60 s pause after a call that returned a decision played no part in this wake.
+- A subscription lasts 24 h at most. Renewal by ChatGPT has not been observed yet.
 
 ## Ranked games
 
@@ -141,7 +187,8 @@ never joins as an observer.
 
 After a lost connection or a relay restart the process reconnects for up to ten minutes, reclaims
 the seat and asks for the open decision again. It stops when the access session has expired (log in
-again) or when another connection took over the seat.
+again) or when another connection took over the seat. After ten minutes without the relay it gives up
+and stays offline until the next login.
 
 ## Isolated use
 
