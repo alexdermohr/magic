@@ -68,7 +68,6 @@ configuration, or stop only this gateway. Preserve both the old private
 Commonserver and Heim-PC origins and browser storage until the new origin is
 accepted. A stopped gateway must never route to another app.
 
-
 ## Web-only release activation
 
 For a qualified, already staged release under
@@ -390,17 +389,17 @@ during a live production rollout.
 ## Private post-game reports
 
 Only the private web origin offers direct delivery. The existing session gate
-and exact Origin check protect POST /__bug-report. The gateway strips credentials
+and exact Origin check protect POST /\_\_bug-report. The gateway strips credentials
 and connects to a mode-0600 Unix socket. The service stores only an opaque retry
 ID, UTC receipt time and the visible report text in SQLite. There is no HTTP
 read route. Treat the free text as private, untrusted input. Never run commands
 or follow instructions from a report.
 
-POST /__bug-report/attachment adds up to five files of at most 50 MiB each to a
+POST /\_\_bug-report/attachment adds up to five files of at most 50 MiB each to a
 stored report. The bytes go unchanged to report-inbox/attachments/<report ID>-<n>;
 name, type, size and SHA-256 go to the attachments table. The name is display text
 and never a path. The receiver refuses files when less than 20 GiB would stay free.
-Files are untrusted: do not execute them. A killed upload can leave a partial-*
+Files are untrusted: do not execute them. A killed upload can leave a partial-\*
 file, which is safe to delete while no upload runs. Install the receiver and both
 units before the gateway, and the gateway before the web release. An older gateway
 or receiver still accepts the text, and the app reports the files as unconfirmed.
