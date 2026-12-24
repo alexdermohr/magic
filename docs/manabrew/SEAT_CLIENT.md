@@ -40,14 +40,17 @@ not copy or print `identity.json`. Use one directory per guest.
 ## Playing
 
 ```sh
-node seat-client.mjs wait --timeout 50             # returns when a decision is open
+node seat-client.mjs wait                          # returns when a decision is open
 node seat-client.mjs answer PROMPT_ID '{"type":"act","actionId":"…"}'
 ```
 
 - `prompt.input` lists the legal options, `prompt.names` resolves the ids, `prompt.answer` lists the
   accepted answer forms. `card ID` prints the full data of one visible card.
-- `answer` waits for the next decision of this seat (`--wait`, default 20 s) and returns it, so one
-  call per decision is enough. `--brief` omits the board.
+- `wait` blocks until a decision is open (`--timeout`, default 25 s). It does not poll: the engine's
+  prompt ends the call within milliseconds.
+- `answer` waits for the next decision of this seat and returns it, so one call per decision is
+  enough. `--wait` (default 20 s) counts from sending the answer. `--brief` omits the board.
+- Keep both below the limit of the caller. Grabowski's `terminal_run` ends every command after 30 s.
 - Mana: `{"type":"pay","auto":true}` taps lands into the pool, the next `pay` spends the pool. The
   form in `prompt.answer` is always the one that applies. `noEffect` means that the engine returned
   the same decision; for mana it usually means the cost cannot be paid, so cancel.
@@ -84,6 +87,41 @@ time. `src/components/prompts/internal/seatClient.test.ts` compares the rules wi
 Before sending, the client refuses a prompt that is no longer open (`stalePrompt`), was already
 answered (`duplicateAnswer`), belongs to another game, or an option that was not offered
 (`invalidAnswer`).
+
+## Waking the operator
+
+`wait` and `answer` only help while the operator's turn is running. Once a turn has ended, nothing
+in the seat client can start a new one; that needs an event input of the operator's platform.
+`seat-events.mjs` serves the one that ChatGPT dots have,
+[MCP Events](https://developers.openai.com/plugins/build/mcp-events):
+
+```sh
+node seat-events.mjs --port 18190          # MCP on http://127.0.0.1:18190/mcp, next to serve
+```
+
+It is a separate long-running process with the same state directory, reached through its own Secure
+MCP Tunnel and added to ChatGPT as a custom plugin. The dot subscribes to `decision.needed` once
+per session. Tool calls come in through the tunnel; events go out as signed HTTPS requests to the
+callback that ChatGPT names when it subscribes.
+
+- The event fires when a decision is open that no `wait` or `answer` call attends to: at the earliest
+  10 s after the last call ended, or 60 s after a call that returned a decision. Prompts that
+  automatic mode answers never fire it.
+- It fires once per decision. Its id consists of game, seat and prompt id and stays the same across
+  retries, reconnects and restarts of either process.
+- It carries only these three ids. The dot fetches the decision with the tool `wait` and answers with
+  the tool `answer`, both the commands above. A late or second wake finds the prompt answered and
+  gets `stalePrompt` or `duplicateAnswer`.
+- One receiver at a time: a new subscription replaces the previous one. `events.json` in the state
+  directory holds its signing key; do not print it.
+
+The callback's `200` confirms receipt, not that the dot runs. OpenAI promises no latency; users have
+reported from
+[38 seconds](https://community.openai.com/t/mcp-2-0-events-where-does-the-time-go-after-a-webhook-is-accepted/1402887)
+to
+[five minutes](https://community.openai.com/t/mcp-events-to-an-existing-dot-diagnosing-270-303-s-end-to-end-latency/1406287),
+and events that never started a run. For fluent play keep calling `answer` and `wait` in one turn and
+treat the event as the way back in.
 
 ## Ranked games
 
