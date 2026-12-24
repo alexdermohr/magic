@@ -67,7 +67,8 @@ import {
   Z_COMBAT_STAGED,
   Z_GRID_SKELETON,
 } from "../constants";
-import type { BlockingRect, RegionHost, SceneCombatStaging, SpriteEntry } from "./types";
+import type { BlockingRect, GridSlot, RegionHost, SceneCombatStaging, SpriteEntry } from "./types";
+import type { RegionLayout, RegionMemory } from "./boardLayoutMemory";
 import { COLLAPSED_OPPONENT_WIDTH_PX, type RegionOrientation } from "./boardLayout";
 import { PlaymatLayer, playmatInset } from "./PlaymatLayer";
 import { CombatRowRenderer } from "./CombatRowRenderer";
@@ -136,11 +137,10 @@ export class BoardRegion {
   private clipWidth: number | null = null;
   private gridBandX: number | null = null;
   private gridBandWidth = 0;
-  private unbandedLayout: {
-    userSlots: Map<string, { col: number; row: number }>;
-    zoneSlots: Map<string, { col: number; row: number }>;
-    uiParent: Map<string, string>;
-  } | null = null;
+  private unbandedLayout: (RegionLayout & { uiParent: Map<string, string> }) | null = null;
+  private memory: RegionMemory | null = null;
+  private gridShape: string | null = null;
+  private recalledLayout: (RegionLayout & { cardIds: string }) | null = null;
   private cardScale: number;
   private overview = false;
   private seatColor: string;
@@ -154,12 +154,12 @@ export class BoardRegion {
   private zoneTileKeys: string[] = [];
   private readonly presentation: BoardRegionPresentation;
   private zoneTilesLocked = false;
-  private zoneSlots = new Map<string, { col: number; row: number }>();
+  private zoneSlots = new Map<string, GridSlot>();
 
   private entries = new Map<string, SpriteEntry>();
   private gridInfo: GridLayoutInfo | null = null;
   private gridTargets = new Map<string, Point>();
-  private userSlots = new Map<string, { col: number; row: number }>();
+  private userSlots = new Map<string, GridSlot>();
   private userPlacedCards = new Set<string>();
   private uiParent = new Map<string, string>();
   private stackPeekAnchorId: string | null = null;
@@ -359,6 +359,7 @@ export class BoardRegion {
     const grid = this.gridInfo;
     if (!grid) return;
     const cell = cellFromPoint(grid, centerX, centerY);
+    this.recalledLayout = null;
     if (cell && !cell.blocked) this.zoneSlots.set(key, { col: cell.col, row: cell.row });
     // Re-place tiles (snapping the drop, or reverting an invalid one) and relayout
     // cards to avoid the new cells.
@@ -422,15 +423,17 @@ export class BoardRegion {
     if (this.gridBandX === x && this.gridBandWidth === width) return;
     if (x !== null && this.unbandedLayout === null) {
       this.unbandedLayout = {
-        userSlots: new Map(this.userSlots),
-        zoneSlots: new Map(this.zoneSlots),
+        userSlots: this.userSlots,
+        zoneSlots: this.zoneSlots,
         uiParent: new Map(
           [...this.uiParent].filter(([childId]) => !this.nameGroupChildren.has(childId)),
         ),
       };
+      this.userSlots = new Map(this.userSlots);
+      this.zoneSlots = new Map(this.zoneSlots);
     } else if (x === null && this.unbandedLayout !== null) {
-      replaceMap(this.userSlots, this.unbandedLayout.userSlots);
-      replaceMap(this.zoneSlots, this.unbandedLayout.zoneSlots);
+      this.userSlots = this.unbandedLayout.userSlots;
+      this.zoneSlots = this.unbandedLayout.zoneSlots;
       replaceMap(this.uiParent, this.unbandedLayout.uiParent);
       this.nameGroupChildren.clear();
       this.unbandedLayout = null;
@@ -505,6 +508,7 @@ export class BoardRegion {
 
   commitPendingDrop(cardId: string): boolean {
     if (!this.lastDropCell) return false;
+    this.recalledLayout = null;
     this.pendingDrop = { cardId, slot: this.lastDropCell };
     return true;
   }
@@ -579,7 +583,7 @@ export class BoardRegion {
     return this.entries;
   }
 
-  getUserSlots(): Map<string, { col: number; row: number }> {
+  getUserSlots(): Map<string, GridSlot> {
     return this.userSlots;
   }
 
@@ -999,6 +1003,52 @@ export class BoardRegion {
     if (entered) playSound("cardEnter");
   }
 
+  /** Slots only mean something on the grid they were chosen on, so each grid
+   *  shape keeps its own: a passing resize or a rebuilt board gets the previous
+   *  arrangement back. Blockers settle over several passes after such a change,
+   *  so the recalled slots are reapplied until the cards change or one is moved. */
+  private syncLayoutMemory(state: BattlefieldState): void {
+    if (this.gridBandX !== null) return;
+    const memory = this.host.getMemory();
+    if (memory !== this.memory) {
+      this.memory = memory;
+      this.gridShape = null;
+      this.userPlacedCards = memory.userPlacedCards;
+      for (const [childId, parentId] of memory.stacks) this.uiParent.set(childId, parentId);
+    }
+    const grid = this.freshGrid();
+    const shape = `${this.mirrored ? "far" : "near"}:${grid.cols}x${grid.rows}`;
+    const cardIds = state.cards.map((card) => card.id).join();
+    if (shape !== this.gridShape) {
+      this.gridShape = shape;
+      const known = memory.layouts.get(shape);
+      const layout = known ?? {
+        userSlots: new Map(this.userSlots),
+        zoneSlots: new Map(this.zoneSlots),
+      };
+      memory.layouts.set(shape, layout);
+      this.userSlots = layout.userSlots;
+      this.zoneSlots = layout.zoneSlots;
+      this.recalledLayout = known
+        ? { userSlots: new Map(known.userSlots), zoneSlots: new Map(known.zoneSlots), cardIds }
+        : null;
+    } else if (this.recalledLayout?.cardIds === cardIds) {
+      replaceMap(this.userSlots, this.recalledLayout.userSlots);
+      replaceMap(this.zoneSlots, this.recalledLayout.zoneSlots);
+    } else {
+      this.recalledLayout = null;
+    }
+  }
+
+  private rememberStacks(): void {
+    if (this.gridBandX !== null || !this.memory) return;
+    this.memory.stacks = new Map(
+      [...this.uiParent].filter(
+        ([childId]) => !this.nameGroupChildren.has(childId) && !this.overflowChildren.has(childId),
+      ),
+    );
+  }
+
   updateBattlefield(state: BattlefieldState): void {
     if (this.host.isDestroyed() || !state || !Array.isArray(state.cards)) return;
     if (
@@ -1011,6 +1061,7 @@ export class BoardRegion {
     for (const c of this.lastState?.cards ?? []) prevCards.set(c.id, c);
     const isFirstState = this.lastState === null;
     this.lastState = state;
+    this.syncLayoutMemory(state);
     this.selectableIdSet = new Set(state.selectableCardIds ?? []);
     this.combatRowAttackerIds = new Set(state.combatRowAttackerIds ?? []);
     this.combatForwardIds = new Set(state.combatForwardIds ?? []);
@@ -1092,6 +1143,7 @@ export class BoardRegion {
         this.userSlots.delete(id);
       }
     }
+    this.rememberStacks();
     const positions = this.computeBattlefieldGrid(topLevelCards);
     this.gridTargets = positions;
     for (const entry of this.entries.values()) this.applyTouchChrome(entry.sprite);
@@ -2235,6 +2287,7 @@ export class BoardRegion {
 
   commitCellDrop(draggedIds: string[], target: GridCell, primaryId: string | null): void {
     if (!this.gridInfo || draggedIds.length === 0) return;
+    this.recalledLayout = null;
     const grid = this.gridInfo;
 
     const sourceCell = new Map<string, GridCell>();
@@ -2289,6 +2342,7 @@ export class BoardRegion {
   }
 
   commitStackDrop(draggedIds: string[], targetId: string): void {
+    this.recalledLayout = null;
     for (const id of draggedIds) {
       if (id === targetId) continue;
       if (this.uiParent.get(targetId) === id) {

@@ -1391,7 +1391,7 @@ export abstract class PromptModalLayer extends PromptLayerBase {
       input.autocapitalize = "off";
       input.spellcheck = false;
       input.style.cssText =
-        "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;font-size:16px";
+        "position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;font-size:16px;cursor:text";
       input.addEventListener("focus", () => this.setSelectionFilterFocused(true));
       input.addEventListener("input", () => {
         this.applySelectionFilter(input.value, true);
@@ -1413,7 +1413,7 @@ export abstract class PromptModalLayer extends PromptLayerBase {
           }
         }
       });
-      document.body.append(input);
+      (this.app.canvas.parentElement ?? document.body).append(input);
       this.choiceSearchInput = input;
     }
     this.choiceSearchInput.setAttribute("aria-label", placeholder);
@@ -1478,6 +1478,7 @@ export abstract class PromptModalLayer extends PromptLayerBase {
         height: 30,
       },
     );
+    clear.on("pointerdown", (event: FederatedPointerEvent) => event.preventDefault());
     clear.position.set(width - clear.buttonWidth, 0);
     clear.visible = !!this.selectionFilter;
     clear.eventMode = this.selectionFilter ? "static" : "none";
