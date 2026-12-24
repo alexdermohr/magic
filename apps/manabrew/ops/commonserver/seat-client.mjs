@@ -790,10 +790,14 @@ export class Seat {
       }, KEEPALIVE_MS);
       this.setPhase("online");
       live = ws;
-      if (auth.reconnected) this.send({ type: "RequestResync" });
-      else if (this.identity.roomId) {
-        const { roomId } = this.identity;
-        const kept = !this.returning || (await this.keepsSeat(roomId));
+      const { roomId } = this.identity;
+      const kept = !this.returning || !roomId || (await this.keepsSeat(roomId));
+      if (auth.reconnected) {
+        if (!kept && this.room?.status === "Lobby") {
+          this.send({ type: "LeaveRoom" });
+          this.setRoom(null);
+        } else this.send({ type: "RequestResync" });
+      } else if (roomId) {
         this.room = null;
         if (kept) {
           this.send({ type: "JoinRoom", room_id: roomId, as_bot: false });
