@@ -1,4 +1,11 @@
-import type { CardDto, CheckpointDto, DecisionHistoryDto, StepKind } from "@/protocol/game";
+import type {
+  CardDto,
+  CheckpointDto,
+  ChronicleCardDto,
+  ChronicleTurnDto,
+  DecisionHistoryDto,
+  StepKind,
+} from "@/protocol/game";
 import type { DeckCard } from "@/protocol/deck";
 import type { PromptType } from "@/protocol";
 import type { DevPromptActionOverride } from "@/stores/useGameDevStore";
@@ -41,6 +48,9 @@ export interface RightActionPanelProps {
   onLeftEdgeChange?: (left: number | undefined) => void;
   resolvePlayerName: (playerId: string) => string;
   resolvePlayerColor: (playerId: string) => string;
+  chronicle: ChronicleTurnDto[];
+  onInspectCard: (card: ChronicleCardDto, anchor: HTMLElement) => void;
+  inspecting: boolean;
   checkpoints: CheckpointDto[];
   decisionHistory?: DecisionHistoryDto;
   canRequestRestore: boolean;

@@ -26,6 +26,7 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   format Commander | start                           only for the longest-seated player
   wait [--timeout S] [--change] [--brief]            until a decision is open
   card ID                                            full visible card data
+  log [--since ENTRY]                                public game log, oldest entry first
   answer PROMPT JSON [--wait S] [--brief]            JSON is one of the forms in prompt.answer
   ranked on | off                                    whether the next game counts, same player only
   record                                             wins, losses and the latest ranked games
@@ -42,6 +43,7 @@ const RECONNECT_WINDOW_MS = 10 * 60_000;
 const MAX_AUTO_ANSWERS = 40;
 const DECIDING_MS = 60_000;
 const BETWEEN_CALLS_MS = 10_000;
+const NEWS_LIMIT = 60;
 const STEPS = [
   "untap",
   "upkeep",
@@ -594,6 +596,24 @@ export function compactView(view, slot) {
       ...zonesOf(player.id),
     })),
   };
+}
+
+/** The public game log after entry `since`, oldest first, cut to its newest `limit` entries. */
+export function gameLog(view, since = 0, limit = Infinity) {
+  const entries = [];
+  for (const { turn, entries: lines } of view?.chronicle ?? [])
+    for (const { id, cards, ...entry } of lines)
+      if (Number(id) > since)
+        entries.push({
+          id: Number(id),
+          turn,
+          ...entry,
+          ...(cards
+            ? { cards: cards.map((card) => ({ id: card.id, name: card.identity.name })) }
+            : {}),
+        });
+  const omitted = Math.max(0, entries.length - limit);
+  return { ...(omitted ? { omitted } : {}), entries: entries.slice(omitted) };
 }
 
 function compactPrompt(game) {
@@ -1267,6 +1287,16 @@ export class Seat {
     }
   }
 
+  // What happened since the last wait or answer reply that carried a log.
+  news(brief) {
+    const { game } = this;
+    if (brief || !game?.view) return {};
+    const total = Number(game.view.chronicle?.at(-1)?.entries.at(-1)?.id ?? 0);
+    const log = gameLog(game.view, Math.min(game.logRead ?? 0, total), NEWS_LIMIT);
+    game.logRead = total;
+    return log.entries.length ? { log } : {};
+  }
+
   async wait({ timeoutMs, change, brief }) {
     const before = JSON.stringify([this.status(), this.game?.viewText]);
     const ready = () =>
@@ -1276,7 +1306,7 @@ export class Seat {
       this.game?.over ||
       (change && JSON.stringify([this.status(), this.game?.viewText]) !== before);
     const reached = await this.until(ready, timeoutMs);
-    return { timedOut: !reached, ...this.snapshot(brief) };
+    return { timedOut: !reached, ...this.snapshot(brief), ...this.news(brief) };
   }
 
   attended(caller, prompt) {
@@ -1326,7 +1356,7 @@ export class Seat {
         () => game.prompt || game.over || this.game !== game || this.phase === "failed",
         waitMs - elapsedMs,
       );
-    return { answer: result, ...this.snapshot(brief) };
+    return { answer: result, ...this.snapshot(brief), ...this.news(brief) };
   }
 
   card(id) {
@@ -1429,6 +1459,7 @@ const COMMANDS = {
     return seat.status();
   },
   view: (seat) => seat.snapshot(false),
+  log: (seat, { since }) => gameLog(seat.requireGame().view, since),
   card: (seat, { card }) => seat.card(card),
   wait: (seat, request) => seat.wait(request),
   answer: (seat, request) => seat.answer(request),
@@ -1623,6 +1654,8 @@ function commandPayload(command, words, options) {
       return { mode: need(first, "full or auto") };
     case "card":
       return { card: need(first, "a card id") };
+    case "log":
+      return { since: integer(Number(options.since ?? 0), 0, Number.MAX_SAFE_INTEGER, "--since") };
     case "rematch":
     case "concede":
       return { game: need(first, "the game id") };

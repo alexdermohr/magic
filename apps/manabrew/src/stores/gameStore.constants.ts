@@ -112,6 +112,8 @@ function normalizeGameView(
     checkpoints: Array.isArray(incoming.checkpoints)
       ? incoming.checkpoints
       : (current?.checkpoints ?? []),
+    // A producer without a chronicle omits it; an authoritative view replaces it whole.
+    chronicle: incoming.chronicle ?? (hasView ? [] : (current?.chronicle ?? [])),
     snapshotRecording: incoming.snapshotRecording ?? current?.snapshotRecording ?? false,
     decisionHistory: incoming.decisionHistory ?? current?.decisionHistory,
     decidingPlayerId: incoming.decidingPlayerId,

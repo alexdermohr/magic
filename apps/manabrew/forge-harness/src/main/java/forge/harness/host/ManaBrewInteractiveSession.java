@@ -113,6 +113,7 @@ public final class ManaBrewInteractiveSession {
     private static final int CHECKPOINT_TURNS = 3;
     private final Deque<Checkpoint> checkpoints = new ArrayDeque<>();
     private volatile List<Map<String, Object>> checkpointViews = List.of();
+    private GameChronicle chronicle;
     private int gameLogSeen;
     private int nextCheckpointId = 1;
     private int checkpointTurn = -1;
@@ -203,6 +204,7 @@ public final class ManaBrewInteractiveSession {
         this.botSeats = Set.copyOf(botSeats);
         this.snapshotRecording = snapshotRecording;
         this.handKnowledge = new HandKnowledge(game, botSeats);
+        this.chronicle = new GameChronicle(game);
         this.actionRepeat = new ActionRepeat(this, game);
     }
 
@@ -329,6 +331,11 @@ public final class ManaBrewInteractiveSession {
     }
 
     String snapshotJson(final int viewer) {
+        final String board = boardJson(viewer);
+        return board.substring(0, board.length() - 1) + ",\"chronicle\":" + chronicle.json() + "}";
+    }
+
+    String boardJson(final int viewer) {
         requireAttached();
         final String snapshot = InteractiveSnapshotExtractor.snapshotJson(
                 game, castingAbility, sessionId, viewer, secretChoiceVisibility, handKnowledge,

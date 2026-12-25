@@ -151,6 +151,8 @@ pub struct GameViewDto {
     pub active_plane_names: Option<Vec<String>>,
     #[serde(default)]
     pub checkpoints: Vec<CheckpointDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chronicle: Vec<ChronicleTurnDto>,
     #[serde(default)]
     pub restore_vote: Option<RestoreVoteDto>,
     #[serde(default)]
@@ -212,6 +214,64 @@ pub struct CheckpointDto {
     pub deciding_player_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<String>,
+}
+
+// Public events only, identical for every viewer. `id` keys the state delta.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "game/index.ts")]
+pub struct ChronicleTurnDto {
+    pub id: String,
+    pub turn: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub active_player_id: Option<String>,
+    pub entries: Vec<ChronicleEntryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "game/index.ts")]
+pub struct ChronicleEntryDto {
+    // Counts up from 1 without gaps; a rewind reuses the ids after its target.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub step: Option<StepKind>,
+    pub kind: ChronicleKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub player_id: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<ChronicleCardDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "game/index.ts")]
+pub struct ChronicleCardDto {
+    pub id: String,
+    pub identity: CardIdentity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "game/index.ts")]
+pub enum ChronicleKind {
+    Mulligan,
+    Land,
+    Cast,
+    Activate,
+    Trigger,
+    Resolve,
+    Combat,
+    Damage,
+    Life,
+    ZoneChange,
+    Discard,
+    Result,
+    Other,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

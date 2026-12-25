@@ -143,6 +143,7 @@ function createInitialGameView(params: StartGameParams): ClientGameView {
     initiativeHolderId: null,
     dayTime: "neither",
     checkpoints: [],
+    chronicle: [],
     restoreVote: null,
     snapshotRecording: false,
   };
