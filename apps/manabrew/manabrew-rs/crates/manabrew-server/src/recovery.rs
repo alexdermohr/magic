@@ -140,7 +140,9 @@ impl Record {
     }
 
     fn capture(state: &ServerState, room: &Room, replay: &GameReplayCache) -> Option<Self> {
-        if !ordinary_hosted_forge(room) || !room.host_connected() { return None; }
+        // The record holds relay sessions only, so it cannot restore an external seat.
+        if !ordinary_hosted_forge(room) || !room.host_connected()
+            || !room.external_seats.is_empty() { return None; }
         let host = Owner::capture(state, &room.room_id, &room.host_player_id, &room.host_username)?;
         let seats = room.players.iter().map(|s| Some(Seat {
             owner: Owner::capture(state, &room.room_id, &s.player_id, &s.username)?,
@@ -724,7 +726,8 @@ mod tests {
             room_id: record.room_id.clone(), resume_token: record.resume_token.clone(),
             room_name: record.room_name.clone(), max_players: record.max_players,
             format: record.format.clone(), hosted: true, allow_spectators: Some(true),
-            engine: EngineKind::Forge, official_key: None, password: None,
+            engine: EngineKind::Forge, official_key: None, hosted_by: None, external_seats: None,
+            password: None,
             reconnect_timeout_s: Some(120), table_style: None, draft_config: None,
             sealed_config: None, player_order: vec!["human".into(), "bot".into()],
             seat_indices: Some(vec![0, 2]), player_decks: record.decks.clone(),

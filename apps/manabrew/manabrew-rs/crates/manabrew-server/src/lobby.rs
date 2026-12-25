@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::analytics::{self, GameEndReason};
 use crate::error::ServerError;
 use crate::protocol::{
-    DraftConfig, EngineKind, GameFormat, PlayerDeckInfo, RankedInfo, RematchInfo, RematchIntent,
-    RematchPlayerInfo, ResumeRoomRequest, RoomInfo, RoomStatus, SealedConfig,
+    DraftConfig, EngineKind, ExternalSeat, GameFormat, PlayerDeckInfo, RankedInfo, RematchInfo,
+    RematchIntent, RematchPlayerInfo, ResumeRoomRequest, RoomInfo, RoomStatus, SealedConfig,
 };
 use crate::replay::GameReplayCache;
 use crate::room::{Room, RoomSlot};
@@ -85,6 +85,7 @@ pub fn create_room_sync(
     password: Option<String>,
     reconnect_timeout_s: Option<u32>,
     table_style: Option<String>,
+    hosted_by: Option<String>,
 ) -> Result<(RoomInfo, String), ServerError> {
     if let Some(cfg) = &draft_config {
         if cfg
@@ -149,6 +150,9 @@ pub fn create_room_sync(
         Some(key) => official_key.as_deref() == Some(key.as_str()),
         None => false,
     };
+    if engine.is_bridged() && (!hosted || official) {
+        return Err(ServerError::EngineNotAllowed);
+    }
 
     let timeout = effective_reconnect_timeout_s(
         reconnect_timeout_s,
@@ -176,6 +180,7 @@ pub fn create_room_sync(
         timeout,
         table_style,
     );
+    room.set_hosted_by(hosted_by);
     if state.ranked.is_some() && crate::recovery::ordinary_hosted_forge(&room) {
         room.ranked = Some(RankedInfo {
             enabled: true,
@@ -344,6 +349,8 @@ pub fn resume_room_sync(
             ));
         }
     }
+    let external_seats = spec.external_seats.clone().unwrap_or_default();
+    let seated = without_external_seats(&spec, &external_seats);
     let (username, current_room_id) = {
         let player = state
             .players
@@ -390,7 +397,7 @@ pub fn resume_room_sync(
             ));
         }
         if room.is_limited_session() && room.status == RoomStatus::Lobby {
-            let restored_players = resumed_slots(&spec, player_id, &username, Some(&room))?;
+            let restored_players = resumed_slots(&seated, player_id, &username, Some(&room))?;
             room.players = restored_players;
             room.status = RoomStatus::InGame;
             room.game_started = true;
@@ -464,7 +471,7 @@ pub fn resume_room_sync(
         None => false,
     };
 
-    let restored_players = resumed_slots(&spec, player_id, &username, None)?;
+    let restored_players = resumed_slots(&seated, player_id, &username, None)?;
     let timeout = effective_reconnect_timeout_s(
         spec.reconnect_timeout_s,
         spec.hosted
@@ -491,10 +498,12 @@ pub fn resume_room_sync(
         spec.table_style,
     );
     room.allow_spectators = spec.allow_spectators.unwrap_or(false);
+    room.set_hosted_by(spec.hosted_by);
     room.resume_token = spec.resume_token;
     room.status = RoomStatus::InGame;
     room.game_started = true;
     room.players = restored_players;
+    room.set_external_seats(external_seats)?;
     room.replay = Some(GameReplayCache::new(
         spec.game_id,
         spec.player_order,
@@ -952,7 +961,7 @@ pub fn set_format_sync(
             .get_mut(&room_id)
             .ok_or_else(|| ServerError::RoomNotFound(room_id.clone()))?;
 
-        if !room.is_controller(player_id) {
+        if !room.is_controller(player_id) || room.engine.is_bridged() {
             return Err(ServerError::NotHost);
         }
 
@@ -990,7 +999,7 @@ pub fn set_max_players_sync(
             .get_mut(&room_id)
             .ok_or_else(|| ServerError::RoomNotFound(room_id.clone()))?;
 
-        if !room.is_controller(player_id) {
+        if !room.is_controller(player_id) || room.engine.is_bridged() {
             return Err(ServerError::NotHost);
         }
 
@@ -998,7 +1007,7 @@ pub fn set_max_players_sync(
             return Err(ServerError::GameAlreadyStarted);
         }
 
-        let floor = (room.players.len() as u8).max(2);
+        let floor = (room.seated_count() as u8).max(2);
         room.set_max_players(max_players.clamp(floor, floor.max(4)));
     }
 
@@ -1060,6 +1069,60 @@ pub fn set_ranked_sync(
     Ok(room_id)
 }
 
+/// The resumed roster without the seats held outside the relay, which have no
+/// session to rejoin and must not wait out a reconnect grace.
+fn without_external_seats(
+    spec: &ResumeRoomRequest,
+    external: &[ExternalSeat],
+) -> ResumeRoomRequest {
+    let keep: Vec<bool> = spec
+        .player_order
+        .iter()
+        .map(|username| !external.iter().any(|seat| seat.name == *username))
+        .collect();
+    let mut seated = spec.clone();
+    seated.player_order = spec
+        .player_order
+        .iter()
+        .zip(&keep)
+        .filter(|(_, keep)| **keep)
+        .map(|(username, _)| username.clone())
+        .collect();
+    seated.seat_indices = spec.seat_indices.as_ref().map(|indices| {
+        indices
+            .iter()
+            .zip(&keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(index, _)| *index)
+            .collect()
+    });
+    seated
+}
+
+pub fn set_external_seats_sync(
+    state: &Arc<ServerState>,
+    player_id: &str,
+    seats: Vec<ExternalSeat>,
+) -> Result<String, ServerError> {
+    let room_id = state
+        .players
+        .get(player_id)
+        .and_then(|p| p.room_id.clone())
+        .ok_or(ServerError::NotInRoom)?;
+    let mut room = state
+        .rooms
+        .get_mut(&room_id)
+        .ok_or_else(|| ServerError::RoomNotFound(room_id.clone()))?;
+    if !room.is_host(player_id) || !room.hosted || room.official {
+        return Err(ServerError::NotHost);
+    }
+    if room.status != RoomStatus::Lobby {
+        return Err(ServerError::GameAlreadyStarted);
+    }
+    room.set_external_seats(seats)?;
+    Ok(room_id)
+}
+
 pub fn start_game_sync(
     state: &Arc<ServerState>,
     player_id: &str,
@@ -1080,7 +1143,8 @@ pub fn start_game_sync(
             .ok_or_else(|| ServerError::RoomNotFound(room_id.clone()))?;
 
         let matchmade_host = room.matchmade_bracket.is_some() && room.is_host(player_id);
-        if !room.is_controller(player_id) && !matchmade_host {
+        let external_host = !room.external_seats.is_empty() && room.is_host(player_id);
+        if !room.is_controller(player_id) && !matchmade_host && !external_host {
             return Err(ServerError::NotHost);
         }
 
@@ -1132,7 +1196,7 @@ fn launch_game(state: &ServerState, room: &mut Room) -> Result<StartedGame, Serv
         | GameFormat::Sealed => 20,
         GameFormat::Any => unreachable!("Any resolved to concrete format before launch"),
     };
-    let player_order = room.player_usernames();
+    let player_order = room.game_player_order();
     let player_decks = room.player_decks();
     let game_id = uuid::Uuid::new_v4().to_string();
     let replay = GameReplayCache::new(

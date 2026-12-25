@@ -376,7 +376,7 @@ pub(crate) fn start(
         return Ok(());
     };
     let mut seats = Vec::new();
-    let mut unidentified = false;
+    let mut unidentified = !room.external_seats.is_empty();
     for slot in &room.players {
         let identity = if slot.is_bot {
             Vec::new()
