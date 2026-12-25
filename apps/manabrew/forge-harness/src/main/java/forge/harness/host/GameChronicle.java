@@ -23,8 +23,6 @@ import forge.harness.protocol.CardIdentity;
 import forge.harness.common.SnapshotExtractor;
 import forge.util.Localizer;
 
-import forge.util.Localizer;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
