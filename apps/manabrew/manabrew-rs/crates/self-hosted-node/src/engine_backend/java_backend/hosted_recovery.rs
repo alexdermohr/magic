@@ -12,6 +12,8 @@ const MAX_ENTRIES: usize = 50_000;
 // erase retained failed-game evidence or let it grow without bound.
 const MAX_JOURNALS_PER_NODE: usize = 4;
 const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
+// How long the engine may compute between two prompts, bot turns included.
+const THINK_TIMEOUT: Duration = Duration::from_secs(300);
 const RETAINED_NAME: &str = "retained.journal";
 const RETAINED_PENDING: &str = ".retained.journal.new";
 const PROMPT_RESERVATION: u32 = 65_536;
@@ -620,6 +622,21 @@ pub(super) struct HostedRecovery {
     finished: bool,
 }
 
+// The engine reports a boundary it has not reached yet as pending and keeps the
+// request queued, so asking again never captures twice. The bridge rejects the
+// next call once the game is cancelled.
+fn await_prompt<T>(session: &str, mut ask: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let deadline = Instant::now() + THINK_TIMEOUT;
+    loop {
+        match ask() {
+            Err(error) if error.starts_with("snapshot pending: ") && Instant::now() < deadline => {
+                warn!(session, %error, "engine is still computing the next prompt");
+            }
+            result => return result,
+        }
+    }
+}
+
 impl HostedRecovery {
     pub(super) fn root() -> Option<PathBuf> {
         env_path("SELF_HOSTED_NODE_FORGE_RECOVERY_DIR")
@@ -724,7 +741,7 @@ impl HostedRecovery {
         // Capture on the game thread, after the action (including directives
         // that do not advance promptId). Only the compact witness crosses the
         // bridge; Store validates the sequence against its committed history.
-        let raw = match engine.recovery_boundary(session) {
+        let raw = match await_prompt(session, || engine.recovery_boundary(session)) {
             Ok(raw) => raw,
             Err(error) => {
                 if engine.transport_failed() {
@@ -755,9 +772,9 @@ impl HostedRecovery {
     }
 
     fn next_entry(
-        engine: &ForgeEngine, session: &str, sequence: u64, action: &Value,
+        engine: &ForgeEngine, session: &str, sequence: u64, action: &Value, timeout: Duration,
     ) -> Result<Value, String> {
-        let deadline = Instant::now() + DECISION_TIMEOUT;
+        let deadline = Instant::now() + timeout;
         loop {
             let raw = engine.recovery_read(session)?;
             if !raw.is_empty() {
@@ -791,7 +808,7 @@ impl HostedRecovery {
         let action = decode(action_json)?;
         let sequence = self.store.history.sequence() + 1;
         engine.submit_action(session, action_json)?;
-        let entry = Self::next_entry(engine, session, sequence, &action)?;
+        let entry = Self::next_entry(engine, session, sequence, &action, DECISION_TIMEOUT)?;
         self.store.commit_entry(entry)?;
         // Do not move this ACK before the durable commit.
         engine.recovery_ack(session, sequence)?;
@@ -820,7 +837,7 @@ impl HostedRecovery {
 
     fn release_live_barrier(engine: &ForgeEngine, session: &str, reason: &str) -> Result<(), String> {
         warn!(session, reason, "hosted Forge recovery unavailable; continuing live game without recovery");
-        if let Err(error) = engine.recovery_abandon(session) {
+        if let Err(error) = await_prompt(session, || engine.recovery_abandon(session)) {
             if engine.transport_failed() || !engine.is_game_over(session)? {
                 return Err(error);
             }
@@ -869,7 +886,7 @@ impl HostedRecovery {
             let sequence = entry["sequence"].as_u64().ok_or("invalid committed sequence")?;
             let action = &entry["action"];
             replacement.submit_action(session, &action.to_string())?;
-            if Self::next_entry(replacement, session, sequence, action)? != *entry {
+            if Self::next_entry(replacement, session, sequence, action, THINK_TIMEOUT)? != *entry {
                 return Err("committed recovery tail diverged".into());
             }
             replacement.recovery_ack(session, sequence)?;
@@ -1294,7 +1311,7 @@ mod tests {
         let action = answer(&p);
         let sequence = recovery.store.history.sequence() + 1;
         engine.submit_action(&session, &action.to_string()).unwrap();
-        let uncommitted = HostedRecovery::next_entry(&engine, &session, sequence, &action).unwrap();
+        let uncommitted = HostedRecovery::next_entry(&engine, &session, sequence, &action, DECISION_TIMEOUT).unwrap();
         engine.kill_test_worker();
         recovery.restore_with(&engine, &session, &cancel, || Ok(native_worker().0)).unwrap();
         assert_eq!(raw_prompt(&engine, &session), p);
@@ -1303,7 +1320,7 @@ mod tests {
         // Deliberately submit again at the restored prompt, like a new user
         // response. The host must not have automatically applied this input.
         engine.submit_action(&session, &action.to_string()).unwrap();
-        let committed = HostedRecovery::next_entry(&engine, &session, sequence, &action).unwrap();
+        let committed = HostedRecovery::next_entry(&engine, &session, sequence, &action, DECISION_TIMEOUT).unwrap();
         assert_eq!(committed, uncommitted);
         recovery.store.commit_entry(committed).unwrap();
         // Keep the worker's actual post-commit state as an independent
@@ -1328,7 +1345,7 @@ mod tests {
         let action = answer(&raw_prompt(&engine, &session));
         let next = sequence + 2;
         reference.submit_action(&session, &action.to_string()).unwrap();
-        let reference_entry = HostedRecovery::next_entry(&reference, &session, next, &action).unwrap();
+        let reference_entry = HostedRecovery::next_entry(&reference, &session, next, &action, DECISION_TIMEOUT).unwrap();
         reference.recovery_ack(&session, next).unwrap();
         let mut reference_history = recovery.store.history.clone();
         reference_history.append_entry(reference_entry.clone()).unwrap();
@@ -1338,7 +1355,7 @@ mod tests {
         let expected_prompt = reference_boundary["prompt"].clone();
         drop(reference);
         engine.submit_action(&session, &action.to_string()).unwrap();
-        let entry = HostedRecovery::next_entry(&engine, &session, next, &action).unwrap();
+        let entry = HostedRecovery::next_entry(&engine, &session, next, &action, DECISION_TIMEOUT).unwrap();
         assert_eq!(entry, reference_entry);
         recovery.store.commit_entry(entry).unwrap();
         engine.kill_test_worker(); // ACK has deliberately not been sent.
@@ -1373,7 +1390,7 @@ mod tests {
         let action = answer(&raw_prompt(&engine, &session));
         let sequence = recovery.store.history.sequence() + 1;
         reference.submit_action(&session, &action.to_string()).unwrap();
-        let entry = HostedRecovery::next_entry(&reference, &session, sequence, &action).unwrap();
+        let entry = HostedRecovery::next_entry(&reference, &session, sequence, &action, DECISION_TIMEOUT).unwrap();
         reference.recovery_ack(&session, sequence).unwrap();
         let mut expected_history = recovery.store.history.clone();
         expected_history.append_entry(entry.clone()).unwrap();
@@ -1384,7 +1401,7 @@ mod tests {
         drop(snapshot);
 
         engine.submit_action(&session, &action.to_string()).unwrap();
-        assert_eq!(HostedRecovery::next_entry(&engine, &session, sequence, &action).unwrap(), entry);
+        assert_eq!(HostedRecovery::next_entry(&engine, &session, sequence, &action, DECISION_TIMEOUT).unwrap(), entry);
         recovery.store.commit_entry(entry).unwrap();
         let path = recovery.store.path.clone();
         engine.kill_test_worker();
@@ -1429,7 +1446,7 @@ mod tests {
             let action = answer(&raw_prompt(&engine, &session));
             let seq = active.store.history.sequence() + 1;
             reference.submit_action(&session, &action.to_string()).unwrap();
-            let entry = HostedRecovery::next_entry(&reference, &session, seq, &action).unwrap();
+            let entry = HostedRecovery::next_entry(&reference, &session, seq, &action, DECISION_TIMEOUT).unwrap();
             let mut expected_history = active.store.history.clone();
             expected_history.append_entry(entry).unwrap();
             reference.recovery_ack(&session, seq).unwrap();
@@ -1491,6 +1508,16 @@ mod tests {
         }
         assert_eq!(fs::read_dir(&root.0).unwrap().count(), MAX_JOURNALS_PER_NODE);
         println!("NATIVE_START_WITHOUT_STORAGE_CONTINUES");
+    }
+
+    #[test]
+    fn pending_snapshot_is_asked_for_again() {
+        let mut replies = vec![Ok("boundary"), Err("snapshot pending: a.B.c:1".to_owned()), Err("snapshot pending: ".to_owned())];
+        assert_eq!(await_prompt("slow", || replies.pop().unwrap()).unwrap(), "boundary");
+        assert!(replies.is_empty());
+        let mut calls = 0;
+        let failed = await_prompt("broken", || { calls += 1; Err::<(), _>("snapshot failed: x".to_owned()) });
+        assert_eq!((failed.unwrap_err().as_str(), calls), ("snapshot failed: x", 1));
     }
 
     #[test]
