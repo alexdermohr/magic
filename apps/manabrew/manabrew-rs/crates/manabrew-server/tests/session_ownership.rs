@@ -535,6 +535,7 @@ async fn assert_explicit_last_human_departure_reopens_hosted_table(
         None,
         Some(90),
         None,
+        None,
     )
     .unwrap();
     let room_id = info.room_id;
@@ -656,6 +657,7 @@ async fn hosted_leave_preserves_active_games_and_disconnected_humans() {
             None,
             Some(90),
             None,
+            None,
         )
         .unwrap();
         let room_id = info.room_id;
@@ -775,7 +777,7 @@ async fn retained_host_recovery_requires_original_session_game_and_roster() {
     let (info, _) = lobby::create_room_sync(
         &state, &host_id, "Retained game fixture".into(), 4,
         GameFormat::Commander, manabrew_server::protocol::PROTOCOL_VERSION, true,
-        EngineKind::Forge, None, None, None, None, Some(90), None,
+        EngineKind::Forge, None, None, None, None, Some(90), None, None,
     ).unwrap();
     let room_id = info.room_id;
     lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();
@@ -907,7 +909,7 @@ async fn unbound_hosted_seat_cannot_be_reclaimed() {
     let (info, _) = lobby::create_room_sync(
         &state, &host_id, "Hosted seat ownership".into(), 4,
         GameFormat::Commander, manabrew_server::protocol::PROTOCOL_VERSION, true,
-        EngineKind::Forge, None, None, None, None, Some(90), None,
+        EngineKind::Forge, None, None, None, None, Some(90), None, None,
     ).unwrap();
     let room_id = info.room_id;
     lobby::join_room_sync(&state, &human_id, &room_id, false, false, None, Some(0)).unwrap();

@@ -2770,8 +2770,7 @@ class WebServerApi implements IServerApi {
         );
       } else if (type === "RoomUpdate") {
         const room = msg.room as
-          | { room_id?: string; status?: string; host?: string; players?: unknown[] }
-          | undefined;
+          { room_id?: string; status?: string; host?: string; players?: unknown[] } | undefined;
         const players = Array.isArray(room?.players)
           ? (room?.players as { username?: string; is_bot?: boolean; connected?: boolean }[]).map(
               (p) => `${p.username}${p.is_bot ? "(bot)" : ""}:${p.connected ? "on" : "off"}`,
@@ -2905,7 +2904,10 @@ class WebServerApi implements IServerApi {
           this.eventBus.emit("game:log", envelope.entry);
           return;
         case "fatal":
-          this.eventBus.emit("game:fatal", { message: envelope.message });
+          this.eventBus.emit("game:fatal", {
+            message: envelope.message,
+            expected: envelope.expected,
+          });
           return;
       }
     }

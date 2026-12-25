@@ -1692,9 +1692,14 @@ fn handle_client_message(
         ClientMessage::Ping => send_msg(sender, &ServerMessage::Pong),
 
         ClientMessage::ListRooms => {
+            let knows_bridged = state
+                .players
+                .get(player_id)
+                .is_some_and(|player| player.client.knows_bridged_rooms());
             let rooms: Vec<_> = state
                 .rooms
                 .iter()
+                .filter(|entry| knows_bridged || !entry.value().engine.is_bridged())
                 .map(|entry| entry.value().to_room_info())
                 .collect();
             debug!("[emit] -> '{}': RoomList ({} rooms)", username, rooms.len());
@@ -1736,6 +1741,7 @@ fn handle_client_message(
             password,
             reconnect_timeout_s,
             table_style,
+            hosted_by,
         } => {
             info!(
                 "[lobby] '{}' creating room '{}' (max={}, format={:?}, hosted={}, engine={:?}, draft={}, sealed={})",
@@ -1763,6 +1769,7 @@ fn handle_client_message(
                 password,
                 reconnect_timeout_s,
                 table_style,
+                hosted_by,
             ) {
                 Ok((info, resume_token)) => {
                     info!(
@@ -2062,6 +2069,17 @@ fn handle_client_message(
                 }
                 Err(e) => {
                     warn!("[lobby] '{}' set max_players failed: {}", username, e);
+                    send_error(sender, &e);
+                }
+            }
+        }
+
+        ClientMessage::SetExternalSeats { seats } => {
+            info!("[lobby] '{}' set {} external seats", username, seats.len());
+            match lobby::set_external_seats_sync(state, player_id, seats) {
+                Ok(room_id) => publish_room_update(state, &room_id),
+                Err(e) => {
+                    warn!("[lobby] '{}' set external seats failed: {}", username, e);
                     send_error(sender, &e);
                 }
             }
@@ -3052,6 +3070,7 @@ fn client_msg_type(msg: &ClientMessage) -> &'static str {
         ClientMessage::SetDeckSelection { .. } => "SetDeckSelection",
         ClientMessage::SetFormat { .. } => "SetFormat",
         ClientMessage::SetMaxPlayers { .. } => "SetMaxPlayers",
+        ClientMessage::SetExternalSeats { .. } => "SetExternalSeats",
         ClientMessage::SetAutoStart { .. } => "SetAutoStart",
         ClientMessage::SetAllowSpectators { .. } => "SetAllowSpectators",
         ClientMessage::SetRanked { .. } => "SetRanked",
