@@ -11,7 +11,10 @@ import forge.game.GameLogVerbosity;
 import forge.game.card.Card;
 import forge.game.event.GameEvent;
 import forge.game.event.GameEventCardChangeZone;
+import forge.game.event.GameEventCardForetold;
 import forge.game.event.GameEventSpellAbilityCast;
+import forge.game.event.GameEventSpellResolved;
+import forge.game.event.GameEventTurnPhase;
 import forge.game.phase.PhaseHandler;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
@@ -50,6 +53,8 @@ final class GameChronicle {
     private final Map<Integer, CardRef> known = new HashMap<>();
     /** Cards named as each stack source was announced: its resolution may name them after they left public view. */
     private final Map<Integer, Map<Integer, CardRef>> targets = new HashMap<>();
+    /** Exiles from hand, library or graveyard whose final facing is not known yet. */
+    private final List<GameEventCardChangeZone> exiles = new ArrayList<>();
     private int entries;
     private String json;
 
@@ -70,18 +75,43 @@ final class GameChronicle {
                 reference(moved);
             }
             absorb(event, null);
-            if (isUnloggedPublicMove(move)) {
-                game.getGameLog().add(GameLogEntryType.ZONE_CHANGE, Localizer.getInstance().getMessage(
-                        "lblLogZoneChange", move.card(), move.to().zoneType(), move.from().zoneType()));
-                absorb(event, move.card().getId());
+            logExiles();
+            if (isUnloggedExile(move)) {
+                exiles.add(move);
+            } else if (isUnloggedPublicMove(move)) {
+                logMove(move, move.card(), move.card().getId());
             }
         } else if (game.getGameLog().size() != lines.size()) {
             absorb(event, null);
         }
+        if (event instanceof GameEventSpellResolved || event instanceof GameEventSpellAbilityCast
+                || event instanceof GameEventCardForetold || event instanceof GameEventTurnPhase) {
+            logExiles();
+        }
+    }
+
+    /** Forge turns a card exiled face down only after announcing the move, but before it moves another card. */
+    private void logExiles() {
+        for (final GameEventCardChangeZone exile : List.copyOf(exiles)) {
+            final Card card = game.findById(exile.card().getId());
+            final boolean named = card != null && isPublic(card);
+            logMove(exile, named ? exile.card() : HIDDEN_CARD, named ? card.getId() : null);
+        }
+        exiles.clear();
+    }
+
+    /** The checkpoint journal shows the same log, so a hidden card's name must not enter it. */
+    private void logMove(final GameEventCardChangeZone move, final Object card, final Integer disclosedCard) {
+        game.getGameLog().add(GameLogEntryType.ZONE_CHANGE, Localizer.getInstance().getMessage(
+                "lblLogZoneChange", card, move.to().zoneType(), move.from().zoneType()));
+        absorb(move, disclosedCard);
     }
 
     synchronized String json() {
         absorb(null, null);
+        if (!game.getStack().isResolving()) {
+            logExiles();
+        }
         if (json == null) {
             final Map<Integer, Map<String, Object>> turns = new LinkedHashMap<>();
             for (final Line line : lines) {
@@ -115,6 +145,7 @@ final class GameChronicle {
             if (lines.remove(lines.size() - 1).entry != null) {
                 entries--;
             }
+            exiles.clear();
             json = null;
         }
         for (int i = lines.size(); i < source.size(); i++) {
@@ -303,9 +334,13 @@ final class GameChronicle {
         if (to == ZoneType.Command) {
             return card.isCommander() && game.getPhaseHandler().getTurn() > 0;
         }
-        if (from == ZoneType.Graveyard) {
-            return to == ZoneType.Hand || to == ZoneType.Exile && isPublic(card);
-        }
-        return to == ZoneType.Exile && (from == ZoneType.Library || from == ZoneType.Hand) && isPublic(card);
+        return from == ZoneType.Graveyard && to == ZoneType.Hand;
+    }
+
+    private static boolean isUnloggedExile(final GameEventCardChangeZone move) {
+        return move.card() != null && move.from() != null && move.to() != null
+                && move.to().zoneType() == ZoneType.Exile
+                && (move.from().zoneType() == ZoneType.Graveyard || move.from().zoneType() == ZoneType.Library
+                        || move.from().zoneType() == ZoneType.Hand);
     }
 }

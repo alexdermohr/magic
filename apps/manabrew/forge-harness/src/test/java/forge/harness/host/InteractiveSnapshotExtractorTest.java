@@ -300,7 +300,18 @@ public final class InteractiveSnapshotExtractorTest {
         action.moveToHand(drawn, null);
         game.fireEvent(new forge.game.event.GameEventAddLog(
                 GameLogEntryType.STACK_RESOLVE, "p1 puts Fog (" + drawn.getId() + ") into their hand."));
+
+        final Card foretold = addCard("Lightning Bolt", p, ZoneType.Hand);
+        final Card faceDownExile = action.exile(foretold, null, null);
+        faceDownExile.turnFaceDown(true);
+        final Card milled = addCard("Hill Giant", p, ZoneType.Library);
+        action.exile(milled, null, null);
+        assertEquals(false, game.getGameLog().getAllEntries().toString().contains("Lightning Bolt"));
+
         String text = chronicle.json();
+        assertEquals(false, text.contains("Lightning Bolt"));
+        assertEquals(true, text.contains("a hidden card was put into Exile from Hand."));
+        assertEquals(true, text.contains("Hill Giant was put into Exile from Library."));
         assertEquals(false, text.contains("Exalted Angel") || text.contains("Fog"));
         assertEquals(true, text.contains("p1 puts a hidden card into their hand."));
 
