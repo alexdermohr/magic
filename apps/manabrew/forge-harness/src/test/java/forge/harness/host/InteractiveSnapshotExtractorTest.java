@@ -58,7 +58,9 @@ public final class InteractiveSnapshotExtractorTest {
             abilityStackRollback(true, restorePriority);
         }
         successiveControllerRollback();
+        chronicleHidesHiddenCards();
         System.out.println("PASS: 12 stack identity/target rollbacks and successive control rollback");
+        System.out.println("PASS: public chronicle hides face-down, drawn and private cards and follows a rollback");
         System.out.println("PASS: mana preview, Fog preview cache isolation, and legacy restore");
     }
 
@@ -274,6 +276,40 @@ public final class InteractiveSnapshotExtractorTest {
         session.restoreSnapshot(afterRollback, p);
         assertEquals(p, card.getController());
         assertEquals(true, p.getCardsIn(ZoneType.Battlefield).contains(card));
+    }
+
+    private static void chronicleHidesHiddenCards() {
+        final Game game = newGame();
+        final Player p = game.getPlayers().get(0);
+        final GameChronicle chronicle = new GameChronicle(game);
+        final var action = game.getAction();
+
+        final Card morph = addCard("Exalted Angel", p, ZoneType.Hand);
+        final SpellAbility faceDown = morph.getAllPossibleAbilities(p, false).stream()
+                .filter(SpellAbility::isCastFaceDown).findFirst().orElseThrow();
+        faceDown.setActivatingPlayer(p);
+        faceDown.setHostCard(action.moveToStack(morph, faceDown));
+        game.getStack().add(faceDown);
+        game.getStack().resolveStack();
+        final Card permanent = p.getCardsIn(ZoneType.Battlefield).get(0);
+        assertEquals(true, permanent.isFaceDown());
+        game.fireEvent(new forge.game.event.GameEventAddLog(
+                GameLogEntryType.ZONE_CHANGE, "Exalted Angel (" + permanent.getId() + ") moved.", permanent));
+
+        final Card drawn = addCard("Fog", p, ZoneType.Library);
+        action.moveToHand(drawn, null);
+        game.fireEvent(new forge.game.event.GameEventAddLog(
+                GameLogEntryType.STACK_RESOLVE, "p1 puts Fog (" + drawn.getId() + ") into their hand."));
+        String text = chronicle.json();
+        assertEquals(false, text.contains("Exalted Angel") || text.contains("Fog"));
+        assertEquals(true, text.contains("p1 puts a hidden card into their hand."));
+
+        final int before = game.getGameLog().size();
+        final Card bear = addCard("Grizzly Bears", p, ZoneType.Battlefield);
+        action.moveToHand(bear, null);
+        assertEquals(true, chronicle.json().contains("Grizzly Bears was put into"));
+        game.getGameLog().truncateTo(before);
+        assertEquals(text, chronicle.json());
     }
 
     private static Game newGame() {

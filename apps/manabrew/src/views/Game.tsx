@@ -68,6 +68,7 @@ import { ACTION_DRAWER_BUMP_EVENT, ZONE_TILE_KEY } from "@/components/game/game.
 import { useHandScale } from "@/hooks/useHandScale";
 import { useFlashQueue } from "@/hooks/useFlashQueue";
 import { useHandDrag, type HandDragStart } from "@/hooks/useHandDrag";
+import { useIsMobileGame } from "@/hooks/useBreakpoints";
 import { useCardPreview } from "@/hooks/useCardPreview";
 import { useGamePreviewFlip } from "@/hooks/useGamePreviewFlip";
 import type { PreviewFlipOptions, PreviewPointerInput } from "@/lib/cardPreview";
@@ -364,6 +365,7 @@ export default function Game({ exitTo }: GameProps = {}) {
     )?.devExtraOpponents ?? 0;
   const containerRef = useRef<HTMLDivElement>(null);
   const [rightPanelLeft, setRightPanelLeft] = useState<number>();
+  const isMobileGame = useIsMobileGame();
   const boardSceneRef = useRef<BoardScene | null>(null);
   const placementIntentRef = useRef<{
     cardId: string;
@@ -2411,7 +2413,9 @@ export default function Game({ exitTo }: GameProps = {}) {
     showPreStackFlash: shouldShowPreStackFlash,
     collapsed: debugStackCard === null && stackCollapsed,
   };
-  const boardViewportRight = isActionPanelCollapsed ? undefined : rightPanelLeft;
+  const logCardInspected = isMobileGame && preview.isSticky && preview.phase !== "hidden";
+  const boardViewportRight =
+    isActionPanelCollapsed || logCardInspected ? undefined : rightPanelLeft;
   const commandPreview: BoardOverlayCommandPreviewSpec | null =
     commandPreviewSource &&
     showCommandZonePreview &&
@@ -2879,6 +2883,15 @@ export default function Game({ exitTo }: GameProps = {}) {
         resolvePlayerColor={(playerId) =>
           playerColorMap.get(playerId) ?? themeColors.playerColors.self
         }
+        chronicle={gameView.chronicle}
+        onInspectCard={(card, anchor) => {
+          setCommandPreviewSource(null);
+          commandZonePreview.dismiss();
+          preview.showSticky({ ...GAME_CARD_DEFAULTS, ...card }, undefined, undefined, anchor, {
+            allowOverModal: true,
+          });
+        }}
+        inspecting={logCardInspected}
         checkpoints={gameView.checkpoints}
         decisionHistory={gameView.decisionHistory}
         canRequestRestore={

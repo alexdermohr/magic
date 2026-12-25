@@ -75,6 +75,10 @@
     "CardIdentity",
     "CardView",
     "CheckpointDto",
+    "ChronicleCardDto",
+    "ChronicleEntryDto",
+    "ChronicleKind",
+    "ChronicleTurnDto",
     "ClassLevelDto",
     "CombatAssignmentDto",
     "DayTime",
@@ -432,6 +436,26 @@
       "rust": "#[serde(rename_all = \"camelCase\")]\npub struct ChooseStartingPlayerInput {\n    pub player_ids: Vec<String>,\n}",
       "refs": []
     },
+    "ChronicleCardDto": {
+      "ts": "interface ChronicleCardDto {\n  id: string;\n  identity: CardIdentity;\n}",
+      "rust": "#[serde(rename_all = \"camelCase\")]\npub struct ChronicleCardDto {\n    pub id: String,\n    pub identity: CardIdentity,\n}",
+      "refs": ["CardIdentity"]
+    },
+    "ChronicleEntryDto": {
+      "ts": "interface ChronicleEntryDto {\n  id: string;\n  step?: StepKind;\n  kind: ChronicleKind;\n  playerId?: string;\n  text: string;\n  cards: Array<ChronicleCardDto>;\n}",
+      "rust": "#[serde(rename_all = \"camelCase\")]\npub struct ChronicleEntryDto {\n    // Counts up from 1 without gaps; a rewind reuses the ids after its target.\n    pub id: String,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub step: Option<StepKind>,\n    pub kind: ChronicleKind,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub player_id: Option<String>,\n    pub text: String,\n    #[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    pub cards: Vec<ChronicleCardDto>,\n}",
+      "refs": ["ChronicleCardDto", "ChronicleKind", "StepKind"]
+    },
+    "ChronicleKind": {
+      "ts": "type ChronicleKind =\n  | \"mulligan\"\n  | \"land\"\n  | \"cast\"\n  | \"activate\"\n  | \"trigger\"\n  | \"resolve\"\n  | \"combat\"\n  | \"damage\"\n  | \"life\"\n  | \"zoneChange\"\n  | \"discard\"\n  | \"result\"\n  | \"other\";",
+      "rust": "#[serde(rename_all = \"camelCase\")]\npub enum ChronicleKind {\n    Mulligan,\n    Land,\n    Cast,\n    Activate,\n    Trigger,\n    Resolve,\n    Combat,\n    Damage,\n    Life,\n    ZoneChange,\n    Discard,\n    Result,\n    Other,\n}",
+      "refs": []
+    },
+    "ChronicleTurnDto": {
+      "ts": "interface ChronicleTurnDto {\n  id: string;\n  turn: number;\n  activePlayerId?: string;\n  entries: Array<ChronicleEntryDto>;\n}",
+      "rust": "// Public events only, identical for every viewer. `id` keys the state delta.\n#[serde(rename_all = \"camelCase\")]\npub struct ChronicleTurnDto {\n    pub id: String,\n    pub turn: u32,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub active_player_id: Option<String>,\n    pub entries: Vec<ChronicleEntryDto>,\n}",
+      "refs": ["ChronicleEntryDto"]
+    },
     "ClassLevelDto": {
       "ts": "interface ClassLevelDto {\n  level: number;\n  oracle: string;\n  cost?: string;\n}",
       "rust": "#[serde(rename_all = \"camelCase\", default)]\npub struct ClassLevelDto {\n    pub level: i32,\n    pub oracle: String,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub cost: Option<String>,\n}",
@@ -602,10 +626,11 @@
       "refs": []
     },
     "GameViewDto": {
-      "ts": "interface GameViewDto {\n  gameId: string;\n  turn: number;\n  step: StepKind;\n  combatAssignments: Array<CombatAssignmentDto>;\n  activePlayerId: string;\n  priorityPlayerId: string;\n  players: Array<PlayerDto>;\n  zones: Array<ZoneDto>;\n  stack: Array<StackObjectDto>;\n  gameOver: boolean;\n  winnerId: string | null;\n  monarchId: string | null;\n  initiativeHolderId: string | null;\n  dayTime: DayTime;\n  activePlaneNames?: Array<string>;\n  checkpoints: Array<CheckpointDto>;\n  restoreVote: RestoreVoteDto | null;\n  snapshotRecording: boolean;\n  decisionHistory?: DecisionHistoryDto;\n  decidingPlayerId?: string;\n}",
-      "rust": "#[serde(rename_all = \"camelCase\")]\npub struct GameViewDto {\n    pub game_id: String,\n    pub turn: u32,\n    pub step: StepKind,\n    pub combat_assignments: Vec<CombatAssignmentDto>,\n    pub active_player_id: String,\n    pub priority_player_id: String,\n    pub players: Vec<PlayerDto>,\n    pub zones: Vec<ZoneDto>,\n    pub stack: Vec<StackObjectDto>,\n    pub game_over: bool,\n    pub winner_id: Option<String>,\n    pub monarch_id: Option<String>,\n    pub initiative_holder_id: Option<String>,\n    pub day_time: DayTime,\n    pub active_plane_names: Option<Vec<String>>,\n    #[serde(default)]\n    pub checkpoints: Vec<CheckpointDto>,\n    #[serde(default)]\n    pub restore_vote: Option<RestoreVoteDto>,\n    #[serde(default)]\n    pub snapshot_recording: bool,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub decision_history: Option<DecisionHistoryDto>,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub deciding_player_id: Option<String>,\n}",
+      "ts": "interface GameViewDto {\n  gameId: string;\n  turn: number;\n  step: StepKind;\n  combatAssignments: Array<CombatAssignmentDto>;\n  activePlayerId: string;\n  priorityPlayerId: string;\n  players: Array<PlayerDto>;\n  zones: Array<ZoneDto>;\n  stack: Array<StackObjectDto>;\n  gameOver: boolean;\n  winnerId: string | null;\n  monarchId: string | null;\n  initiativeHolderId: string | null;\n  dayTime: DayTime;\n  activePlaneNames?: Array<string>;\n  checkpoints: Array<CheckpointDto>;\n  chronicle: Array<ChronicleTurnDto>;\n  restoreVote: RestoreVoteDto | null;\n  snapshotRecording: boolean;\n  decisionHistory?: DecisionHistoryDto;\n  decidingPlayerId?: string;\n}",
+      "rust": "#[serde(rename_all = \"camelCase\")]\npub struct GameViewDto {\n    pub game_id: String,\n    pub turn: u32,\n    pub step: StepKind,\n    pub combat_assignments: Vec<CombatAssignmentDto>,\n    pub active_player_id: String,\n    pub priority_player_id: String,\n    pub players: Vec<PlayerDto>,\n    pub zones: Vec<ZoneDto>,\n    pub stack: Vec<StackObjectDto>,\n    pub game_over: bool,\n    pub winner_id: Option<String>,\n    pub monarch_id: Option<String>,\n    pub initiative_holder_id: Option<String>,\n    pub day_time: DayTime,\n    pub active_plane_names: Option<Vec<String>>,\n    #[serde(default)]\n    pub checkpoints: Vec<CheckpointDto>,\n    #[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    pub chronicle: Vec<ChronicleTurnDto>,\n    #[serde(default)]\n    pub restore_vote: Option<RestoreVoteDto>,\n    #[serde(default)]\n    pub snapshot_recording: bool,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub decision_history: Option<DecisionHistoryDto>,\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub deciding_player_id: Option<String>,\n}",
       "refs": [
         "CheckpointDto",
+        "ChronicleTurnDto",
         "CombatAssignmentDto",
         "DayTime",
         "DecisionHistoryDto",

@@ -273,6 +273,10 @@ public final class InteractiveSnapshotExtractor {
         return view;
     }
 
+    static String stepName(final PhaseType phase) {
+        return normalizeStep(SnapshotExtractor.phaseToRustName(phase));
+    }
+
     static Map<String, Object> checkpointView(
             final Game game,
             final int checkpointId,
@@ -283,7 +287,7 @@ public final class InteractiveSnapshotExtractor {
         final Map<String, Object> view = new LinkedHashMap<>();
         view.put("checkpointId", checkpointId);
         view.put("turn", turn);
-        view.put("step", normalizeStep(SnapshotExtractor.phaseToRustName(phase)));
+        view.put("step", stepName(phase));
         view.put("activePlayerId", "player-" + SnapshotExtractor.playerIndex(game, activePlayer));
         return view;
     }
@@ -514,7 +518,7 @@ public final class InteractiveSnapshotExtractor {
     }
 
     /** Forge's per-viewer visibility oracle; null viewer = spectator (public info only). */
-    private static boolean shownTo(final Card card, final Player viewerPlayer) {
+    static boolean shownTo(final Card card, final Player viewerPlayer) {
         if (viewerPlayer != null) {
             return card.getView().canBeShownTo(viewerPlayer.getView());
         }
@@ -772,6 +776,19 @@ public final class InteractiveSnapshotExtractor {
         return dto;
     }
 
+    static CardIdentity cardIdentity(final Card card) {
+        final Card face = card.isImmutable() && card.getEffectSource() != null ? card.getEffectSource() : card;
+        final IPaperCard paper = face.getPaperCard();
+        final String name = paper != null && (face.isFaceDown() || face.getName().isEmpty())
+                ? paper.getName() : face.getName();
+        return new CardIdentity(
+                normalizeCardName(name),
+                paper != null ? paper.getEdition() : face.getSetCode(),
+                paper != null ? paper.getCollectorNumber() : "",
+                face.isToken(),
+                tokenScript(face, paper));
+    }
+
     private static CardDto toCard(
             final Game game,
             final Card card,
@@ -783,16 +800,7 @@ public final class InteractiveSnapshotExtractor {
         final CardDto dto = new CardDto();
         dto.id = SnapshotExtractor.javaCardId(card);
         dto.zone = card.getZone() == null ? null : cardZoneKind(card.getZone().getZoneType());
-        final Card face = card.isImmutable() && card.getEffectSource() != null ? card.getEffectSource() : card;
-        final IPaperCard paper = face.getPaperCard();
-        final String name = paper != null && (face.isFaceDown() || face.getName().isEmpty())
-                ? paper.getName() : face.getName();
-        dto.identity = new CardIdentity(
-                normalizeCardName(name),
-                paper != null ? paper.getEdition() : face.getSetCode(),
-                paper != null ? paper.getCollectorNumber() : "",
-                face.isToken(),
-                tokenScript(face, paper));
+        dto.identity = cardIdentity(card);
         dto.color = colorString(card.getColor());
         dto.manaCost = card.getManaCost() == null ? "" : card.getManaCost().toString();
         dto.cmc = card.getCMC();

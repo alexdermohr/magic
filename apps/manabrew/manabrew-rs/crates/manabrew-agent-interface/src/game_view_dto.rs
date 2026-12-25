@@ -1155,6 +1155,7 @@ impl GameViewDtoExt for GameViewDto {
             day_time: day_time_of(game),
             active_plane_names: (!active_plane_names.is_empty()).then_some(active_plane_names),
             checkpoints: Vec::new(),
+            chronicle: Vec::new(),
             restore_vote: None,
             snapshot_recording: false,
             decision_history: None,

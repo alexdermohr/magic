@@ -11,7 +11,7 @@ Deep subsystem docs split out of this file:
 ## Layout
 
 - `GameBoard.tsx`, `views/Game.tsx`: Top-level board composition.
-- `panels/`: Player inspection, mana pool, Journal (`gameView.checkpoints`), combo recorder controls (`MiddleBarDock`, `RepeatProgress`), and `GameChat`. No action log (`game:log` raises opponent-action toasts only). Stack renders in Pixi (`@/pixi/stack/StackLayer`).
+- `panels/`: Player inspection, mana pool, the game Log (`gameView.chronicle`, `ChroniclePanel`), Journal (`gameView.checkpoints`), combo recorder controls (`MiddleBarDock`, `RepeatProgress`), and `GameChat`. `game:log` raises opponent-action toasts only and does not feed the Log. Stack renders in Pixi (`@/pixi/stack/StackLayer`).
 - `zones/`: Small React overlays (`LibraryZoneTile`, `ManaAbilityTapButton`, `HandCardActions`). Battlefield and hand render in Pixi (`@/pixi/BoardCanvas`).
 - `modals/`: Non-engine dialogs built on `Modal`.
 - `@/pixi/prompts/`: Native Pixi engine prompts, action cluster, game-over surface, keyboard/drag handling, dice feedback.

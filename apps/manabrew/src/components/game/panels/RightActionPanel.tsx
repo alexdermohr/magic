@@ -2,11 +2,13 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useGameUIStore } from "@/stores/useGameUIStore";
 import { useIsMobileGame } from "@/hooks/useBreakpoints";
-import { History, PanelRightClose } from "lucide-react";
+import { History, PanelRightClose, ScrollText } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import type { RightActionPanelProps } from "../game.types";
 import { TAB_BUTTON_BASE, TAB_ACTIVE, TAB_INACTIVE } from "../game.styles";
 import { CheckpointsPanel } from "./CheckpointsPanel";
+import { ChroniclePanel } from "./ChroniclePanel";
+import { chronicleLength } from "./chroniclePanel.utils";
 import { GameChat, GameChatButton } from "./GameChat";
 import { MatchmakingStatus } from "@/components/lobby/MatchmakingStatus";
 import { useServerStore } from "@/stores/useServerStore";
@@ -18,6 +20,9 @@ export function RightActionPanel({
   onToggleCollapse: rawToggle,
   resolvePlayerName,
   resolvePlayerColor,
+  chronicle,
+  onInspectCard,
+  inspecting,
   checkpoints,
   decisionHistory,
   canRequestRestore,
@@ -33,7 +38,7 @@ export function RightActionPanel({
   const activeTab =
     (storedActiveTab === "dev" && !import.meta.env.DEV) ||
     (storedActiveTab === "chat" && !chatEnabled)
-      ? "journal"
+      ? "log"
       : storedActiveTab;
   const setActiveTab = useGameUIStore((s) => s.setRightPanelTab);
   const chatButton = chatEnabled ? (
@@ -67,6 +72,21 @@ export function RightActionPanel({
       <div className="absolute right-[calc(0.75rem+var(--safe-area-inset-right))] top-[calc(0.75rem+var(--safe-area-inset-top))] z-50 flex items-center gap-2">
         <MatchmakingStatus />
         {chatButton}
+        {chronicleLength(chronicle) > 0 && (
+          <Button
+            variant="outline"
+            size={mobile ? "icon" : "default"}
+            className="touch:min-h-11 touch:min-w-11 rounded-full shadow-lg"
+            aria-label="Open game log"
+            onClick={() => {
+              setActiveTab("log");
+              rawToggle();
+            }}
+          >
+            <ScrollText className="h-4 w-4 text-primary" />
+            {!mobile && `Log`}
+          </Button>
+        )}
         {!mobile && checkpoints.length > 0 && (
           <button
             type="button"
@@ -92,7 +112,7 @@ export function RightActionPanel({
     <aside
       ref={panelRef}
       aria-label={
-        activeTab === "chat" ? "Chat" : activeTab === "journal" ? "Journal" : "Developer tools"
+        { log: "Game log", journal: "Journal", chat: "Chat", dev: "Developer tools" }[activeTab]
       }
       className={cn(
         "absolute right-[calc(0.375rem+var(--safe-area-inset-right))] top-[calc(0.375rem+var(--safe-area-inset-top))] bottom-[calc(0.375rem+var(--safe-area-inset-bottom))] z-[9001] rounded-lg bg-card/95 backdrop-blur-sm transition-[width,background-color,border-color] overflow-visible border border-border/70 shadow-[0_20px_60px_rgba(0,0,0,0.45)]",
@@ -101,11 +121,18 @@ export function RightActionPanel({
           : activeTab === "dev"
             ? "w-[calc(100vw_-_0.75rem_-_var(--safe-area-inset-left)_-_var(--safe-area-inset-right))] sm:w-[38rem]"
             : "w-80",
+        mobile && inspecting && "invisible",
       )}
     >
       <div className="h-full min-h-0 p-3 flex flex-col gap-3 overflow-y-auto">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <button
+              className={cn(TAB_BUTTON_BASE, activeTab === "log" ? TAB_ACTIVE : TAB_INACTIVE)}
+              onClick={() => setActiveTab("log")}
+            >
+              Log
+            </button>
             <button
               className={cn(TAB_BUTTON_BASE, activeTab === "journal" ? TAB_ACTIVE : TAB_INACTIVE)}
               onClick={() => setActiveTab("journal")}
@@ -135,7 +162,14 @@ export function RightActionPanel({
           </div>
         </div>
 
-        {activeTab === "journal" ? (
+        {activeTab === "log" ? (
+          <ChroniclePanel
+            chronicle={chronicle}
+            onInspectCard={onInspectCard}
+            resolvePlayerName={resolvePlayerName}
+            resolvePlayerColor={resolvePlayerColor}
+          />
+        ) : activeTab === "journal" ? (
           <CheckpointsPanel
             checkpoints={checkpoints}
             decisionHistory={decisionHistory}

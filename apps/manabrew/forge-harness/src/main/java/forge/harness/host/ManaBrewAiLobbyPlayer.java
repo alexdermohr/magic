@@ -101,7 +101,7 @@ public final class ManaBrewAiLobbyPlayer extends LobbyPlayerAi {
         private JsonObject teacherObservation() {
             final Player player = getPlayer();
             final int seat = SnapshotExtractor.playerIndex(player.getGame(), player);
-            final JsonObject view = JsonParser.parseString(session.snapshotJson(seat)).getAsJsonObject();
+            final JsonObject view = JsonParser.parseString(session.boardJson(seat)).getAsJsonObject();
             // Build the visible-id allowlist from the same seat-redacted state.
             // Do not export the AI's opponent hands, library, or private targets.
             final Set<String> visible = new HashSet<>();

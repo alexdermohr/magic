@@ -68,6 +68,9 @@ node seat-client.mjs answer PROMPT_ID '{"type":"act","actionId":"…"}'
   prompt ends the call within milliseconds.
 - `answer` waits for the next decision of this seat and returns it, so one call per decision is
   enough. `--wait` (default 20 s) counts from sending the answer. `--brief` omits the board.
+- `log` in both replies lists what happened in public since the previous reply, so the operator sees
+  the turns that fast bots and `auto` played meanwhile. It keeps the newest 60 entries and counts
+  the rest as `omitted`; `log --since ENTRY` prints them, and `log` alone the whole game.
 - Keep both below the limit of the caller. Grabowski's `terminal_run` ends every command after 30 s.
 - Mana: `{"type":"pay","auto":true}` taps lands into the pool, the next `pay` spends the pool. The
   form in `prompt.answer` is always the one that applies. `noEffect` means that the engine returned
@@ -180,8 +183,8 @@ in the web client. `record` prints wins, losses and the latest ranked games. See
 
 Only what the relay addresses to this seat: public zones, its own hand and its own decisions. Hidden
 cards appear as counts. The client discards messages for other seats unread and counts them as
-`misdelivered`, and does not print the deck lists in `GameStarted`, the game log or checkpoints. It
-never joins as an observer.
+`misdelivered`, and does not print the deck lists in `GameStarted` or checkpoints. The game log holds
+public events only and is the same for every seat. The client never joins as an observer.
 
 ## Reconnecting
 
