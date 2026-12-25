@@ -485,6 +485,9 @@ public final class ManaBrewInteractiveSession {
         return decisionJournal != null;
     }
 
+    // The host retries on this text, so a long bot turn does not end the game.
+    private static final String SNAPSHOT_PENDING = "snapshot pending: ";
+    private CompletableFuture<String> pendingBoundary;
     private static final String NO_LIVE_JOURNAL = "replay snapshots require a live threaded journal session";
 
     public String exportReplaySnapshot(final String history) {
@@ -505,12 +508,16 @@ public final class ManaBrewInteractiveSession {
     }
 
     private String awaitSnapshotRequest(final String history) {
-        final var result = new CompletableFuture<String>();
-        actions.offer(new QueuedAction(null, history == null ? null : JsonParser.parseString(history).getAsJsonObject(), result));
+        final boolean retry = history == null && pendingBoundary != null;
+        final var result = retry ? pendingBoundary : new CompletableFuture<String>();
+        pendingBoundary = null;
+        if (!retry) {
+            actions.offer(new QueuedAction(null, history == null ? null : JsonParser.parseString(history).getAsJsonObject(), result));
+        }
         try {
             // The last human can concede without another prompt to service the queued snapshot.
             final Object outcome = CompletableFuture.anyOf(result, executionFinished)
-                    .get(30, java.util.concurrent.TimeUnit.SECONDS);
+                    .get(history == null ? 30 : GameCheckpoint.STEP_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
             if (outcome instanceof String snapshot) {
                 return snapshot;
             }
@@ -521,9 +528,19 @@ public final class ManaBrewInteractiveSession {
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("snapshot interrupted", error);
-        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException error) {
+        } catch (java.util.concurrent.TimeoutException error) {
+            pendingBoundary = history == null ? result : null;
+            throw new IllegalStateException(SNAPSHOT_PENDING + gameThreadFrames(), error);
+        } catch (java.util.concurrent.ExecutionException error) {
             throw new IllegalStateException("snapshot failed: " + error.getMessage(), error);
         }
+    }
+
+    // Class and method names only, so the host log never carries card data.
+    private String gameThreadFrames() {
+        return java.util.Arrays.stream(gameThread.getStackTrace()).limit(40)
+                .map(frame -> frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber())
+                .collect(java.util.stream.Collectors.joining(" < "));
     }
 
     JsonObject replayVerification() {

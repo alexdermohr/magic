@@ -432,6 +432,14 @@ budget checks and the release acceptance are complete. Retained failed-game
 journals contain private game data and require private storage and explicit
 retention. Use an isolated directory and account for retained logs.
 
+After every committed action the host waits for the game thread to reach its
+next prompt. A bot turn or a large token effect can take longer than one RPC:
+the engine then answers "snapshot pending" after 30 seconds with the game
+thread's class and method names, keeps the request queued, and the host logs it
+and asks again, for at most 5 minutes per decision. Until December 2026 that
+first 30-second wait ended the game with "snapshot failed: null" (issue #187).
+Reconstruction allows the same 5 minutes per decision within its total deadline.
+
 The private exportReplayBoundary RPC uses the existing game-thread boundary
 capture and exact artifact identity without transferring the history. The
 host validates its sequence and appends the compact witness. Full snapshot

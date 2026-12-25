@@ -24,7 +24,8 @@ import java.util.HexFormat;
 import java.util.Map;
 
 final class GameCheckpoint {
-    private static final long STEP_TIMEOUT_NANOS = 30_000_000_000L;
+    // One committed decision may cover a long bot turn; the restore RPC has its own total deadline.
+    static final long STEP_TIMEOUT_SECONDS = 300;
 
     private GameCheckpoint() {}
 
@@ -134,7 +135,7 @@ final class GameCheckpoint {
                     requireEqual(entry.get("verification"), before.get("verification"), "state/RNG", sequence);
                 }
                 adapter.submitAction(sessionId, entry.get("action").toString());
-                final long deadline = System.nanoTime() + STEP_TIMEOUT_NANOS;
+                final long deadline = System.nanoTime() + STEP_TIMEOUT_SECONDS * 1_000_000_000L;
                 JsonObject batch;
                 while (true) {
                     final String raw = adapter.readDecisionJournal(sessionId);
