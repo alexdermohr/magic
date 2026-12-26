@@ -2,7 +2,6 @@ package forge.harness.common;
 
 import forge.ai.AiPlayDecision;
 import forge.ai.PlayerControllerAi;
-import forge.ai.ability.TokenAi;
 import forge.game.Game;
 import forge.game.ability.AbilityUtils;
 import forge.game.card.Card;
@@ -61,7 +60,7 @@ public final class TokenFloodProbe {
         for (final String doubler : new String[] {null, "Doubling Season"}) {
             final int tokens = fill(doubler);
             System.out.println("TOKEN_FLOOD doubler=" + doubler + " tokens=" + tokens);
-            EtbReplacementProbe.require(tokens > 15 && tokens <= TokenAi.ENOUGH_TOKENS, "stopped at " + tokens);
+            EtbReplacementProbe.require(tokens > 15 && tokens <= 60, "stopped at " + tokens);
         }
         System.exit(0);
     }
