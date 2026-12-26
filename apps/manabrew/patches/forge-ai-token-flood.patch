@@ -16,7 +16,7 @@ index 80f89a2..7285501 100644
      };
  
 +    /** Enough to win with; every further token makes each later decision slower, a doubled board quadratically so. */
-+    public static final int ENOUGH_TOKENS = 200;
++    public static final int ENOUGH_TOKENS = 60;
 +
 +    private static boolean wouldFloodBoard(final Player ai, final SpellAbility sa) {
 +        long made = AbilityUtils.calculateAmount(sa.getHostCard(), sa.getParamOrDefault("TokenAmount", "1"), sa);

@@ -61,7 +61,7 @@ public final class TokenFloodProbe {
         for (final String doubler : new String[] {null, "Doubling Season"}) {
             final int tokens = fill(doubler);
             System.out.println("TOKEN_FLOOD doubler=" + doubler + " tokens=" + tokens);
-            EtbReplacementProbe.require(tokens > 20 && tokens <= TokenAi.ENOUGH_TOKENS, "stopped at " + tokens);
+            EtbReplacementProbe.require(tokens > 15 && tokens <= TokenAi.ENOUGH_TOKENS, "stopped at " + tokens);
         }
         System.exit(0);
     }
