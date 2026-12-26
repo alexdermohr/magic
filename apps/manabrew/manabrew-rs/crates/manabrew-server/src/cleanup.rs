@@ -893,6 +893,10 @@ mod lobby_seat_tests {
     use super::*;
     use crate::protocol::{EngineKind, GameFormat, PROTOCOL_VERSION};
 
+    const HOST: &str = "00000000-0000-4000-8000-000000000001";
+    const ALEX: &str = "00000000-0000-4000-8000-000000000002";
+    const DOT: &str = "00000000-0000-4000-8000-000000000003";
+
     fn connect(state: &Arc<ServerState>, name: &str) {
         let (sender, _) = tokio::sync::mpsc::unbounded_channel();
         let player = crate::state::ConnectedPlayer {
@@ -905,8 +909,8 @@ mod lobby_seat_tests {
             generation: 0,
             last_seen: Instant::now(),
             disconnected_at: None,
-            is_service: name == "nodehost",
-            identity: vec![],
+            is_service: name == HOST,
+            identity: vec![crate::identity::SessionIdentity::Device("a".repeat(64))],
             name_verified: false,
             qualification: None,
             avatar_url: None,
@@ -919,12 +923,16 @@ mod lobby_seat_tests {
         state.players.insert(name.into(), player);
     }
 
-    fn table(players: &[&str]) -> (Arc<ServerState>, String) {
+    fn state() -> ServerState {
         let analytics = crate::analytics::AnalyticsHandle::disabled();
-        let state = Arc::new(ServerState::new("fixture".into(), 4, None, analytics, None, None));
-        connect(&state, "nodehost");
+        ServerState::new("fixture".into(), 4, None, analytics, None, None)
+    }
+
+    fn table(state: ServerState, players: &[&str]) -> (Arc<ServerState>, String) {
+        let state = Arc::new(state);
+        connect(&state, HOST);
         let (info, _) = lobby::create_room_sync(
-            &state, "nodehost", "Table".into(), 4, GameFormat::Commander, PROTOCOL_VERSION,
+            &state, HOST, "Table".into(), 4, GameFormat::Commander, PROTOCOL_VERSION,
             true, EngineKind::Forge, None, None, None, None, Some(90), None, None,
         )
         .unwrap();
@@ -937,46 +945,51 @@ mod lobby_seat_tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_game_started_without_a_player_grants_the_whole_reconnect_window() {
-        let (state, room_id) = table(&["alexplayer", "dotplayer"]);
+        use std::os::unix::fs::DirBuilderExt;
+        let root = std::env::temp_dir().join(format!("relay-lobby-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let (state, room_id) = table(state().with_recovery_store(root.clone()).unwrap(), &[ALEX, DOT]);
         for seat in &mut state.rooms.get_mut(&room_id).unwrap().players {
             seat.ready = true;
             seat.selected_deck_name = Some("deck".into());
             seat.selected_deck = Some(Default::default());
         }
-        mark_disconnected(&state, "alexplayer", 0);
+        mark_disconnected(&state, ALEX, 0);
         tokio::time::sleep(Duration::from_secs(120)).await;
         let long_ago = Instant::now().checked_sub(Duration::from_secs(120));
-        state.players.get_mut("alexplayer").unwrap().disconnected_at = long_ago;
+        state.players.get_mut(ALEX).unwrap().disconnected_at = long_ago;
 
-        state.rooms.get_mut(&room_id).unwrap().players[1].ready = false;
-        lobby::start_game_sync(&state, "dotplayer", None).unwrap_err();
-        assert_eq!(state.players.get("alexplayer").unwrap().disconnected_at, long_ago);
-        state.rooms.get_mut(&room_id).unwrap().players[1].ready = true;
+        let unresolved = root.join(format!("{room_id}.json"));
+        std::fs::write(&unresolved, "").unwrap();
+        assert!(lobby::start_game_sync(&state, DOT, None).is_err());
+        assert_eq!(state.players.get(ALEX).unwrap().disconnected_at, long_ago);
+        std::fs::remove_file(&unresolved).unwrap();
 
-        lobby::start_game_sync(&state, "dotplayer", None).unwrap();
-        let away = state.players.get("alexplayer").unwrap().disconnected_at.unwrap().elapsed();
+        lobby::start_game_sync(&state, DOT, None).unwrap();
+        let away = state.players.get(ALEX).unwrap().disconnected_at.unwrap().elapsed();
         assert!(away < Duration::from_secs(60), "absence counts from the start: {away:?}");
         let seats = || state.rooms.get(&room_id).unwrap().players.len();
         tokio::time::sleep(Duration::from_secs(85)).await;
         assert_eq!(seats(), 2);
         tokio::time::sleep(Duration::from_secs(15)).await;
         assert_eq!(seats(), 1, "the reconnect window is over");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_held_lobby_seat_is_freed_only_after_its_own_absence() {
-        let (state, room_id) = table(&["alexplayer"]);
+        let (state, room_id) = table(state(), &[ALEX]);
         let seats = || state.rooms.get(&room_id).unwrap().players.len();
 
-        mark_disconnected(&state, "alexplayer", 0);
+        mark_disconnected(&state, ALEX, 0);
         tokio::time::sleep(LOBBY_DISCONNECTED_GRACE - Duration::from_secs(10)).await;
         assert_eq!(seats(), 1);
         {
-            let mut player = state.players.get_mut("alexplayer").unwrap();
+            let mut player = state.players.get_mut(ALEX).unwrap();
             player.connected = true;
             player.disconnected_at = None;
         }
-        mark_disconnected(&state, "alexplayer", 0);
+        mark_disconnected(&state, ALEX, 0);
         tokio::time::sleep(Duration::from_secs(60)).await;
         assert_eq!(seats(), 1, "the first deadline is void");
         assert_eq!(state.rooms.get(&room_id).unwrap().format, GameFormat::Commander);
@@ -984,6 +997,6 @@ mod lobby_seat_tests {
         tokio::time::sleep(LOBBY_DISCONNECTED_GRACE).await;
         assert_eq!(seats(), 0);
         assert_eq!(state.rooms.get(&room_id).unwrap().format, GameFormat::Any);
-        assert!(!state.players.contains_key("alexplayer"));
+        assert!(!state.players.contains_key(ALEX));
     }
 }
