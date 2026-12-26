@@ -948,6 +948,11 @@ mod lobby_seat_tests {
         let long_ago = Instant::now().checked_sub(Duration::from_secs(120));
         state.players.get_mut("alexplayer").unwrap().disconnected_at = long_ago;
 
+        state.rooms.get_mut(&room_id).unwrap().players[1].ready = false;
+        lobby::start_game_sync(&state, "dotplayer", None).unwrap_err();
+        assert_eq!(state.players.get("alexplayer").unwrap().disconnected_at, long_ago);
+        state.rooms.get_mut(&room_id).unwrap().players[1].ready = true;
+
         lobby::start_game_sync(&state, "dotplayer", None).unwrap();
         let away = state.players.get("alexplayer").unwrap().disconnected_at.unwrap().elapsed();
         assert!(away < Duration::from_secs(60), "absence counts from the start: {away:?}");
