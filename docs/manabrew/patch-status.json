@@ -4,6 +4,7 @@
   "forge-ai-commander-pressure.patch": {"status": "unclassified", "note": "Forge AI behaviour; decide after paired-seed measurement."},
   "forge-ai-counter-rival.patch": {"status": "upstream-candidate", "note": "Multiplayer: no counterspell for a rival that is not behind the caster."},
   "forge-ai-forced-attacks.patch": {"status": "unclassified", "note": "Forge AI behaviour."},
+  "forge-ai-token-flood.patch": {"status": "upstream-candidate", "note": "AI stops making tokens once it has enough to win."},
   "forge-card-property-fastpath.patch": {"status": "unclassified", "note": "Performance; candidate if upstream Forge accepts it."},
   "forge-devotion-layer.patch": {"status": "upstream-candidate", "note": "Rules correction."},
   "forge-inert-immediate-guard.patch": {"status": "upstream-candidate", "note": "Rules correction."},

@@ -289,7 +289,9 @@ a cold host cannot yet reconstruct a partial original roster. In the latter
 case it archives its journal, aborts the orphan and opens a fresh table.
 Identity mismatches, ambiguous rejection, transport
 errors and malformed final records do not authorize retirement. Archived
-journals still count against the existing bounded evidence capacity.
+journals still count against the existing bounded evidence capacity; a
+dedicated host drops its oldest one to start a new game. They do not defer
+activation, the live `retained.journal` does.
 The host cannot recreate a missing engine journal from relay metadata; the
 interrupted game is aborted, not falsely resumed.
 
@@ -326,7 +328,7 @@ the manifest-bound runtime-configured distribution. The artifact-local
 qualification record binds the tested inputs. Transfer uses immutable
 image/release identities; the existing Commonserver rollout lock and
 activator own the switch. Source or deployment drift, connected seats,
-retained rooms, journals or authority defer activation. Unknown shared or
+retained rooms, live journals or authority defer activation. Unknown shared or
 relay/protocol changes require separate compatibility qualification and
 must not silently replace the durable relay.
 

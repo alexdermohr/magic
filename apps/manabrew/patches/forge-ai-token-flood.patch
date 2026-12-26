@@ -1,0 +1,46 @@
+diff --git a/forge-ai/src/main/java/forge/ai/ability/TokenAi.java b/forge-ai/src/main/java/forge/ai/ability/TokenAi.java
+index 80f89a2..7285501 100644
+--- a/forge-ai/src/main/java/forge/ai/ability/TokenAi.java
++++ b/forge-ai/src/main/java/forge/ai/ability/TokenAi.java
+@@ -26,6 +26,8 @@ import forge.game.player.Player;
+ import forge.game.player.PlayerActionConfirmMode;
+ import forge.game.player.PlayerCollection;
+ import forge.game.player.PlayerPredicates;
++import forge.game.replacement.ReplacementEffect;
++import forge.game.replacement.ReplacementType;
+ import forge.game.spellability.SpellAbility;
+ import forge.game.spellability.TargetRestrictions;
+ import forge.game.zone.ZoneType;
+@@ -45,6 +47,21 @@ public class TokenAi extends SpellAbilityAi {
+         "AITgts",
+     };
+ 
++    /** Enough to win with; every further token makes each later decision slower, a doubled board quadratically so. */
++    public static final int ENOUGH_TOKENS = 200;
++
++    private static boolean wouldFloodBoard(final Player ai, final SpellAbility sa) {
++        long made = AbilityUtils.calculateAmount(sa.getHostCard(), sa.getParamOrDefault("TokenAmount", "1"), sa);
++        long tokens = 0;
++        for (final Card c : ai.getCardsIn(ZoneType.Battlefield)) {
++            tokens += c.isToken() ? 1 : 0;
++            for (final ReplacementEffect re : c.getReplacementEffects()) {
++                made *= re.getMode() == ReplacementType.CreateToken && made <= ENOUGH_TOKENS ? 2 : 1;
++            }
++        }
++        return made > 0 && tokens + made > ENOUGH_TOKENS;
++    }
++
+     @Override
+     protected boolean checkPhaseRestrictions(final Player ai, final SpellAbility sa, final PhaseHandler ph) {
+         final Card source = sa.getHostCard();
+@@ -145,6 +162,10 @@ public class TokenAi extends SpellAbilityAi {
+             return discardFattyForReanimation(ai, sa);
+         }
+ 
++        if (wouldFloodBoard(ai, sa)) {
++            return new AiAbilityDecision(0, AiPlayDecision.CantPlayAi);
++        }
++
+         Card actualToken = spawnToken(ai, sa);
+ 
+         // Don't kill AIs Legendary tokens

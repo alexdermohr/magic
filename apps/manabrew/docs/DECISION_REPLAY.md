@@ -410,8 +410,9 @@ inside the same game loop. Old prompt IDs are fenced; an uncommitted input is
 never automatically retried. There is at most one recovery attempt per
 committed sequence. Explicit leave and game completion remove the journal;
 failed recovery preserves it. Logs are limited to 64 MiB and 50,000 entries.
-Use one private directory per single-game node; creation refuses a fifth
-journal file without erasing any previous failed-game evidence. This bounds
+Use one private directory per single-game node. A host bound to a durable
+relay owns its directory and drops the oldest retired journal to make room for
+a fifth; any other host refuses it without erasing failed-game evidence. This bounds
 journal storage to 256 MiB per dedicated node, excluding unrelated files.
 
 If the directory is unavailable at game start, or a capacity or write/fsync
