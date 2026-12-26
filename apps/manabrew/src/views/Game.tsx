@@ -67,7 +67,7 @@ import { HAND_CARD_BASE } from "@/components/game/game.styles";
 import { ACTION_DRAWER_BUMP_EVENT, ZONE_TILE_KEY } from "@/components/game/game.constants";
 import { useHandScale } from "@/hooks/useHandScale";
 import { useFlashQueue } from "@/hooks/useFlashQueue";
-import { useHandDrag, type HandDragStart } from "@/hooks/useHandDrag";
+import { useHandDrag, type HandCardTap, type HandDragStart } from "@/hooks/useHandDrag";
 import { useIsMobileGame } from "@/hooks/useBreakpoints";
 import { useCardPreview } from "@/hooks/useCardPreview";
 import { useGamePreviewFlip } from "@/hooks/useGamePreviewFlip";
@@ -112,6 +112,7 @@ import {
   relayAvatarUrl,
   gameRound,
   opponentsInTurnOrder,
+  isLandPlay,
 } from "@/components/game/game.utils";
 import { createPortal } from "react-dom";
 import { Card } from "@/components/game/Card";
@@ -752,8 +753,11 @@ export default function Game({ exitTo }: GameProps = {}) {
   const handleHandCardInspect = (card: CardDto, e: { clientX: number; clientY: number }) => {
     preview.showSticky(card, e.clientX, e.clientY);
   };
-  const handleHandCardTap = (card: CardDto, e: { clientX: number; clientY: number }) => {
-    if (playableIds.has(card.id)) {
+  const handleHandCardTap = (card: CardDto, e: HandCardTap) => {
+    // Touch has no hover preview, and a land drop cannot be cancelled.
+    const inspectFirst =
+      e.pointerType !== "mouse" && getCardActions(card).some((action) => isLandPlay(card, action));
+    if (playableIds.has(card.id) && !inspectFirst) {
       handleHandCardAction(card, e);
       return;
     }
