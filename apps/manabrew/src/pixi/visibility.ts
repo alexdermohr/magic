@@ -56,8 +56,8 @@ export function observeBoard(read: () => string): () => void {
 export function boardDiagnostics(): string {
   try {
     return readBoard?.() ?? "Board unavailable";
-  } catch {
-    return "Board diagnostics unavailable";
+  } catch (error) {
+    return `Board diagnostics unavailable: ${String(error)}`;
   }
 }
 

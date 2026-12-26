@@ -72,33 +72,47 @@ export function cardRasterStats(cachedSources?: ReadonlySet<CardRaster>) {
   };
 }
 
-/** Card faces are opaque in the middle, so a clear centre pixel means the image was lost. */
-export function isBlankCardImage(
-  source: CanvasImageSource,
-  width: number,
-  height: number,
-): boolean {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1;
-  const context = canvas.getContext("2d");
-  if (!context) return false;
-  context.drawImage(source, width >> 1, height >> 1, 1, 1, 0, 0, 1, 1);
-  return context.getImageData(0, 0, 1, 1).data[3] === 0;
+export const BLANK_CARD_FACE = "Card face is blank";
+const PROBE = 4;
+
+export function isBlankCardImage(source: CanvasImageSource): boolean {
+  return countBlankCardImages([source]) > 0;
 }
 
-/** Reads every centre pixel back at once, since each readback waits for the GPU. */
-export function countBlankCardImages(images: readonly (ImageBitmap | HTMLCanvasElement)[]): number {
+/**
+ * A face without a single visible pixel was lost by the GPU process, and so was one
+ * that can no longer be drawn or read. All are read at once: each readback waits for the GPU.
+ */
+export function countBlankCardImages(images: readonly CanvasImageSource[]): number {
   if (images.length === 0) return 0;
-  const canvas = document.createElement("canvas");
-  canvas.width = images.length;
-  canvas.height = 1;
-  const context = canvas.getContext("2d");
+  const width = images.length * PROBE;
+  const canvas =
+    typeof document === "undefined"
+      ? new OffscreenCanvas(width, PROBE)
+      : Object.assign(document.createElement("canvas"), { width, height: PROBE });
+  const context = canvas.getContext("2d") as
+    | CanvasRenderingContext2D
+    | OffscreenCanvasRenderingContext2D
+    | null;
   if (!context) return 0;
-  images.forEach((image, x) =>
-    context.drawImage(image, image.width >> 1, image.height >> 1, 1, 1, x, 0, 1, 1),
-  );
-  const { data } = context.getImageData(0, 0, images.length, 1);
-  return images.filter((_, x) => data[x * 4 + 3] === 0).length;
+  try {
+    images.forEach((image, index) => {
+      try {
+        context.drawImage(image, index * PROBE, 0, PROBE, PROBE);
+      } catch {
+        // A closed image stays blank.
+      }
+    });
+    const { data } = context.getImageData(0, 0, width, PROBE);
+    const visible = new Set<number>();
+    for (let pixel = 0; pixel < width * PROBE; pixel++)
+      if (data[pixel * 4 + 3] !== 0) visible.add(Math.floor((pixel % width) / PROBE));
+    return images.length - visible.size;
+  } catch {
+    return images.length;
+  } finally {
+    canvas.width = 0;
+  }
 }
 
 export const CARD_RENDER_TIER_WIDTH = { table: 244, native: 488, inspect: 732 } as const;

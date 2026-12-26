@@ -1,7 +1,7 @@
 import { CanvasSource, ImageSource, Texture } from "pixi.js";
 import type { Rectangle } from "pixi.js";
 import { cardRasterRebuilder, discardRenderedCards } from "@/lib/cardRenderer";
-import { isBlankCardImage, releaseCardRaster, retainCardRaster } from "@/lib/cardRenderTypes";
+import { countBlankCardImages, releaseCardRaster, retainCardRaster } from "@/lib/cardRenderTypes";
 import type { CardRaster } from "@/lib/cardRenderTypes";
 import { notifyCardTextureRefresh } from "./visibility";
 import { getCardArtWindows, type CardArtWindow } from "@/lib/cardRenderGeometry";
@@ -74,8 +74,9 @@ export async function refreshGeneratedCardTextures(): Promise<void> {
   const generation = ++refreshGeneration;
   discardRenderedCards();
   for (const entry of liveSources) {
-    const raster = await cardRasterRebuilder(entry.raster)?.().catch(() => {
+    const raster = await cardRasterRebuilder(entry.raster)?.().catch((error: Error) => {
       refreshFailed++;
+      if (generation === refreshGeneration) entry.source.emit("error", error);
       return undefined;
     });
     if (!raster) continue;
@@ -94,9 +95,7 @@ export function generatedCardHealth() {
   const faces = [...liveSources].filter(({ raster }) => cardRasterRebuilder(raster));
   return {
     composed: faces.length,
-    composedBlank: faces.filter(({ raster }) =>
-      isBlankCardImage(raster, raster.width, raster.height),
-    ).length,
+    composedBlank: countBlankCardImages(faces.map(({ raster }) => raster)),
     composedRefreshed: refreshed,
     composedRefreshFailed: refreshFailed,
   };
