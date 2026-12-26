@@ -161,8 +161,8 @@ impl Record {
             expires_at: now() + i64::from(room.reconnect_timeout_s) + HEARTBEAT_MARGIN };
         // A lobby seat is held for a while, so a game can start without its player.
         for seat in &room.players {
-            if let Some(gone) = state.players.get(&seat.player_id)?.disconnected_at {
-                record.disconnect_owner_at(&seat.player_id, now() - gone.elapsed().as_secs() as i64).ok()?;
+            if state.players.get(&seat.player_id)?.disconnected_at.is_some() {
+                record.disconnect_owner_at(&seat.player_id, now()).ok()?;
             }
         }
         record.validate().ok()?;

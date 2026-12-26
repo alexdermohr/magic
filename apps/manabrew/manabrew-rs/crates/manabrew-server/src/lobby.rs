@@ -1136,7 +1136,7 @@ pub fn start_game_sync(
             .ok_or(ServerError::NotInRoom)?
     };
 
-    let started = {
+    let (started, away) = {
         let mut room = state
             .rooms
             .get_mut(&room_id)
@@ -1172,8 +1172,18 @@ pub fn start_game_sync(
             return Err(ServerError::DeckNotSelected);
         }
 
-        launch_game(state, &mut room)?
+        let started = launch_game(state, &mut room)?;
+        let away: Vec<String> = room
+            .players
+            .iter()
+            .filter(|seat| !seat.connected)
+            .map(|seat| seat.player_id.clone())
+            .collect();
+        (started, away)
     };
+    for seat_player_id in away {
+        crate::cleanup::schedule_seat_forfeit(state.clone(), room_id.clone(), seat_player_id);
+    }
 
     Ok(started)
 }
@@ -1203,6 +1213,12 @@ fn launch_game(state: &ServerState, room: &mut Room) -> Result<StartedGame, Serv
         game_id.clone(), player_order.clone(), player_decks.clone(),
         room.human_player_usernames(), starting_life,
     );
+    // Players away from a held lobby seat get the whole in-game reconnect window.
+    for seat in room.players.iter().filter(|seat| !seat.connected) {
+        if let Some(mut player) = state.players.get_mut(&seat.player_id) {
+            player.disconnected_at = Some(std::time::Instant::now());
+        }
+    }
     // Commit relay authority before publishing GameStarted to any client.
     crate::recovery::retain_start(state, room, &replay)?;
     if let Err(error) = crate::ranked::start(state, room, &game_id) {

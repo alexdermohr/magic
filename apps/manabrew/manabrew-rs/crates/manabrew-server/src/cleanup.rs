@@ -683,8 +683,6 @@ fn schedule_lobby_release(state: Arc<ServerState>, room_id: String, player_id: S
                 .get(&room_id)
                 .is_some_and(|room| room.status == RoomStatus::Lobby);
             if !in_lobby {
-                // The game started without them: the in-game deadline applies.
-                schedule_seat_forfeit(state.clone(), room_id, player_id);
                 return;
             }
             leave_lobby(&state, &room_id, &player_id, &username);
@@ -921,19 +919,48 @@ mod lobby_seat_tests {
         state.players.insert(name.into(), player);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_held_lobby_seat_is_freed_only_after_its_own_absence() {
+    fn table(players: &[&str]) -> (Arc<ServerState>, String) {
         let analytics = crate::analytics::AnalyticsHandle::disabled();
         let state = Arc::new(ServerState::new("fixture".into(), 4, None, analytics, None, None));
         connect(&state, "nodehost");
-        connect(&state, "alexplayer");
         let (info, _) = lobby::create_room_sync(
             &state, "nodehost", "Table".into(), 4, GameFormat::Commander, PROTOCOL_VERSION,
             true, EngineKind::Forge, None, None, None, None, Some(90), None, None,
         )
         .unwrap();
-        let room_id = info.room_id;
-        lobby::join_room_sync(&state, "alexplayer", &room_id, false, false, None, None).unwrap();
+        for player in players {
+            connect(&state, player);
+            lobby::join_room_sync(&state, player, &info.room_id, false, false, None, None).unwrap();
+        }
+        (state, info.room_id)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_started_without_a_player_grants_the_whole_reconnect_window() {
+        let (state, room_id) = table(&["alexplayer", "dotplayer"]);
+        for seat in &mut state.rooms.get_mut(&room_id).unwrap().players {
+            seat.ready = true;
+            seat.selected_deck_name = Some("deck".into());
+            seat.selected_deck = Some(Default::default());
+        }
+        mark_disconnected(&state, "alexplayer", 0);
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(120));
+        state.players.get_mut("alexplayer").unwrap().disconnected_at = long_ago;
+
+        lobby::start_game_sync(&state, "dotplayer", None).unwrap();
+        let away = state.players.get("alexplayer").unwrap().disconnected_at.unwrap().elapsed();
+        assert!(away < Duration::from_secs(60), "absence counts from the start: {away:?}");
+        let seats = || state.rooms.get(&room_id).unwrap().players.len();
+        tokio::time::sleep(Duration::from_secs(85)).await;
+        assert_eq!(seats(), 2);
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(seats(), 1, "the reconnect window is over");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_held_lobby_seat_is_freed_only_after_its_own_absence() {
+        let (state, room_id) = table(&["alexplayer"]);
         let seats = || state.rooms.get(&room_id).unwrap().players.len();
 
         mark_disconnected(&state, "alexplayer", 0);
