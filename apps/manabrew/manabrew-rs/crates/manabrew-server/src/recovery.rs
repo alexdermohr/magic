@@ -43,7 +43,7 @@ impl Owner {
     fn capture(state: &ServerState, room_id: &str, player_id: &str, username: &str) -> Option<Self> {
         let p = state.players.get(player_id)?;
         if p.room_id.as_deref() != Some(room_id) || p.username != username
-            || p.identity.is_empty() || !p.connected
+            || p.identity.is_empty()
         { return None; }
         Some(Self { player_id: player_id.into(), username: username.into(),
             identity: p.identity.clone(), service: p.is_service, name_verified: p.name_verified,
@@ -148,7 +148,7 @@ impl Record {
             owner: Owner::capture(state, &room.room_id, &s.player_id, &s.username)?,
             seat_index: s.seat_index, is_bot: s.is_bot,
         })).collect::<Option<Vec<_>>>()?;
-        let record = Self { version: 2, room_id: room.room_id.clone(),
+        let mut record = Self { version: 2, room_id: room.room_id.clone(),
             room_name: room.room_name.clone(), protocol_version: room.protocol_version,
             resume_token: room.resume_token.clone(), host,
             max_players: room.max_players, format: room.format.clone(), official: room.official,
@@ -159,6 +159,12 @@ impl Record {
             game_id: replay.game_id.clone(),
             starting_life: replay.starting_life, seats, decks: replay.player_decks.clone(),
             expires_at: now() + i64::from(room.reconnect_timeout_s) + HEARTBEAT_MARGIN };
+        // A lobby seat is held for a while, so a game can start without its player.
+        for seat in &room.players {
+            if state.players.get(&seat.player_id)?.disconnected_at.is_some() {
+                record.disconnect_owner_at(&seat.player_id, now()).ok()?;
+            }
+        }
         record.validate().ok()?;
         Some(record)
     }

@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { TableSeatChip } from "@/components/lobby/TableSeatChip";
+import { seatedController } from "@/components/lobby/tables.utils";
 import { botAvatarUrls } from "@/lib/botAvatars";
 import { roomPlayerDisplayName } from "@/lib/username";
 import type { RoomPlayerInfo } from "@/types/server";
@@ -62,9 +63,7 @@ export function OpenTableSeats({
   backgroundUrl,
 }: OpenTableSeatsProps) {
   const controllerName =
-    players.find((player) => player.external)?.username ??
-    players.find((player) => !player.is_bot)?.username ??
-    players[0]?.username;
+    players.find((player) => player.external)?.username ?? seatedController(players)?.username;
   const botAvatars = botAvatarUrls(players);
   return (
     <div

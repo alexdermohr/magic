@@ -190,6 +190,52 @@ test("accepts every remaining card when fewer are left than required", () => {
   assert.ok(promptAction(prompt, { type: "chooseCardsDecision", chosenCardIds: ["a"] }));
 });
 
+test("only the player who runs the table seats server bots, one per deck", async () => {
+  const { seat, sent } = table();
+  const person = (username, connected) => ({ username, connected, is_bot: false });
+  const bot = (username) => ({ username, is_bot: true, ready: true, selected_deck_name: "Elves" });
+  const lobby = (players, format = "Commander") =>
+    seat.receive({
+      type: "RoomUpdate",
+      room: { room_id: "room", status: "Lobby", format, max_players: 4, players },
+    });
+  seat.decks = async () => [{ name: "Elves", commanders: [{ identity: { name: "Marwyn" } }] }];
+  const refused = (names, code) => assert.rejects(seat.setBots(names), { code });
+  lobby([person("Alex", true), person("Dot", true)]);
+  await refused(["Elves"], "notHost");
+  // Alex is away for a moment, so Dot runs the table.
+  const people = [person("Alex", false), person("Dot", true)];
+  lobby(people, "Any");
+  await refused(["Elves"], "formatNotChosen");
+  lobby([...people, bot("old")]);
+  await refused(["Elves", "Elves", "Elves"], "tableFull");
+  await refused(["Unknown"], "unknownDeck");
+  assert.equal(sent.length, 0);
+
+  const added = seat.setBots(["elves", "Elves"]);
+  await new Promise(setImmediate);
+  const { protocol, roomId, payload } = sent.at(-1);
+  assert.deepEqual([protocol, roomId, payload.type], ["self-hosted-node", "room", "spawnBot"]);
+  assert.deepEqual(
+    payload.decks.map((deck) => deck.commanderName),
+    ["Marwyn", "Marwyn"],
+  );
+  assert.equal(payload.forgeAi, true);
+  lobby([...people, bot("old"), bot("new1")]);
+  assert.equal(
+    await Promise.race([added, new Promise((done) => setTimeout(done, 20, "open"))]),
+    "open",
+  );
+  lobby([...people, bot("new1"), bot("new2")]);
+  await added;
+
+  const removed = seat.setBots([]);
+  await new Promise(setImmediate);
+  assert.equal(sent.at(-1).payload.type, "removeBot");
+  lobby(people);
+  await removed;
+});
+
 test("reports an open decision only while no call attends to it", async () => {
   const { seat, prompt } = table("auto");
   const caller = { gone: false };

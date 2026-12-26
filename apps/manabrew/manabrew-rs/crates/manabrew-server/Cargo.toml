@@ -37,3 +37,6 @@ sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 fs4 = "0.13"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

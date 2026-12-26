@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -23,7 +23,9 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   status | rooms | decks | view | stop
   join ROOM [--password-file FILE]
   deck NAME | ready | unready | leave
-  format Commander | start                           only for the longest-seated player
+  format Commander | start                           only for the longest-seated connected player
+  bots [DECK...]                                     same player: seat one server bot per deck name,
+                                                     replacing earlier ones; no name removes them
   wait [--timeout S] [--change] [--brief]            until a decision is open
   card ID                                            full visible card data
   log [--since ENTRY]                                public game log, oldest entry first
@@ -1169,13 +1171,19 @@ export class Seat {
     );
   }
 
+  async findDecks(names) {
+    const decks = await this.decks();
+    return names.map((name) => {
+      const matches = decks.filter((deck) => deck.name.toLowerCase() === name.toLowerCase());
+      if (matches.length !== 1)
+        throw new SeatError("unknownDeck", `Use a name from the deck list, not ${name}`);
+      return matches[0];
+    });
+  }
+
   async selectDeck(wanted) {
     this.requireRoom();
-    const decks = (await this.decks()).filter(
-      (deck) => deck.name.toLowerCase() === wanted.toLowerCase(),
-    );
-    if (decks.length !== 1) throw new SeatError("unknownDeck", "Use a name from the deck list");
-    const [deck] = decks;
+    const [deck] = await this.findDecks([wanted]);
     await this.command(
       {
         type: "SetDeckSelection",
@@ -1203,6 +1211,49 @@ export class Seat {
       { type: "SetFormat", format },
       () => this.room?.format === format,
       "the format",
+    );
+  }
+
+  // The table's own server plays these bots, so they do not depend on any player's device.
+  async setBots(names) {
+    const { players, max_players: limit, status, format, room_id: roomId } = this.requireRoom();
+    const humans = players.filter((player) => !player.is_bot);
+    const controller = humans.find((player) => player.connected);
+    if (controller?.username !== this.name)
+      throw new SeatError("notHost", `${controller?.username ?? "Nobody"} runs this table`);
+    if (status !== "Lobby") throw new SeatError("notInLobby", "The game has started");
+    if (names.length && format === "Any")
+      throw new SeatError("formatNotChosen", "Set the format first");
+    if (names.length > limit - humans.length)
+      throw new SeatError("tableFull", `Only ${limit - humans.length} seats are free`);
+    const decks = (await this.findDecks(names)).map((deck) => ({
+      deckName: deck.name,
+      deck,
+      commanderName: deck.commanders?.[0]?.identity.name ?? null,
+    }));
+    const earlier = new Set(players.filter((player) => player.is_bot).map((bot) => bot.username));
+    await this.command(
+      {
+        type: "BroadcastState",
+        state: {
+          kind: "roomRelay",
+          protocol: "self-hosted-node",
+          version: 1,
+          messageId: randomUUID(),
+          roomId,
+          payload: decks.length
+            ? { type: "spawnBot", decks, forgeAi: true }
+            : { type: "removeBot" },
+        },
+      },
+      () => {
+        const bots = this.room?.players.filter((player) => player.is_bot) ?? [];
+        return (
+          bots.length === decks.length &&
+          bots.every((bot) => bot.ready && bot.selected_deck_name && !earlier.has(bot.username))
+        );
+      },
+      "the bots",
     );
   }
 
@@ -1432,6 +1483,10 @@ const COMMANDS = {
     await seat.setFormat(format);
     return seat.status();
   },
+  bots: async (seat, { decks }) => {
+    await seat.setBots(decks);
+    return seat.status();
+  },
   start: async (seat) => {
     await seat.start();
     return seat.status();
@@ -1648,6 +1703,8 @@ function commandPayload(command, words, options) {
       return { deck: need(first, "a deck name") };
     case "format":
       return { format: need(first, "a format") };
+    case "bots":
+      return { decks: words };
     case "ranked":
       return { ranked: need(first, "on or off") };
     case "mode":

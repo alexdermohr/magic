@@ -97,7 +97,7 @@ COPY --from=protocol-builder /generated/forge/harness/protocol/ \
 
 # The Docker context has no Forge Git metadata. Check the exact pinned
 # preimages before applying the same default Forge patches as WebImage.
-COPY patches/forge-upkeep-win.patch patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/forge-mana-probe-scope.patch patches/forge-second-real-etb.patch patches/forge-token-remaining-budget.patch patches/forge-ai-counter-rival.patch patches/
+COPY patches/forge-upkeep-win.patch patches/forge-ai-default.sources.sha256 patches/forge-ai-forced-attacks.patch patches/forge-ai-commander-block-threat.patch patches/forge-ai-commander-lethal.patch patches/forge-card-property-fastpath.patch patches/forge-inert-immediate-guard.patch patches/forge-x-eligibility.patch patches/forge-target-exception-order.patch patches/forge-pumpall-targetability.patch patches/forge-mana-probe-scope.patch patches/forge-second-real-etb.patch patches/forge-token-remaining-budget.patch patches/forge-ai-counter-rival.patch patches/forge-ai-token-flood.patch patches/
 RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
     git apply --check ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
     git apply ../patches/forge-ai-forced-attacks.patch ../patches/forge-ai-commander-block-threat.patch && \
@@ -111,7 +111,9 @@ RUN cd forge && sha256sum -c ../patches/forge-ai-default.sources.sha256 && \
     git apply --check ../patches/forge-token-remaining-budget.patch && \
     git apply ../patches/forge-token-remaining-budget.patch && \
     git apply --check ../patches/forge-ai-counter-rival.patch && \
-    git apply ../patches/forge-ai-counter-rival.patch
+    git apply ../patches/forge-ai-counter-rival.patch && \
+    git apply --check ../patches/forge-ai-token-flood.patch && \
+    git apply ../patches/forge-ai-token-flood.patch
 
 RUN --mount=type=cache,target=/root/.m2/repository \
     cd forge && git apply --check ../patches/forge-multiplayer-sacrifice-target.patch && \

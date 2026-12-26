@@ -1136,7 +1136,7 @@ pub fn start_game_sync(
             .ok_or(ServerError::NotInRoom)?
     };
 
-    let started = {
+    let (started, away) = {
         let mut room = state
             .rooms
             .get_mut(&room_id)
@@ -1172,8 +1172,24 @@ pub fn start_game_sync(
             return Err(ServerError::DeckNotSelected);
         }
 
-        launch_game(state, &mut room)?
+        let started = launch_game(state, &mut room)?;
+        let away: Vec<String> = room
+            .players
+            .iter()
+            .filter(|seat| !seat.connected)
+            .map(|seat| seat.player_id.clone())
+            .collect();
+        // Players away from a held lobby seat get the whole in-game reconnect window.
+        for seat_player_id in &away {
+            if let Some(mut player) = state.players.get_mut(seat_player_id) {
+                player.disconnected_at = Some(std::time::Instant::now());
+            }
+        }
+        (started, away)
     };
+    for seat_player_id in away {
+        crate::cleanup::schedule_seat_forfeit(state.clone(), room_id.clone(), seat_player_id);
+    }
 
     Ok(started)
 }
@@ -1434,7 +1450,7 @@ pub fn end_game_sync(
     Ok((room_id, info, notify))
 }
 
-fn is_ordinary_hosted_forge(room: &Room) -> bool {
+pub(crate) fn is_ordinary_hosted_forge(room: &Room) -> bool {
     room.hosted
         && room.engine == EngineKind::Forge
         && room.draft_config.is_none()

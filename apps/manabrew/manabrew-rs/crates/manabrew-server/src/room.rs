@@ -555,7 +555,8 @@ impl Room {
     pub fn controller_id(&self) -> Option<&str> {
         self.players
             .iter()
-            .find(|p| !p.is_bot)
+            .find(|p| !p.is_bot && p.connected)
+            .or_else(|| self.players.iter().find(|p| !p.is_bot))
             .or_else(|| self.players.first())
             .map(|p| p.player_id.as_str())
     }

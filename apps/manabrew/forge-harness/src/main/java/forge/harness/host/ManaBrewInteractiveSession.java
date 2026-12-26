@@ -292,6 +292,10 @@ public final class ManaBrewInteractiveSession {
     }
 
     private void recordEngineError(final Throwable error) {
+        if (error instanceof Game.RunawayGameException && game.isGameOver()) {
+            System.err.println("[mana-brew] " + error.getMessage());
+            return;
+        }
         engineError = describeEngineError(error);
         System.err.println("[mana-brew] interactive game error: " + error.getMessage());
         error.printStackTrace(System.err);

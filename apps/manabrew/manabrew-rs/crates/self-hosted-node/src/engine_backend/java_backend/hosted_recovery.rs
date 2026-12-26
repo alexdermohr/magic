@@ -339,15 +339,24 @@ impl Store {
         if let Some(binding) = binding.as_ref() {
             validate_binding(binding, &decode(&start)?)?;
         }
-        let mut count = 0;
+        let mut journals = Vec::new();
         for entry in fs::read_dir(root).map_err(|error| format!("cannot inspect recovery directory: {error}"))? {
-            let path = entry.map_err(|error| format!("cannot inspect recovery entry: {error}"))?.path();
+            let entry = entry.map_err(|error| format!("cannot inspect recovery entry: {error}"))?;
+            let path = entry.path();
             if path.extension().is_some_and(|ext| ext == "journal") {
-                count += 1;
-                if count >= MAX_JOURNALS_PER_NODE {
-                    return Err("retained recovery journal capacity exhausted".into());
-                }
+                let modified = entry.metadata().and_then(|meta| meta.modified())
+                    .map_err(|error| format!("cannot inspect recovery entry: {error}"))?;
+                journals.push((modified, path));
             }
+        }
+        journals.sort();
+        while journals.len() >= MAX_JOURNALS_PER_NODE {
+            // Only a bound host owns the directory, so its other journals are retired evidence.
+            if binding.is_none() || journals[0].1.file_name().is_some_and(|name| name == RETAINED_NAME) {
+                return Err("retained recovery journal capacity exhausted".into());
+            }
+            let (_, oldest) = journals.remove(0);
+            fs::remove_file(&oldest).map_err(|error| format!("cannot drop the oldest retired journal: {error}"))?;
         }
         let final_path = binding.as_ref().map(|_| root.join(RETAINED_NAME));
         if let Some(path) = &final_path {
@@ -774,7 +783,8 @@ impl HostedRecovery {
     fn next_entry(
         engine: &ForgeEngine, session: &str, sequence: u64, action: &Value, timeout: Duration,
     ) -> Result<Value, String> {
-        let deadline = Instant::now() + timeout;
+        // Counted in polls, so a host that was suspended as a whole does not come back to an expired clock.
+        let mut remaining = timeout.as_millis() / 10;
         loop {
             let raw = engine.recovery_read(session)?;
             if !raw.is_empty() {
@@ -792,9 +802,10 @@ impl HostedRecovery {
                 }
                 return Ok(entries[0].clone());
             }
-            if engine.is_game_over(session)? || Instant::now() >= deadline {
+            if engine.is_game_over(session)? || remaining == 0 {
                 return Err("submitted action was not journaled".into());
             }
+            remaining -= 1;
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -1164,6 +1175,20 @@ mod tests {
         for n in 0..MAX_JOURNALS_PER_NODE {
             assert_eq!(fs::read_to_string(root.0.join(format!("{n}.journal"))).unwrap(), "retained");
         }
+    }
+
+    #[test]
+    fn a_bound_host_drops_only_its_oldest_retired_journal() {
+        let root = TestDir::new();
+        for n in 0..MAX_JOURNALS_PER_NODE {
+            let file = fs::File::create(root.0.join(format!("{n}.journal"))).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100 - n as u64)).unwrap();
+        }
+        let store = Store::create(&root.0, fixture_request().to_string(), Some(fixture_binding())).unwrap();
+        assert!(store.path.exists());
+        let oldest = MAX_JOURNALS_PER_NODE - 1;
+        assert!(!root.0.join(format!("{oldest}.journal")).exists());
+        assert!((0..oldest).all(|n| root.0.join(format!("{n}.journal")).exists()));
     }
 
     #[test]

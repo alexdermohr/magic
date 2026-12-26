@@ -22,8 +22,14 @@ export function needsFormatChoice(room: RoomInfo) {
   );
 }
 
+/** The relay's rule: the longest-seated connected human runs the table. */
+export function seatedController(players: readonly RoomInfo["players"][number][]) {
+  const humans = players.filter((player) => !player.is_bot);
+  return humans.find((player) => player.connected) ?? humans[0] ?? players[0];
+}
+
 export function tableController(room: RoomInfo): string | undefined {
-  return room.players.find((player) => !player.is_bot)?.username ?? room.players[0]?.username;
+  return seatedController(room.players)?.username;
 }
 
 export function tableStartsAutomatically(room: RoomInfo): boolean {
