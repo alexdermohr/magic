@@ -21,8 +21,14 @@ node seat-client.mjs deck "Deck name"
 node seat-client.mjs ready
 ```
 
-The player who has been at the table longest chooses the format and starts the game: `format
-Commander` first, because it clears readiness, and `start` when everyone is ready.
+The connected player who has been at the table longest runs it: `format Commander` first, because it
+clears readiness, then `bots "Deck A" "Deck B"` for one server bot per deck, and `start` when everyone
+is ready. `bots` replaces the bots it seated before; without a deck it removes them.
+
+In the lobby of a table on the Forge server, the relay holds the seat of a player who loses the
+connection for five minutes, with deck and readiness. The game can start in that time, and the
+player joins it on return. `leave` gives the seat up at once.
+
 Stop the process with `leave` and `stop` after the session. A connected seat counts as a connected
 human, so it blocks automatic releases.
 

@@ -158,6 +158,7 @@ let pendingJoin: PendingJoin | null = null;
 let pendingLeave: Promise<void> | null = null;
 let pendingRoomDeparture: Promise<void> | null = null;
 let requestedLeaveRoomId: string | null = null;
+let verifyLobbySeat = false;
 let tabSession: TabSessionHolder | null = null;
 let connectGeneration = 0;
 function releaseTabSession() {
@@ -660,6 +661,7 @@ export const useServerStore = create<ServerState>()(
             if (payload.success) {
               duplicateRejectionSince = null;
               requestedLeaveRoomId = null;
+              verifyLobbySeat = true;
               set({
                 connected: true,
                 connecting: false,
@@ -714,6 +716,21 @@ export const useServerStore = create<ServerState>()(
             set({ players: payload.players });
             const { playerId, leavingRoomId } = get();
             const player = payload.players.find((player) => player.player_id === playerId);
+            if (verifyLobbySeat && player) {
+              verifyLobbySeat = false;
+              const { currentRoom } = get();
+              const { originalRoom, matchReturn } = useMultiplayerLimitedStore.getState();
+              if (
+                currentRoom?.status === "Lobby" &&
+                currentRoom.room_id !== player.room_id &&
+                !leavingRoomId &&
+                !originalRoom &&
+                !matchReturn
+              ) {
+                set({ currentRoom: null });
+                toast.info("You were away too long and lost your seat. Join the table again.");
+              }
+            }
             if (leavingRoomId && player) {
               if (player.room_id === leavingRoomId) {
                 if (requestedLeaveRoomId !== leavingRoomId && get().connected) {

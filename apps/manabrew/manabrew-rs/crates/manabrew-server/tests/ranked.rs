@@ -183,6 +183,8 @@ async fn table(relay: &Relay) -> Table {
     let room = created["room"]["room_id"].as_str().unwrap().to_string();
     let mut alex = relay.client("alex", false).await;
     alex.sit(&room, "alex", false).await;
+    // The slot constants depend on this order.
+    alex.update(|room| all_ready(room, 1)).await;
     let mut bot = relay.client("bot", true).await;
     bot.sit(&room, "bot", true).await;
     let with_bot = alex.update(|room| all_ready(room, 2)).await;
@@ -426,4 +428,45 @@ async fn a_room_resumed_without_its_recovery_record_cannot_report_a_result() {
     assert_eq!(record["games"], json!([]));
     assert_eq!(standing(&record, "alex"), json!([0, 0, 0, 0]));
     assert!(!directory.record().contains("finished"));
+}
+
+fn seat<'a>(room: &'a Value, name: &str) -> Option<&'a Value> {
+    let players = room["players"].as_array().unwrap();
+    players.iter().find(|player| player["username"] == name)
+}
+
+fn away(room: &Value, name: &str) -> bool {
+    seat(room, name).is_some_and(|player| player["connected"] == false)
+}
+
+#[tokio::test]
+async fn a_lobby_seat_survives_a_lost_socket_and_the_game_can_start_without_it() {
+    let directory = Directory::new();
+    let relay = Relay::open(&directory.0).await;
+    let Table {
+        mut host,
+        alex,
+        mut dot,
+        bot: _bot,
+        room,
+    } = table(&relay).await;
+    drop(alex);
+    let held = dot.update(|room| away(room, "alex")).await;
+    let alex = seat(&held, "alex").unwrap();
+    assert_eq!(alex["ready"], true);
+    assert_eq!(alex["selected_deck_name"], "alex deck");
+    assert_eq!(held["format"], "Commander");
+    assert_eq!(held["ranked"], json!({"enabled": true}));
+
+    // The other player runs the table meanwhile.
+    dot.send(json!({"type": "StartGame"})).await;
+    host.receive("GameStarted").await;
+    let mut records = std::fs::read_dir(directory.0.join("recovery")).unwrap();
+    assert!(records.any(|file| file.unwrap().file_name().to_string_lossy().contains(&room)));
+
+    let mut alex = relay.client("alex", false).await;
+    let back = alex.update(|room| !away(room, "alex")).await;
+    assert_eq!(back["status"], "InGame");
+    alex.send(json!({"type": "RequestResync"})).await;
+    alex.receive("GameStarted").await;
 }

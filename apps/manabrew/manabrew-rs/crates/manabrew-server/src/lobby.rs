@@ -1434,7 +1434,7 @@ pub fn end_game_sync(
     Ok((room_id, info, notify))
 }
 
-fn is_ordinary_hosted_forge(room: &Room) -> bool {
+pub(crate) fn is_ordinary_hosted_forge(room: &Room) -> bool {
     room.hosted
         && room.engine == EngineKind::Forge
         && room.draft_config.is_none()

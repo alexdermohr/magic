@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { seatedController } from "@/components/lobby/tables.utils";
 import { getPlatform } from "@/platform";
 import type { SpawnAiBotParams } from "@/platform/types";
 import { peekSpawnedBots } from "@/lib/spawnedBots";
@@ -138,7 +139,7 @@ export function useLobbyDeckSelection({
       pending.current
     )
       return;
-    const controller = current.players.find((player) => !player.is_bot)?.username;
+    const controller = seatedController(current.players)?.username;
     const joining = ownedBots.filter(
       (name) => !current.players.some((player) => player.username === name),
     );

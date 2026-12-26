@@ -13,6 +13,7 @@ use crate::state::ServerState;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 const STALE_CONNECTED_TIMEOUT: Duration = Duration::from_secs(180);
 const IN_GAME_DISCONNECTED_GRACE: Duration = Duration::from_secs(3600);
+const LOBBY_DISCONNECTED_GRACE: Duration = Duration::from_secs(300);
 pub(crate) const RECONNECT_ABORT_MARGIN: Duration = Duration::from_secs(5);
 
 pub async fn cleanup_loop(state: Arc<ServerState>) {
@@ -615,67 +616,36 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                     }
                     return;
                 }
-                info!(
-                    "[disconnect] '{}' disconnected from lobby room {} -- treating as leave",
-                    username,
-                    &rid[..8]
-                );
-
-                let remove_hosted_room = state
-                    .rooms
-                    .get(rid)
-                    .map(|room| room.is_host(player_id) && !room.host_is_player())
-                    .unwrap_or(false);
-                if remove_hosted_room {
-                    info!(
-                        "[cleanup] hosted lobby room {} lost its non-playing host -- removing",
-                        &rid[..8]
-                    );
-                    remove_room_and_clear_sessions(state, rid, GameEndReason::HostLost);
-                    return;
-                }
-
-                let room_empty = {
-                    if let Some(mut room) = state.rooms.get_mut(rid) {
-                        room.remove_participant(player_id);
-                        let empty = room.is_empty();
-                        if !empty && room.players.is_empty() {
-                            room.reset_lobby_settings();
-                        }
-                        empty
-                    } else {
-                        false
+                let held = state.rooms.get_mut(rid).is_some_and(|mut room| {
+                    let held = room.matchmade_bracket.is_none()
+                        && lobby::is_ordinary_hosted_forge(&room)
+                        && room.players.iter().any(|seat| seat.player_id == player_id && !seat.is_bot);
+                    if held {
+                        room.set_connected(player_id, false);
                     }
-                };
-
-                if let Some(mut player) = state.players.get_mut(player_id) {
-                    player.room_id = None;
-                }
-
-                if room_empty {
+                    held
+                });
+                if held {
                     info!(
-                        "[cleanup] lobby room {} is now empty -- removing",
+                        "[disconnect] '{}' disconnected from lobby room {} (seat held)",
+                        username,
                         &rid[..8]
                     );
-                    remove_room_and_clear_sessions(state, rid, GameEndReason::Abandoned);
-                } else {
                     broadcast_to_room(
                         state,
                         rid,
-                        &ServerMessage::PlayerLeft {
-                            room_id: rid.clone(),
+                        &ServerMessage::PlayerDisconnected {
                             username: username.clone(),
                         },
                     );
-                    let room = state.rooms.get(rid).map(|room| room.to_room_info());
-                    if let Some(room) = room {
+                    let info = state.rooms.get(rid).map(|room| room.to_room_info());
+                    if let Some(room) = info {
                         broadcast_to_room(state, rid, &ServerMessage::RoomUpdate { room });
                     }
-                    broadcast_room_transport(state, rid);
+                    schedule_lobby_release(state.clone(), rid.clone(), player_id.to_string());
+                    return;
                 }
-
-                info!("[cleanup] '{}' removed (disconnected from lobby)", username);
-                state.players.remove(player_id);
+                leave_lobby(state, rid, player_id, &username);
             }
             None => {
                 info!("[cleanup] '{}' removed (room no longer exists)", username);
@@ -686,6 +656,105 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
         info!("[cleanup] '{}' removed (was not in a room)", username);
         state.players.remove(player_id);
     }
+}
+
+/// A tablet that switches apps loses its socket at once. The seat, deck and
+/// readiness outlive that; a player who stays away frees the table.
+fn schedule_lobby_release(state: Arc<ServerState>, room_id: String, player_id: String) {
+    let disconnected_at = state.players.get(&player_id).and_then(|p| p.disconnected_at);
+    tokio::spawn(async move {
+        tokio::time::sleep(LOBBY_DISCONNECTED_GRACE).await;
+
+        let Some(username) = state.players.get(&player_id).map(|p| p.username.clone()) else {
+            return;
+        };
+        {
+            let _session_guard = state.lock_session(&username);
+            let still_gone = state.players.get(&player_id).is_some_and(|player| {
+                !player.connected
+                    && player.room_id.as_deref() == Some(room_id.as_str())
+                    && player.disconnected_at == disconnected_at
+            });
+            if !still_gone {
+                return;
+            }
+            let in_lobby = state
+                .rooms
+                .get(&room_id)
+                .is_some_and(|room| room.status == RoomStatus::Lobby);
+            if !in_lobby {
+                // The game started without them: the in-game deadline applies.
+                schedule_seat_forfeit(state.clone(), room_id, player_id);
+                return;
+            }
+            leave_lobby(&state, &room_id, &player_id, &username);
+        }
+        crate::connection::broadcast_player_list(&state);
+    });
+}
+
+fn leave_lobby(state: &Arc<ServerState>, rid: &str, player_id: &str, username: &str) {
+    info!(
+        "[disconnect] '{}' disconnected from lobby room {} -- treating as leave",
+        username,
+        &rid[..8]
+    );
+
+    let remove_hosted_room = state
+        .rooms
+        .get(rid)
+        .map(|room| room.is_host(player_id) && !room.host_is_player())
+        .unwrap_or(false);
+    if remove_hosted_room {
+        info!(
+            "[cleanup] hosted lobby room {} lost its non-playing host -- removing",
+            &rid[..8]
+        );
+        remove_room_and_clear_sessions(state, rid, GameEndReason::HostLost);
+        return;
+    }
+
+    let room_empty = {
+        if let Some(mut room) = state.rooms.get_mut(rid) {
+            room.remove_participant(player_id);
+            let empty = room.is_empty();
+            if !empty && room.players.is_empty() {
+                room.reset_lobby_settings();
+            }
+            empty
+        } else {
+            false
+        }
+    };
+
+    if let Some(mut player) = state.players.get_mut(player_id) {
+        player.room_id = None;
+    }
+
+    if room_empty {
+        info!(
+            "[cleanup] lobby room {} is now empty -- removing",
+            &rid[..8]
+        );
+        remove_room_and_clear_sessions(state, rid, GameEndReason::Abandoned);
+    } else {
+        broadcast_to_room(
+            state,
+            rid,
+            &ServerMessage::PlayerLeft {
+                room_id: rid.to_string(),
+                username: username.to_string(),
+            },
+        );
+        let room = state.rooms.get(rid).map(|room| room.to_room_info());
+        if let Some(room) = room {
+            broadcast_to_room(state, rid, &ServerMessage::RoomUpdate { room });
+        }
+        broadcast_room_transport(state, rid);
+    }
+
+    info!("[cleanup] '{}' removed (disconnected from lobby)", username);
+    state.players.remove(player_id);
 }
 
 /// Explicit leave by the authenticated non-playing Forge host. Commit the
@@ -818,5 +887,71 @@ mod reconnect_expiry_tests {
     fn stale_room_cleanup_cannot_expire_a_long_reconnect_window_early() {
         assert_eq!(disconnected_room_grace(90), Duration::from_secs(3600));
         assert_eq!(disconnected_room_grace(86_400), Duration::from_secs(86_405));
+    }
+}
+
+#[cfg(test)]
+mod lobby_seat_tests {
+    use super::*;
+    use crate::protocol::{EngineKind, GameFormat, PROTOCOL_VERSION};
+
+    fn connect(state: &Arc<ServerState>, name: &str) {
+        let (sender, _) = tokio::sync::mpsc::unbounded_channel();
+        let player = crate::state::ConnectedPlayer {
+            player_id: name.into(),
+            username: name.into(),
+            room_id: None,
+            sender,
+            last_client_rtt_ms: None,
+            connected: true,
+            generation: 0,
+            last_seen: Instant::now(),
+            disconnected_at: None,
+            is_service: name == "nodehost",
+            identity: vec![],
+            name_verified: false,
+            qualification: None,
+            avatar_url: None,
+            client: Default::default(),
+            local_game: None,
+            last_chat_at: None,
+            client_ip: String::new(),
+            seal: None,
+        };
+        state.players.insert(name.into(), player);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_held_lobby_seat_is_freed_only_after_its_own_absence() {
+        let analytics = crate::analytics::AnalyticsHandle::disabled();
+        let state = Arc::new(ServerState::new("fixture".into(), 4, None, analytics, None, None));
+        connect(&state, "nodehost");
+        connect(&state, "alexplayer");
+        let (info, _) = lobby::create_room_sync(
+            &state, "nodehost", "Table".into(), 4, GameFormat::Commander, PROTOCOL_VERSION,
+            true, EngineKind::Forge, None, None, None, None, Some(90), None, None,
+        )
+        .unwrap();
+        let room_id = info.room_id;
+        lobby::join_room_sync(&state, "alexplayer", &room_id, false, false, None, None).unwrap();
+        let seats = || state.rooms.get(&room_id).unwrap().players.len();
+
+        mark_disconnected(&state, "alexplayer", 0);
+        tokio::time::sleep(LOBBY_DISCONNECTED_GRACE - Duration::from_secs(10)).await;
+        assert_eq!(seats(), 1);
+        {
+            let mut player = state.players.get_mut("alexplayer").unwrap();
+            player.connected = true;
+            player.disconnected_at = None;
+        }
+        mark_disconnected(&state, "alexplayer", 0);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(seats(), 1, "the first deadline is void");
+        assert_eq!(state.rooms.get(&room_id).unwrap().format, GameFormat::Commander);
+
+        tokio::time::sleep(LOBBY_DISCONNECTED_GRACE).await;
+        assert_eq!(seats(), 0);
+        assert_eq!(state.rooms.get(&room_id).unwrap().format, GameFormat::Any);
+        assert!(!state.players.contains_key("alexplayer"));
     }
 }

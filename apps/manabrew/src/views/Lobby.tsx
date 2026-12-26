@@ -588,7 +588,7 @@ export default function Lobby() {
       room.format !== "Any" &&
       !room.draft_config &&
       !room.sealed_config &&
-      room.players.find((player) => !player.is_bot)?.username === username
+      tableController(room) === username
       ? room
       : null;
   }
