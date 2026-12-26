@@ -82,7 +82,9 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             release.host_identity(self.root, node, False)
         retired.chmod(0o600)
-        self.assertEqual(release.host_identity(self.root, node, False), release.digest(identity))
+        with patch.object(release, "docker", return_value="PID COMMAND\n1 node") as docker:
+            self.assertEqual(release.host_identity(self.root, node, True), release.digest(identity))
+            docker.assert_called_once_with("top", node, "-eo", "pid,comm")
         self.assertTrue(retired.exists())
         for unexpected in [folder / "retained.journal", folder / "unknown", audit / "partial.tmp"]:
             unexpected.touch()

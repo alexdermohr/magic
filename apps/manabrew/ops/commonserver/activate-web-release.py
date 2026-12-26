@@ -421,9 +421,9 @@ def host_identity(root, name, running):
             "Host identity permission drift")
     entries = {x.name for x in folder.iterdir()}
     # A host that failed a game retires its journal under a fresh UUID. The live one is retained.journal and still blocks.
-    retired = {name for name in entries if re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}[.]journal", name)}
-    for name in retired:
-        attrs = (folder / name).lstat()
+    retired = {entry for entry in entries if re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}[.]journal", entry)}
+    for journal in retired:
+        attrs = (folder / journal).lstat()
         require(len(retired) <= 4 and stat.S_ISREG(attrs.st_mode) and stat.S_IMODE(attrs.st_mode) == 0o600
                 and attrs.st_uid == 1000 and attrs.st_nlink == 1 and attrs.st_size <= 64 * 1024 * 1024,
                 "Unexpected retired host journal")
