@@ -4,6 +4,12 @@ import { LONG_PRESS_CANCEL_DIST_SQ } from "@/lib/responsive";
 import { LongPressTimer } from "@/lib/longPress";
 import { haptic } from "@/lib/haptics";
 
+export interface HandCardTap {
+  clientX: number;
+  clientY: number;
+  pointerType: string;
+}
+
 export interface HandDragStart {
   clientX: number;
   clientY: number;
@@ -15,7 +21,7 @@ interface UseHandDragOptions {
   battlefieldContainerRef: React.RefObject<HTMLDivElement | null>;
   handDropExclusionPx?: number;
   getHandBounds?: () => { y: number; height: number } | null;
-  onClickCard: (card: CardDto, position: { clientX: number; clientY: number }) => void;
+  onClickCard: (card: CardDto, tap: HandCardTap) => void;
   onCastSpell: (cardId: string) => void;
   onBattlefieldDrop?: (card: CardDto, position: { clientX: number; clientY: number }) => void;
   dismissHover: () => void;
@@ -157,7 +163,11 @@ export function useHandDrag({
       if (event.pointerId !== start.pointerId) return;
       teardown();
       if (!moved) {
-        onClickCard(card, { clientX: event.clientX, clientY: event.clientY });
+        onClickCard(card, {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          pointerType: start.pointerType,
+        });
       } else {
         const { overBattlefield, overHand } = classifyPosition(event.clientX, event.clientY);
         if (overBattlefield) {

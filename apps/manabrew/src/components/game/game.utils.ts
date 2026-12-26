@@ -9,6 +9,7 @@ import type { CardRulesSummary } from "@/types/manabrew";
 import type { AvailableAction, PaymentAction } from "@/protocol/prompts/common";
 import type { ClientCardDto } from "@/stores/gameStore.types";
 import type { ManaAbilityActionInfo } from "@/components/game/manaUtils";
+import type { HandActionOption } from "@/stores/useGameUIStore";
 import { GAME_CARD_DEFAULTS } from "@/lib/gameCard";
 import { stripUsernameTag } from "@/lib/username";
 import {
@@ -295,4 +296,12 @@ export function togglePhaseStops(
 ): void {
   const on = steps.some((step) => stops?.has(step));
   for (const step of steps) if (!!stops?.has(step) === on) toggle(step);
+}
+
+export function isLandPlay(card: CardDto, action: HandActionOption): boolean {
+  if (action.kind !== "cast") return false;
+  return (
+    action.mode?.type === "backFaceLand" ||
+    (action.mode?.type === "normal" && card.types.includes("Land"))
+  );
 }
