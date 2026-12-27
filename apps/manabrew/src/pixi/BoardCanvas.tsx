@@ -325,10 +325,14 @@ export function BoardCanvasSurface({
         unregisterVisibility = registerPixiApp(app);
         let lost = 0;
         let restored = 0;
-        const memory = () => ({
-          ...cardImageStats(),
-          composedMB: Math.round(getCardRenderStats().finishedBytes / 2 ** 20),
-        });
+        const memory = () => {
+          const { finishedBytes, failures } = getCardRenderStats();
+          return {
+            ...cardImageStats(),
+            composedMB: Math.round(finishedBytes / 2 ** 20),
+            composeFailures: failures,
+          };
+        };
         const losses: object[] = [];
         const onLost = () => {
           lost++;

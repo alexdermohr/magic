@@ -11,6 +11,7 @@ import { ensureCardGlintFonts } from "@/lib/cardGlintAssets";
 import { cardImageLoader } from "@/lib/cardRenderArtwork";
 import { disposeCardLiveHighlights, extractCardLiveHighlights } from "@/lib/cardLiveHighlights";
 import type { CardLiveHighlightLayers } from "@/lib/cardLiveHighlights";
+import { BLANK_CARD_FACE, isBlankCardImage } from "@/lib/cardRenderTypes";
 import type { CardRaster, CardRenderTier } from "@/lib/cardRenderTypes";
 import type { RasterHost } from "card-glint";
 
@@ -106,6 +107,7 @@ export async function composeCardRaster(
     } else {
       raster = await paint(input.face);
       signal.throwIfAborted();
+      if (!input.etching && isBlankCardImage(raster)) throw new Error(BLANK_CARD_FACE);
       const colors = new Set<string>();
       const backingFace = input.etching ? input.face : withoutLiveInk(input.face, colors);
       if (backingFace !== input.face) {

@@ -152,6 +152,12 @@ function cacheFinished(
   release: () => void,
 ): boolean {
   if (bytes > MAX_FINISHED_BYTES) return false;
+  const previous = finished.get(key);
+  if (previous) {
+    finished.delete(key);
+    finishedBytes -= previous.bytes;
+    previous.release();
+  }
   while (finished.size >= MAX_FINISHED_CARDS || finishedBytes + bytes > MAX_FINISHED_BYTES) {
     const oldest = finished.entries().next().value;
     if (!oldest) break;
