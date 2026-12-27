@@ -100,6 +100,8 @@ QUALIFICATION_ONLY_FILES = {
     "tests/e2e-ui/forge-wasm-autopass.mjs",
     "src/lib/appInit.test.ts",
     "src/components/prompts/internal/informational.test.ts",
+    "docs/agents/GAME_CARD_PREVIEW.md",
+    "src/components/game/game.utils.test.ts",
 }
 PIXI_BOARD = "src/pixi/"
 RENDER_FILES = {
@@ -295,6 +297,41 @@ REVIEWED_AI_NOTICE = {
 }
 
 
+# #420/#421: exact reviewed card-face recovery and touch inspect-first
+# deltas from the deployed baseline. The native Dockerfile consumes none of
+# these files. Preserve the relay guard for reverse, missing or later content.
+REVIEWED_CARD_PREVIEW_RECOVERY = {
+    APP + "src/components/game/game.utils.ts": (
+        "96c4cf7a908291774f739ebc53ee95913670805d2e8c4f33ec7527d9b56f3652",
+        "1632db118246b585d3d16c4384d964d17bb16cff0ca8659b8b920a4641c26b82",
+    ),
+    APP + "src/hooks/useHandDrag.ts": (
+        "99b15b6254e94ec6ecfe8993c61077fa6963bfe615b0a3330c7e25a12292999a",
+        "2e0a7f0b645460b82a0448b3f0ccb0daf0227efb824157a428a4cfec2e8c9e27",
+    ),
+    APP + "src/lib/cardComposition.ts": (
+        "914e1ca5d4d60bed79f0253e0cd2db43bf4c945c50ff8653525fc4edac69e193",
+        "96255cd80645d3082935d045573e337052272369434439ff55b8502502bd2e67",
+    ),
+    APP + "src/lib/cardFaceStore.ts": (
+        "e8c2354e575e7c62e808a534668063ca3f0c1217e4e38a4c93ae9358f89f0332",
+        "d02943aedafc403414eeccfdc3f6085a8c5a739dacd45712a41404ab6f85555f",
+    ),
+    APP + "src/lib/cardRenderTypes.ts": (
+        "46075448e1b27fa5c02b83c27193a4cae66583d4d6fc3fd1a2bfa3fe41831e3a",
+        "3fc78726fc9073a8e44d50b708218a743c12a2dbc91ee9e15aa0edb6fdde9975",
+    ),
+    APP + "src/lib/cardRenderer.ts": (
+        "19fcfaca5eb47af2375032acb9bf5eb2e2afa1e40eb7a2b0b64efef84907d044",
+        "a2e7454501e2afd6d9d4e90908b17da5eb931b5593a6cd52c36010904062c11c",
+    ),
+    APP + "src/views/Game.tsx": (
+        "4b7a36d625ab1db7e6fdb1df451affd007f339e4acac0e9855afe88413ccddbc",
+        "6c43218d86a6e6d95256de66ed1f9d4eeb49a2de8ecb33c46acb0a6b4bda6d58",
+    ),
+}
+
+
 def reviewed_transition(source, baseline, target, path, expected):
     if source is None or baseline is None or target is None:
         return False
@@ -312,6 +349,7 @@ def reviewed_transition(source, baseline, target, path, expected):
 REPOSITORY_CHECKS = {
     ".github/workflows/manabrew-upstream-first.yml",
     ".github/workflows/manabrew-web-tests.yml",
+    ".github/workflows/manabrew-harness-tests.yml",
     "scripts/manabrew-patch-table.py",
     "scripts/manabrew-upstream-audit.py",
     "scripts/test-manabrew-upstream-audit.py",
@@ -361,6 +399,9 @@ def impact(path, source=None, baseline=None, target=None):
             return {"web"}
         notice = REVIEWED_AI_NOTICE.get(path)
         if notice is not None and reviewed_transition(source, baseline, target, path, notice):
+            return {"web"}
+        recovery = REVIEWED_CARD_PREVIEW_RECOVERY.get(path)
+        if recovery is not None and reviewed_transition(source, baseline, target, path, recovery):
             return {"web"}
         if rel in VERSION_METADATA:
             versions = version_impact(source, baseline, target, path)

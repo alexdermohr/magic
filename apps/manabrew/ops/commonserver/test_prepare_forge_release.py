@@ -373,6 +373,51 @@ else:
         self.assertEqual(module.impact(test_path), set())
         self.assertIn("relay-review", module.impact(test_path.replace("informational", "other")))
 
+    def test_card_preview_recovery_exact_transition_stays_web_only(self):
+        before, after = "old reviewed presentation\n", "new reviewed presentation\n"
+        reviewed_paths = {
+            module.APP + rel for rel in (
+                "src/components/game/game.utils.ts", "src/hooks/useHandDrag.ts",
+                "src/lib/cardComposition.ts", "src/lib/cardFaceStore.ts",
+                "src/lib/cardRenderTypes.ts", "src/lib/cardRenderer.ts", "src/views/Game.tsx",
+            )
+        }
+        self.assertEqual(set(module.REVIEWED_CARD_PREVIEW_RECOVERY), reviewed_paths)
+        self.assertTrue(all(len(pair) == 2 and pair[0] != pair[1] and
+                            all(len(digest) == 64 for digest in pair)
+                            for pair in module.REVIEWED_CARD_PREVIEW_RECOVERY.values()))
+        for path in sorted(reviewed_paths):
+            baseline = self.commit_path(path, before)
+        for path in sorted(reviewed_paths):
+            target = self.commit_path(path, after)
+        for path in (
+            ".github/workflows/manabrew-harness-tests.yml",
+            module.APP + "docs/agents/GAME_CARD_PREVIEW.md",
+            module.APP + "src/components/game/game.utils.test.ts",
+        ):
+            target = self.commit_path(path)
+            self.assertEqual(module.impact(path), set())
+        fixture = {path: tuple(hashlib.sha256(value.encode()).hexdigest()
+                              for value in (before, after))
+                   for path in reviewed_paths}
+        with patch.object(module, "REVIEWED_CARD_PREVIEW_RECOVERY", fixture):
+            for path in fixture:
+                self.assertEqual(module.impact(path, self.source, baseline, target), {"web"})
+                self.assertIn("relay-review", module.impact(path, self.source, target, baseline))
+                self.assertIn("relay-review", module.impact(path, self.source, self.commit, target))
+                self.assertIn("relay-review", module.impact(path))
+            plan = module.source_plan(self.source, baseline, target)
+            self.assertEqual(plan["components"], "web")
+            self.assertFalse(plan["relayCompatibilityReview"])
+            self.assertFalse(plan["webImageSourceChanged"])
+            for path in sorted(fixture):
+                drift = self.commit_path(path, after + "unknown change\n")
+                self.assertIn("relay-review", module.impact(path, self.source, baseline, drift))
+            protocol = self.commit_path(module.APP + "src/protocol/messages.ts")
+            self.assertTrue(module.source_plan(self.source, baseline, protocol)["relayCompatibilityReview"])
+        self.assertIn("relay-review", module.impact(module.APP + "src/components/game/other.test.ts"))
+        self.assertIn("relay-review", module.impact(".github/workflows/unknown-harness-tests.yml"))
+
     def test_reviewed_render_paths_keep_protocol_gate_for_other_ui(self):
         for path in module.RENDER_FILES:
             self.assertEqual(module.impact("apps/manabrew/" + path), {"web"})
