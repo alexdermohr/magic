@@ -135,7 +135,8 @@ callback that ChatGPT names when it subscribes.
   10 s after the last call ended, or 60 s after a call that returned a decision. Prompts that
   automatic mode answers never fire it.
 - It fires once per decision. Its id consists of game, seat and prompt id and stays the same across
-  retries, reconnects and restarts of either process.
+  retries, reconnects and restarts of either process. A decision that opens again after an answer,
+  because that answer was lost or refused, fires anew under its own id.
 - If that decision is still open and unattended 90 seconds after the callback accepted the event, it
   fires one more time with the id suffix `-rescue`, and then never again. A `413` is not repeated, an
   expired subscription sends nothing, and a refused repeat is given up after 7 retries.

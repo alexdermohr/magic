@@ -11,7 +11,7 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { request } from "./seat-client.mjs";
+import { Seat, request } from "./seat-client.mjs";
 import { SeatEvents, isPublic } from "./seat-events.mjs";
 import { SeatVoice } from "./seat-voice.mjs";
 import { SeatVoiceBrowser } from "./seat-voice-browser.mjs";
@@ -184,6 +184,46 @@ test("a restart keeps the pending repeat and does not renew a spent one", async 
   table.start();
   assert.equal((await eventually(() => table.blocked.shift())).againInMs, undefined);
   assert.deepEqual(ids(table), [FIRST, RESCUE]);
+});
+
+test("wakes again for a decision that reopens after its repeat was spent", async (t) => {
+  const table = await rig(t);
+  const seat = new Seat({
+    name: "Dot",
+    relay: "ws://127.0.0.1:1",
+    identity: { name: "Dot", device: "device", mode: "full" },
+    saveIdentity: () => {},
+    log: () => {},
+  });
+  Object.assign(seat, { phase: "online", ws: { readyState: WebSocket.OPEN, send() {} } });
+  seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+  const engine = (state) =>
+    seat.receive({ type: "StateUpdate", state: { forPlayer: "player-0", ...state } });
+  const input = { type: "chooseAction", actions: [{ id: "cast", type: "playCard" }] };
+  const prompt = () =>
+    engine({ kind: "prompt", prompt: { promptId: 1, decidingPlayerId: "player-0", input } });
+  const serve = async (soon) => {
+    const { reply, ...asked } = await eventually(() => table.blocked.shift());
+    const again = soon && asked.againInMs !== undefined ? { againInMs: 0 } : {};
+    void seat.unattended({ ...asked, ...again }, { gone: false }).then(reply);
+  };
+  await subscribe(table.start());
+  prompt();
+  await serve();
+  await serve(true);
+  await eventually(() => table.deliveries().length === 2);
+  assert.deepEqual(ids(table), [FIRST, RESCUE]);
+
+  const lost = seat.answer({ prompt: "game-1", output: { type: "act", actionId: "cast" } });
+  prompt();
+  assert.equal((await lost).answer.outcome, "notDelivered");
+  await serve();
+  await eventually(() => table.deliveries().length === 3);
+  prompt();
+  await serve();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(table.deliveries().length, 3, "A repeat of the open decision is not a new one");
+  assert.match(ids(table)[2], new RegExp(`^${FIRST}-handoff-`));
 });
 
 test("gives up a refused repeat after its bounded retries", async (t) => {
@@ -750,6 +790,13 @@ test("voice returns the seat when the model fails or leaves a decision open", as
   assert.match(talk.asked()[2].response.instructions, /game-1/);
   await talk.done("completed");
   assert.equal(talk.voice.session, null);
+
+  const heard = start();
+  await heard.hear();
+  await heard.done("completed");
+  assert.equal(heard.voice.session, heard.session, "The player is speaking");
+  await heard.speak();
+  assert.equal(heard.asked().length, 2);
 
   const played = start(outcome("accepted"));
   await played.done("completed", [answer("a")]);

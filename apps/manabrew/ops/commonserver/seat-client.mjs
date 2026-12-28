@@ -1229,6 +1229,7 @@ export class Seat {
       this.log("discarded a message for another seat");
       return;
     }
+    if (state.kind !== "prompt") game.echo = null;
     if (state.kind === "state") this.stateArrived(game, state.state.gameView);
     else if (state.kind === "prompt") this.promptArrived(game, state.prompt);
     else this.errorArrived(game, state.error);
@@ -1257,17 +1258,24 @@ export class Seat {
       this.log("discarded a prompt for another seat");
       return;
     }
-    const sent = game.sent;
+    const { sent, echo } = game;
+    game.echo = null;
+    if (echo === prompt.promptId) return;
+    const open = game.prompt?.promptId === prompt.promptId;
     if (sent?.promptId === prompt.promptId) {
-      // The node repeats only prompts it holds no answer for, also without a reconnect here.
-      if (!sent.outcome) sent.outcome = "notDelivered";
+      // The node repeats only prompts it holds no answer for. It sends the state first, which can
+      // have confirmed a lost answer by mistake.
+      if (sent.outcome !== "rejected")
+        Object.assign(sent, { outcome: "notDelivered", confirmedBy: undefined });
+      // Dot may have been woken for this prompt already, so its return needs its own delivery id.
+      if (!open && !this.control) game.handoff = { id: randomUUID(), promptId: prompt.promptId };
     } else {
       if (sent && !sent.outcome) sent.noEffect = JSON.stringify(prompt.input) === sent.input;
       this.confirm(game, "prompt");
     }
     if (game.handoff?.promptId !== prompt.promptId) game.handoff = null;
     game.prompt = prompt;
-    game.opening = (game.opening ?? 0) + 1;
+    if (!open) game.opening = (game.opening ?? 0) + 1;
     this.answerTrivial();
   }
 
@@ -1344,12 +1352,20 @@ export class Seat {
   errorArrived(game, error) {
     game.error = { code: error?.code, message: error?.message };
     const { sent } = game;
-    // Forge names the prompt that is open now, which for a stale answer is not the refused one.
-    if (!sent || (sent.outcome && error?.promptId !== sent.promptId)) return;
-    const wasAccepted = sent.outcome === "accepted";
+    if (!sent) return;
+    // Forge names the prompt that is open now. A stale answer is an earlier one than that.
+    const named = error?.promptId === sent.promptId;
+    if (error?.code === "stalePrompt") {
+      if (named) {
+        // The answer to the open prompt is still on its way; only the repeat of that prompt follows.
+        if (!game.prompt) game.echo = sent.promptId;
+        return;
+      }
+    } else if (!named && (error?.promptId != null || sent.outcome)) return;
+    const wasCleared = named && sent.outcome && sent.outcome !== "rejected";
     Object.assign(sent, { outcome: "rejected", error: game.error });
     // Voice has cleared an accepted prompt. The refusal must hand it back to Dot.
-    if (wasAccepted && this.control?.game === game) this.releaseController(this.control.id);
+    if (wasCleared && this.control?.game === game) this.releaseController(this.control.id);
   }
 
   confirm(game, confirmedBy) {
@@ -1651,11 +1667,17 @@ export class Seat {
       },
       "the bots",
     );
+    this.manabots =
+      provider === "manabot"
+        ? this.room.players.filter((player) => player.is_bot).map((bot) => bot.username)
+        : [];
   }
 
   async setRanked(enabled) {
     if (!this.requireRoom().ranked)
       throw new SeatError("unsupported", "This table keeps no ranked record");
+    if (enabled && this.room.players.some(({ username }) => this.manabots?.includes(username)))
+      throw new SeatError("controllerUnavailable", "Remove the ManaBots before a ranked game");
     await this.command(
       { type: "SetRanked", enabled },
       () => this.room?.ranked?.enabled === enabled,
@@ -1820,13 +1842,16 @@ export class Seat {
     game.auto = { passes: 0, answers: [] };
     if (!shared) await this.until(() => sent.outcome, COMMAND_TIMEOUT_MS);
     const elapsedMs = Date.now() - sent.at;
-    const result = { ...answerSummary(game, sent), elapsedMs };
-    if (controller) return { answer: { prompt: result.prompt, outcome: result.outcome } };
+    if (controller) {
+      const { prompt, outcome } = answerSummary(game, sent);
+      return { answer: { prompt, outcome } };
+    }
     if ((shared || sent.outcome === "accepted") && waitMs > elapsedMs)
       await this.until(
         () => game.prompt || game.over || this.game !== game || this.phase === "failed",
         waitMs - elapsedMs,
       );
+    const result = { ...answerSummary(game, sent), elapsedMs };
     return { answer: result, ...this.snapshot(brief, !this.control), ...this.news(brief) };
   }
 

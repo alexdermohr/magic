@@ -288,6 +288,7 @@ export class SeatVoiceBrowser {
         status === "completed" &&
         session.openPrompt &&
         !session.pendingPrompt &&
+        !session.speaking &&
         !session.spoke
       ) {
         if (session.deciding) return this.end(session);

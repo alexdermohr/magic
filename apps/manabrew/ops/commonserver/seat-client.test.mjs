@@ -91,12 +91,8 @@ function table(mode) {
     sent,
     saved,
     engine,
-    refuse: (promptId) =>
-      engine({
-        kind: "error",
-        forPlayer: "player-0",
-        error: { code: "unknownActionId", message: "no", promptId },
-      }),
+    refuse: (promptId, code = "unknownActionId") =>
+      engine({ kind: "error", forPlayer: "player-0", error: { code, message: "no", promptId } }),
     prompt: (promptId, input, decidingPlayerId = "player-0") =>
       engine({
         kind: "prompt",
@@ -318,6 +314,11 @@ test("only the player who runs the table seats server bots, one per deck", async
   assert.equal(sent.at(-1).payload.forgeAi, false);
   lobby([...people, bot("local")]);
   await manabot;
+  await assert.rejects(seat.setRanked(true), { code: "controllerUnavailable" });
+  lobby(people);
+  const ranked = seat.setRanked(true);
+  lobby(people, "Commander", true);
+  await ranked;
 });
 
 test("reports an open decision only while no call attends to it", async () => {
@@ -834,16 +835,52 @@ test("a prompt the node repeats without a new game start is open again", async (
   assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 11]);
 });
 
-test("a stale answer is refused although the error names the prompt that is open now", async () => {
-  const { seat, prompt, refuse } = contextTable();
+test("a repeated prompt is open again although the state before it confirmed the lost answer", async () => {
+  const { seat, prompt, view } = contextTable();
   const choice = { type: "chooseAction", actions: [CAST] };
   prompt(11, choice);
   const output = { type: "act", actionId: CAST.id };
-  const stale = seat.answer({ prompt: "game-11", output, waitMs: 0 });
-  refuse(12);
+  const lost = seat.answer({ prompt: "game-11", output, waitMs: 0 });
+  view([], { turn: 4 });
+  assert.equal((await lost).answer.outcome, "accepted");
+  prompt(11, choice);
+  const { game } = seat.status();
+  assert.equal(game.openPrompt, "game-11");
+  assert.deepEqual(game.lastAnswer, { prompt: "game-11", outcome: "notDelivered" });
+});
+
+test("a stale answer is refused in the order Forge reports it and the open prompt opens once", async () => {
+  const { seat, prompt, refuse, view } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  void seat.answer({ prompt: "game-11", output: { type: "act", actionId: CAST.id }, waitMs: 0 });
+  view([], { turn: 4 });
   prompt(12, choice);
-  assert.equal((await stale).answer.outcome, "rejected");
-  assert.equal(seat.status().game.openPrompt, "game-12");
+  assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
+  const woken = await seat.unattended({}, { gone: false });
+  const { opening } = seat.game;
+  refuse(12, "stalePrompt");
+  prompt(12, choice);
+  const { game } = seat.status();
+  assert.deepEqual([game.openPrompt, game.lastAnswer.outcome], ["game-12", "rejected"]);
+  assert.equal(seat.game.opening, opening);
+  const again = { after: woken.prompt, afterScope: woken, againInMs: 0 };
+  assert.deepEqual(await seat.unattended(again, { gone: false }), woken);
+});
+
+test("a stale refusal does not reopen a prompt that is already answered", async () => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const pass = { type: "chooseAction", actions: [MANA] };
+  prompt(11, pass);
+  view([], { turn: 4 });
+  prompt(12, pass);
+  refuse(12, "stalePrompt");
+  prompt(12, pass);
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12]);
+  assert.equal(seat.status().game.openPrompt, undefined);
+  view([], { turn: 5 });
+  prompt(12, pass);
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12, 12]);
 });
 
 test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async (t) => {
