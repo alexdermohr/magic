@@ -552,6 +552,9 @@ const concealed = (card) => ({
   manaCost: null,
   effectiveManaCost: null,
   commanderTax: null,
+  classLevel: null,
+  unlockedDoors: null,
+  isTransformed: false,
   choices: null,
   text: "",
 });
@@ -1123,12 +1126,11 @@ export class Seat {
     const index = message.player_order.indexOf(this.name);
     if (index < 0) return;
     if (this.game?.id === message.game_id) {
-      this.releaseController(this.control?.id);
       this.game.prompt = null;
       this.game.resyncing = true;
+      this.releaseController(this.control?.id);
       return;
     }
-    this.releaseController(this.control?.id);
     this.game = {
       id: message.game_id,
       roomId: message.room_id,
@@ -1141,6 +1143,7 @@ export class Seat {
       over: null,
       auto: { passes: 0, answers: [] },
     };
+    this.releaseController(this.control?.id);
   }
 
   engineMessage(state) {
@@ -1202,13 +1205,19 @@ export class Seat {
     if (!["full", "auto"].includes(mode)) throw new SeatError("usage", "mode is full or auto");
     this.identity.mode = mode;
     this.saveIdentity(this.identity);
-    if (this.game?.prompt && this.ws?.readyState === WebSocket.OPEN) this.answerTrivial();
+    this.answerTrivial();
     this.changed();
   }
 
   answerTrivial() {
     const { game } = this;
-    if (this.identity.mode !== "auto") return;
+    if (
+      this.control ||
+      this.identity.mode !== "auto" ||
+      !game?.prompt ||
+      this.ws?.readyState !== WebSocket.OPEN
+    )
+      return;
     // An automatic answer that the engine did not take is the operator's to look at.
     const last = game.sent;
     if (last?.auto && (last.outcome === "rejected" || (last.noEffect && last.auto !== "pass")))
@@ -1218,7 +1227,7 @@ export class Seat {
     const prompt = compactPrompt(game);
     const passing = prompt.type === "chooseAction";
     try {
-      this.submit(game, answer.output, passing ? "pass" : "answer");
+      this.submit(game, answer.output, { auto: passing ? "pass" : "answer" });
     } catch (error) {
       this.log(`left ${prompt.id} open: ${error.message}`);
       return;
@@ -1243,7 +1252,9 @@ export class Seat {
     }
   }
 
-  submit(game, output, auto) {
+  submit(game, output, { auto, controller } = {}) {
+    if (this.control && (auto || controller !== this.control.id))
+      throw new SeatError("controllerBusy", "Realtime controls this seat");
     const { promptId, input } = game.prompt;
     const action = promptAction(game.prompt, output, game.view, game.slot);
     this.send({
@@ -1409,6 +1420,8 @@ export class Seat {
     this.control = null;
     game.handoff = { id: randomUUID(), promptId: game.prompt?.promptId ?? game.sent?.promptId };
     this.attendedUntil = 0;
+    if (this.game === game && this.phase === "online" && this.unrankedHostedGame(game))
+      this.answerTrivial();
     this.changed();
   }
 
@@ -1726,7 +1739,7 @@ export class Seat {
         { openPrompt: open },
       );
     }
-    const sent = this.submit(game, output);
+    const sent = this.submit(game, output, { controller });
     const { shared } = sent;
     game.auto = { passes: 0, answers: [] };
     if (!shared) await this.until(() => sent.outcome, COMMAND_TIMEOUT_MS);

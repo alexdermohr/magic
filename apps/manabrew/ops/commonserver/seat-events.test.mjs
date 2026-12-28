@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { execFile, fork, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,6 +64,7 @@ async function rig(t, { status = () => 200, rescueAfter } = {}) {
     posts,
     requests,
     blocked,
+    directory,
     store,
     deliveries: () => posts.filter(({ payload }) => payload.type !== "verification"),
   };
@@ -212,9 +213,10 @@ test("repeats only within a valid subscription, a refresh keeps the repeat", asy
   await subscribe(events);
   (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
   const open = await eventually(() => table.blocked.shift());
+  const idle = t.mock.method(events, "pause");
   events.subscription.refreshBefore = new Date(0).toISOString();
   open.reply(decision("game-1"));
-  await new Promise((done) => setTimeout(done, 30));
+  await eventually(() => idle.mock.callCount());
   assert.equal(table.blocked.length, 0);
   assert.deepEqual(ids(table), [FIRST]);
   await subscribe(events);
@@ -334,6 +336,95 @@ const run = promisify(execFile);
 const ORIGIN = "https://voice.example";
 const SDP = "v=0\r\n";
 
+for (const [failure, origin, subject] of [
+  ["invalid origin", "not-a-voice-origin", "fixture-owner"],
+  ["missing subject", ORIGIN, ""],
+  ["invalid subject", ORIGIN, "fixture-owner\ninvalid"],
+  ["occupied socket", ORIGIN, "fixture-owner"],
+]) {
+  test(`Seat Events CLI keeps native MCP and events running with ${failure}`, async (t) => {
+    const table = await rig(t);
+    const path = join(table.directory, "voice.sock");
+    await using live =
+      failure === "occupied socket"
+        ? createHttpServer((_, reply) => reply.end("existing listener"))
+        : null;
+    let occupied;
+    if (live) {
+      const listening = once(live, "listening");
+      live.listen(path);
+      await listening;
+      occupied = statSync(path).ino;
+    }
+    writeFileSync(
+      table.store,
+      JSON.stringify({
+        subscription: { id: "fixture", refreshBefore: new Date(Date.now() + 60_000).toISOString() },
+      }),
+    );
+
+    const child = spawn(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./seat-events.mjs", import.meta.url)),
+        "--state",
+        table.directory,
+        "--port",
+        "0",
+        "--voice-origin",
+        origin,
+        "--voice-subject",
+        subject,
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    const exited = once(child, "exit");
+    let log = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (log += chunk));
+    try {
+      const [, port] = await eventually(() => {
+        assert.equal(child.exitCode, null, log);
+        return (
+          log.includes("voice disabled: listener could not start") &&
+          /MCP listening on 127\.0\.0\.1:(\d+)/.exec(log)
+        );
+      });
+      assert.doesNotMatch(log, /not-a-voice-origin|fixture-owner|voice\.example|voice\.sock/);
+      const rpc = async (method, params) => {
+        const reply = await fetch(`http://127.0.0.1:${port}/mcp`, {
+          method: "POST",
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          signal: AbortSignal.timeout(1_000),
+        });
+        assert.equal(reply.status, 200);
+        const { result, error } = await reply.json();
+        assert.equal(error, undefined);
+        return result;
+      };
+      const { events } = await rpc("events/list");
+      assert.deepEqual(
+        events.map(({ name }) => name),
+        ["decision.needed"],
+      );
+      const wait = await rpc("tools/call", { name: "wait", arguments: { timeoutSeconds: 0 } });
+      assert.equal(wait.isError, false);
+      assert.equal(JSON.parse(wait.content[0].text).echoed.command, "wait");
+      await eventually(() => table.blocked.length);
+
+      if (occupied !== undefined) {
+        assert.equal(statSync(path).ino, occupied);
+        const reply = await proxyRequest(path, subject, {}, { signal: AbortSignal.timeout(1_000) });
+        assert.equal(await reply.text(), "existing listener");
+      } else {
+        assert.equal(existsSync(path), false);
+      }
+    } finally {
+      child.kill();
+      await exited;
+    }
+  });
+}
+
 function proxyRequest(socketPath, subject, input, { signal, origin = ORIGIN } = {}) {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify(input);
@@ -373,6 +464,13 @@ async function seatProcess(t, root, name, number) {
   writeFileSync(
     fixture,
     `
+    import { Seat } from ${JSON.stringify(new URL("./seat-client.mjs", import.meta.url).href)};
+    const wait = Seat.prototype.wait;
+    Seat.prototype.wait = function (options) {
+      const result = wait.call(this, options);
+      process.send({ type: "fixtureWaitStarted" });
+      return result;
+    };
     globalThis.WebSocket = class extends EventTarget {
       static OPEN = 1;
       readyState = 1;
@@ -472,18 +570,24 @@ async function seatProcess(t, root, name, number) {
         },
       },
     });
-  const prompt = (promptId, forPlayer = scope.seat) =>
+  const prompt = (
+    promptId,
+    forPlayer = scope.seat,
+    actions = [{ type: "playCard", id: `${name}-cast` }],
+  ) =>
     engine({
       kind: "prompt",
       forPlayer,
       prompt: {
         promptId,
         decidingPlayerId: forPlayer,
-        input: { type: "chooseAction", actions: [{ type: "playCard", id: `${name}-cast` }] },
+        input: { type: "chooseAction", actions },
       },
     });
+  let waits = 0;
   child.on("message", (message) => {
-    if (message.type === "Authenticate") {
+    if (message.type === "fixtureWaitStarted") waits++;
+    else if (message.type === "Authenticate") {
       sent.push({
         type: "auth",
         match: message.username === name && message.password === key,
@@ -493,7 +597,7 @@ async function seatProcess(t, root, name, number) {
     } else if (message.type === "ListRooms") child.send({ type: "RoomList", rooms: [room] });
     else if (message.state?.kind === "response") {
       sent.push(message.state);
-      view(2);
+      view(sent.length);
     }
   });
   const command = async (...args) =>
@@ -519,6 +623,9 @@ async function seatProcess(t, root, name, number) {
     prompt,
     view,
     sent,
+    get waits() {
+      return waits;
+    },
     get log() {
       return log;
     },
@@ -662,21 +769,36 @@ test("a voice listener replaces a dead socket but never a live one", async (t) =
   const directory = mkdtempSync(join(tmpdir(), "seat-voice-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, "voice.sock");
-  const holder = spawn(process.execPath, [
-    "-e",
-    'require("node:net").createServer().listen(process.argv[1], () => console.log("up"))',
-    path,
-  ]);
-  await once(holder.stdout, "data");
-  holder.kill("SIGKILL");
-  await once(holder, "exit");
+  const holder = spawn(
+    process.execPath,
+    [
+      "-e",
+      'require("node:net").createServer().listen(process.argv[1], () => process.send("listening"))',
+      path,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+  );
+  const exited = once(holder, "exit");
+  try {
+    const [ready] = await Promise.race([
+      once(holder, "message", { signal: AbortSignal.timeout(5_000) }),
+      exited,
+    ]);
+    assert.equal(ready, "listening");
+    assert.ok(holder.kill("SIGKILL"));
+    assert.deepEqual(await exited, [null, "SIGKILL"]);
+  } finally {
+    holder.kill("SIGKILL");
+    await exited;
+  }
   assert.ok(statSync(path).isSocket());
   const open = () =>
     new SeatVoice({ socket: "/unused/seat.sock", origin: ORIGIN, subject: "player" }).listen(path);
-  const server = await open();
-  t.after(() => server.close());
+  await using server = await open();
   await assert.rejects(open(), { code: "alreadyServing" });
-  assert.equal((await proxyRequest(path, "player", { op: "check" })).status, 503);
+  const reply = await proxyRequest(path, "player", { op: "check" });
+  assert.equal(reply.status, 503);
+  assert.deepEqual(await reply.json(), { error: "grantUnavailable" });
 });
 
 test(
@@ -831,6 +953,19 @@ test(
     assert.equal((await b.tool("answer", answerB, "play-b")).answer.outcome, "accepted");
     assert.equal(bob.sent.at(-1).fromPlayer, "player-1");
 
+    b.complete();
+    bob.prompt(22, bob.scope.seat, []);
+    await eventually(() =>
+      b.sent.find(({ response }) => response?.instructions?.includes("abcdef01-22")),
+    );
+    const switched = await bob.command("mode", "auto");
+    assert.equal(switched.mode, "auto");
+    assert.equal(switched.game.openPrompt, "abcdef01-22");
+    assert.equal(bob.sent.length, 2);
+    const passB = { prompt: "abcdef01-22", answer: { type: "pass" } };
+    assert.equal((await b.tool("answer", passB, "pass-b")).answer.outcome, "accepted");
+    assert.equal(bob.sent.at(-1).fromPlayer, "player-1");
+
     a.complete();
     alice.prompt(12);
     await eventually(() =>
@@ -855,13 +990,43 @@ test(
     );
     assert.equal(a.negotiations, 2);
     assert.equal(b.negotiations, 1);
-    assert.doesNotMatch(alice.log + bob.log, /fixture-access|private-card|"sdp"/);
+    const waits = alice.waits;
     const waiting = request(alice.socket, { command: "wait", timeoutMs: 10_000, brief: true });
-    await alice.command("status");
+    await eventually(() => alice.waits === waits + 1);
     await a.voice.end();
-    assert.equal((await waiting).result.prompt.id, "abcdef01-12");
-    await new Promise((done) => setTimeout(done, 100));
-    assert.equal(posted.length, 2, "The pending wait already carries the decision");
+    const waited = await waiting;
+    assert.equal(waited.ok, true);
+    assert.equal(waited.result.prompt.id, "abcdef01-12");
+
+    const claimed = await request(alice.socket, {
+      command: "controllerClaim",
+      ...alice.scope,
+      expiresAt: Date.now() + 10_000,
+    });
+    assert.equal(claimed.ok, true);
+    alice.prompt(13);
+    await eventually(async () => (await alice.command("status")).game.openPrompt === "abcdef01-13");
+    const released = await request(alice.socket, {
+      command: "controllerRelease",
+      controller: claimed.result.id,
+    });
+    assert.equal(released.ok, true);
+    await eventually(() => posted.some(({ data }) => data.prompt === "abcdef01-13"));
+    assert.deepEqual(
+      posted.map(({ data }) => data.prompt),
+      ["abcdef01-11", "abcdef01-12", "abcdef01-13"],
+      "The pending wait carries the second handoff of decision 12",
+    );
+    assert.doesNotMatch(alice.log + bob.log + JSON.stringify(posted), /fixture-access|private-card|"sdp"/);
+
+    bob.prompt(23, bob.scope.seat, []);
+    await eventually(async () => (await bob.command("status")).game.openPrompt === "abcdef01-23");
+    assert.equal(bob.sent.length, 3);
     await b.voice.end();
+    await eventually(() => bob.sent.find(({ promptId }) => promptId === 23));
+    assert.deepEqual(
+      bob.sent.slice(1).map(({ promptId }) => promptId),
+      [21, 22, 23],
+    );
   },
 );

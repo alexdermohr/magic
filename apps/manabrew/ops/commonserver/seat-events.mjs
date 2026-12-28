@@ -496,6 +496,12 @@ export class SeatEvents {
   }
 }
 
+async function startVoice({ directory, socket, origin, subject }) {
+  if (!origin && !subject) return;
+  const { SeatVoice } = await import("./seat-voice.mjs");
+  await new SeatVoice({ socket, origin, subject }).listen(join(directory, "voice.sock"));
+}
+
 async function main() {
   const options = {
     state: join(homedir(), ".local", "state", "manabrew-seat"),
@@ -521,17 +527,17 @@ async function main() {
     store: join(directory, "events.json"),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
   });
-  if (options["voice-origin"] || options["voice-subject"]) {
-    const { SeatVoice } = await import("./seat-voice.mjs");
-    const voice = new SeatVoice({
+  const server = await events.listen(Number(options.port));
+  events.log(`MCP listening on 127.0.0.1:${server.address().port}`);
+  await Promise.all([
+    events.run(),
+    startVoice({
+      directory,
       socket,
       origin: options["voice-origin"],
       subject: options["voice-subject"],
-    });
-    await voice.listen(join(directory, "voice.sock"));
-  }
-  await events.listen(Number(options.port));
-  await events.run();
+    }).catch(() => events.log("voice disabled: listener could not start")),
+  ]);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

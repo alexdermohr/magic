@@ -1,8 +1,20 @@
 import { once } from "node:events";
-import { chmodSync, existsSync, readFileSync, unlinkSync } from "node:fs";
-import { createServer } from "node:http";
+import {
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
+import { createServer, validateHeaderValue } from "node:http";
+import { createConnection, createServer as createSocketServer } from "node:net";
+import { dirname, join, resolve } from "node:path";
 import { request, SeatError } from "./seat-client.mjs";
 
+const SUBJECT_HEADER = "x-manabrew-seat-user";
 const BODY_LIMIT = 96 * 1024;
 const SETUP_MS = 15_000;
 const ATTACH_MS = 10_000;
@@ -27,6 +39,46 @@ const PAGE = `<!doctype html>
 const denied = () =>
   new SeatError("grantUnavailable", "No verified grant-only Realtime session is available");
 const invalid = () => new SeatError("invalidRequest", "Invalid voice request");
+const alreadyServing = () => new SeatError("alreadyServing", "The voice socket path is in use");
+const socketStat = (path) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
+const sameSocket = (first, current) =>
+  current?.isSocket() &&
+  current.dev === first.dev &&
+  current.ino === first.ino &&
+  current.birthtimeNs === first.birthtimeNs &&
+  current.uid === first.uid &&
+  current.mode === first.mode;
+
+async function lockVoiceDirectory(directory) {
+  const { dev, ino } = statSync(directory, { bigint: true });
+  const lock = createSocketServer((connection) => connection.destroy());
+  // Linux drops the abstract socket on exit, even if the published socket is left behind.
+  lock.listen(`\0manabrew-seat-voice-${dev}-${ino}`);
+  await once(lock, "listening");
+  return lock;
+}
+
+async function removeStaleSocket(path) {
+  const previous = socketStat(path);
+  if (!previous) return;
+  if (!previous.isSocket() || previous.uid !== BigInt(process.getuid())) throw alreadyServing();
+
+  const probe = createConnection({ path, signal: AbortSignal.timeout(1_000) });
+  try {
+    await once(probe, "connect");
+  } catch (error) {
+    if (error.code !== "ECONNREFUSED") throw error;
+    const current = socketStat(path);
+    if (!sameSocket(previous, current) || current.ctimeNs !== previous.ctimeNs)
+      throw alreadyServing();
+    unlinkSync(path);
+    return;
+  } finally {
+    probe.destroy();
+  }
+  throw alreadyServing();
+}
+
 const scopeOf = ({ game, seat }) => {
   if (typeof game !== "string" || !game || typeof seat !== "string" || !/^player-\d+$/.test(seat))
     throw invalid();
@@ -79,11 +131,18 @@ async function exchange(admission, sdp, signal) {
 export class SeatVoice {
   constructor({ socket, origin, subject, reserve }) {
     const parsed = new URL(origin);
-    if (parsed.origin !== origin || parsed.protocol !== "https:" || !subject)
+    if (
+      parsed.origin !== origin ||
+      parsed.protocol !== "https:" ||
+      typeof subject !== "string" ||
+      !subject ||
+      subject.trim() !== subject
+    )
       throw new SeatError(
         "usage",
         "Voice requires an HTTPS origin and an authenticated seat subject",
       );
+    validateHeaderValue(SUBJECT_HEADER, subject);
     Object.assign(this, { socket, origin, subject, reserve });
   }
 
@@ -190,7 +249,7 @@ export class SeatVoice {
       });
       outgoing.end(type === "application/json" ? JSON.stringify(body) : body);
     };
-    if (incoming.headers["x-manabrew-seat-user"] !== this.subject) return reply(403);
+    if (incoming.headers[SUBJECT_HEADER] !== this.subject) return reply(403);
     if (incoming.method === "GET" && incoming.url === "/voice")
       return reply(200, PAGE, "text/html");
     if (incoming.method === "GET" && incoming.url === "/voice.js")
@@ -264,19 +323,48 @@ export class SeatVoice {
   }
 
   async listen(path) {
-    if (existsSync(path)) {
-      const running = await request(path, {}).then(
-        () => true,
-        (error) => error.code !== "notServing",
-      );
-      if (running) throw new SeatError("alreadyServing", "This seat already has a voice process");
-      unlinkSync(path);
-    }
+    path = resolve(path);
+    const directory = dirname(path);
     const server = createServer((incoming, outgoing) => {
       void this.handle(incoming, outgoing).catch(() => outgoing.destroy());
     });
-    await new Promise((done, fail) => server.once("error", fail).listen(path, done));
-    chmodSync(path, 0o600);
-    return server;
+    let lock;
+    let staging;
+    let published;
+    server.once("close", () => {
+      try {
+        if (published && sameSocket(published, socketStat(path))) unlinkSync(path);
+      } catch {
+        // A later start can verify any socket left behind.
+      } finally {
+        lock?.close();
+      }
+    });
+    try {
+      lock = await lockVoiceDirectory(directory);
+      // Node unlinks its bind path on close. Publish the listening inode at a separate path.
+      staging = mkdtempSync(join(directory, ".v"));
+      const local = join(staging, "s");
+      const listening = once(server, "listening");
+      server.listen(local);
+      await listening;
+      chmodSync(local, 0o600);
+      await removeStaleSocket(path);
+      const bound = socketStat(local);
+      linkSync(local, path);
+      published = bound;
+      unlinkSync(local);
+      rmdirSync(staging);
+      return server;
+    } catch (error) {
+      await new Promise((done) => server.close(done));
+      if (staging) {
+        try {
+          rmdirSync(staging);
+        } catch {}
+      }
+      if (error.code === "EADDRINUSE" || error.code === "EEXIST") throw alreadyServing();
+      throw error;
+    }
   }
 }

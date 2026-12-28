@@ -228,6 +228,9 @@ the browser, overwrite `X-Manabrew-Seat-User` with that verified subject, and fo
 and `/voice.js` only to that socket. Use a dedicated HTTPS origin per seat and stream the
 decision response without buffering. A site-wide access cookie is shared across players and
 cannot identify a seat owner. The voice socket is owner-only and separate from the MCP listener.
+On Linux, a socket lock prevents concurrent voice starts. Voice reclaims a refused socket only
+after it verifies the owner and inode. The MCP listener and event loop start first and keep
+running if voice cannot start.
 
 In the browser, enter the game and seat IDs, then choose **Start voice**. The browser sends the
 WebRTC offer to the authenticated seat service. The service exchanges SDP using the server-side
@@ -246,12 +249,14 @@ Prepaid credit balances can have delayed cutoff. [ChatGPT Plus](https://help.ope
 
 The seat daemon grants one Realtime controller at a time. Every answer still targets the current
 prompt ID, which Forge validates against its choices. With a voice controller active, Dot
-`answer` returns `controllerBusy`. A failed model response, or a decision turn that ends without an
-accepted answer, returns the seat to Dot at once. After a player's question the model gets the open
-decision again first. **Return control to Dot**, browser or relay disconnect,
-game end, and lease expiry release the owner. An open prompt can wake Dot again under a new
-handoff delivery ID. The lease lasts up to five minutes. Reconnect in the same browser tab to
-reuse that game and seat's last completed Chronicle cursor. The tab stores only that cursor.
+`answer` returns `controllerBusy` and automatic mode pauses. A failed model response, or a decision
+turn that ends without an accepted answer, returns the seat to Dot at once. After a player's
+question the model gets the open decision again first. **Return control to Dot**, browser or relay
+disconnect, game end, and lease expiry release the owner. After a handoff, automatic mode can answer
+an open trivial prompt. Other open prompts can wake Dot under a new delivery ID unless a pending
+`wait` receives them. The lease lasts up to five minutes. The browser advances its cursor through
+`journal.fragment` pages and saves it at complete records. Reconnect in the same tab to resume from
+that point and replay any unfinished record.
 
 For a local agent fallback, the table operator can select **ManaBot** before starting an
 unranked hosted Forge game.
@@ -260,8 +265,8 @@ unranked hosted Forge game.
 node seat-client.mjs bots --provider manabot "Deck A"
 ```
 
-The host runs its existing ManaBot for these bot seats. This is a lobby choice. A released voice
-lease returns to Dot. Regular `bots` selects Forge AI. A Grok seat requires its own verified
+The host runs its existing ManaBot for these bot seats. This is a lobby choice.
+Regular `bots` selects Forge AI. A Grok seat requires its own verified
 no-extra-cost transport and authentication before it can be offered.
 
 ### Acceptance
@@ -294,9 +299,10 @@ public events only and is the same for every seat. The client never joins as an 
 ## Reconnecting
 
 After a lost connection or a relay restart the process reconnects for up to ten minutes, reclaims
-the seat and asks for the open decision again. It stops when the access session has expired (log in
-again) or when another connection took over the seat. After ten minutes without the relay it gives up
-and stays offline until the next login.
+the seat and asks for the open decision again. It clears the old prompt and waits for Forge to
+send the current prompt, which can reuse the same prompt ID. It stops when the access session has
+expired (log in again) or when another connection took over the seat. After ten minutes without
+the relay it gives up and stays offline until the next login.
 
 ## Isolated use
 

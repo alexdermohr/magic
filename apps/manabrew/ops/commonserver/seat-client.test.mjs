@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, get } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Seat, passTo, promptAction, relayKey } from "./seat-client.mjs";
+import { SeatVoice } from "./seat-voice.mjs";
 
 // The file as Commonserver serves it: the source comment, then one assignment per setting.
 const COMMONSERVER = `// Shape: { relay?: { host, port, password }, designSystem?: boolean }.
@@ -430,8 +447,8 @@ const line = (id, text = `Public event ${id}`) => ({
   cards: [{ id: "card-1", identity: { name: "Public card", setCode: "SET", isToken: true } }],
 });
 
-function contextTable() {
-  const fixture = table("full");
+function contextTable(mode = "full") {
+  const fixture = table(mode);
   fixture.seat.receive({ type: "RoomUpdate", room: HOSTED });
   const view = (chronicle, other = {}) =>
     fixture.engine({
@@ -545,51 +562,78 @@ test("context reads only the requested game and seat and keeps hidden cards out 
 });
 
 test("scoped prompt aliases and source data do not disclose the face of a concealed card", () => {
-  const { seat, view, prompt } = contextTable();
+  const { seat, view, engine } = contextTable();
   const facedown = {
     id: "opaque-board-id",
-    identity: { name: "Synthetic concealed face" },
+    identity: { name: "Synthetic concealed face", isToken: true },
     visibility: "visible",
     isFaceDown: true,
     types: ["Creature"],
     power: "2",
     toughness: "2",
+    tapped: true,
+    counters: { shield: 1 },
     text: "Synthetic concealed text",
+    manaCost: "{W}",
+    effectiveManaCost: "{2}{W}",
     commanderTax: 2,
+    classLevel: 3,
+    unlockedDoors: ["left"],
+    choices: [{ value: "Synthetic concealed choice" }],
+    isTransformed: true,
   };
+  const controlled = { ...facedown, id: "opaque-owned-id" };
   const hiddenStack = {
     id: "opaque-stack-id",
     identity: { name: "Synthetic concealed spell" },
     controllerId: "player-1",
     sourceCard: { ...facedown, id: "opaque-stack-source" },
+    text: "Synthetic concealed effect",
   };
   view([turn([line(1)])], {
-    zones: [{ ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] }],
+    zones: [
+      { ownerId: "player-0", zone: "battlefield", count: 1, cards: [controlled] },
+      { ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] },
+    ],
     stack: [hiddenStack],
   });
-  prompt(11, {
-    type: "chooseAction",
-    actions: [
-      { ...CAST, cardId: facedown.id },
-      { ...CAST, targetId: hiddenStack.id },
-    ],
+  engine({
+    kind: "prompt",
+    forPlayer: SCOPE.seat,
+    prompt: {
+      promptId: 11,
+      sourceCard: controlled,
+      sourceAbilityText: "Synthetic concealed ability",
+      input: {
+        type: "chooseAction",
+        actions: [
+          { ...CAST, cardId: facedown.id },
+          { ...CAST, targetId: hiddenStack.id },
+        ],
+      },
+    },
   });
   const result = seat.context(SCOPE);
   assert.doesNotMatch(JSON.stringify(result), /Synthetic concealed/);
-  assert.deepEqual(result.view.players[1].battlefield, [
-    {
-      id: facedown.id,
-      name: "Face-down card",
-      types: "Creature",
-      pt: "2/2",
-      isFaceDown: true,
-    },
-  ]);
+  const publicCard = {
+    name: "Face-down card",
+    types: "Creature",
+    pt: "2/2",
+    isFaceDown: true,
+    tapped: true,
+    counters: { shield: 1 },
+  };
+  assert.deepEqual(result.view.players[0].battlefield, [{ id: controlled.id, ...publicCard }]);
+  assert.deepEqual(result.view.players[1].battlefield, [{ id: facedown.id, ...publicCard }]);
+  assert.deepEqual(result.view.stack, [{ id: hiddenStack.id, controllerId: "player-1" }]);
+  assert.equal(result.prompt.source, undefined);
+  assert.equal(result.prompt.sourceAbilityText, undefined);
   assert.equal(result.prompt.names[facedown.id], undefined);
   assert.equal(result.prompt.names[hiddenStack.id], undefined);
 });
 
-test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async () => {
+test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const { seat, prompt, engine, sent } = contextTable();
   const choice = { type: "chooseAction", actions: [CAST] };
   prompt(11, choice);
@@ -625,23 +669,105 @@ test("controller claims are unranked, exclusive, expiring, and give the open pro
   const replacement = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 35 });
   seat.releaseController(lease.id);
   assert.equal(seat.control.id, replacement.id);
-  const [fallback] = await Promise.all([
-    seat.unattended({ after: awake.prompt, afterScope: awake }, { gone: false }),
-    new Promise((resolve) => setTimeout(resolve, 50)),
-  ]);
+  const handedOff = seat.unattended({ after: awake.prompt, afterScope: awake }, { gone: false });
+  t.mock.timers.tick(35);
+  const fallback = await handedOff;
   assert.equal(fallback.prompt, awake.prompt);
   assert.notEqual(fallback.handoff, awake.handoff);
   assert.equal(seat.control, null);
 });
 
-test("expired voice controller falls back to Dot once and a replacement cannot replay the accepted prompt", async () => {
+for (const [mode, input, output, decider] of [
+  ["auto", { type: "chooseAction", actions: [MANA] }, { type: "pass" }],
+  ["full", { type: "chooseNumber", min: 2, max: 2 }, { type: "numberDecision", chosenNumber: 2 }],
+  [
+    "auto",
+    { type: "diceRolled", rolls: [{ playerId: "player-2", value: 20 }] },
+    { type: "diceRolledAcknowledged" },
+    "player-2",
+  ],
+]) {
+  test(`only the controller answers ${input.type} starting in ${mode} mode`, async (t) => {
+    const { seat, prompt, sent, view } = contextTable(mode);
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => seat.releaseController(lease.id));
+
+    prompt(11, input, decider);
+    assert.deepEqual(sent, []);
+    seat.setMode("auto");
+    assert.equal(seat.status().mode, "auto");
+    assert.deepEqual(sent, []);
+    const answer = { prompt: "game-11", output, waitMs: 0 };
+    await assert.rejects(seat.answer(answer), { code: "controllerBusy" });
+    assert.throws(() => seat.submit(seat.game, output), { code: "controllerBusy" });
+    assert.throws(() => seat.submit(seat.game, output, { auto: "answer" }), {
+      code: "controllerBusy",
+    });
+
+    const controlledAnswer = { ...SCOPE, ...answer, controller: lease.id };
+    const pending = seat.answer(controlledAnswer);
+    prompt(11, input, decider);
+    await assert.rejects(seat.answer(controlledAnswer), { code: "duplicateAnswer" });
+    view([], { turn: 4 });
+    const outcome = input.type === "diceRolled" ? "awaitingOtherSeats" : "accepted";
+    assert.equal((await pending).answer.outcome, outcome);
+    seat.releaseController(lease.id);
+    assert.deepEqual(
+      sent.map(({ promptId }) => promptId),
+      [11],
+    );
+  });
+}
+
+test("only a valid handoff resumes automatic answers to the pending prompt, once", async (t) => {
+  const { seat, prompt, sent } = contextTable("auto");
+  const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(lease.id));
+  const input = { type: "chooseAction", actions: [MANA] };
+  prompt(11, input);
+  seat.releaseController("wrong-controller");
+  assert.equal(seat.control.id, lease.id);
+  assert.deepEqual(sent, []);
+
+  seat.releaseController(lease.id);
+  seat.releaseController(lease.id);
+  prompt(11, input);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [11],
+  );
+  await assert.rejects(
+    seat.answer({ ...SCOPE, controller: lease.id, prompt: "game-11", output: { type: "pass" } }),
+    { code: "staleController" },
+  );
+});
+
+for (const [transition, game] of [["resync", "game"], ["replacement", "next-game"]]) {
+  test(`game ${transition} clears the prompt before releasing its controller`, (t) => {
+    const { seat, prompt, sent } = contextTable("auto");
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => seat.releaseController(lease.id));
+    const input = { type: "chooseAction", actions: [MANA] };
+    prompt(11, input);
+    seat.receive({ type: "GameStarted", game_id: game, room_id: "room", player_order: ["Dot"] });
+    assert.equal(seat.control, null);
+    assert.deepEqual(sent, []);
+    prompt(11, input);
+    assert.deepEqual(
+      sent.map(({ promptId }) => promptId),
+      [11],
+    );
+  });
+}
+
+test("expired voice controller falls back to Dot once and a replacement cannot replay the accepted prompt", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const { seat, prompt, engine, sent } = contextTable();
   prompt(11, { type: "chooseAction", actions: [CAST] });
   const first = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 35 });
-  const [wake] = await Promise.all([
-    seat.unattended({}, { gone: false }),
-    new Promise((resolve) => setTimeout(resolve, 55)),
-  ]);
+  const handedOff = seat.unattended({}, { gone: false });
+  t.mock.timers.tick(35);
+  const wake = await handedOff;
   assert.equal(wake.prompt, "game-11");
   assert.equal(seat.control, null);
   const answer = { prompt: wake.prompt, output: { type: "act", actionId: CAST.id }, waitMs: 0 };
@@ -657,4 +783,149 @@ test("expired voice controller falls back to Dot once and a replacement cannot r
   });
   assert.equal(sent.length, 1);
   seat.releaseController(second.id);
+});
+
+const VOICE_ORIGIN = "https://voice.example";
+const VOICE_SUBJECT = "player";
+
+function voiceFixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), "seat-voice-socket-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "voice.sock");
+  return {
+    directory,
+    path,
+    voice: new SeatVoice({
+      socket: join(directory, "seat.sock"),
+      origin: VOICE_ORIGIN,
+      subject: VOICE_SUBJECT,
+    }),
+  };
+}
+
+function voiceStatus(path) {
+  return new Promise((done, fail) =>
+    get(
+      {
+        socketPath: path,
+        path: "/voice",
+        headers: { "x-manabrew-seat-user": VOICE_SUBJECT },
+        signal: AbortSignal.timeout(1_000),
+      },
+      (reply) => {
+        reply.resume();
+        done(reply.statusCode);
+      },
+    ).on("error", fail),
+  );
+}
+
+test("voice restarts on the socket left by a listener killed with SIGKILL", async (t) => {
+  const { directory, path, voice } = voiceFixture(t);
+  const moduleUrl = new URL("./seat-voice.mjs", import.meta.url).href;
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import { SeatVoice } from ${JSON.stringify(moduleUrl)};
+      const [path, socket, origin, subject] = process.argv.slice(1);
+      await new SeatVoice({ socket, origin, subject }).listen(path);
+      process.send("listening");`,
+      path,
+      join(directory, "seat.sock"),
+      VOICE_ORIGIN,
+      VOICE_SUBJECT,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+  );
+  const exit = once(child, "exit");
+  try {
+    const [ready] = await Promise.race([
+      once(child, "message", { signal: AbortSignal.timeout(5_000) }),
+      exit,
+    ]);
+    assert.equal(ready, "listening");
+    assert.equal(await voiceStatus(path), 200);
+    assert.ok(child.kill("SIGKILL"));
+    assert.deepEqual(await exit, [null, "SIGKILL"]);
+    assert.ok(lstatSync(path).isSocket());
+  } finally {
+    child.kill("SIGKILL");
+    await exit;
+  }
+
+  const server = await voice.listen(path);
+  try {
+    assert.equal(lstatSync(path).mode & 0o777, 0o600);
+    assert.equal(await voiceStatus(path), 200);
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+  assert.throws(() => lstatSync(path), { code: "ENOENT" });
+});
+
+test("voice preserves a live listener and its socket inode", async (t) => {
+  const { path, voice } = voiceFixture(t);
+  await using live = createServer((_, reply) => reply.writeHead(204).end());
+  const listening = once(live, "listening");
+  live.listen(path);
+  await listening;
+  const { ino } = lstatSync(path);
+  await assert.rejects(voice.listen(path), { code: "alreadyServing" });
+  assert.equal(lstatSync(path).ino, ino);
+  assert.equal(await voiceStatus(path), 204);
+});
+
+test("competing starts publish one voice listener", async (t) => {
+  const { path, voice } = voiceFixture(t);
+  const starts = await Promise.allSettled([voice.listen(path), voice.listen(path)]);
+  for (const start of starts) {
+    if (start.status === "fulfilled") t.after(() => new Promise((done) => start.value.close(done)));
+  }
+  assert.deepEqual(starts.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
+  assert.equal(starts.find(({ status }) => status === "rejected").reason.code, "alreadyServing");
+  assert.equal(await voiceStatus(path), 200);
+});
+
+test("voice leaves a file and a dangling symlink in place", async (t) => {
+  const { directory, path, voice } = voiceFixture(t);
+  writeFileSync(path, "keep");
+  await assert.rejects(voice.listen(path), { code: "alreadyServing" });
+  assert.equal(readFileSync(path, "utf8"), "keep");
+
+  renameSync(path, join(directory, "saved"));
+  symlinkSync("absent", path);
+  await assert.rejects(voice.listen(path), { code: "alreadyServing" });
+  assert.equal(readlinkSync(path), "absent");
+});
+
+test("voice leaves a socket it cannot connect to due to permissions", async (t) => {
+  if (process.getuid() === 0) return t.skip("Requires an unprivileged user");
+  const { path, voice } = voiceFixture(t);
+  await using live = createServer();
+  const listening = once(live, "listening");
+  live.listen(path);
+  await listening;
+  chmodSync(path, 0o000);
+  const { ino } = lstatSync(path);
+  await assert.rejects(voice.listen(path), { code: "EACCES" });
+  assert.equal(lstatSync(path).ino, ino);
+});
+
+test("closing voice preserves a listener that replaced its socket path", async (t) => {
+  const { directory, path, voice } = voiceFixture(t);
+  const original = await voice.listen(path);
+  t.after(() => {
+    if (original.listening) return new Promise((done) => original.close(done));
+  });
+  renameSync(path, join(directory, "old.sock"));
+  await using replacement = createServer((_, reply) => reply.writeHead(204).end());
+  const listening = once(replacement, "listening");
+  replacement.listen(path);
+  await listening;
+  const { ino } = lstatSync(path);
+  await new Promise((done) => original.close(done));
+  assert.equal(lstatSync(path).ino, ino);
+  assert.equal(await voiceStatus(path), 204);
 });
