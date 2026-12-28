@@ -1,0 +1,90 @@
+diff --git a/forge-ai/src/main/java/forge/ai/ability/ControlGainAi.java b/forge-ai/src/main/java/forge/ai/ability/ControlGainAi.java
+index 63e5d47..14fe410 100644
+--- a/forge-ai/src/main/java/forge/ai/ability/ControlGainAi.java
++++ b/forge-ai/src/main/java/forge/ai/ability/ControlGainAi.java
+@@ -26,6 +26,7 @@ import forge.game.card.Card;
+ import forge.game.card.CardCollection;
+ import forge.game.card.CardCollectionView;
+ import forge.game.card.CardLists;
++import forge.game.card.CardPredicates;
+ import forge.game.cost.Cost;
+ import forge.game.phase.PhaseType;
+ import forge.game.player.Player;
+@@ -37,6 +38,7 @@ import forge.game.spellability.TargetRestrictions;
+ import forge.game.staticability.StaticAbilityMustTarget;
+ import forge.game.zone.ZoneType;
+ import forge.util.Aggregates;
++import forge.util.IterableUtil;
+ import forge.util.collect.FCollectionView;
+ 
+ import java.util.List;
+@@ -168,26 +170,6 @@ public class ControlGainAi extends SpellAbilityAi {
+             return new AiAbilityDecision(0, AiPlayDecision.TargetingFailed);
+         }
+ 
+-        int creatures = 0, artifacts = 0, planeswalkers = 0, lands = 0, enchantments = 0;
+-
+-        for (final Card c : list) {
+-            if (c.isCreature()) {
+-                creatures++;
+-            }
+-            if (c.isArtifact()) {
+-                artifacts++;
+-            }
+-            if (c.isLand()) {
+-                lands++;
+-            }
+-            if (c.isEnchantment()) {
+-                enchantments++;
+-            }
+-            if (c.isPlaneswalker()) {
+-                planeswalkers++;
+-            }
+-        }
+-
+         while (sa.canAddMoreTarget()) {
+             Card t = null;
+ 
+@@ -210,33 +192,24 @@ public class ControlGainAi extends SpellAbilityAi {
+ 
+                 boolean mustTargetFiltered = StaticAbilityMustTarget.filterMustTargetCards(ai, list, sa);
+ 
+-                if (planeswalkers > 0) {
++                if (list.isEmpty()) {
++                    break;
++                }
++
++                if (IterableUtil.any(list, CardPredicates.PLANESWALKERS)) {
+                     t = ComputerUtilCard.getBestPlaneswalkerAI(list);
+-                } else if (creatures > 0) {
++                } else if (IterableUtil.any(list, CardPredicates.CREATURES)) {
+                     t = ComputerUtilCard.getBestCreatureAI(list);
+-                } else if (artifacts > 0) {
++                } else if (IterableUtil.any(list, CardPredicates.ARTIFACTS)) {
+                     t = ComputerUtilCard.getBestArtifactAI(list);
+-                } else if (lands > 0) {
++                } else if (IterableUtil.any(list, CardPredicates.LANDS)) {
+                     t = ComputerUtilCard.getBestLandAI(list);
+-                } else if (enchantments > 0) {
++                } else if (IterableUtil.any(list, CardPredicates.ENCHANTMENTS)) {
+                     t = ComputerUtilCard.getBestEnchantmentAI(list, sa, false);
+                 } else {
+                     t = ComputerUtilCard.getMostExpensivePermanentAI(list);
+                 }
+ 
+-                if (t != null) {
+-                    if (t.isCreature())
+-                        creatures--;
+-                    if (t.isPlaneswalker())
+-                        planeswalkers--;
+-                    if (t.isLand())
+-                        lands--;
+-                    if (t.isArtifact())
+-                        artifacts--;
+-                    if (t.isEnchantment())
+-                        enchantments--;
+-                }
+-
+                 // Restore original list for next loop if filtered by MustTarget requirement
+                 if (mustTargetFiltered) {
+                     list = originalList;

@@ -2,6 +2,7 @@
   "forge-ai-commander-block-threat.patch": {"status": "unclassified", "note": "Forge AI behaviour; decide after paired-seed measurement."},
   "forge-ai-commander-lethal.patch": {"status": "unclassified", "note": "Forge AI behaviour; decide after paired-seed measurement."},
   "forge-ai-commander-pressure.patch": {"status": "unclassified", "note": "Forge AI behaviour; decide after paired-seed measurement."},
+  "forge-ai-control-gain-loop.patch": {"status": "upstream-candidate", "note": "AI no longer loops forever when only the first opponent has the best card type to steal."},
   "forge-ai-counter-rival.patch": {"status": "upstream-candidate", "note": "Multiplayer: no counterspell for a rival that is not behind the caster."},
   "forge-ai-forced-attacks.patch": {"status": "unclassified", "note": "Forge AI behaviour."},
   "forge-ai-token-flood.patch": {"status": "upstream-candidate", "note": "AI stops making tokens once it has enough to win."},
