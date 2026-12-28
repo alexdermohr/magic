@@ -45,7 +45,7 @@ git -C "$scratch" init -q
 original_jar="$REPO_ROOT/forge-harness/target/forge-harness-jar-with-dependencies.jar"
 [[ -f "$original_jar" ]] || { echo "Missing clean Forge harness jar" >&2; exit 1; }
 
-patch_kinds+=(multiplayer-sacrifice-target devotion-layer counter-rival token-flood)
+patch_kinds+=(multiplayer-sacrifice-target devotion-layer counter-rival token-flood control-gain-loop)
 patched_sources=()
 for kind in "${patch_kinds[@]}"; do
   case "$kind" in
@@ -60,6 +60,10 @@ for kind in "${patch_kinds[@]}"; do
     token-flood)
       source_paths=(forge-ai/src/main/java/forge/ai/ability/TokenAi.java)
       patch="$REPO_ROOT/patches/forge-ai-token-flood.patch"
+      ;;
+    control-gain-loop)
+      source_paths=(forge-ai/src/main/java/forge/ai/ability/ControlGainAi.java)
+      patch="$REPO_ROOT/patches/forge-ai-control-gain-loop.patch"
       ;;
     multiplayer-sacrifice-target)
       source_paths=(forge-ai/src/main/java/forge/ai/ability/SacrificeAi.java)
@@ -144,6 +148,7 @@ mkdir -p "$scratch/probe"
   forge-harness/src/test/java/forge/harness/common/DynamicSacrificeProbe.java \
   forge-harness/src/test/java/forge/harness/common/CounterRivalProbe.java \
   forge-harness/src/test/java/forge/harness/common/TokenFloodProbe.java \
+  forge-harness/src/test/java/forge/harness/common/ControlGainLoopProbe.java \
   forge-harness/src/test/java/forge/harness/common/XEligibilityProbe.java \
   forge-harness/src/test/java/forge/harness/common/FixedManaXProbe.java \
   forge-harness/src/test/java/forge/harness/common/TargetExceptionOrderProbe.java \
@@ -182,6 +187,8 @@ grep -Fxq 'COMMANDER_BLOCK_THREAT unblocked=1 assigned=0 blocked=0 danger=0 seri
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.CounterRivalProbe "$forge/forge-gui")
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.TokenFloodProbe "$forge/forge-gui")
+(cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
+  -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.ControlGainLoopProbe "$forge/forge-gui")
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
   -cp "$scratch/probe:$HARNESS_JAR" forge.harness.common.XEligibilityProbe "$forge/forge-gui")
 (cd "$scratch"; "$JAVA_HOME/bin/java" -Duser.home="$scratch" -Dforge.synchronous=true \
