@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
+import { execFile, fork, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { Seat, request } from "./seat-client.mjs";
 import { SeatEvents, isPublic } from "./seat-events.mjs";
+import { SeatVoice } from "./seat-voice.mjs";
+import { SeatVoiceBrowser } from "./seat-voice-browser.mjs";
 
 const KEY = Buffer.alloc(32, 7);
 const SECRET = `whsec_${KEY.toString("base64")}`;
@@ -55,6 +64,7 @@ async function rig(t, { status = () => 200, rescueAfter } = {}) {
     posts,
     requests,
     blocked,
+    directory,
     store,
     deliveries: () => posts.filter(({ payload }) => payload.type !== "verification"),
   };
@@ -62,7 +72,7 @@ async function rig(t, { status = () => 200, rescueAfter } = {}) {
 
 async function eventually(check) {
   for (let turn = 0; turn < 400; turn++) {
-    const value = check();
+    const value = await check();
     if (value) return value;
     await new Promise((done) => setTimeout(done, 5));
   }
@@ -176,6 +186,46 @@ test("a restart keeps the pending repeat and does not renew a spent one", async 
   assert.deepEqual(ids(table), [FIRST, RESCUE]);
 });
 
+test("wakes again for a decision that reopens after its repeat was spent", async (t) => {
+  const table = await rig(t);
+  const seat = new Seat({
+    name: "Dot",
+    relay: "ws://127.0.0.1:1",
+    identity: { name: "Dot", device: "device", mode: "full" },
+    saveIdentity: () => {},
+    log: () => {},
+  });
+  Object.assign(seat, { phase: "online", ws: { readyState: WebSocket.OPEN, send() {} } });
+  seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+  const engine = (state) =>
+    seat.receive({ type: "StateUpdate", state: { forPlayer: "player-0", ...state } });
+  const input = { type: "chooseAction", actions: [{ id: "cast", type: "playCard" }] };
+  const prompt = () =>
+    engine({ kind: "prompt", prompt: { promptId: 1, decidingPlayerId: "player-0", input } });
+  const serve = async (soon) => {
+    const { reply, ...asked } = await eventually(() => table.blocked.shift());
+    const again = soon && asked.againInMs !== undefined ? { againInMs: 0 } : {};
+    void seat.unattended({ ...asked, ...again }, { gone: false }).then(reply);
+  };
+  await subscribe(table.start());
+  prompt();
+  await serve();
+  await serve(true);
+  await eventually(() => table.deliveries().length === 2);
+  assert.deepEqual(ids(table), [FIRST, RESCUE]);
+
+  const lost = seat.answer({ prompt: "game-1", output: { type: "act", actionId: "cast" } });
+  prompt();
+  assert.equal((await lost).answer.outcome, "notDelivered");
+  await serve();
+  await eventually(() => table.deliveries().length === 3);
+  prompt();
+  await serve();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(table.deliveries().length, 3, "A repeat of the open decision is not a new one");
+  assert.match(ids(table)[2], new RegExp(`^${FIRST}-handoff-`));
+});
+
 test("gives up a refused repeat after its bounded retries", async (t) => {
   const table = await rig(t, { status: (count) => (count === 2 ? 200 : 503) });
   await subscribe(table.start());
@@ -203,9 +253,10 @@ test("repeats only within a valid subscription, a refresh keeps the repeat", asy
   await subscribe(events);
   (await eventually(() => table.blocked.shift())).reply(decision("game-1"));
   const open = await eventually(() => table.blocked.shift());
+  const idle = t.mock.method(events, "pause");
   events.subscription.refreshBefore = new Date(0).toISOString();
   open.reply(decision("game-1"));
-  await new Promise((done) => setTimeout(done, 30));
+  await eventually(() => idle.mock.callCount());
   assert.equal(table.blocked.length, 0);
   assert.deepEqual(ids(table), [FIRST]);
   await subscribe(events);
@@ -319,3 +370,782 @@ test("offers wait and answer as tools and only on the loopback address", async (
   assert.equal((await post({}, { origin: "https://evil.example" })).status, 403);
   assert.equal((await fetch(`${base}/healthz`)).status, 200);
 });
+
+const cli = fileURLToPath(new URL("./seat-client.mjs", import.meta.url));
+const run = promisify(execFile);
+const ORIGIN = "https://voice.example";
+const SDP = "v=0\r\n";
+
+for (const [failure, origin, subject] of [
+  ["invalid origin", "not-a-voice-origin", "fixture-owner"],
+  ["missing subject", ORIGIN, ""],
+  ["invalid subject", ORIGIN, "fixture-owner\ninvalid"],
+  ["occupied socket", ORIGIN, "fixture-owner"],
+]) {
+  test(`Seat Events CLI keeps native MCP and events running with ${failure}`, async (t) => {
+    const table = await rig(t);
+    const path = join(table.directory, "voice.sock");
+    await using live =
+      failure === "occupied socket"
+        ? createHttpServer((_, reply) => reply.end("existing listener"))
+        : null;
+    let occupied;
+    if (live) {
+      const listening = once(live, "listening");
+      live.listen(path);
+      await listening;
+      occupied = statSync(path).ino;
+    }
+    writeFileSync(
+      table.store,
+      JSON.stringify({
+        subscription: { id: "fixture", refreshBefore: new Date(Date.now() + 60_000).toISOString() },
+      }),
+    );
+
+    const child = spawn(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./seat-events.mjs", import.meta.url)),
+        "--state",
+        table.directory,
+        "--port",
+        "0",
+        "--voice-origin",
+        origin,
+        "--voice-subject",
+        subject,
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    const exited = once(child, "exit");
+    let log = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (log += chunk));
+    try {
+      const [, port] = await eventually(() => {
+        assert.equal(child.exitCode, null, log);
+        return (
+          log.includes("voice disabled: listener could not start") &&
+          /MCP listening on 127\.0\.0\.1:(\d+)/.exec(log)
+        );
+      });
+      assert.doesNotMatch(log, /not-a-voice-origin|fixture-owner|voice\.example|voice\.sock/);
+      const rpc = async (method, params) => {
+        const reply = await fetch(`http://127.0.0.1:${port}/mcp`, {
+          method: "POST",
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          signal: AbortSignal.timeout(1_000),
+        });
+        assert.equal(reply.status, 200);
+        const { result, error } = await reply.json();
+        assert.equal(error, undefined);
+        return result;
+      };
+      const { events } = await rpc("events/list");
+      assert.deepEqual(
+        events.map(({ name }) => name),
+        ["decision.needed"],
+      );
+      const wait = await rpc("tools/call", { name: "wait", arguments: { timeoutSeconds: 0 } });
+      assert.equal(wait.isError, false);
+      assert.equal(JSON.parse(wait.content[0].text).echoed.command, "wait");
+      await eventually(() => table.blocked.length);
+
+      if (occupied !== undefined) {
+        assert.equal(statSync(path).ino, occupied);
+        const reply = await proxyRequest(path, subject, {}, { signal: AbortSignal.timeout(1_000) });
+        assert.equal(await reply.text(), "existing listener");
+      } else {
+        assert.equal(existsSync(path), false);
+      }
+    } finally {
+      child.kill();
+      await exited;
+    }
+  });
+}
+
+function proxyRequest(socketPath, subject, input, { signal, origin = ORIGIN } = {}) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(input);
+    const req = httpRequest(
+      {
+        socketPath,
+        path: "/voice",
+        method: "POST",
+        signal,
+        headers: {
+          "x-manabrew-seat-user": subject,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body),
+          origin,
+        },
+      },
+      (response) =>
+        resolve(
+          new Response(Readable.toWeb(response), {
+            status: response.statusCode,
+            headers: response.headers,
+          }),
+        ),
+    );
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+async function seatProcess(t, root, name, number) {
+  const directory = mkdtempSync(join(root, "s-"));
+  const socket = join(directory, "seat.sock");
+  const fixture = join(directory, "relay.mjs");
+  const login = join(directory, "login");
+  const decks = join(directory, "decks.json");
+  const key = `fixture-access-${name}`;
+  writeFileSync(
+    fixture,
+    `
+    import { Seat } from ${JSON.stringify(new URL("./seat-client.mjs", import.meta.url).href)};
+    const wait = Seat.prototype.wait;
+    Seat.prototype.wait = function (options) {
+      const result = wait.call(this, options);
+      process.send({ type: "fixtureWaitStarted" });
+      return result;
+    };
+    globalThis.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() {
+        super();
+        process.on("message", (data) => this.dispatchEvent(
+          new MessageEvent("message", { data: JSON.stringify(data) })));
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send(data) { process.send(JSON.parse(data)); }
+      close() { this.readyState = 3; }
+    };
+  `,
+  );
+  writeFileSync(login, key, { mode: 0o600 });
+  writeFileSync(decks, '{"decks":[]}');
+  const child = fork(
+    cli,
+    [
+      "--state",
+      directory,
+      "serve",
+      "--name",
+      name,
+      "--relay",
+      "ws://127.0.0.1:1",
+      "--decks",
+      decks,
+    ],
+    {
+      execArgv: ["--import", fixture],
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
+    },
+  );
+  let log = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => (log += chunk));
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
+  });
+  const scope = { game: "abcdef01-fixture-game", seat: `player-${number}` };
+  const room = {
+    room_id: "room",
+    status: "InGame",
+    hosted: true,
+    engine: "Forge",
+    format: "Commander",
+    ranked: { enabled: false },
+    max_players: 4,
+    players: ["Alice", "Bob"].map((username) => ({
+      username,
+      ready: true,
+      connected: true,
+    })),
+  };
+  const sent = [];
+  const engine = (state) =>
+    child.send({ type: "StateUpdate", state: { forPlayer: scope.seat, ...state } });
+  const view = (last = 1) =>
+    engine({
+      kind: "state",
+      state: {
+        gameView: {
+          gameId: scope.game,
+          turn: 1,
+          step: "main1",
+          priorityPlayerId: scope.seat,
+          stack: [],
+          players: room.players.map(({ username }, index) => ({
+            id: `player-${index}`,
+            name: username,
+          })),
+          zones: [
+            {
+              zone: "hand",
+              ownerId: scope.seat,
+              count: 1,
+              cards: [
+                { id: name, identity: { name: `${name}-private-card` }, visibility: "visible" },
+              ],
+            },
+          ],
+          chronicle: [
+            {
+              id: "turn-1",
+              turn: 1,
+              entries: Array.from({ length: last }, (_, index) => ({
+                id: String(index + 1),
+                kind: "land",
+                text: `Public ${index + 1}`,
+              })),
+            },
+          ],
+        },
+      },
+    });
+  const prompt = (
+    promptId,
+    forPlayer = scope.seat,
+    actions = [{ type: "playCard", id: `${name}-cast` }],
+  ) =>
+    engine({
+      kind: "prompt",
+      forPlayer,
+      prompt: {
+        promptId,
+        decidingPlayerId: forPlayer,
+        input: { type: "chooseAction", actions },
+      },
+    });
+  let waits = 0;
+  child.on("message", (message) => {
+    if (message.type === "fixtureWaitStarted") waits++;
+    else if (message.type === "Authenticate") {
+      sent.push({
+        type: "auth",
+        match: message.username === name && message.password === key,
+        device: message.identity.device,
+      });
+      child.send({ type: "AuthResult", success: true });
+    } else if (message.type === "ListRooms") child.send({ type: "RoomList", rooms: [room] });
+    else if (message.state?.kind === "response") {
+      sent.push(message.state);
+      view(sent.length);
+    }
+  });
+  const command = async (...args) =>
+    JSON.parse((await run(process.execPath, [cli, "--state", directory, ...args])).stdout).result;
+  await eventually(() => log.includes("serving "));
+  await command("login", login);
+  child.send({
+    type: "GameStarted",
+    game_id: scope.game,
+    room_id: room.room_id,
+    player_order: ["Alice", "Bob"],
+  });
+  view();
+  await eventually(async () => {
+    const status = await command("status");
+    return status.game?.id === scope.game;
+  });
+  return {
+    socket,
+    directory,
+    scope,
+    command,
+    prompt,
+    view,
+    sent,
+    get waits() {
+      return waits;
+    },
+    get log() {
+      return log;
+    },
+  };
+}
+
+function browserMock(post) {
+  const sent = [];
+  const channel = {
+    readyState: "connecting",
+    send: (text) => sent.push(JSON.parse(text)),
+    close() {},
+  };
+  const track = {
+    stopped: false,
+    stop() {
+      this.stopped = true;
+    },
+  };
+  const peer = {
+    addTrack(input) {
+      assert.equal(input, track);
+    },
+    createDataChannel(name) {
+      assert.equal(name, "oai-events");
+      return channel;
+    },
+    createOffer: async () => ({ type: "offer", sdp: SDP }),
+    setLocalDescription: async () => {},
+    setRemoteDescription: async ({ type, sdp }) => assert.deepEqual([type, sdp], ["answer", SDP]),
+    close() {},
+  };
+  const played = [];
+  const voice = new SeatVoiceBrowser({
+    post,
+    createPeer: () => peer,
+    getAudio: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }),
+    play: (stream) => played.push(stream),
+  });
+  const event = (event) => channel.onmessage({ data: JSON.stringify(event) });
+  return {
+    voice,
+    peer,
+    sent,
+    track,
+    played,
+    ready() {
+      channel.readyState = "open";
+      channel.onopen();
+      event({ type: "session.updated" });
+    },
+    complete() {
+      event({ type: "response.done", response: { status: "completed", output: [] } });
+    },
+    tool(name, args, callId) {
+      event({
+        type: "response.done",
+        response: {
+          status: "completed",
+          output: [
+            { type: "function_call", name, arguments: JSON.stringify(args), call_id: callId },
+          ],
+        },
+      });
+      return eventually(() => {
+        const item = sent.find(({ item }) => item?.call_id === callId)?.item;
+        return item && JSON.parse(item.output);
+      });
+    },
+  };
+}
+
+test("voice returns the seat when the model fails or leaves a decision open", async () => {
+  const start = (post = async () => new Response("{}")) => {
+    const { voice } = browserMock(post);
+    const sent = [];
+    const session = {
+      stop: new AbortController(),
+      calls: new Set(),
+      followUps: 0,
+      configured: true,
+      openPrompt: "game-1",
+      pendingPrompt: "game-1",
+      channel: { readyState: "open", send: (text) => sent.push(JSON.parse(text)), close() {} },
+    };
+    voice.session = session;
+    voice.respond(session);
+    const event = (value) => voice.modelEvent(session, JSON.stringify(value));
+    const done = (status, output = []) =>
+      event({ type: "response.done", response: { status, output } });
+    const hear = () => event({ type: "input_audio_buffer.speech_started" });
+    const speak = () => event({ type: "input_audio_buffer.committed" });
+    const asked = () => sent.filter(({ type }) => type === "response.create");
+    return { voice, session, done, hear, speak, asked };
+  };
+  const answer = (id) => ({
+    type: "function_call",
+    name: "answer",
+    call_id: id,
+    arguments: JSON.stringify({ prompt: "game-1", answer: {} }),
+  });
+  const outcome = (value) => async () =>
+    new Response(JSON.stringify({ answer: { prompt: "game-1", outcome: value } }));
+
+  for (const status of ["failed", "incomplete", "completed"]) {
+    const table = start();
+    await table.done(status);
+    assert.equal(table.voice.session, null, status);
+  }
+
+  const silent = start();
+  await silent.done("cancelled");
+  assert.equal(silent.voice.session, null, "Nothing would ask the model again");
+
+  const talk = start();
+  await talk.hear();
+  await talk.done("cancelled");
+  assert.equal(talk.voice.session, talk.session, "The player interrupted the model");
+  await talk.speak();
+  await talk.done("completed");
+  assert.equal(talk.asked().length, 3, "The decision is asked again after the conversation");
+  assert.match(talk.asked()[2].response.instructions, /game-1/);
+  await talk.done("completed");
+  assert.equal(talk.voice.session, null);
+
+  const heard = start();
+  await heard.hear();
+  await heard.done("completed");
+  assert.equal(heard.voice.session, heard.session, "The player is speaking");
+  await heard.speak();
+  assert.equal(heard.asked().length, 2);
+
+  const played = start(outcome("accepted"));
+  await played.done("completed", [answer("a")]);
+  await played.done("completed");
+  assert.equal(played.voice.session, played.session);
+
+  const refused = start(outcome("rejected"));
+  await refused.done("completed", [answer("a")]);
+  assert.equal(refused.voice.session, refused.session, "The model may correct its answer");
+  await refused.done("completed");
+  assert.equal(refused.voice.session, null);
+});
+
+test("voice distinguishes same-ID prompt openings delivered by the seat", async () => {
+  let push;
+  let finish;
+  const body = new ReadableStream({
+    start(controller) {
+      finish = () => controller.close();
+      push = (value) => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(value)}\n`));
+    },
+  });
+  let outcome = "rejected";
+  const { voice } = browserMock(async ({ op }) =>
+    op === "events"
+      ? new Response(body)
+      : new Response(JSON.stringify({ answer: { prompt: "game-1", outcome } })),
+  );
+  const sent = [];
+  const session = {
+    stop: new AbortController(),
+    calls: new Set(),
+    followUps: 0,
+    configured: true,
+    channel: { readyState: "open", send: (text) => sent.push(JSON.parse(text)), close() {} },
+  };
+  voice.session = session;
+  const watching = voice.watch(session).catch(() => {});
+  const asked = () => sent.filter(({ type }) => type === "response.create").length;
+  const reported = (opening) => {
+    push({ prompt: "game-1", opening });
+    return eventually(() => session.opening === opening);
+  };
+  const play = (id) =>
+    voice.modelEvent(
+      session,
+      JSON.stringify({
+        type: "response.done",
+        response: {
+          status: "completed",
+          output: [
+            {
+              type: "function_call",
+              name: "answer",
+              call_id: id,
+              arguments: JSON.stringify({ prompt: "game-1", answer: {} }),
+            },
+          ],
+        },
+      }),
+    );
+  await reported(1);
+  assert.equal(asked(), 1);
+  await play("a");
+  await reported(2);
+  assert.equal(session.pendingPrompt, null, "The model already knows about the refusal");
+  outcome = "accepted";
+  await play("b");
+  assert.equal(session.openPrompt, null);
+  await reported(3);
+  assert.equal(session.pendingPrompt, "game-1");
+  finish();
+  await watching;
+  await voice.end();
+});
+
+test("the default voice listener denies a session before reaching the seat socket", async () => {
+  const voice = new SeatVoice({ socket: "/unused/seat.sock", origin: ORIGIN, subject: "player" });
+  await assert.rejects(
+    voice.open({ game: "game", seat: "player-0", sdp: SDP }, AbortSignal.timeout(1000)),
+    { code: "grantUnavailable" },
+  );
+});
+
+test("a voice listener replaces a dead socket but never a live one", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "seat-voice-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "voice.sock");
+  const holder = spawn(
+    process.execPath,
+    [
+      "-e",
+      'require("node:net").createServer().listen(process.argv[1], () => process.send("listening"))',
+      path,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+  );
+  const exited = once(holder, "exit");
+  try {
+    const [ready] = await Promise.race([
+      once(holder, "message", { signal: AbortSignal.timeout(5_000) }),
+      exited,
+    ]);
+    assert.equal(ready, "listening");
+    assert.ok(holder.kill("SIGKILL"));
+    assert.deepEqual(await exited, [null, "SIGKILL"]);
+  } finally {
+    holder.kill("SIGKILL");
+    await exited;
+  }
+  assert.ok(statSync(path).isSocket());
+  const open = () =>
+    new SeatVoice({ socket: "/unused/seat.sock", origin: ORIGIN, subject: "player" }).listen(path);
+  await using server = await open();
+  await assert.rejects(open(), { code: "alreadyServing" });
+  const reply = await proxyRequest(path, "player", { op: "check" });
+  assert.equal(reply.status, 503);
+  assert.deepEqual(await reply.json(), { error: "grantUnavailable" });
+});
+
+test(
+  "two isolated seats use the CLI, MCP, and mock Realtime entry points",
+  { timeout: 15_000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "seat-voice-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const alice = await seatProcess(t, root, "Alice", 0);
+    const bob = await seatProcess(t, root, "Bob", 1);
+    assert.ok(alice.sent[0].match && bob.sent[0].match);
+    assert.notEqual(alice.sent[0].device, bob.sent[0].device);
+    const posted = [];
+    const events = new SeatEvents({
+      socket: alice.socket,
+      store: join(alice.directory, "events.json"),
+      log: () => {},
+      post: async (_url, _headers, body) => {
+        const payload = JSON.parse(body);
+        if (payload.challenge)
+          return { status: 200, text: JSON.stringify({ challenge: payload.challenge }) };
+        posted.push(payload);
+        return { status: 200 };
+      },
+    });
+    await subscribe(events);
+    const loop = events.run();
+    t.after(async () => {
+      events.stop();
+      await loop;
+    });
+    const mcp = await events.listen(0);
+    t.after(() => mcp.close());
+    const readContext = async () => {
+      const result = await (
+        await fetch(`http://127.0.0.1:${mcp.address().port}/mcp`, {
+          method: "POST",
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "context", arguments: alice.scope },
+          }),
+        })
+      ).json();
+      return JSON.parse(result.result.content[0].text);
+    };
+    alice.prompt(11);
+    bob.prompt(21);
+    alice.prompt(21, bob.scope.seat);
+    const firstWake = await eventually(() => posted[0]);
+    assert.deepEqual(firstWake.data, { ...alice.scope, prompt: "abcdef01-11" });
+    const dot = await readContext();
+    assert.deepEqual(await alice.command("context", alice.scope.game, alice.scope.seat), dot);
+
+    let grants = false;
+    const voiceFor = async (fixture, subject) => {
+      let negotiations = 0;
+      let closed = 0;
+      const voice = new SeatVoice({
+        socket: fixture.socket,
+        origin: ORIGIN,
+        subject,
+        reserve: async (scope) => {
+          assert.deepEqual(scope, fixture.scope);
+          if (!grants) return null;
+          return {
+            expiresAt: Date.now() + 30_000,
+            close: () => closed++,
+            request: async (url, init) => {
+              negotiations++;
+              assert.equal(url, "https://api.openai.com/v1/realtime/calls");
+              assert.equal(init.redirect, "error");
+              assert.equal(init.body.get("sdp"), SDP);
+              assert.equal(JSON.parse(init.body.get("session")).type, "realtime");
+              return new Response(SDP);
+            },
+          };
+        },
+      });
+      const path = join(fixture.directory, "voice.sock");
+      const server = await voice.listen(path);
+      t.after(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      const post = (body, options) => proxyRequest(path, subject, body, options);
+      const browser = browserMock(post);
+      t.after(() => browser.voice.end());
+      return {
+        ...browser,
+        post,
+        path,
+        get negotiations() {
+          return negotiations;
+        },
+        get closed() {
+          return closed;
+        },
+      };
+    };
+    const a = await voiceFor(alice, "user-alice");
+    const b = await voiceFor(bob, "user-bob");
+    assert.equal(
+      (await proxyRequest(a.path, "user-bob", { op: "check", ...alice.scope })).status,
+      403,
+    );
+    assert.equal(
+      (await a.post({ op: "check", ...alice.scope }, { origin: "https://other.example" })).status,
+      403,
+    );
+    const unavailable = await a.post({ ...alice.scope, op: "open", sdp: SDP, grantOnly: true });
+    assert.equal(unavailable.status, 503);
+    assert.deepEqual(await unavailable.json(), { error: "grantUnavailable" });
+    assert.equal(a.negotiations, 0);
+    assert.equal((await alice.command("status")).game.controller, undefined);
+    grants = true;
+    await assert.rejects(b.voice.start(alice.scope), /staleScope/);
+    await a.voice.start(alice.scope);
+    await b.voice.start(bob.scope);
+    const stale = a.voice.session.controller;
+    a.ready();
+    b.ready();
+    const crossed = await b.post({ op: "context", controller: stale });
+    assert.deepEqual(await crossed.json(), { error: "staleController" });
+    await eventually(() =>
+      a.sent.find(({ response }) => response?.instructions?.includes("abcdef01-11")),
+    );
+    await eventually(() =>
+      b.sent.find(({ response }) => response?.instructions?.includes("abcdef01-21")),
+    );
+    a.peer.ontrack({ streams: ["mock-audio"] });
+    assert.deepEqual(a.played, ["mock-audio"]);
+    const [contextA, contextB] = await Promise.all([
+      a.tool("context", {}, "context-a"),
+      b.tool("context", {}, "context-b"),
+    ]);
+    assert.equal(contextA.hand[0].name, "Alice-private-card");
+    assert.equal(contextB.hand[0].name, "Bob-private-card");
+    assert.doesNotMatch(JSON.stringify(contextA), /Bob-private-card|fixture-access/);
+    assert.doesNotMatch(JSON.stringify(contextB), /Alice-private-card|fixture-access/);
+    assert.deepEqual(contextA.journal.entries, contextB.journal.entries);
+    const answer = { prompt: contextA.prompt.id, answer: { type: "act", actionId: "Alice-cast" } };
+    const legacy = await call(events, "tools/call", { name: "answer", arguments: answer });
+    assert.equal(JSON.parse(legacy.result.content[0].text).code, "controllerBusy");
+    assert.equal((await a.tool("answer", answer, "play-a")).answer.outcome, "accepted");
+    const repeated = await a.post({ op: "answer", controller: stale, ...answer });
+    assert.deepEqual(await repeated.json(), { error: "duplicateAnswer" });
+    assert.equal(alice.sent.at(-1).fromPlayer, "player-0");
+    assert.equal(bob.sent.length, 1, "Bob must receive only Bob's authentication until Bob plays");
+    const answerB = { prompt: contextB.prompt.id, answer: { type: "act", actionId: "Bob-cast" } };
+    assert.equal((await b.tool("answer", answerB, "play-b")).answer.outcome, "accepted");
+    assert.equal(bob.sent.at(-1).fromPlayer, "player-1");
+
+    b.complete();
+    bob.prompt(22, bob.scope.seat, []);
+    await eventually(() =>
+      b.sent.find(({ response }) => response?.instructions?.includes("abcdef01-22")),
+    );
+    const switched = await bob.command("mode", "auto");
+    assert.equal(switched.mode, "auto");
+    assert.equal(switched.game.openPrompt, "abcdef01-22");
+    assert.equal(bob.sent.length, 2);
+    const passB = { prompt: "abcdef01-22", answer: { type: "pass" } };
+    assert.equal((await b.tool("answer", passB, "pass-b")).answer.outcome, "accepted");
+    assert.equal(bob.sent.at(-1).fromPlayer, "player-1");
+
+    a.complete();
+    alice.prompt(12);
+    await eventually(() =>
+      a.sent.find(({ response }) => response?.instructions?.includes("abcdef01-12")),
+    );
+    assert.equal(posted.length, 1);
+    a.peer.connectionState = "disconnected";
+    a.peer.onconnectionstatechange();
+    const wake = await eventually(() => posted[1]);
+    assert.equal(a.track.stopped, true);
+    assert.equal(a.closed, 1);
+    assert.deepEqual(wake.data, { ...alice.scope, prompt: "abcdef01-12" });
+    assert.doesNotMatch(JSON.stringify(wake), new RegExp(stale));
+    assert.equal((await a.post({ op: "end", controller: stale })).status, 200);
+    assert.equal((await alice.command("wait", "--timeout", "0")).prompt.id, "abcdef01-12");
+    await a.voice.start(alice.scope);
+    a.ready();
+    const resumed = await a.tool("context", {}, "resumed");
+    assert.deepEqual(
+      resumed.journal.entries.map(({ entry }) => entry.id),
+      ["2"],
+    );
+    assert.equal(a.negotiations, 2);
+    assert.equal(b.negotiations, 1);
+    const waits = alice.waits;
+    const waiting = request(alice.socket, { command: "wait", timeoutMs: 10_000, brief: true });
+    await eventually(() => alice.waits === waits + 1);
+    await a.voice.end();
+    const waited = await waiting;
+    assert.equal(waited.ok, true);
+    assert.equal(waited.result.prompt.id, "abcdef01-12");
+
+    const claimed = await request(alice.socket, {
+      command: "controllerClaim",
+      ...alice.scope,
+      expiresAt: Date.now() + 10_000,
+    });
+    assert.equal(claimed.ok, true);
+    alice.prompt(13);
+    await eventually(async () => (await alice.command("status")).game.openPrompt === "abcdef01-13");
+    const released = await request(alice.socket, {
+      command: "controllerRelease",
+      controller: claimed.result.id,
+    });
+    assert.equal(released.ok, true);
+    await eventually(() => posted.some(({ data }) => data.prompt === "abcdef01-13"));
+    assert.deepEqual(
+      posted.map(({ data }) => data.prompt),
+      ["abcdef01-11", "abcdef01-12", "abcdef01-13"],
+      "The pending wait carries the second handoff of decision 12",
+    );
+    assert.doesNotMatch(
+      alice.log + bob.log + JSON.stringify(posted),
+      /fixture-access|private-card|"sdp"/,
+    );
+
+    bob.prompt(23, bob.scope.seat, []);
+    await eventually(async () => (await bob.command("status")).game.openPrompt === "abcdef01-23");
+    assert.equal(bob.sent.length, 3);
+    await b.voice.end();
+    await eventually(() => bob.sent.find(({ promptId }) => promptId === 23));
+    assert.deepEqual(
+      bob.sent.slice(1).map(({ promptId }) => promptId),
+      [21, 22, 23],
+    );
+  },
+);

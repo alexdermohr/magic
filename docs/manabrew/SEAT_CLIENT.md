@@ -135,7 +135,8 @@ callback that ChatGPT names when it subscribes.
   10 s after the last call ended, or 60 s after a call that returned a decision. Prompts that
   automatic mode answers never fire it.
 - It fires once per decision. Its id consists of game, seat and prompt id and stays the same across
-  retries, reconnects and restarts of either process.
+  retries, reconnects and restarts of either process. A decision that opens again after an answer,
+  because that answer was lost or refused, fires anew under its own id.
 - If that decision is still open and unattended 90 seconds after the callback accepted the event, it
   fires one more time with the id suffix `-rescue`, and then never again. A `413` is not repeated, an
   expired subscription sends nothing, and a refused repeat is given up after 7 retries.
@@ -178,6 +179,117 @@ does not log when a prompt opened or the clock time of an acceptance.
 - The 60 s pause after a call that returned a decision played no part in this wake.
 - A subscription lasts 24 h at most. Renewal by ChatGPT has not been observed yet.
 
+## Seat context and Chronicle replay
+
+`context` is a read-only CLI command and MCP tool. Use the full game ID and seat ID from
+`decision.needed` or `wait` (`game.id` and `game.you` in the reply). Each MCP endpoint is bound to
+one seat daemon and its existing authenticated tunnel.
+
+```sh
+node seat-client.mjs context GAME_ID player-0 --limit 20
+node seat-client.mjs context GAME_ID player-0 --cursor CURSOR
+```
+
+The MCP arguments are `{game, seat, cursor?, limit?}`. The reply carries the compact public
+board in `view`, the seat's own visible `hand`, and Forge's legal choices in `prompt`.
+The seat sees its own face-down cards in full, as their controller may, marked `isFaceDown`, and the
+labels of their actions, such as turning them face up. A face-down permanent another player controls
+appears as `Face-down card` with its opaque ID and public state: current card types, power and
+toughness, control, tapped status, combat and counters. Prompts keep the legal action and target IDs
+and omit descriptions tied to the concealed face. A stack item that targets such a permanent carries
+the rules text of its source instead of Forge's description, which could name the target.
+`journal.entries` replays Forge's public Chronicle records with their original `turn` metadata.
+The context call leaves the decision wait and answer channel available.
+
+- Omit the cursor to start at the oldest available entry. Apply one page at a time and save its
+  `journal.cursor` after applying it. Follow `hasMore` to catch up. Use the saved cursor on the next
+  fetch or reconnect. The cursor is bound to the exact game, seat and Chronicle prefix.
+- A page holds at most 40 entries. A record over 32 KiB arrives in consecutive
+  `journal.fragment` pages. Join their decoded Base64 bytes in `offset` order and parse the single
+  JSON record at `totalBytes`. Keep the cursor and any partial record together if reconnecting.
+- A repeated request against the same history returns the same page. Apply each Chronicle ID once
+  within a history. A `reset` discards the old cursor and starts replay at the oldest available
+  entry. Forge can reuse IDs after a rewind. An incomplete history reports inclusive missing ID
+  ranges in `gaps` and the available bounds in `oldest` and `head`.
+- `ready: false` means the state snapshot is pending. Keep the existing cursor. A scope mismatch
+  returns `staleScope`. During relay reconnect, the last public snapshot is available while the
+  hand and prompt wait for the seat to return.
+
+The public Chronicle drives progress narration on demand. The authenticated `decision.needed`
+webhook remains the wake for a new decision. Its receipt and a native Dot voice session's model
+execution are separate acceptance checks. [MCP Events](https://developers.openai.com/plugins/build/mcp-events)
+
+## Realtime voice and controller choice
+
+Start each Dot or Realtime player with its own `serve --state DIR --name NAME`, login, and seat at
+the hosted table. Use separate state directories, authenticated ingress identities and logs.
+Controller selection for Realtime starts in an unranked hosted Forge game. If the table tracks
+ranking, set `ranked off` in the lobby before readying players.
+
+For an isolated voice test, `seat-events.mjs --voice-origin HTTPS_ORIGIN --voice-subject USER`
+adds a private `voice.sock` inside that seat's state directory. Install `seat-voice.mjs` and
+`seat-voice-browser.mjs` alongside the existing seat scripts for this opt-in. The ingress must authenticate
+the browser, overwrite `X-Manabrew-Seat-User` with that verified subject, and forward `/voice`
+and `/voice.js` only to that socket. Use a dedicated HTTPS origin per seat and stream the
+decision response without buffering. A site-wide access cookie is shared across players and
+cannot identify a seat owner. The voice socket is owner-only and separate from the MCP listener.
+On Linux, a socket lock prevents concurrent voice starts. Voice reclaims a refused socket only
+after it verifies the owner and inode. The MCP listener and event loop start first and keep
+running if voice cannot start.
+
+In the browser, enter the game and seat IDs, then choose **Start voice**. The browser sends the
+WebRTC offer to the authenticated seat service. The service exchanges SDP using the server-side
+Realtime Calls interface. The browser receives the SDP answer and the current controller ID.
+Voice and tool calls use the same WebRTC session. Tool calls use this seat's existing
+`context` and `answer` rules. [OpenAI Realtime WebRTC](https://developers.openai.com/api/docs/guides/realtime-webrtc/)
+
+The server requires a trusted `SeatVoice.reserve(scope, signal)` to return a provider-enforced,
+grant-only reservation before it opens a session. The reservation supplies the expiry, an
+authenticated `request` for the one SDP exchange and a `close` function that releases the
+provider session. It must bound the entire session, including audio and tool interactions in
+flight at exhaustion. The CLI has no reservation provider and reports `grantUnavailable`.
+Tests inject an in-process mock. A ChatGPT subscription is separate from API billing.
+Prepaid credit balances can have delayed cutoff. [ChatGPT Plus](https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus) ·
+[Prepaid API billing](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing)
+
+The seat daemon grants one Realtime controller at a time. Every answer still targets the current
+prompt ID, which Forge validates against its choices. With a voice controller active, Dot
+`answer` returns `controllerBusy` and automatic mode pauses. A failed model response, or a decision
+turn that ends without an accepted answer, returns the seat to Dot at once. After a player's
+question the model gets the open decision again first. A cancelled response returns the seat
+too, unless the player is speaking, because only that speech starts another model turn. **Return control to Dot**, browser or relay
+disconnect, game end, and lease expiry release the owner. Voice can correct a refusal that arrives
+before acceptance. If Forge later refuses an answer for the same prompt ID after the seat marked it
+accepted, the lease ends and Dot takes any reissued prompt. Automatic mode leaves that prompt to
+Dot and can answer a different trivial prompt. A pending `wait` receives the open decision.
+Otherwise the handoff can wake Dot under a new delivery ID. The lease lasts up to five minutes.
+The browser advances its cursor through `journal.fragment` pages and saves it at complete records.
+Reconnect in the same tab to resume from that point and replay any unfinished record.
+
+For a local agent fallback, the table operator can select **ManaBot** before starting an
+unranked hosted Forge game.
+
+```sh
+node seat-client.mjs bots --provider manabot "Deck A"
+```
+
+The host runs its existing ManaBot for these bot seats. This is a lobby choice.
+Regular `bots` selects Forge AI. A Grok seat requires its own verified
+no-extra-cost transport and authentication before it can be offered.
+
+### Acceptance
+
+1. In a disposable unranked hosted Forge game, give each of two players its own seat and
+   authenticated entry point. Compare the public Chronicle record for record, including after
+   a reconnect. Request the other seat's context from each endpoint and check for rejection.
+2. With the signed-in Dot, observe a cold signed wake and play a legal choice via `wait` and
+   `answer`. Ask for a spoken progress update. Test whether one native voice session can also
+   call the decision tools and complete the turn. This voice-only decision path is unverified.
+3. After the grant-only admission and per-seat HTTPS ingress are verified, test Safari on iPad
+   with one legal voice decision. Drop the connection during an unanswered prompt and watch
+   Dot receive the handoff. Reopen voice with the saved cursor and check the same game and
+   seat. Keep the live API disabled until the cost admission is proven.
+
 ## Ranked games
 
 `status` shows `ranked` for the table: `counts`, `off`, or the reason why the game cannot count.
@@ -195,9 +307,11 @@ public events only and is the same for every seat. The client never joins as an 
 ## Reconnecting
 
 After a lost connection or a relay restart the process reconnects for up to ten minutes, reclaims
-the seat and asks for the open decision again. It stops when the access session has expired (log in
-again) or when another connection took over the seat. After ten minutes without the relay it gives up
-and stays offline until the next login.
+the seat and asks for the open decision again. It clears the old prompt and waits for Forge to
+send the current prompt, which can reuse the same prompt ID. A prompt that Forge sends again without
+such a break, because the answer to it was lost, opens again too (`notDelivered`). It stops when the access session has
+expired (log in again) or when another connection took over the seat. After ten minutes without
+the relay it gives up and stays offline until the next login.
 
 ## Isolated use
 

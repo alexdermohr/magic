@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, get } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Seat, passTo, promptAction, relayKey } from "./seat-client.mjs";
+import { SeatVoice } from "./seat-voice.mjs";
 
 // The file as Commonserver serves it: the source comment, then one assignment per setting.
 const COMMONSERVER = `// Shape: { relay?: { host, port, password }, designSystem?: boolean }.
@@ -74,6 +91,8 @@ function table(mode) {
     sent,
     saved,
     engine,
+    refuse: (promptId, code = "unknownActionId") =>
+      engine({ kind: "error", forPlayer: "player-0", error: { code, message: "no", promptId } }),
     prompt: (promptId, input, decidingPlayerId = "player-0") =>
       engine({
         kind: "prompt",
@@ -149,6 +168,49 @@ test("answers a redelivered prompt again and leaves a refused one to the operato
   assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
 });
 
+test("a refusal reopens the prompt although a state already confirmed the answer", async () => {
+  const { seat, engine, prompt } = table("full");
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(1, choice);
+  const answer = seat.answer({ prompt: "game-1", output: { type: "act", actionId: CAST.id } });
+  engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn: 4 } } });
+  await answer;
+  engine({
+    kind: "error",
+    forPlayer: "player-0",
+    error: { code: "unknownActionId", message: "no", promptId: 1 },
+  });
+  prompt(1, choice);
+  assert.equal(seat.status().game.openPrompt, "game-1");
+  assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
+});
+
+test("the voice controller hears again about an immediately refused prompt", async (t) => {
+  const { seat, prompt, engine } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  const { id } = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(id));
+  const controller = { ...SCOPE, controller: id };
+  const first = await seat.controllerDecision(controller, { gone: false });
+  const answer = seat.answer({
+    ...controller,
+    prompt: first.prompt,
+    output: { type: "act", actionId: CAST.id },
+  });
+  const next = seat.controllerDecision({ ...controller, after: first.opening }, { gone: false });
+  engine({
+    kind: "error",
+    forPlayer: SCOPE.seat,
+    error: { code: "unknownActionId", message: "no", promptId: 11 },
+  });
+  assert.equal((await answer).answer.outcome, "rejected");
+  prompt(11, choice);
+  const reopened = await next;
+  assert.equal(reopened.prompt, first.prompt);
+  assert.notEqual(reopened.opening, first.opening);
+});
+
 test("does not repeat an automatic answer without effect", () => {
   const { seat, sent, prompt } = table("auto");
   const forced = { type: "chooseNumber", min: 2, max: 2 };
@@ -194,10 +256,19 @@ test("only the player who runs the table seats server bots, one per deck", async
   const { seat, sent } = table();
   const person = (username, connected) => ({ username, connected, is_bot: false });
   const bot = (username) => ({ username, is_bot: true, ready: true, selected_deck_name: "Elves" });
-  const lobby = (players, format = "Commander") =>
+  const lobby = (players, format = "Commander", ranked = false) =>
     seat.receive({
       type: "RoomUpdate",
-      room: { room_id: "room", status: "Lobby", format, max_players: 4, players },
+      room: {
+        room_id: "room",
+        status: "Lobby",
+        format,
+        max_players: 4,
+        players,
+        hosted: true,
+        engine: "Forge",
+        ranked: { enabled: ranked },
+      },
     });
   seat.decks = async () => [{ name: "Elves", commanders: [{ identity: { name: "Marwyn" } }] }];
   const refused = (names, code) => assert.rejects(seat.setBots(names), { code });
@@ -234,6 +305,20 @@ test("only the player who runs the table seats server bots, one per deck", async
   assert.equal(sent.at(-1).payload.type, "removeBot");
   lobby(people);
   await removed;
+
+  lobby(people, "Commander", true);
+  await assert.rejects(seat.setBots(["Elves"], "manabot"), { code: "controllerUnavailable" });
+  lobby(people);
+  const manabot = seat.setBots(["Elves"], "manabot");
+  await new Promise(setImmediate);
+  assert.equal(sent.at(-1).payload.forgeAi, false);
+  lobby([...people, bot("local")]);
+  await manabot;
+  await assert.rejects(seat.setRanked(true), { code: "controllerUnavailable" });
+  lobby(people);
+  const ranked = seat.setRanked(true);
+  lobby(people, "Commander", true);
+  await ranked;
 });
 
 test("reports an open decision only while no call attends to it", async () => {
@@ -374,4 +459,870 @@ test("a login after a pause returns only to a game that still holds the seat", a
   assert.equal(await outcome([room("Finished")], held), false);
   assert.equal(await outcome([other], held), false);
   assert.equal(await outcome([room("Lobby")], { ...held, login: false }), false);
+});
+
+const SCOPE = { game: "game", seat: "player-0" };
+const HOSTED = {
+  room_id: "room",
+  status: "InGame",
+  hosted: true,
+  engine: "Forge",
+  ranked: { enabled: false },
+  players: [{ username: "Dot", connected: true }],
+};
+const turn = (entries) => ({ id: "turn-3", turn: 3, activePlayerId: "player-1", entries });
+const line = (id, text = `Public event ${id}`) => ({
+  id: String(id),
+  step: "main1",
+  kind: "cast",
+  playerId: "player-1",
+  text,
+  cards: [{ id: "card-1", identity: { name: "Public card", setCode: "SET", isToken: true } }],
+});
+
+function contextTable(mode = "full") {
+  const fixture = table(mode);
+  fixture.seat.receive({ type: "RoomUpdate", room: HOSTED });
+  const view = (chronicle, other = {}) =>
+    fixture.engine({
+      kind: "state",
+      forPlayer: SCOPE.seat,
+      state: { gameView: { ...VIEW, chronicle, ...other } },
+    });
+  return { ...fixture, view };
+}
+
+test("replays every public Chronicle record in bounded pages without consuming another reader's cursor", () => {
+  const { seat, view } = contextTable();
+  const rows = Array.from({ length: 92 }, (_, index) => line(index + 1));
+  rows[41].text = "⛰".repeat(26_000);
+  view([turn([...rows, rows[91]])]);
+  const { entries: _, ...metadata } = turn(rows);
+  const replayed = [];
+  let cursor;
+  let chunks = [];
+  for (let count = 0; count < 20; count++) {
+    const { journal } = seat.context({ ...SCOPE, limit: 19, cursor });
+    assert.deepEqual(seat.context({ ...SCOPE, limit: 19, cursor }).journal, journal);
+    assert.equal(journal.head, 92);
+    assert.deepEqual(journal.gaps, []);
+    assert.notEqual(journal.cursor, cursor);
+    replayed.push(...journal.entries);
+    if (journal.fragment) {
+      const { offset, totalBytes, base64 } = journal.fragment;
+      const part = Buffer.from(base64, "base64");
+      assert.ok(part.length <= 24 * 1024);
+      assert.equal(
+        offset,
+        chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+      );
+      chunks.push(part);
+      if (offset + part.length === totalBytes) {
+        replayed.push(JSON.parse(Buffer.concat(chunks).toString()));
+        chunks = [];
+      }
+    }
+    cursor = journal.cursor;
+    if (!journal.hasMore) break;
+  }
+  assert.deepEqual(
+    replayed,
+    rows.map((entry) => ({ turn: metadata, entry })),
+  );
+  assert.deepEqual(seat.context({ ...SCOPE, cursor }).journal.entries, []);
+  assert.equal(seat.game.logRead, undefined);
+  assert.equal(seat.attendedUntil, 0);
+});
+
+test("a cursor survives reconnect, detects rewind with reused IDs, and signals unavailable entries", () => {
+  const first = contextTable();
+  first.view([turn([line(1), line(2)])]);
+  const { cursor } = first.seat.context(SCOPE).journal;
+  const resumed = contextTable();
+  resumed.view([turn([line(1), line(2), line(3)])]);
+  const delta = resumed.seat.context({ ...SCOPE, cursor }).journal;
+  assert.deepEqual(
+    delta.entries.map(({ entry }) => entry),
+    [line(3)],
+  );
+  resumed.view([turn([line(1, "Changed on rewind"), line(2), line(3)])]);
+  const rewritten = resumed.seat.context({ ...SCOPE, cursor }).journal;
+  assert.equal(rewritten.reset, "historyChanged");
+  assert.equal(rewritten.entries[0].entry.text, "Changed on rewind");
+  resumed.view([turn([line(3), line(5)])]);
+  const retained = resumed.seat.context({ ...SCOPE, cursor }).journal;
+  assert.equal(retained.reset, "retention");
+  assert.deepEqual(retained.gaps, [
+    { from: 1, to: 2 },
+    { from: 4, to: 4 },
+  ]);
+  assert.deepEqual(
+    retained.entries.map(({ entry }) => entry.id),
+    ["3", "5"],
+  );
+  assert.throws(() => resumed.seat.context({ ...SCOPE, cursor: "1:forged" }), {
+    code: "invalidCursor",
+  });
+});
+
+test("context reads only the requested game and seat and keeps hidden cards out of the public view", async () => {
+  const { seat, view, prompt } = contextTable();
+  const card = (name, visibility = "visible") => ({ id: name, identity: { name }, visibility });
+  view([turn([line(1)])], {
+    zones: [
+      { ownerId: "player-0", zone: "hand", count: 1, cards: [card("Own card")] },
+      { ownerId: "player-1", zone: "hand", count: 1, cards: [card("Other hand")] },
+      {
+        ownerId: "player-1",
+        zone: "battlefield",
+        count: 1,
+        cards: [card("Hidden card", "hidden")],
+      },
+    ],
+  });
+  assert.throws(() => seat.context({ ...SCOPE, game: "another" }), { code: "staleScope" });
+  assert.throws(() => seat.context({ ...SCOPE, seat: "player-1" }), { code: "staleScope" });
+  const wake = seat.unattended({ after: null }, { gone: false });
+  seat.context(SCOPE);
+  prompt(11, { type: "chooseAction", actions: [CAST] });
+  const result = seat.context(SCOPE);
+  assert.equal(result.prompt.input.actions[0].id, CAST.id);
+  assert.equal(result.hand[0].name, "Own card");
+  assert.equal(result.view.players[1].handCount, 1);
+  assert.doesNotMatch(JSON.stringify(result.view), /Own card|Other hand|Hidden card/);
+  assert.doesNotMatch(JSON.stringify(result), /Other hand|Hidden card/);
+  assert.equal((await wake).prompt, "game-11");
+});
+
+test("scoped context keeps a concealed card targetable without disclosing its face", () => {
+  const { seat, view, engine } = contextTable();
+  const facedown = {
+    id: "opaque-board-id",
+    identity: { name: "Synthetic concealed face", isToken: true },
+    visibility: "visible",
+    isFaceDown: true,
+    types: ["Creature"],
+    supertypes: ["Legendary"],
+    subtypes: ["Eldrazi", "Dragon"],
+    power: "3",
+    toughness: "3",
+    keywords: ["Annihilator"],
+    grantedKeywords: ["Double strike"],
+    tapped: true,
+    isAttacking: true,
+    attackTargetId: "player-2",
+    attackingPlayerId: "player-2",
+    ownerId: "player-0",
+    controllerId: "player-1",
+    counters: { shield: 1 },
+    text: "Synthetic concealed text",
+    manaCost: "{W}",
+    effectiveManaCost: "{2}{W}",
+    commanderTax: 2,
+    classLevel: 3,
+    unlockedDoors: ["left"],
+    choices: [{ value: "Synthetic concealed choice" }],
+    isTransformed: true,
+    isCopy: true,
+    isPlotted: true,
+    zone: "battlefield",
+    summoningSick: true,
+  };
+  const stolen = { ...facedown, id: "opaque-stolen-id", controllerId: "player-2" };
+  const hiddenStack = {
+    id: "opaque-stack-id",
+    identity: { name: "Synthetic concealed spell" },
+    controllerId: "player-1",
+    sourceId: facedown.id,
+    text: "Synthetic concealed effect",
+  };
+  const hiddenStackWithSource = {
+    ...hiddenStack,
+    id: "opaque-other-stack-id",
+    sourceId: "opaque-stack-source",
+    sourceCard: { ...facedown, id: "opaque-stack-source" },
+  };
+  const publicEntry = { ...line(1, "A face-down card attacks"), cards: [] };
+  view([turn([publicEntry])], {
+    zones: [
+      { ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] },
+      { ownerId: "player-2", zone: "battlefield", count: 1, cards: [stolen] },
+    ],
+    stack: [hiddenStack, hiddenStackWithSource],
+    checkpoints: [{ log: ["Synthetic concealed checkpoint"] }],
+  });
+  const offer = (promptId, input, sourceCard) =>
+    engine({
+      kind: "prompt",
+      forPlayer: SCOPE.seat,
+      prompt: {
+        promptId,
+        sourceCard,
+        sourceAbilityText: "Synthetic concealed ability",
+        input,
+      },
+    });
+  offer(
+    11,
+    {
+      type: "chooseAction",
+      actions: [
+        { ...CAST, cardId: facedown.id, label: "Synthetic concealed action", faceIndex: 1 },
+        { ...MANA, targetId: hiddenStack.id },
+      ],
+    },
+    { ...stolen, isFaceDown: false },
+  );
+  const result = seat.context(SCOPE);
+  const privateData = /Synthetic concealed|Eldrazi|Dragon|Legendary|Annihilator|Double strike/;
+  assert.doesNotMatch(JSON.stringify(result), privateData);
+  const publicCard = {
+    name: "Face-down card",
+    isFaceDown: true,
+    types: "Creature",
+    pt: "3/3",
+    tapped: true,
+    isAttacking: true,
+    attackTargetId: "player-2",
+    attackingPlayerId: "player-2",
+    ownerId: "player-0",
+    counters: { shield: 1 },
+  };
+  assert.deepEqual(result.view.players[1].battlefield, [
+    { id: facedown.id, ...publicCard, controllerId: "player-1" },
+  ]);
+  assert.deepEqual(result.view.players[2].battlefield, [
+    { id: stolen.id, ...publicCard, controllerId: "player-2" },
+  ]);
+  assert.deepEqual(result.view.stack, [
+    { id: hiddenStack.id, controllerId: "player-1" },
+    { id: hiddenStackWithSource.id, controllerId: "player-1" },
+  ]);
+  assert.deepEqual(result.journal.entries.map(({ entry }) => entry), [publicEntry]);
+  assert.equal(result.prompt.source, undefined);
+  assert.equal(result.prompt.sourceAbilityText, undefined);
+  assert.equal(result.prompt.names[facedown.id], undefined);
+  assert.equal(result.prompt.names[hiddenStack.id], undefined);
+  assert.deepEqual(result.prompt.input.actions, [
+    { id: CAST.id, type: CAST.type, cardId: facedown.id },
+    { ...MANA, targetId: hiddenStack.id },
+  ]);
+
+  offer(
+    12,
+    {
+      type: "reorder",
+      presentation: { title: "Synthetic concealed trigger", targets: [] },
+      items: [{ id: "trigger", card: facedown, oracle: "Synthetic concealed trigger" }],
+    },
+    stolen,
+  );
+  const reorder = seat.context(SCOPE).prompt;
+  assert.doesNotMatch(JSON.stringify(reorder), privateData);
+  assert.deepEqual(reorder.input.items, [
+    { id: "trigger", card: { id: facedown.id, visibility: "hidden" } },
+  ]);
+
+  const target = { id: facedown.id, kind: "card", intent: "tap" };
+  offer(13, {
+    type: "payManaCost",
+    cardId: stolen.id,
+    cardName: stolen.identity.name,
+    manaCost: "{2}{G}{G}",
+    presentation: {
+      title: "Synthetic concealed cost",
+      targets: [{ ...target, oracle: "Synthetic concealed target" }],
+    },
+    actions: [],
+    canConfirmFromPool: true,
+    cancellable: true,
+  });
+  const payment = seat.context(SCOPE).prompt;
+  assert.doesNotMatch(JSON.stringify(payment), privateData);
+  assert.equal(payment.input.cardId, stolen.id);
+  assert.equal(payment.input.manaCost, undefined);
+  assert.deepEqual(payment.input.presentation.targets, [target]);
+  assert.deepEqual(payment.answer, [{ type: "pay", auto: false }, { type: "cancel" }]);
+});
+
+test("scoped context shows the seat its own face-down card and what it can do", () => {
+  const { seat, view, prompt } = contextTable();
+  const own = {
+    id: "own",
+    identity: { name: "Own morph" },
+    visibility: "visible",
+    isFaceDown: true,
+    types: ["Creature"],
+    power: "2",
+    toughness: "2",
+    ownerId: "player-1",
+    controllerId: "player-0",
+    zone: "battlefield",
+  };
+  view([], { zones: [{ ownerId: "player-0", zone: "battlefield", count: 1, cards: [own] }] });
+  const turnUp = { ...CAST, type: "activateAbility", cardId: own.id, label: "Turn face up" };
+  prompt(11, { type: "chooseAction", actions: [turnUp] });
+  const context = seat.context(SCOPE);
+  const [shown] = context.view.players[0].battlefield;
+  assert.deepEqual([shown.name, shown.pt, shown.isFaceDown], ["Own morph", "2/2", true]);
+  assert.deepEqual(context.prompt.input.actions, [turnUp]);
+  assert.equal(context.prompt.names[own.id], "Own morph");
+});
+
+test("a public spell does not name the concealed card it targets", () => {
+  const { seat, view } = contextTable();
+  const facedown = {
+    id: "facedown",
+    identity: { name: "Secret face" },
+    visibility: "visible",
+    isFaceDown: true,
+    types: ["Creature"],
+    controllerId: "player-1",
+    zone: "battlefield",
+  };
+  const spell = (id, target) => ({
+    id,
+    controllerId: "player-0",
+    sourceId: `${id}-card`,
+    sourceCard: {
+      id: `${id}-card`,
+      identity: { name: "Murder" },
+      zone: "stack",
+      text: "Destroy target creature.",
+    },
+    text: `Destroy ${target}.`,
+    targets: [{ kind: "card", id: target, intent: "hostile", oracle: `Destroy ${target}.` }],
+  });
+  const hidden = spell("hidden", facedown.id);
+  hidden.text = hidden.targets[0].oracle = "Destroy Secret face.";
+  const open = spell("open", "bear");
+  view([], {
+    zones: [{ ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] }],
+    stack: [hidden, open],
+  });
+  const { view: shown } = seat.context(SCOPE);
+  assert.doesNotMatch(JSON.stringify(shown), /Secret/);
+  assert.deepEqual(shown.stack, [
+    {
+      id: "hidden",
+      controllerId: "player-0",
+      name: "Murder",
+      text: "Destroy target creature.",
+      targets: [{ kind: "card", id: facedown.id, intent: "hostile" }],
+    },
+    {
+      id: "open",
+      controllerId: "player-0",
+      name: "Murder",
+      text: open.text,
+      targets: open.targets,
+    },
+  ]);
+});
+
+test("a prompt the node repeats without a new game start is open again", async () => {
+  const { seat, prompt, sent, view } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  const answer = { prompt: "game-11", output: { type: "act", actionId: CAST.id }, waitMs: 0 };
+  prompt(11, choice);
+  const lost = seat.answer(answer);
+  prompt(11, choice);
+  assert.equal((await lost).answer.outcome, "notDelivered");
+  assert.equal((await seat.unattended({}, { gone: false })).prompt, "game-11");
+  const second = seat.answer(answer);
+  view([], { turn: 4 });
+  assert.equal((await second).answer.outcome, "accepted");
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 11]);
+});
+
+test("a repeated prompt is open again although the state before it confirmed the lost answer", async () => {
+  const { seat, prompt, view } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  const output = { type: "act", actionId: CAST.id };
+  const lost = seat.answer({ prompt: "game-11", output, waitMs: 0 });
+  view([], { turn: 4 });
+  assert.equal((await lost).answer.outcome, "accepted");
+  prompt(11, choice);
+  const { game } = seat.status();
+  assert.equal(game.openPrompt, "game-11");
+  assert.deepEqual(game.lastAnswer, { prompt: "game-11", outcome: "notDelivered" });
+});
+
+test("a stale answer is refused in the order Forge reports it and the open prompt opens once", async () => {
+  const { seat, prompt, refuse, view } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  void seat.answer({ prompt: "game-11", output: { type: "act", actionId: CAST.id }, waitMs: 0 });
+  view([], { turn: 4 });
+  prompt(12, choice);
+  assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
+  const woken = await seat.unattended({}, { gone: false });
+  const { opening } = seat.game;
+  refuse(12, "stalePrompt");
+  prompt(12, choice);
+  const { game } = seat.status();
+  assert.deepEqual([game.openPrompt, game.lastAnswer.outcome], ["game-12", "rejected"]);
+  assert.equal(seat.game.opening, opening);
+  const again = { after: woken.prompt, afterScope: woken, againInMs: 0 };
+  assert.deepEqual(await seat.unattended(again, { gone: false }), woken);
+});
+
+test("a stale refusal does not reopen a prompt that is already answered", async () => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const pass = { type: "chooseAction", actions: [MANA] };
+  prompt(11, pass);
+  view([], { turn: 4 });
+  prompt(12, pass);
+  refuse(12, "stalePrompt");
+  prompt(12, pass);
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12]);
+  assert.equal(seat.status().game.openPrompt, undefined);
+  view([], { turn: 5 });
+  prompt(12, pass);
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12, 12]);
+});
+
+test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { seat, prompt, engine, sent } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  const old = await seat.unattended({}, { gone: false });
+  const claim = () => seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  seat.setRoom({ ...HOSTED, ranked: { enabled: true } });
+  assert.throws(claim, { code: "controllerUnavailable" });
+  seat.setRoom({ ...HOSTED, ranked: undefined });
+  assert.throws(claim, { code: "controllerUnavailable" });
+  seat.setRoom(HOSTED);
+  const lease = claim();
+  assert.throws(claim, { code: "controllerBusy" });
+  assert.equal((await seat.wait({ timeoutMs: 0, brief: true })).prompt, null);
+  const controller = { ...SCOPE, controller: lease.id };
+  const answer = { prompt: "game-11", output: { type: "act", actionId: CAST.id }, waitMs: 0 };
+  await assert.rejects(seat.answer(answer), { code: "controllerBusy" });
+  await assert.rejects(seat.answer({ ...answer, ...controller, prompt: "game-10" }), {
+    code: "stalePrompt",
+  });
+  const first = seat.answer({ ...answer, ...controller });
+  await assert.rejects(seat.answer({ ...answer, ...controller }), { code: "duplicateAnswer" });
+  engine({ kind: "state", forPlayer: SCOPE.seat, state: { gameView: { ...VIEW, turn: 4 } } });
+  assert.equal((await first).answer.outcome, "accepted");
+  assert.equal(sent.length, 1);
+  prompt(12, choice);
+  seat.releaseController(lease.id);
+  seat.releaseController(lease.id);
+  const awake = await seat.unattended({ after: old.prompt }, { gone: false });
+  assert.equal(awake.prompt, "game-12");
+  assert.notEqual(awake.handoff, lease.id);
+  await assert.rejects(seat.answer({ ...answer, ...controller }), { code: "staleController" });
+  const replacement = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 35 });
+  seat.releaseController(lease.id);
+  assert.equal(seat.control.id, replacement.id);
+  const handedOff = seat.unattended({ after: awake.prompt, afterScope: awake }, { gone: false });
+  t.mock.timers.tick(35);
+  const fallback = await handedOff;
+  assert.equal(fallback.prompt, awake.prompt);
+  assert.notEqual(fallback.handoff, awake.handoff);
+  assert.equal(seat.control, null);
+});
+
+for (const [mode, input, output, decider] of [
+  ["auto", { type: "chooseAction", actions: [MANA] }, { type: "pass" }],
+  ["full", { type: "chooseNumber", min: 2, max: 2 }, { type: "numberDecision", chosenNumber: 2 }],
+  [
+    "auto",
+    { type: "diceRolled", rolls: [{ playerId: "player-2", value: 20 }] },
+    { type: "diceRolledAcknowledged" },
+    "player-2",
+  ],
+]) {
+  test(`only the controller answers ${input.type} starting in ${mode} mode`, async (t) => {
+    const { seat, prompt, sent, view } = contextTable(mode);
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => seat.releaseController(lease.id));
+
+    prompt(11, input, decider);
+    assert.deepEqual(sent, []);
+    seat.setMode("auto");
+    assert.equal(seat.status().mode, "auto");
+    assert.deepEqual(sent, []);
+    const answer = { prompt: "game-11", output, waitMs: 0 };
+    await assert.rejects(seat.answer(answer), { code: "controllerBusy" });
+    assert.throws(() => seat.submit(seat.game, output), { code: "controllerBusy" });
+    assert.throws(() => seat.submit(seat.game, output, { auto: "answer" }), {
+      code: "controllerBusy",
+    });
+
+    const controlledAnswer = { ...SCOPE, ...answer, controller: lease.id };
+    const pending = seat.answer(controlledAnswer);
+    await assert.rejects(seat.answer(controlledAnswer), { code: "duplicateAnswer" });
+    view([], { turn: 4 });
+    const outcome = input.type === "diceRolled" ? "awaitingOtherSeats" : "accepted";
+    assert.equal((await pending).answer.outcome, outcome);
+    seat.releaseController(lease.id);
+    assert.deepEqual(
+      sent.map(({ promptId }) => promptId),
+      [11],
+    );
+  });
+}
+
+test("only a valid handoff resumes automatic answers to the pending prompt, once", async (t) => {
+  const { seat, prompt, sent } = contextTable("auto");
+  const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(lease.id));
+  const input = { type: "chooseAction", actions: [MANA] };
+  prompt(11, input);
+  seat.releaseController("wrong-controller");
+  assert.equal(seat.control.id, lease.id);
+  assert.deepEqual(sent, []);
+
+  seat.releaseController(lease.id);
+  seat.releaseController(lease.id);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [11],
+  );
+  await assert.rejects(
+    seat.answer({ ...SCOPE, controller: lease.id, prompt: "game-11", output: { type: "pass" } }),
+    { code: "staleController" },
+  );
+});
+
+for (const mode of ["full", "auto"]) {
+  test(`a late voice refusal hands the same prompt back to Dot once in ${mode} mode`, async (t) => {
+    const { seat, prompt, refuse, sent, view } = contextTable(mode);
+    const original = { type: "chooseAction", actions: [MANA, CAST] };
+    const reopened = { type: "chooseAction", actions: [MANA] };
+    prompt(11, original);
+    const caller = { gone: false };
+    const previous = await seat.unattended({}, caller);
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => {
+      caller.gone = true;
+      seat.releaseController(lease.id);
+      seat.changed();
+    });
+    const controller = { ...SCOPE, controller: lease.id };
+    const voice = {
+      ...controller,
+      prompt: previous.prompt,
+      output: { type: "act", actionId: CAST.id },
+    };
+    assert.deepEqual(await seat.controllerDecision(controller, caller), { prompt: previous.prompt, opening: 1 });
+    const first = seat.answer(voice);
+    view([], { turn: 4 });
+    assert.deepEqual((await first).answer, { prompt: previous.prompt, outcome: "accepted" });
+    const streamClosed = assert.rejects(
+      seat.controllerDecision({ ...controller, after: 1 }, { gone: false }),
+      { code: "staleController" },
+    );
+
+    refuse(99);
+    refuse();
+    assert.equal(seat.control.id, lease.id);
+    assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
+    let delivery = seat.unattended({ after: previous.prompt, afterScope: previous }, caller);
+    const waitCaller = {};
+    let wait;
+    if (mode === "auto") {
+      seat.callers.add(waitCaller);
+      wait = seat.wait({ timeoutMs: 1_000, brief: true });
+    }
+
+    refuse(11);
+    assert.equal(seat.control, null);
+    assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
+    assert.equal(seat.status().game.openPrompt, undefined);
+    await streamClosed;
+    prompt(11, reopened);
+    assert.equal(sent.length, 1, "Auto must leave the refused prompt for Dot");
+
+    if (wait) {
+      const { prompt: waited } = await wait;
+      assert.equal(waited?.id, previous.prompt);
+      seat.attended(waitCaller, waited);
+    } else {
+      const handoff = await delivery;
+      assert.equal(handoff.prompt, previous.prompt);
+      assert.ok(handoff.handoff);
+      delivery = seat.unattended({ after: handoff.prompt, afterScope: handoff }, caller);
+    }
+    seat.releaseController(lease.id);
+    refuse(11);
+    prompt(11, reopened);
+    await Promise.resolve();
+    caller.gone = true;
+    seat.changed();
+    assert.equal(await delivery, null, "The same handoff must not wake Dot twice");
+
+    await assert.rejects(seat.answer(voice), { code: "staleController" });
+    const dot = { prompt: previous.prompt, output: { type: "act", actionId: MANA.id }, waitMs: 0 };
+    const second = seat.answer(dot);
+    await assert.rejects(seat.answer(dot), { code: "duplicateAnswer" });
+    view([], { turn: 5 });
+    assert.equal((await second).answer.outcome, "accepted");
+    assert.deepEqual(sent.map(({ promptId, action }) => [promptId, action.output]), [
+      [11, { type: "act", actionId: CAST.id }],
+      [11, { type: "act", actionId: MANA.id }],
+    ]);
+  });
+}
+
+test("a late voice refusal lets auto answer a different prompt that is already open", async (t) => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(lease.id));
+  const choice = { type: "chooseAction", actions: [MANA] };
+  prompt(11, choice);
+  const voice = { ...SCOPE, controller: lease.id, prompt: "game-11", output: { type: "pass" } };
+  const first = seat.answer(voice);
+  view([], { turn: 4 });
+  assert.equal((await first).answer.outcome, "accepted");
+  prompt(12, choice);
+  assert.deepEqual(await seat.controllerDecision({ ...voice, after: 1 }, { gone: false }), {
+    prompt: "game-12",
+    opening: 2,
+  });
+
+  refuse(11);
+  assert.equal(seat.control, null);
+  await assert.rejects(seat.answer({ ...voice, prompt: "game-12" }), { code: "staleController" });
+  view([], { turn: 5 });
+  assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
+  assert.equal(seat.status().game.openPrompt, undefined);
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12]);
+});
+
+test("a late voice refusal leaves the same prompt open for Dot after resync", async (t) => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const claim = () => {
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => seat.releaseController(lease.id));
+    return { ...SCOPE, controller: lease.id };
+  };
+  const controller = claim();
+  const choice = { type: "chooseAction", actions: [MANA] };
+  prompt(11, choice);
+  const pending = seat.answer({ ...controller, prompt: "game-11", output: { type: "pass" } });
+  view([], { turn: 4 });
+  assert.equal((await pending).answer.outcome, "accepted");
+
+  seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+  claim();
+  prompt(11, choice);
+  assert.equal(seat.status().game.openPrompt, "game-11");
+  refuse(11);
+  assert.equal(seat.control, null);
+  assert.equal((await seat.wait({ timeoutMs: 0, brief: true })).prompt?.id, "game-11");
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11]);
+});
+
+test("voice can correct a refusal that arrives before the answer is accepted", async (t) => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(lease.id));
+  const choice = { type: "chooseAction", actions: [MANA] };
+  prompt(11, choice);
+  const voice = { ...SCOPE, controller: lease.id, prompt: "game-11", output: { type: "pass" } };
+  const first = seat.answer(voice);
+  refuse(11);
+  prompt(11, choice);
+  assert.equal((await first).answer.outcome, "rejected");
+  assert.equal(seat.control.id, lease.id);
+  assert.equal(seat.game.handoff, null);
+  assert.equal(sent.length, 1);
+  const second = seat.answer({ ...voice, output: { type: "act", actionId: MANA.id } });
+  view([], { turn: 4 });
+  assert.equal((await second).answer.outcome, "accepted");
+  assert.equal(sent.length, 2);
+});
+
+for (const [transition, game] of [["resync", "game"], ["replacement", "next-game"]]) {
+  test(`game ${transition} clears the prompt before releasing its controller`, (t) => {
+    const { seat, prompt, sent } = contextTable("auto");
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => seat.releaseController(lease.id));
+    const input = { type: "chooseAction", actions: [MANA] };
+    prompt(11, input);
+    seat.receive({ type: "GameStarted", game_id: game, room_id: "room", player_order: ["Dot"] });
+    assert.equal(seat.control, null);
+    assert.deepEqual(sent, []);
+    prompt(11, input);
+    assert.deepEqual(
+      sent.map(({ promptId }) => promptId),
+      [11],
+    );
+  });
+}
+
+test("expired voice controller falls back to Dot once and a replacement cannot replay the accepted prompt", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { seat, prompt, engine, sent } = contextTable();
+  prompt(11, { type: "chooseAction", actions: [CAST] });
+  const first = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 35 });
+  const handedOff = seat.unattended({}, { gone: false });
+  t.mock.timers.tick(35);
+  const wake = await handedOff;
+  assert.equal(wake.prompt, "game-11");
+  assert.equal(seat.control, null);
+  const answer = { prompt: wake.prompt, output: { type: "act", actionId: CAST.id }, waitMs: 0 };
+  await assert.rejects(seat.answer({ ...answer, ...SCOPE, controller: first.id }), {
+    code: "staleController",
+  });
+  const pending = seat.answer(answer);
+  engine({ kind: "state", forPlayer: SCOPE.seat, state: { gameView: { ...VIEW, turn: 4 } } });
+  assert.equal((await pending).answer.outcome, "accepted");
+  const second = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  await assert.rejects(seat.answer({ ...answer, ...SCOPE, controller: second.id }), {
+    code: "duplicateAnswer",
+  });
+  assert.equal(sent.length, 1);
+  seat.releaseController(second.id);
+});
+
+const VOICE_ORIGIN = "https://voice.example";
+const VOICE_SUBJECT = "player";
+
+function voiceFixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), "seat-voice-socket-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "voice.sock");
+  return {
+    directory,
+    path,
+    voice: new SeatVoice({
+      socket: join(directory, "seat.sock"),
+      origin: VOICE_ORIGIN,
+      subject: VOICE_SUBJECT,
+    }),
+  };
+}
+
+function voiceStatus(path) {
+  return new Promise((done, fail) =>
+    get(
+      {
+        socketPath: path,
+        path: "/voice",
+        headers: { "x-manabrew-seat-user": VOICE_SUBJECT },
+        signal: AbortSignal.timeout(1_000),
+      },
+      (reply) => {
+        reply.resume();
+        done(reply.statusCode);
+      },
+    ).on("error", fail),
+  );
+}
+
+test("voice restarts on the socket left by a listener killed with SIGKILL", async (t) => {
+  const { directory, path, voice } = voiceFixture(t);
+  const moduleUrl = new URL("./seat-voice.mjs", import.meta.url).href;
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import { SeatVoice } from ${JSON.stringify(moduleUrl)};
+      const [path, socket, origin, subject] = process.argv.slice(1);
+      await new SeatVoice({ socket, origin, subject }).listen(path);
+      process.send("listening");`,
+      path,
+      join(directory, "seat.sock"),
+      VOICE_ORIGIN,
+      VOICE_SUBJECT,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+  );
+  const exit = once(child, "exit");
+  try {
+    const [ready] = await Promise.race([
+      once(child, "message", { signal: AbortSignal.timeout(5_000) }),
+      exit,
+    ]);
+    assert.equal(ready, "listening");
+    assert.equal(await voiceStatus(path), 200);
+    assert.ok(child.kill("SIGKILL"));
+    assert.deepEqual(await exit, [null, "SIGKILL"]);
+    assert.ok(lstatSync(path).isSocket());
+  } finally {
+    child.kill("SIGKILL");
+    await exit;
+  }
+
+  const server = await voice.listen(path);
+  try {
+    assert.equal(lstatSync(path).mode & 0o777, 0o600);
+    assert.equal(await voiceStatus(path), 200);
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+  assert.throws(() => lstatSync(path), { code: "ENOENT" });
+});
+
+test("voice preserves a live listener and its socket inode", async (t) => {
+  const { path, voice } = voiceFixture(t);
+  await using live = createServer((_, reply) => reply.writeHead(204).end());
+  const listening = once(live, "listening");
+  live.listen(path);
+  await listening;
+  const { ino } = lstatSync(path);
+  await assert.rejects(voice.listen(path), { code: "alreadyServing" });
+  assert.equal(lstatSync(path).ino, ino);
+  assert.equal(await voiceStatus(path), 204);
+});
+
+test("competing starts publish one voice listener", async (t) => {
+  const { path, voice } = voiceFixture(t);
+  const starts = await Promise.allSettled([voice.listen(path), voice.listen(path)]);
+  for (const start of starts) {
+    if (start.status === "fulfilled") t.after(() => new Promise((done) => start.value.close(done)));
+  }
+  assert.deepEqual(starts.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
+  assert.equal(starts.find(({ status }) => status === "rejected").reason.code, "alreadyServing");
+  assert.equal(await voiceStatus(path), 200);
+});
+
+test("voice leaves a file and a dangling symlink in place", async (t) => {
+  const { directory, path, voice } = voiceFixture(t);
+  writeFileSync(path, "keep");
+  await assert.rejects(voice.listen(path), { code: "alreadyServing" });
+  assert.equal(readFileSync(path, "utf8"), "keep");
+
+  renameSync(path, join(directory, "saved"));
+  symlinkSync("absent", path);
+  await assert.rejects(voice.listen(path), { code: "alreadyServing" });
+  assert.equal(readlinkSync(path), "absent");
+});
+
+test("voice leaves a socket it cannot connect to due to permissions", async (t) => {
+  if (process.getuid() === 0) return t.skip("Requires an unprivileged user");
+  const { path, voice } = voiceFixture(t);
+  await using live = createServer();
+  const listening = once(live, "listening");
+  live.listen(path);
+  await listening;
+  chmodSync(path, 0o000);
+  const { ino } = lstatSync(path);
+  await assert.rejects(voice.listen(path), { code: "EACCES" });
+  assert.equal(lstatSync(path).ino, ino);
+});
+
+test("closing voice preserves a listener that replaced its socket path", async (t) => {
+  const { directory, path, voice } = voiceFixture(t);
+  const original = await voice.listen(path);
+  t.after(() => {
+    if (original.listening) return new Promise((done) => original.close(done));
+  });
+  renameSync(path, join(directory, "old.sock"));
+  await using replacement = createServer((_, reply) => reply.writeHead(204).end());
+  const listening = once(replacement, "listening");
+  replacement.listen(path);
+  await listening;
+  const { ino } = lstatSync(path);
+  await new Promise((done) => original.close(done));
+  assert.equal(lstatSync(path).ino, ino);
+  assert.equal(await voiceStatus(path), 204);
 });
