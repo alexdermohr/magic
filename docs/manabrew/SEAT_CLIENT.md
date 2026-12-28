@@ -190,10 +190,13 @@ node seat-client.mjs context GAME_ID player-0 --cursor CURSOR
 ```
 
 The MCP arguments are `{game, seat, cursor?, limit?}`. The reply carries the compact public
-board in `view`, the seat's own visible `hand`, and the exact `prompt` offered by Forge.
-A face-down permanent appears in `view` as `Face-down card` with its public state and no identity,
-also when the seat controls it.
-`journal.entries` contains each original public `entry` and its original `turn` metadata.
+board in `view`, the seat's own visible `hand`, and Forge's legal choices in `prompt`.
+A face-down permanent appears as `Face-down card` with its opaque ID and public state, including
+control, tapped status, combat and counters. This applies to every controller. Type lines, power,
+toughness and keywords are omitted because the snapshot can carry the original characteristics
+and effects can change the face-down permanent. Prompts keep the legal action and target IDs and
+omit descriptions tied to the concealed face.
+`journal.entries` replays Forge's public Chronicle records with their original `turn` metadata.
 The context call leaves the decision wait and answer channel available.
 
 - Omit the cursor to start at the oldest available entry. Apply one page at a time and save its
@@ -252,11 +255,13 @@ prompt ID, which Forge validates against its choices. With a voice controller ac
 `answer` returns `controllerBusy` and automatic mode pauses. A failed model response, or a decision
 turn that ends without an accepted answer, returns the seat to Dot at once. After a player's
 question the model gets the open decision again first. **Return control to Dot**, browser or relay
-disconnect, game end, and lease expiry release the owner. After a handoff, automatic mode can answer
-an open trivial prompt. Other open prompts can wake Dot under a new delivery ID unless a pending
-`wait` receives them. The lease lasts up to five minutes. The browser advances its cursor through
-`journal.fragment` pages and saves it at complete records. Reconnect in the same tab to resume from
-that point and replay any unfinished record.
+disconnect, game end, and lease expiry release the owner. Voice can correct a refusal that arrives
+before acceptance. If Forge later refuses an answer for the same prompt ID after the seat marked it
+accepted, the lease ends and Dot takes any reissued prompt. Automatic mode leaves that prompt to
+Dot and can answer a different trivial prompt. A pending `wait` receives the open decision.
+Otherwise the handoff can wake Dot under a new delivery ID. The lease lasts up to five minutes.
+The browser advances its cursor through `journal.fragment` pages and saves it at complete records.
+Reconnect in the same tab to resume from that point and replay any unfinished record.
 
 For a local agent fallback, the table operator can select **ManaBot** before starting an
 unranked hosted Forge game.

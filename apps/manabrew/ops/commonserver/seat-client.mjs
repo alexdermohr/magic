@@ -546,18 +546,50 @@ function compactCard(card, withText = false) {
   return result;
 }
 
-const concealed = (card) => ({
-  ...card,
-  identity: null,
-  manaCost: null,
-  effectiveManaCost: null,
-  commanderTax: null,
-  classLevel: null,
-  unlockedDoors: null,
-  isTransformed: false,
-  choices: null,
-  text: "",
-});
+function concealed(card) {
+  const result = { id: card.id, name: "Face-down card", isFaceDown: true };
+  for (const key of ["tapped", "isAttacking", "phasedOut"])
+    if (card[key]) result[key] = true;
+  for (const key of [
+    "damage",
+    "attachedTo",
+    "attackTargetId",
+    "attackingPlayerId",
+    "ownerId",
+    "controllerId",
+  ])
+    if (card[key]) result[key] = card[key];
+  if (Object.keys(card.counters ?? {}).length) result.counters = card.counters;
+  return result;
+}
+
+function faceDownIds(view, prompt) {
+  const ids = new Set();
+  const add = (card) => {
+    if (card?.isFaceDown && card.id) ids.add(card.id);
+  };
+  for (const zone of view?.zones ?? []) zone.cards.forEach(add);
+  for (const item of view?.stack ?? []) add(item.sourceCard);
+  add(prompt?.sourceCard);
+  prompt?.input.cards?.forEach(add);
+  prompt?.input.items?.forEach(({ card }) => add(card));
+  return ids;
+}
+
+const isFaceDown = (card, ids) => card?.isFaceDown || ids.has(card?.id);
+
+function stackSourceHidden(item, faceDown) {
+  const source = item.sourceCard;
+  return (
+    item.isCasting ||
+    faceDown.has(item.sourceId) ||
+    (source
+      ? isFaceDown(source, faceDown) ||
+        source.visibility === "hidden" ||
+        ["hand", "library", "sideboard"].includes(source.zone)
+      : !item.identity)
+  );
+}
 
 function visibleCards(view, prompt, ownSeat) {
   const cards = new Map();
@@ -578,20 +610,26 @@ function visibleCards(view, prompt, ownSeat) {
   return cards;
 }
 
-export function compactView(view, slot, publicOnly = false) {
+export function compactView(
+  view,
+  slot,
+  publicOnly = false,
+  faceDown = publicOnly && faceDownIds(view),
+) {
   const zonesOf = (id) => {
     const zones = {};
     for (const zone of view.zones.filter((entry) => entry.ownerId === id)) {
-      const cards = zone.cards
-        .filter(
-          (card) =>
-            card.visibility === "visible" &&
-            (!publicOnly ||
-              (PUBLIC_ZONES.has(zone.zone) && (!card.isFaceDown || zone.zone === "battlefield"))),
-        )
-        .map((card) => (publicOnly && card.isFaceDown ? concealed(card) : card));
+      const cards = zone.cards.filter(
+        (card) =>
+          card.visibility === "visible" &&
+          (!publicOnly ||
+            (PUBLIC_ZONES.has(zone.zone) &&
+              (!isFaceDown(card, faceDown) || zone.zone === "battlefield"))),
+      );
       const withText = zone.zone === "hand" || zone.zone === "command";
-      const shown = cards.map((card) => compactCard(card, withText));
+      const shown = cards.map((card) =>
+        publicOnly && isFaceDown(card, faceDown) ? concealed(card) : compactCard(card, withText),
+      );
       if (zone.zone === "hand" || zone.zone === "library") {
         zones[`${zone.zone}Count`] = zone.count;
         if (shown.length) zones[zone.zone] = shown;
@@ -613,14 +651,7 @@ export function compactView(view, slot, publicOnly = false) {
     ...(view.combatAssignments?.length ? { blocks: view.combatAssignments } : {}),
     stack: view.stack.map((item) => {
       const source = item.sourceCard;
-      const hidden =
-        publicOnly &&
-        (item.isCasting ||
-          source?.isFaceDown ||
-          (source
-            ? source.visibility === "hidden" ||
-              ["hand", "library", "sideboard"].includes(source.zone)
-            : !item.identity));
+      const hidden = publicOnly && stackSourceHidden(item, faceDown);
       return {
         id: item.id,
         controllerId: item.controllerId,
@@ -776,52 +807,78 @@ function journalPage(game, cursor = null, limit = 20) {
   };
 }
 
-function compactPrompt(game, scoped = false) {
+function compactPrompt(game, faceDown) {
   const { prompt, view } = game;
-  const cards = visibleCards(view, prompt, scoped ? game.slot : null);
+  const cards = visibleCards(view, prompt, faceDown ? game.slot : null);
+  const hiddenStack = new Set();
+  if (faceDown)
+    for (const item of view?.stack ?? [])
+      if (stackSourceHidden(item, faceDown)) hiddenStack.add(item.id);
+  const sourceHidden =
+    prompt.sourceCard?.visibility === "hidden" ||
+    (faceDown && isFaceDown(prompt.sourceCard, faceDown));
+  const promptSourceHidden = faceDown && (sourceHidden || faceDown.has(prompt.input.cardId));
   const names = {};
   const referenced = (value) => {
     if (typeof value === "string") {
-      const stackItem = view?.stack.find((item) => item.id === value);
-      const stackSource = stackItem?.sourceCard;
-      const hiddenStack =
-        scoped &&
-        (stackItem?.isCasting ||
-          stackSource?.isFaceDown ||
-          stackSource?.visibility === "hidden" ||
-          ["hand", "library", "sideboard"].includes(stackSource?.zone));
+      if (faceDown?.has(value) || hiddenStack.has(value)) return;
       const name =
         cards.get(value)?.identity?.name ??
         view?.players.find((player) => player.id === value)?.name ??
-        (hiddenStack ? undefined : stackItem?.identity?.name);
+        view?.stack.find((item) => item.id === value)?.identity?.name;
       if (name) names[value] = name;
     } else if (value && typeof value === "object") Object.values(value).forEach(referenced);
   };
   const compact = (value) => {
     if (Array.isArray(value)) return value.map(compact);
     if (!isObject(value)) return value;
-    if (value.visibility === "hidden" || (scoped && value.isFaceDown))
+    const concealedId = faceDown?.has(value.id);
+    if (
+      value.visibility === "hidden" ||
+      (faceDown && value.isFaceDown) ||
+      (value.identity && concealedId)
+    )
       return { id: value.id, visibility: "hidden" };
     if (value.identity && value.id) return compactCard(value, true);
+    if (value.id && faceDown?.has(value.cardId))
+      return { id: value.id, type: value.type, cardId: value.cardId };
+    if (
+      faceDown && value.id && value.card &&
+      (value.card.visibility === "hidden" || isFaceDown(value.card, faceDown))
+    )
+      return { id: value.id, card: compact(value.card) };
+    if (value.kind && (concealedId || hiddenStack.has(value.id)))
+      return { id: value.id, kind: value.kind, ...(value.intent ? { intent: value.intent } : {}) };
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, compact(entry)]));
   };
   const input = compact(prompt.input);
+  if (promptSourceHidden) {
+    if (input.presentation)
+      input.presentation = { title: "Face-down card", targets: input.presentation.targets };
+    if (input.type === "payManaCost") {
+      delete input.cardName;
+      delete input.manaCost;
+    }
+    if (input.type === "chooseBoolean") {
+      input.confirmLabel = "Accept";
+      input.denyLabel = "Decline";
+    }
+    if (input.type === "chooseFromSelection")
+      input.options = input.options.map(({ weight, canRepeat }) => ({ weight, canRepeat }));
+  }
   referenced(input);
   return {
     id: promptKey(game),
     type: prompt.input.type,
-    ...(prompt.sourceCard &&
-    prompt.sourceCard.visibility !== "hidden" &&
-    !(scoped && prompt.sourceCard.isFaceDown)
+    ...(prompt.sourceCard && !sourceHidden
       ? { source: compactCard(prompt.sourceCard, true) }
       : {}),
-    ...(prompt.sourceAbilityText &&
-    !(scoped && (prompt.sourceCard?.isFaceDown || prompt.sourceCard?.visibility === "hidden"))
+    ...(prompt.sourceAbilityText && !promptSourceHidden
       ? { sourceAbilityText: prompt.sourceAbilityText }
       : {}),
     input,
     names,
-    answer: PROMPTS[prompt.input.type]?.forms(prompt.input) ?? [],
+    answer: PROMPTS[prompt.input.type]?.forms(faceDown ? input : prompt.input) ?? [],
   };
 }
 
@@ -1219,10 +1276,10 @@ export class Seat {
       this.ws?.readyState !== WebSocket.OPEN
     )
       return;
-    // An automatic answer that the engine did not take is the operator's to look at.
     const last = game.sent;
-    if (last?.auto && (last.outcome === "rejected" || (last.noEffect && last.auto !== "pass")))
+    if (last?.outcome === "rejected" && (last.auto || last.promptId === game.prompt.promptId))
       return;
+    if (last?.auto && last.noEffect && last.auto !== "pass") return;
     const answer = trivialAnswer(game.prompt);
     if (!answer) return;
     const prompt = compactPrompt(game);
@@ -1275,9 +1332,13 @@ export class Seat {
   errorArrived(game, error) {
     game.error = { code: error?.code, message: error?.message };
     const { sent } = game;
-    // A state sent before the refusal can already have confirmed the answer.
-    if (sent && (!sent.outcome || error?.promptId === sent.promptId))
-      Object.assign(sent, { outcome: "rejected", error: game.error });
+    const promptId = error?.promptId;
+    if (!sent || (promptId == null && sent.outcome)) return;
+    if (promptId != null && promptId !== sent.promptId) return;
+    const wasAccepted = sent.outcome === "accepted";
+    Object.assign(sent, { outcome: "rejected", error: game.error });
+    // Voice has cleared an accepted prompt. The refusal must hand it back to Dot.
+    if (wasAccepted && this.control?.game === game) this.releaseController(this.control.id);
   }
 
   confirm(game, confirmedBy) {
@@ -1362,11 +1423,12 @@ export class Seat {
     const game = this.scopedGame(input);
     const { view } = game;
     const live = this.phase === "online" && !game.over;
+    const faceDown = faceDownIds(view, live ? game.prompt : null);
     const hand = (live ? (view?.zones ?? []) : [])
       .filter((zone) => zone.ownerId === game.slot && zone.zone === "hand")
       .flatMap((zone) =>
         zone.cards
-          .filter((card) => card.visibility === "visible")
+          .filter((card) => card.visibility === "visible" && !isFaceDown(card, faceDown))
           .map((card) => compactCard(card, true)),
       );
     return {
@@ -1374,9 +1436,9 @@ export class Seat {
       seat: game.slot,
       phase: this.phase,
       over: game.over,
-      view: view ? compactView(view, game.slot, true) : null,
+      view: view ? compactView(view, game.slot, true, faceDown) : null,
       hand,
-      prompt: live && game.prompt ? compactPrompt(game, true) : null,
+      prompt: live && game.prompt ? compactPrompt(game, faceDown) : null,
       journal: journalPage(game, input.cursor, input.limit),
     };
   }

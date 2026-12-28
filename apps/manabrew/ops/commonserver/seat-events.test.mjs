@@ -757,7 +757,7 @@ test("voice returns the seat when the model fails or leaves a decision open", as
   assert.equal(refused.voice.session, null);
 });
 
-test("voice hears again about an accepted answer that Forge refused afterwards", async () => {
+test("voice distinguishes same-ID prompt openings delivered by the seat", async () => {
   let push;
   let finish;
   const body = new ReadableStream({

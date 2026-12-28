@@ -91,6 +91,12 @@ function table(mode) {
     sent,
     saved,
     engine,
+    refuse: (promptId) =>
+      engine({
+        kind: "error",
+        forPlayer: "player-0",
+        error: { code: "unknownActionId", message: "no", promptId },
+      }),
     prompt: (promptId, input, decidingPlayerId = "player-0") =>
       engine({
         kind: "prompt",
@@ -183,8 +189,8 @@ test("a refusal reopens the prompt although a state already confirmed the answer
   assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
 });
 
-test("the voice controller hears again about a reopened prompt", async (t) => {
-  const { seat, prompt, engine, view } = contextTable();
+test("the voice controller hears again about an immediately refused prompt", async (t) => {
+  const { seat, prompt, engine } = contextTable();
   const choice = { type: "chooseAction", actions: [CAST] };
   prompt(11, choice);
   const { id } = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
@@ -196,14 +202,13 @@ test("the voice controller hears again about a reopened prompt", async (t) => {
     prompt: first.prompt,
     output: { type: "act", actionId: CAST.id },
   });
-  view([], { turn: 4 });
-  assert.equal((await answer).answer.outcome, "accepted");
   const next = seat.controllerDecision({ ...controller, after: first.opening }, { gone: false });
   engine({
     kind: "error",
     forPlayer: SCOPE.seat,
     error: { code: "unknownActionId", message: "no", promptId: 11 },
   });
+  assert.equal((await answer).answer.outcome, "rejected");
   prompt(11, choice);
   const reopened = await next;
   assert.equal(reopened.prompt, first.prompt);
@@ -588,17 +593,26 @@ test("context reads only the requested game and seat and keeps hidden cards out 
   assert.equal((await wake).prompt, "game-11");
 });
 
-test("scoped prompt aliases and source data do not disclose the face of a concealed card", () => {
+test("scoped context keeps a concealed card targetable without disclosing its face", () => {
   const { seat, view, engine } = contextTable();
   const facedown = {
     id: "opaque-board-id",
     identity: { name: "Synthetic concealed face", isToken: true },
     visibility: "visible",
     isFaceDown: true,
-    types: ["Creature"],
-    power: "2",
-    toughness: "2",
+    types: ["Artifact", "Creature"],
+    supertypes: ["Legendary"],
+    subtypes: ["Eldrazi", "Dragon"],
+    power: "29",
+    toughness: "37",
+    keywords: ["Annihilator"],
+    grantedKeywords: ["Double strike"],
     tapped: true,
+    isAttacking: true,
+    attackTargetId: "player-2",
+    attackingPlayerId: "player-2",
+    ownerId: "player-0",
+    controllerId: "player-1",
     counters: { shield: 1 },
     text: "Synthetic concealed text",
     manaCost: "{W}",
@@ -608,55 +622,128 @@ test("scoped prompt aliases and source data do not disclose the face of a concea
     unlockedDoors: ["left"],
     choices: [{ value: "Synthetic concealed choice" }],
     isTransformed: true,
+    isCopy: true,
+    isPlotted: true,
+    zone: "battlefield",
+    summoningSick: true,
   };
-  const controlled = { ...facedown, id: "opaque-owned-id" };
+  const controlled = { ...facedown, id: "opaque-owned-id", controllerId: "player-0" };
+  const faceInHand = { ...controlled, id: "opaque-hand-id" };
   const hiddenStack = {
     id: "opaque-stack-id",
     identity: { name: "Synthetic concealed spell" },
     controllerId: "player-1",
-    sourceCard: { ...facedown, id: "opaque-stack-source" },
+    sourceId: facedown.id,
     text: "Synthetic concealed effect",
   };
-  view([turn([line(1)])], {
+  const hiddenStackWithSource = {
+    ...hiddenStack,
+    id: "opaque-other-stack-id",
+    sourceId: "opaque-stack-source",
+    sourceCard: { ...facedown, id: "opaque-stack-source" },
+  };
+  const publicEntry = { ...line(1, "A face-down card attacks"), cards: [] };
+  view([turn([publicEntry])], {
     zones: [
+      { ownerId: "player-0", zone: "hand", count: 1, cards: [faceInHand] },
       { ownerId: "player-0", zone: "battlefield", count: 1, cards: [controlled] },
       { ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] },
     ],
-    stack: [hiddenStack],
+    stack: [hiddenStack, hiddenStackWithSource],
+    checkpoints: [{ log: ["Synthetic concealed checkpoint"] }],
   });
-  engine({
-    kind: "prompt",
-    forPlayer: SCOPE.seat,
-    prompt: {
-      promptId: 11,
-      sourceCard: controlled,
-      sourceAbilityText: "Synthetic concealed ability",
-      input: {
-        type: "chooseAction",
-        actions: [
-          { ...CAST, cardId: facedown.id },
-          { ...CAST, targetId: hiddenStack.id },
-        ],
+  const offer = (promptId, input, sourceCard) =>
+    engine({
+      kind: "prompt",
+      forPlayer: SCOPE.seat,
+      prompt: {
+        promptId,
+        sourceCard,
+        sourceAbilityText: "Synthetic concealed ability",
+        input,
       },
+    });
+  offer(
+    11,
+    {
+      type: "chooseAction",
+      actions: [
+        { ...CAST, cardId: facedown.id, label: "Synthetic concealed action", faceIndex: 1 },
+        { ...MANA, targetId: hiddenStack.id },
+      ],
     },
-  });
+    { ...controlled, isFaceDown: false },
+  );
   const result = seat.context(SCOPE);
-  assert.doesNotMatch(JSON.stringify(result), /Synthetic concealed/);
+  const privateData = /Synthetic concealed|Eldrazi|Dragon|Legendary|29\/37|Annihilator|Double strike/;
+  assert.doesNotMatch(JSON.stringify(result), privateData);
   const publicCard = {
     name: "Face-down card",
-    types: "Creature",
-    pt: "2/2",
     isFaceDown: true,
     tapped: true,
+    isAttacking: true,
+    attackTargetId: "player-2",
+    attackingPlayerId: "player-2",
+    ownerId: "player-0",
     counters: { shield: 1 },
   };
-  assert.deepEqual(result.view.players[0].battlefield, [{ id: controlled.id, ...publicCard }]);
-  assert.deepEqual(result.view.players[1].battlefield, [{ id: facedown.id, ...publicCard }]);
-  assert.deepEqual(result.view.stack, [{ id: hiddenStack.id, controllerId: "player-1" }]);
+  assert.deepEqual(result.view.players[0].battlefield, [
+    { id: controlled.id, ...publicCard, controllerId: "player-0" },
+  ]);
+  assert.deepEqual(result.view.players[1].battlefield, [
+    { id: facedown.id, ...publicCard, controllerId: "player-1" },
+  ]);
+  assert.equal(result.view.players[0].handCount, 1);
+  assert.deepEqual(result.hand, []);
+  assert.deepEqual(result.view.stack, [
+    { id: hiddenStack.id, controllerId: "player-1" },
+    { id: hiddenStackWithSource.id, controllerId: "player-1" },
+  ]);
+  assert.deepEqual(result.journal.entries.map(({ entry }) => entry), [publicEntry]);
   assert.equal(result.prompt.source, undefined);
   assert.equal(result.prompt.sourceAbilityText, undefined);
   assert.equal(result.prompt.names[facedown.id], undefined);
   assert.equal(result.prompt.names[hiddenStack.id], undefined);
+  assert.deepEqual(result.prompt.input.actions, [
+    { id: CAST.id, type: CAST.type, cardId: facedown.id },
+    { ...MANA, targetId: hiddenStack.id },
+  ]);
+
+  offer(
+    12,
+    {
+      type: "reorder",
+      presentation: { title: "Synthetic concealed trigger", targets: [] },
+      items: [{ id: "trigger", card: facedown, oracle: "Synthetic concealed trigger" }],
+    },
+    controlled,
+  );
+  const reorder = seat.context(SCOPE).prompt;
+  assert.doesNotMatch(JSON.stringify(reorder), privateData);
+  assert.deepEqual(reorder.input.items, [
+    { id: "trigger", card: { id: facedown.id, visibility: "hidden" } },
+  ]);
+
+  const target = { id: facedown.id, kind: "card", intent: "tap" };
+  offer(13, {
+    type: "payManaCost",
+    cardId: controlled.id,
+    cardName: controlled.identity.name,
+    manaCost: "{2}{G}{G}",
+    presentation: {
+      title: "Synthetic concealed cost",
+      targets: [{ ...target, oracle: "Synthetic concealed target" }],
+    },
+    actions: [],
+    canConfirmFromPool: true,
+    cancellable: true,
+  });
+  const payment = seat.context(SCOPE).prompt;
+  assert.doesNotMatch(JSON.stringify(payment), privateData);
+  assert.equal(payment.input.cardId, controlled.id);
+  assert.equal(payment.input.manaCost, undefined);
+  assert.deepEqual(payment.input.presentation.targets, [target]);
+  assert.deepEqual(payment.answer, [{ type: "pay", auto: false }, { type: "cancel" }]);
 });
 
 test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async (t) => {
@@ -769,10 +856,159 @@ test("only a valid handoff resumes automatic answers to the pending prompt, once
   );
 });
 
-for (const [transition, game] of [
-  ["resync", "game"],
-  ["replacement", "next-game"],
-]) {
+for (const mode of ["full", "auto"]) {
+  test(`a late voice refusal hands the same prompt back to Dot once in ${mode} mode`, async (t) => {
+    const { seat, prompt, refuse, sent, view } = contextTable(mode);
+    const original = { type: "chooseAction", actions: [MANA, CAST] };
+    const reopened = { type: "chooseAction", actions: [MANA] };
+    prompt(11, original);
+    const caller = { gone: false };
+    const previous = await seat.unattended({}, caller);
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => {
+      caller.gone = true;
+      seat.releaseController(lease.id);
+      seat.changed();
+    });
+    const controller = { ...SCOPE, controller: lease.id };
+    const voice = {
+      ...controller,
+      prompt: previous.prompt,
+      output: { type: "act", actionId: CAST.id },
+    };
+    assert.deepEqual(await seat.controllerDecision(controller, caller), { prompt: previous.prompt, opening: 1 });
+    const first = seat.answer(voice);
+    view([], { turn: 4 });
+    assert.deepEqual((await first).answer, { prompt: previous.prompt, outcome: "accepted" });
+    const streamClosed = assert.rejects(
+      seat.controllerDecision({ ...controller, after: 1 }, { gone: false }),
+      { code: "staleController" },
+    );
+
+    refuse(99);
+    refuse();
+    prompt(11, original);
+    assert.equal(seat.control.id, lease.id);
+    assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
+    let delivery = seat.unattended({ after: previous.prompt, afterScope: previous }, caller);
+    const waitCaller = {};
+    let wait;
+    if (mode === "auto") {
+      seat.callers.add(waitCaller);
+      wait = seat.wait({ timeoutMs: 1_000, brief: true });
+    }
+
+    refuse(11);
+    assert.equal(seat.control, null);
+    assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
+    assert.equal(seat.status().game.openPrompt, undefined);
+    await streamClosed;
+    prompt(11, reopened);
+    assert.equal(sent.length, 1, "Auto must leave the refused prompt for Dot");
+
+    if (wait) {
+      const { prompt: waited } = await wait;
+      assert.equal(waited?.id, previous.prompt);
+      seat.attended(waitCaller, waited);
+    } else {
+      const handoff = await delivery;
+      assert.equal(handoff.prompt, previous.prompt);
+      assert.ok(handoff.handoff);
+      delivery = seat.unattended({ after: handoff.prompt, afterScope: handoff }, caller);
+    }
+    seat.releaseController(lease.id);
+    refuse(11);
+    prompt(11, reopened);
+    await Promise.resolve();
+    caller.gone = true;
+    seat.changed();
+    assert.equal(await delivery, null, "The same handoff must not wake Dot twice");
+
+    await assert.rejects(seat.answer(voice), { code: "staleController" });
+    const dot = { prompt: previous.prompt, output: { type: "act", actionId: MANA.id }, waitMs: 0 };
+    const second = seat.answer(dot);
+    await assert.rejects(seat.answer(dot), { code: "duplicateAnswer" });
+    view([], { turn: 5 });
+    assert.equal((await second).answer.outcome, "accepted");
+    assert.deepEqual(sent.map(({ promptId, action }) => [promptId, action.output]), [
+      [11, { type: "act", actionId: CAST.id }],
+      [11, { type: "act", actionId: MANA.id }],
+    ]);
+  });
+}
+
+test("a late voice refusal lets auto answer a different prompt that is already open", async (t) => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(lease.id));
+  const choice = { type: "chooseAction", actions: [MANA] };
+  prompt(11, choice);
+  const voice = { ...SCOPE, controller: lease.id, prompt: "game-11", output: { type: "pass" } };
+  const first = seat.answer(voice);
+  view([], { turn: 4 });
+  assert.equal((await first).answer.outcome, "accepted");
+  prompt(12, choice);
+  assert.deepEqual(await seat.controllerDecision({ ...voice, after: 1 }, { gone: false }), {
+    prompt: "game-12",
+    opening: 2,
+  });
+
+  refuse(11);
+  assert.equal(seat.control, null);
+  await assert.rejects(seat.answer({ ...voice, prompt: "game-12" }), { code: "staleController" });
+  refuse(11);
+  view([], { turn: 5 });
+  prompt(12, choice);
+  assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
+  assert.equal(seat.status().game.openPrompt, undefined);
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12]);
+});
+
+test("a late voice refusal leaves the same prompt open for Dot after resync", async (t) => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const claim = () => {
+    const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+    t.after(() => seat.releaseController(lease.id));
+    return { ...SCOPE, controller: lease.id };
+  };
+  const controller = claim();
+  const choice = { type: "chooseAction", actions: [MANA] };
+  prompt(11, choice);
+  const pending = seat.answer({ ...controller, prompt: "game-11", output: { type: "pass" } });
+  view([], { turn: 4 });
+  assert.equal((await pending).answer.outcome, "accepted");
+
+  seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+  claim();
+  prompt(11, choice);
+  assert.equal(seat.status().game.openPrompt, "game-11");
+  refuse(11);
+  assert.equal(seat.control, null);
+  assert.equal((await seat.wait({ timeoutMs: 0, brief: true })).prompt?.id, "game-11");
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11]);
+});
+
+test("voice can correct a refusal that arrives before the answer is accepted", async (t) => {
+  const { seat, prompt, refuse, sent, view } = contextTable("auto");
+  const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(lease.id));
+  const choice = { type: "chooseAction", actions: [MANA] };
+  prompt(11, choice);
+  const voice = { ...SCOPE, controller: lease.id, prompt: "game-11", output: { type: "pass" } };
+  const first = seat.answer(voice);
+  refuse(11);
+  prompt(11, choice);
+  assert.equal((await first).answer.outcome, "rejected");
+  assert.equal(seat.control.id, lease.id);
+  assert.equal(seat.game.handoff, null);
+  assert.equal(sent.length, 1);
+  const second = seat.answer({ ...voice, output: { type: "act", actionId: MANA.id } });
+  view([], { turn: 4 });
+  assert.equal((await second).answer.outcome, "accepted");
+  assert.equal(sent.length, 2);
+});
+
+for (const [transition, game] of [["resync", "game"], ["replacement", "next-game"]]) {
   test(`game ${transition} clears the prompt before releasing its controller`, (t) => {
     const { seat, prompt, sent } = contextTable("auto");
     const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
