@@ -178,6 +178,101 @@ does not log when a prompt opened or the clock time of an acceptance.
 - The 60 s pause after a call that returned a decision played no part in this wake.
 - A subscription lasts 24 h at most. Renewal by ChatGPT has not been observed yet.
 
+## Seat context and Chronicle replay
+
+`context` is a read-only CLI command and MCP tool. Use the full game ID and seat ID from
+`decision.needed` or `wait` (`game.id` and `game.you` in the reply). Each MCP endpoint is bound to
+one seat daemon and its existing authenticated tunnel.
+
+```sh
+node seat-client.mjs context GAME_ID player-0 --limit 20
+node seat-client.mjs context GAME_ID player-0 --cursor CURSOR
+```
+
+The MCP arguments are `{game, seat, cursor?, limit?}`. The reply carries the compact public
+board in `view`, the seat's own visible `hand`, and the exact `prompt` offered by Forge.
+`journal.entries` contains each original public `entry` and its original `turn` metadata.
+The context call leaves the decision wait and answer channel available.
+
+- Omit the cursor to start at the oldest available entry. Apply one page at a time and save its
+  `journal.cursor` after applying it. Follow `hasMore` to catch up. Use the saved cursor on the next
+  fetch or reconnect. The cursor is bound to the exact game, seat and Chronicle prefix.
+- A page holds at most 40 entries. A record over 32 KiB arrives in consecutive
+  `journal.fragment` pages. Join their decoded Base64 bytes in `offset` order and parse the single
+  JSON record at `totalBytes`. Keep the cursor and any partial record together if reconnecting.
+- A repeated request against the same history returns the same page. Apply each Chronicle ID once
+  within a history. A `reset` discards the old cursor and starts replay at the oldest available
+  entry. Forge can reuse IDs after a rewind. An incomplete history reports inclusive missing ID
+  ranges in `gaps` and the available bounds in `oldest` and `head`.
+- `ready: false` means the state snapshot is pending. Keep the existing cursor. A scope mismatch
+  returns `staleScope`. During relay reconnect, the last public snapshot is available while the
+  hand and prompt wait for the seat to return.
+
+The public Chronicle drives progress narration on demand. The authenticated `decision.needed`
+webhook remains the wake for a new decision. Its receipt and a native Dot voice session's model
+execution are separate acceptance checks. [MCP Events](https://developers.openai.com/plugins/build/mcp-events)
+
+## Realtime voice and controller choice
+
+Start each Dot or Realtime player with its own `serve --state DIR --name NAME`, login, and seat at
+the hosted table. Use separate state directories, authenticated ingress identities and logs.
+Controller selection for Realtime starts in an unranked hosted Forge game. If the table tracks
+ranking, set `ranked off` in the lobby before readying players.
+
+For an isolated voice test, `seat-events.mjs --voice-origin HTTPS_ORIGIN --voice-subject USER`
+adds a private `voice.sock` inside that seat's state directory. Install `seat-voice.mjs` and
+`seat-voice-browser.mjs` alongside the existing seat scripts for this opt-in. The ingress must authenticate
+the browser, overwrite `X-Manabrew-Seat-User` with that verified subject, and forward `/voice`
+and `/voice.js` only to that socket. Use a dedicated HTTPS origin per seat and stream the
+decision response without buffering. A site-wide access cookie is shared across players and
+cannot identify a seat owner. The voice socket is owner-only and separate from the MCP listener.
+
+In the browser, enter the game and seat IDs, then choose **Start voice**. The browser sends the
+WebRTC offer to the authenticated seat service. The service exchanges SDP using the server-side
+Realtime Calls interface. The browser receives the SDP answer and the current controller ID.
+Voice and tool calls use the same WebRTC session. Tool calls use this seat's existing
+`context` and `answer` rules. [OpenAI Realtime WebRTC](https://developers.openai.com/api/docs/guides/realtime-webrtc/)
+
+The server requires a trusted `SeatVoice.reserve(scope, signal)` to return a provider-enforced,
+grant-only reservation before it opens a session. The reservation supplies the expiry, an
+authenticated `request` for the one SDP exchange and a `close` function that releases the
+provider session. It must bound the entire session, including audio and tool interactions in
+flight at exhaustion. The CLI has no reservation provider and reports `grantUnavailable`.
+Tests inject an in-process mock. A ChatGPT subscription is separate from API billing.
+Prepaid credit balances can have delayed cutoff. [ChatGPT Plus](https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus) ·
+[Prepaid API billing](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing)
+
+The seat daemon grants one Realtime controller at a time. Every answer still targets the current
+prompt ID, which Forge validates against its choices. With a voice controller active, Dot
+`answer` returns `controllerBusy`. **Return control to Dot**, browser or relay disconnect,
+game end, and lease expiry release the owner. An open prompt can wake Dot again under a new
+handoff delivery ID. The lease lasts up to five minutes. Reconnect in the same browser tab to
+reuse that game and seat's last completed Chronicle cursor. The tab stores only that cursor.
+
+For a local agent fallback, the table operator can select **ManaBot** before starting an
+unranked hosted Forge game.
+
+```sh
+node seat-client.mjs bots --provider manabot "Deck A"
+```
+
+The host runs its existing ManaBot for these bot seats. This is a lobby choice. A released voice
+lease returns to Dot. Regular `bots` selects Forge AI. A Grok seat requires its own verified
+no-extra-cost transport and authentication before it can be offered.
+
+### Acceptance
+
+1. In a disposable unranked hosted Forge game, give each of two players its own seat and
+   authenticated entry point. Compare the public Chronicle record for record, including after
+   a reconnect. Request the other seat's context from each endpoint and check for rejection.
+2. With the signed-in Dot, observe a cold signed wake and play a legal choice via `wait` and
+   `answer`. Ask for a spoken progress update. Test whether one native voice session can also
+   call the decision tools and complete the turn. This voice-only decision path is unverified.
+3. After the grant-only admission and per-seat HTTPS ingress are verified, test Safari on iPad
+   with one legal voice decision. Drop the connection during an unanswered prompt and watch
+   Dot receive the handoff. Reopen voice with the saved cursor and check the same game and
+   seat. Keep the live API disabled until the cost admission is proven.
+
 ## Ranked games
 
 `status` shows `ranked` for the table: `counts`, `off`, or the reason why the game cannot count.

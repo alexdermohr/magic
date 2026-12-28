@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
+import { execFile, fork } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { SeatEvents, isPublic } from "./seat-events.mjs";
+import { SeatVoice } from "./seat-voice.mjs";
+import { SeatVoiceBrowser } from "./seat-voice-browser.mjs";
 
 const KEY = Buffer.alloc(32, 7);
 const SECRET = `whsec_${KEY.toString("base64")}`;
@@ -62,7 +70,7 @@ async function rig(t, { status = () => 200, rescueAfter } = {}) {
 
 async function eventually(check) {
   for (let turn = 0; turn < 400; turn++) {
-    const value = check();
+    const value = await check();
     if (value) return value;
     await new Promise((done) => setTimeout(done, 5));
   }
@@ -319,3 +327,455 @@ test("offers wait and answer as tools and only on the loopback address", async (
   assert.equal((await post({}, { origin: "https://evil.example" })).status, 403);
   assert.equal((await fetch(`${base}/healthz`)).status, 200);
 });
+
+const cli = fileURLToPath(new URL("./seat-client.mjs", import.meta.url));
+const run = promisify(execFile);
+const ORIGIN = "https://voice.example";
+const SDP = "v=0\r\n";
+
+function proxyRequest(socketPath, subject, input, { signal, origin = ORIGIN } = {}) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(input);
+    const req = httpRequest(
+      {
+        socketPath,
+        path: "/voice",
+        method: "POST",
+        signal,
+        headers: {
+          "x-manabrew-seat-user": subject,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body),
+          origin,
+        },
+      },
+      (response) =>
+        resolve(
+          new Response(Readable.toWeb(response), {
+            status: response.statusCode,
+            headers: response.headers,
+          }),
+        ),
+    );
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+async function seatProcess(t, root, name, number) {
+  const directory = mkdtempSync(join(root, "s-"));
+  const socket = join(directory, "seat.sock");
+  const fixture = join(directory, "relay.mjs");
+  const login = join(directory, "login");
+  const decks = join(directory, "decks.json");
+  const key = `fixture-access-${name}`;
+  writeFileSync(
+    fixture,
+    `
+    globalThis.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() {
+        super();
+        process.on("message", (data) => this.dispatchEvent(
+          new MessageEvent("message", { data: JSON.stringify(data) })));
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send(data) { process.send(JSON.parse(data)); }
+      close() { this.readyState = 3; }
+    };
+  `,
+  );
+  writeFileSync(login, key, { mode: 0o600 });
+  writeFileSync(decks, '{"decks":[]}');
+  const child = fork(
+    cli,
+    [
+      "--state",
+      directory,
+      "serve",
+      "--name",
+      name,
+      "--relay",
+      "ws://127.0.0.1:1",
+      "--decks",
+      decks,
+    ],
+    {
+      execArgv: ["--import", fixture],
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
+    },
+  );
+  let log = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => (log += chunk));
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
+  });
+  const scope = { game: "abcdef01-fixture-game", seat: `player-${number}` };
+  const room = {
+    room_id: "room",
+    status: "InGame",
+    hosted: true,
+    engine: "Forge",
+    format: "Commander",
+    ranked: { enabled: false },
+    max_players: 4,
+    players: ["Alice", "Bob"].map((username) => ({
+      username,
+      ready: true,
+      connected: true,
+    })),
+  };
+  const sent = [];
+  const engine = (state) =>
+    child.send({ type: "StateUpdate", state: { forPlayer: scope.seat, ...state } });
+  const view = (last = 1) =>
+    engine({
+      kind: "state",
+      state: {
+        gameView: {
+          gameId: scope.game,
+          turn: 1,
+          step: "main1",
+          priorityPlayerId: scope.seat,
+          stack: [],
+          players: room.players.map(({ username }, index) => ({
+            id: `player-${index}`,
+            name: username,
+          })),
+          zones: [
+            {
+              zone: "hand",
+              ownerId: scope.seat,
+              count: 1,
+              cards: [
+                { id: name, identity: { name: `${name}-private-card` }, visibility: "visible" },
+              ],
+            },
+          ],
+          chronicle: [
+            {
+              id: "turn-1",
+              turn: 1,
+              entries: Array.from({ length: last }, (_, index) => ({
+                id: String(index + 1),
+                kind: "land",
+                text: `Public ${index + 1}`,
+              })),
+            },
+          ],
+        },
+      },
+    });
+  const prompt = (promptId, forPlayer = scope.seat) =>
+    engine({
+      kind: "prompt",
+      forPlayer,
+      prompt: {
+        promptId,
+        decidingPlayerId: forPlayer,
+        input: { type: "chooseAction", actions: [{ type: "playCard", id: `${name}-cast` }] },
+      },
+    });
+  child.on("message", (message) => {
+    if (message.type === "Authenticate") {
+      sent.push({
+        type: "auth",
+        match: message.username === name && message.password === key,
+        device: message.identity.device,
+      });
+      child.send({ type: "AuthResult", success: true });
+    } else if (message.type === "ListRooms") child.send({ type: "RoomList", rooms: [room] });
+    else if (message.state?.kind === "response") {
+      sent.push(message.state);
+      view(2);
+    }
+  });
+  const command = async (...args) =>
+    JSON.parse((await run(process.execPath, [cli, "--state", directory, ...args])).stdout).result;
+  await eventually(() => log.includes("serving "));
+  await command("login", login);
+  child.send({
+    type: "GameStarted",
+    game_id: scope.game,
+    room_id: room.room_id,
+    player_order: ["Alice", "Bob"],
+  });
+  view();
+  await eventually(async () => {
+    const status = await command("status");
+    return status.game?.id === scope.game;
+  });
+  return {
+    socket,
+    directory,
+    scope,
+    command,
+    prompt,
+    view,
+    sent,
+    get log() {
+      return log;
+    },
+  };
+}
+
+function browserMock(post) {
+  const sent = [];
+  const channel = {
+    readyState: "connecting",
+    send: (text) => sent.push(JSON.parse(text)),
+    close() {},
+  };
+  const track = {
+    stopped: false,
+    stop() {
+      this.stopped = true;
+    },
+  };
+  const peer = {
+    addTrack(input) {
+      assert.equal(input, track);
+    },
+    createDataChannel(name) {
+      assert.equal(name, "oai-events");
+      return channel;
+    },
+    createOffer: async () => ({ type: "offer", sdp: SDP }),
+    setLocalDescription: async () => {},
+    setRemoteDescription: async ({ type, sdp }) => assert.deepEqual([type, sdp], ["answer", SDP]),
+    close() {},
+  };
+  const played = [];
+  const voice = new SeatVoiceBrowser({
+    post,
+    createPeer: () => peer,
+    getAudio: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }),
+    play: (stream) => played.push(stream),
+  });
+  const event = (event) => channel.onmessage({ data: JSON.stringify(event) });
+  return {
+    voice,
+    peer,
+    sent,
+    track,
+    played,
+    ready() {
+      channel.readyState = "open";
+      channel.onopen();
+      event({ type: "session.updated" });
+    },
+    complete() {
+      event({ type: "response.done", response: { status: "completed", output: [] } });
+    },
+    tool(name, args, callId) {
+      event({
+        type: "response.done",
+        response: {
+          status: "completed",
+          output: [
+            { type: "function_call", name, arguments: JSON.stringify(args), call_id: callId },
+          ],
+        },
+      });
+      return eventually(() => {
+        const item = sent.find(({ item }) => item?.call_id === callId)?.item;
+        return item && JSON.parse(item.output);
+      });
+    },
+  };
+}
+
+test("the default voice listener denies a session before reaching the seat socket", async () => {
+  const voice = new SeatVoice({ socket: "/unused/seat.sock", origin: ORIGIN, subject: "player" });
+  await assert.rejects(
+    voice.open({ game: "game", seat: "player-0", sdp: SDP }, AbortSignal.timeout(1000)),
+    { code: "grantUnavailable" },
+  );
+});
+
+test(
+  "two isolated seats use the CLI, MCP, and mock Realtime entry points",
+  { timeout: 15_000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "seat-voice-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const alice = await seatProcess(t, root, "Alice", 0);
+    const bob = await seatProcess(t, root, "Bob", 1);
+    assert.ok(alice.sent[0].match && bob.sent[0].match);
+    assert.notEqual(alice.sent[0].device, bob.sent[0].device);
+    const posted = [];
+    const events = new SeatEvents({
+      socket: alice.socket,
+      store: join(alice.directory, "events.json"),
+      log: () => {},
+      post: async (_url, _headers, body) => {
+        const payload = JSON.parse(body);
+        if (payload.challenge)
+          return { status: 200, text: JSON.stringify({ challenge: payload.challenge }) };
+        posted.push(payload);
+        return { status: 200 };
+      },
+    });
+    await subscribe(events);
+    const loop = events.run();
+    t.after(async () => {
+      events.stop();
+      await loop;
+    });
+    const mcp = await events.listen(0);
+    t.after(() => mcp.close());
+    const readContext = async () => {
+      const result = await (
+        await fetch(`http://127.0.0.1:${mcp.address().port}/mcp`, {
+          method: "POST",
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "context", arguments: alice.scope },
+          }),
+        })
+      ).json();
+      return JSON.parse(result.result.content[0].text);
+    };
+    alice.prompt(11);
+    bob.prompt(21);
+    alice.prompt(21, bob.scope.seat);
+    const firstWake = await eventually(() => posted[0]);
+    assert.deepEqual(firstWake.data, { ...alice.scope, prompt: "abcdef01-11" });
+    const dot = await readContext();
+    assert.deepEqual(await alice.command("context", alice.scope.game, alice.scope.seat), dot);
+
+    let grants = false;
+    const voiceFor = async (fixture, subject) => {
+      let negotiations = 0;
+      let closed = 0;
+      const voice = new SeatVoice({
+        socket: fixture.socket,
+        origin: ORIGIN,
+        subject,
+        reserve: async (scope) => {
+          assert.deepEqual(scope, fixture.scope);
+          if (!grants) return null;
+          return {
+            expiresAt: Date.now() + 30_000,
+            close: () => closed++,
+            request: async (url, init) => {
+              negotiations++;
+              assert.equal(url, "https://api.openai.com/v1/realtime/calls");
+              assert.equal(init.redirect, "error");
+              assert.equal(init.body.get("sdp"), SDP);
+              assert.equal(JSON.parse(init.body.get("session")).type, "realtime");
+              return new Response(SDP);
+            },
+          };
+        },
+      });
+      const path = join(fixture.directory, "voice.sock");
+      const server = await voice.listen(path);
+      t.after(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      const post = (body, options) => proxyRequest(path, subject, body, options);
+      const browser = browserMock(post);
+      t.after(() => browser.voice.end());
+      return {
+        ...browser,
+        post,
+        path,
+        get negotiations() {
+          return negotiations;
+        },
+        get closed() {
+          return closed;
+        },
+      };
+    };
+    const a = await voiceFor(alice, "user-alice");
+    const b = await voiceFor(bob, "user-bob");
+    assert.equal(
+      (await proxyRequest(a.path, "user-bob", { op: "check", ...alice.scope })).status,
+      403,
+    );
+    assert.equal(
+      (await a.post({ op: "check", ...alice.scope }, { origin: "https://other.example" })).status,
+      403,
+    );
+    const unavailable = await a.post({ ...alice.scope, op: "open", sdp: SDP, grantOnly: true });
+    assert.equal(unavailable.status, 503);
+    assert.deepEqual(await unavailable.json(), { error: "grantUnavailable" });
+    assert.equal(a.negotiations, 0);
+    assert.equal((await alice.command("status")).game.controller, undefined);
+    grants = true;
+    await assert.rejects(b.voice.start(alice.scope), /staleScope/);
+    await a.voice.start(alice.scope);
+    await b.voice.start(bob.scope);
+    const stale = a.voice.session.controller;
+    a.ready();
+    b.ready();
+    const crossed = await b.post({ op: "context", controller: stale });
+    assert.deepEqual(await crossed.json(), { error: "staleController" });
+    await eventually(() =>
+      a.sent.find(({ response }) => response?.instructions?.includes("abcdef01-11")),
+    );
+    await eventually(() =>
+      b.sent.find(({ response }) => response?.instructions?.includes("abcdef01-21")),
+    );
+    a.peer.ontrack({ streams: ["mock-audio"] });
+    assert.deepEqual(a.played, ["mock-audio"]);
+    const [contextA, contextB] = await Promise.all([
+      a.tool("context", {}, "context-a"),
+      b.tool("context", {}, "context-b"),
+    ]);
+    assert.equal(contextA.hand[0].name, "Alice-private-card");
+    assert.equal(contextB.hand[0].name, "Bob-private-card");
+    assert.doesNotMatch(JSON.stringify(contextA), /Bob-private-card|fixture-access/);
+    assert.doesNotMatch(JSON.stringify(contextB), /Alice-private-card|fixture-access/);
+    assert.deepEqual(contextA.journal.entries, contextB.journal.entries);
+    const answer = { prompt: contextA.prompt.id, answer: { type: "act", actionId: "Alice-cast" } };
+    const legacy = await call(events, "tools/call", { name: "answer", arguments: answer });
+    assert.equal(JSON.parse(legacy.result.content[0].text).code, "controllerBusy");
+    assert.equal((await a.tool("answer", answer, "play-a")).answer.outcome, "accepted");
+    const repeated = await a.post({ op: "answer", controller: stale, ...answer });
+    assert.deepEqual(await repeated.json(), { error: "duplicateAnswer" });
+    assert.equal(alice.sent.at(-1).fromPlayer, "player-0");
+    assert.equal(bob.sent.length, 1, "Bob must receive only Bob's authentication until Bob plays");
+    const answerB = { prompt: contextB.prompt.id, answer: { type: "act", actionId: "Bob-cast" } };
+    assert.equal((await b.tool("answer", answerB, "play-b")).answer.outcome, "accepted");
+    assert.equal(bob.sent.at(-1).fromPlayer, "player-1");
+
+    a.complete();
+    alice.prompt(12);
+    await eventually(() =>
+      a.sent.find(({ response }) => response?.instructions?.includes("abcdef01-12")),
+    );
+    assert.equal(posted.length, 1);
+    a.peer.connectionState = "disconnected";
+    a.peer.onconnectionstatechange();
+    const wake = await eventually(() => posted[1]);
+    assert.equal(a.track.stopped, true);
+    assert.equal(a.closed, 1);
+    assert.deepEqual(wake.data, { ...alice.scope, prompt: "abcdef01-12" });
+    assert.doesNotMatch(JSON.stringify(wake), new RegExp(stale));
+    assert.equal((await a.post({ op: "end", controller: stale })).status, 200);
+    assert.equal((await alice.command("wait", "--timeout", "0")).prompt.id, "abcdef01-12");
+    await a.voice.start(alice.scope);
+    a.ready();
+    const resumed = await a.tool("context", {}, "resumed");
+    assert.deepEqual(
+      resumed.journal.entries.map(({ entry }) => entry.id),
+      ["2"],
+    );
+    assert.equal(a.negotiations, 2);
+    assert.equal(b.negotiations, 1);
+    assert.doesNotMatch(alice.log + bob.log, /fixture-access|private-card|"sdp"/);
+    await a.voice.end();
+    await b.voice.end();
+  },
+);

@@ -194,10 +194,19 @@ test("only the player who runs the table seats server bots, one per deck", async
   const { seat, sent } = table();
   const person = (username, connected) => ({ username, connected, is_bot: false });
   const bot = (username) => ({ username, is_bot: true, ready: true, selected_deck_name: "Elves" });
-  const lobby = (players, format = "Commander") =>
+  const lobby = (players, format = "Commander", ranked = false) =>
     seat.receive({
       type: "RoomUpdate",
-      room: { room_id: "room", status: "Lobby", format, max_players: 4, players },
+      room: {
+        room_id: "room",
+        status: "Lobby",
+        format,
+        max_players: 4,
+        players,
+        hosted: true,
+        engine: "Forge",
+        ranked: { enabled: ranked },
+      },
     });
   seat.decks = async () => [{ name: "Elves", commanders: [{ identity: { name: "Marwyn" } }] }];
   const refused = (names, code) => assert.rejects(seat.setBots(names), { code });
@@ -234,6 +243,15 @@ test("only the player who runs the table seats server bots, one per deck", async
   assert.equal(sent.at(-1).payload.type, "removeBot");
   lobby(people);
   await removed;
+
+  lobby(people, "Commander", true);
+  await assert.rejects(seat.setBots(["Elves"], "manabot"), { code: "controllerUnavailable" });
+  lobby(people);
+  const manabot = seat.setBots(["Elves"], "manabot");
+  await new Promise(setImmediate);
+  assert.equal(sent.at(-1).payload.forgeAi, false);
+  lobby([...people, bot("local")]);
+  await manabot;
 });
 
 test("reports an open decision only while no call attends to it", async () => {
@@ -374,4 +392,238 @@ test("a login after a pause returns only to a game that still holds the seat", a
   assert.equal(await outcome([room("Finished")], held), false);
   assert.equal(await outcome([other], held), false);
   assert.equal(await outcome([room("Lobby")], { ...held, login: false }), false);
+});
+
+const SCOPE = { game: "game", seat: "player-0" };
+const HOSTED = {
+  room_id: "room",
+  status: "InGame",
+  hosted: true,
+  engine: "Forge",
+  ranked: { enabled: false },
+  players: [{ username: "Dot", connected: true }],
+};
+const turn = (entries) => ({ id: "turn-3", turn: 3, activePlayerId: "player-1", entries });
+const line = (id, text = `Public event ${id}`) => ({
+  id: String(id),
+  step: "main1",
+  kind: "cast",
+  playerId: "player-1",
+  text,
+  cards: [{ id: "card-1", identity: { name: "Public card", setCode: "SET", isToken: true } }],
+});
+
+function contextTable() {
+  const fixture = table("full");
+  fixture.seat.receive({ type: "RoomUpdate", room: HOSTED });
+  const view = (chronicle, other = {}) =>
+    fixture.engine({
+      kind: "state",
+      forPlayer: SCOPE.seat,
+      state: { gameView: { ...VIEW, chronicle, ...other } },
+    });
+  return { ...fixture, view };
+}
+
+test("replays every public Chronicle record in bounded pages without consuming another reader's cursor", () => {
+  const { seat, view } = contextTable();
+  const rows = Array.from({ length: 92 }, (_, index) => line(index + 1));
+  rows[41].text = "⛰".repeat(26_000);
+  view([turn([...rows, rows[91]])]);
+  const { entries: _, ...metadata } = turn(rows);
+  const replayed = [];
+  let cursor;
+  let chunks = [];
+  for (let count = 0; count < 20; count++) {
+    const { journal } = seat.context({ ...SCOPE, limit: 19, cursor });
+    assert.deepEqual(seat.context({ ...SCOPE, limit: 19, cursor }).journal, journal);
+    assert.equal(journal.head, 92);
+    assert.deepEqual(journal.gaps, []);
+    assert.notEqual(journal.cursor, cursor);
+    replayed.push(...journal.entries);
+    if (journal.fragment) {
+      const { offset, totalBytes, base64 } = journal.fragment;
+      const part = Buffer.from(base64, "base64");
+      assert.ok(part.length <= 24 * 1024);
+      assert.equal(
+        offset,
+        chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+      );
+      chunks.push(part);
+      if (offset + part.length === totalBytes) {
+        replayed.push(JSON.parse(Buffer.concat(chunks).toString()));
+        chunks = [];
+      }
+    }
+    cursor = journal.cursor;
+    if (!journal.hasMore) break;
+  }
+  assert.deepEqual(
+    replayed,
+    rows.map((entry) => ({ turn: metadata, entry })),
+  );
+  assert.deepEqual(seat.context({ ...SCOPE, cursor }).journal.entries, []);
+  assert.equal(seat.game.logRead, undefined);
+  assert.equal(seat.attendedUntil, 0);
+});
+
+test("a cursor survives reconnect, detects rewind with reused IDs, and signals unavailable entries", () => {
+  const first = contextTable();
+  first.view([turn([line(1), line(2)])]);
+  const { cursor } = first.seat.context(SCOPE).journal;
+  const resumed = contextTable();
+  resumed.view([turn([line(1), line(2), line(3)])]);
+  const delta = resumed.seat.context({ ...SCOPE, cursor }).journal;
+  assert.deepEqual(
+    delta.entries.map(({ entry }) => entry),
+    [line(3)],
+  );
+  resumed.view([turn([line(1, "Changed on rewind"), line(2), line(3)])]);
+  const rewritten = resumed.seat.context({ ...SCOPE, cursor }).journal;
+  assert.equal(rewritten.reset, "historyChanged");
+  assert.equal(rewritten.entries[0].entry.text, "Changed on rewind");
+  resumed.view([turn([line(3), line(5)])]);
+  const retained = resumed.seat.context({ ...SCOPE, cursor }).journal;
+  assert.equal(retained.reset, "retention");
+  assert.deepEqual(retained.gaps, [
+    { from: 1, to: 2 },
+    { from: 4, to: 4 },
+  ]);
+  assert.deepEqual(
+    retained.entries.map(({ entry }) => entry.id),
+    ["3", "5"],
+  );
+  assert.throws(() => resumed.seat.context({ ...SCOPE, cursor: "1:forged" }), {
+    code: "invalidCursor",
+  });
+});
+
+test("context reads only the requested game and seat and keeps hidden cards out of the public view", async () => {
+  const { seat, view, prompt } = contextTable();
+  const card = (name, visibility = "visible") => ({ id: name, identity: { name }, visibility });
+  view([turn([line(1)])], {
+    zones: [
+      { ownerId: "player-0", zone: "hand", count: 1, cards: [card("Own card")] },
+      { ownerId: "player-1", zone: "hand", count: 1, cards: [card("Other hand")] },
+      {
+        ownerId: "player-1",
+        zone: "battlefield",
+        count: 1,
+        cards: [card("Hidden card", "hidden")],
+      },
+    ],
+  });
+  assert.throws(() => seat.context({ ...SCOPE, game: "another" }), { code: "staleScope" });
+  assert.throws(() => seat.context({ ...SCOPE, seat: "player-1" }), { code: "staleScope" });
+  const wake = seat.unattended({ after: null }, { gone: false });
+  seat.context(SCOPE);
+  prompt(11, { type: "chooseAction", actions: [CAST] });
+  const result = seat.context(SCOPE);
+  assert.equal(result.prompt.input.actions[0].id, CAST.id);
+  assert.equal(result.hand[0].name, "Own card");
+  assert.equal(result.view.players[1].handCount, 1);
+  assert.doesNotMatch(JSON.stringify(result.view), /Own card|Other hand|Hidden card/);
+  assert.doesNotMatch(JSON.stringify(result), /Other hand|Hidden card/);
+  assert.equal((await wake).prompt, "game-11");
+});
+
+test("scoped prompt aliases and source data do not disclose the face of a concealed card", () => {
+  const { seat, view, prompt } = contextTable();
+  const facedown = {
+    id: "opaque-board-id",
+    identity: { name: "Synthetic concealed face" },
+    visibility: "visible",
+    isFaceDown: true,
+  };
+  const hiddenStack = {
+    id: "opaque-stack-id",
+    identity: { name: "Synthetic concealed spell" },
+    controllerId: "player-1",
+    sourceCard: { ...facedown, id: "opaque-stack-source" },
+  };
+  view([turn([line(1)])], {
+    zones: [{ ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] }],
+    stack: [hiddenStack],
+  });
+  prompt(11, {
+    type: "chooseAction",
+    actions: [
+      { ...CAST, cardId: facedown.id },
+      { ...CAST, targetId: hiddenStack.id },
+    ],
+  });
+  const result = seat.context(SCOPE);
+  assert.doesNotMatch(JSON.stringify(result), /Synthetic concealed/);
+  assert.equal(result.prompt.names[facedown.id], undefined);
+  assert.equal(result.prompt.names[hiddenStack.id], undefined);
+});
+
+test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async () => {
+  const { seat, prompt, engine, sent } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  const old = await seat.unattended({}, { gone: false });
+  const claim = () => seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  seat.setRoom({ ...HOSTED, ranked: { enabled: true } });
+  assert.throws(claim, { code: "controllerUnavailable" });
+  seat.setRoom({ ...HOSTED, ranked: undefined });
+  assert.throws(claim, { code: "controllerUnavailable" });
+  seat.setRoom(HOSTED);
+  const lease = claim();
+  assert.throws(claim, { code: "controllerBusy" });
+  assert.equal((await seat.wait({ timeoutMs: 0, brief: true })).prompt, null);
+  const controller = { ...SCOPE, controller: lease.id };
+  const answer = { prompt: "game-11", output: { type: "act", actionId: CAST.id }, waitMs: 0 };
+  await assert.rejects(seat.answer(answer), { code: "controllerBusy" });
+  await assert.rejects(seat.answer({ ...answer, ...controller, prompt: "game-10" }), {
+    code: "stalePrompt",
+  });
+  const first = seat.answer({ ...answer, ...controller });
+  prompt(11, choice);
+  await assert.rejects(seat.answer({ ...answer, ...controller }), { code: "duplicateAnswer" });
+  engine({ kind: "state", forPlayer: SCOPE.seat, state: { gameView: { ...VIEW, turn: 4 } } });
+  assert.equal((await first).answer.outcome, "accepted");
+  assert.equal(sent.length, 1);
+  prompt(12, choice);
+  seat.releaseController(lease.id);
+  seat.releaseController(lease.id);
+  const awake = await seat.unattended({ after: old.prompt }, { gone: false });
+  assert.equal(awake.prompt, "game-12");
+  assert.notEqual(awake.handoff, lease.id);
+  await assert.rejects(seat.answer({ ...answer, ...controller }), { code: "staleController" });
+  const replacement = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 35 });
+  seat.releaseController(lease.id);
+  assert.equal(seat.control.id, replacement.id);
+  const [fallback] = await Promise.all([
+    seat.unattended({ after: awake.prompt, afterScope: awake }, { gone: false }),
+    new Promise((resolve) => setTimeout(resolve, 50)),
+  ]);
+  assert.equal(fallback.prompt, awake.prompt);
+  assert.notEqual(fallback.handoff, awake.handoff);
+  assert.equal(seat.control, null);
+});
+
+test("expired voice controller falls back to Dot once and a replacement cannot replay the accepted prompt", async () => {
+  const { seat, prompt, engine, sent } = contextTable();
+  prompt(11, { type: "chooseAction", actions: [CAST] });
+  const first = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 35 });
+  const [wake] = await Promise.all([
+    seat.unattended({}, { gone: false }),
+    new Promise((resolve) => setTimeout(resolve, 55)),
+  ]);
+  assert.equal(wake.prompt, "game-11");
+  assert.equal(seat.control, null);
+  const answer = { prompt: wake.prompt, output: { type: "act", actionId: CAST.id }, waitMs: 0 };
+  await assert.rejects(seat.answer({ ...answer, ...SCOPE, controller: first.id }), {
+    code: "staleController",
+  });
+  const pending = seat.answer(answer);
+  engine({ kind: "state", forPlayer: SCOPE.seat, state: { gameView: { ...VIEW, turn: 4 } } });
+  assert.equal((await pending).answer.outcome, "accepted");
+  const second = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  await assert.rejects(seat.answer({ ...answer, ...SCOPE, controller: second.id }), {
+    code: "duplicateAnswer",
+  });
+  assert.equal(sent.length, 1);
+  seat.releaseController(second.id);
 });

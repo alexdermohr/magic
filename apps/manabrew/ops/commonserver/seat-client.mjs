@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -24,11 +24,11 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   join ROOM [--password-file FILE]
   deck NAME | ready | unready | leave
   format Commander | start                           only for the longest-seated connected player
-  bots [DECK...]                                     same player: seat one server bot per deck name,
-                                                     replacing earlier ones; no name removes them
+  bots [DECK...] [--provider forge|manabot]            seat server bots (default: forge)
   wait [--timeout S] [--change] [--brief]            until a decision is open
   card ID                                            full visible card data
   log [--since ENTRY]                                public game log, oldest entry first
+  context GAME SEAT [--cursor CURSOR] [--limit N]      read public Chronicle and own legal choices
   answer PROMPT JSON [--wait S] [--brief]            JSON is one of the forms in prompt.answer
   ranked on | off                                    whether the next game counts, same player only
   record                                             wins, losses and the latest ranked games
@@ -46,6 +46,18 @@ const MAX_AUTO_ANSWERS = 40;
 const DECIDING_MS = 60_000;
 const BETWEEN_CALLS_MS = 10_000;
 const NEWS_LIMIT = 60;
+const JOURNAL_LIMIT = 40;
+const JOURNAL_BYTES = 32 * 1024;
+const JOURNAL_FRAGMENT_BYTES = 24 * 1024;
+const MAX_CONTROL_MS = 5 * 60_000;
+const PUBLIC_ZONES = new Set([
+  "battlefield",
+  "graveyard",
+  "exile",
+  "command",
+  "attractions",
+  "junkyard",
+]);
 const STEPS = [
   "untap",
   "upkeep",
@@ -534,26 +546,34 @@ function compactCard(card, withText = false) {
   return result;
 }
 
-function visibleCards(view, prompt) {
+function visibleCards(view, prompt, ownSeat) {
   const cards = new Map();
   const walk = (value) => {
     if (Array.isArray(value)) return value.forEach(walk);
-    if (!isObject(value) || value.visibility === "hidden") return;
+    if (!isObject(value) || value.visibility === "hidden" || (ownSeat && value.isFaceDown)) return;
     if (value.identity && value.id && !cards.has(value.id)) cards.set(value.id, value);
     Object.values(value).forEach(walk);
   };
-  walk(view?.zones);
-  walk(view?.stack?.map((item) => item.sourceCard));
+  walk(
+    ownSeat
+      ? view?.zones.filter((zone) => zone.ownerId === ownSeat || PUBLIC_ZONES.has(zone.zone))
+      : view?.zones,
+  );
+  walk(view?.stack?.filter((item) => !ownSeat || !item.isCasting).map((item) => item.sourceCard));
   walk(prompt?.input);
   walk(prompt?.sourceCard);
   return cards;
 }
 
-export function compactView(view, slot) {
+export function compactView(view, slot, publicOnly = false) {
   const zonesOf = (id) => {
     const zones = {};
     for (const zone of view.zones.filter((entry) => entry.ownerId === id)) {
-      const cards = zone.cards.filter((card) => card.visibility === "visible");
+      const cards = zone.cards.filter(
+        (card) =>
+          card.visibility === "visible" &&
+          (!publicOnly || (PUBLIC_ZONES.has(zone.zone) && !card.isFaceDown)),
+      );
       const withText = zone.zone === "hand" || zone.zone === "command";
       const shown = cards.map((card) => compactCard(card, withText));
       if (zone.zone === "hand" || zone.zone === "library") {
@@ -575,14 +595,29 @@ export function compactView(view, slot) {
     ...(view.initiativeHolderId ? { initiativeHolderId: view.initiativeHolderId } : {}),
     ...(view.dayTime && view.dayTime !== "neither" ? { dayTime: view.dayTime } : {}),
     ...(view.combatAssignments?.length ? { blocks: view.combatAssignments } : {}),
-    stack: view.stack.map((item) => ({
-      id: item.id,
-      name: item.identity?.name ?? item.sourceCard?.identity?.name,
-      controllerId: item.controllerId,
-      text: item.text,
-      targets: item.targets,
-      ...(item.isCasting ? { isCasting: true } : {}),
-    })),
+    stack: view.stack.map((item) => {
+      const source = item.sourceCard;
+      const hidden =
+        publicOnly &&
+        (item.isCasting ||
+          source?.isFaceDown ||
+          (source
+            ? source.visibility === "hidden" ||
+              ["hand", "library", "sideboard"].includes(source.zone)
+            : !item.identity));
+      return {
+        id: item.id,
+        controllerId: item.controllerId,
+        ...(!hidden
+          ? {
+              name: item.identity?.name ?? source?.identity?.name,
+              text: item.text,
+              targets: item.targets,
+            }
+          : {}),
+        ...(item.isCasting ? { isCasting: true } : {}),
+      };
+    }),
     players: view.players.map((player) => ({
       id: player.id,
       name: player.name,
@@ -618,22 +653,139 @@ export function gameLog(view, since = 0, limit = Infinity) {
   return { ...(omitted ? { omitted } : {}), entries: entries.slice(omitted) };
 }
 
-function compactPrompt(game) {
+function canonicalJson(value) {
+  return JSON.stringify(value, (_key, item) =>
+    isObject(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
+      : item,
+  );
+}
+
+function journalPage(game, cursor = null, limit = 20) {
+  integer(limit, 1, JOURNAL_LIMIT, "limit");
+  const parsed = typeof cursor === "string" && /^(\d+):(\d+):([a-f0-9]{64})$/.exec(cursor);
+  if (
+    cursor !== null &&
+    (!parsed ||
+      !Number.isSafeInteger(Number(parsed[1])) ||
+      !Number.isSafeInteger(Number(parsed[2])) ||
+      Number(parsed[1]) < 1)
+  )
+    throw new SeatError("invalidCursor", "Use a cursor returned by context");
+  const entries = [];
+  const gaps = [];
+  if (!game.view) return { ready: false, entries, cursor, hasMore: false, gaps };
+
+  const rows = new Map();
+  for (const { entries: lines, ...turn } of game.view.chronicle ?? [])
+    for (const entry of lines) {
+      const id = Number(entry.id);
+      if (!Number.isSafeInteger(id) || id < 1)
+        throw new SeatError("invalidJournal", "The Chronicle contains an invalid entry id");
+      const record = { turn, entry };
+      if (rows.has(id) && canonicalJson(rows.get(id)) !== canonicalJson(record))
+        throw new SeatError("invalidJournal", "The Chronicle contains conflicting entries");
+      rows.set(id, record);
+    }
+  const ids = [...rows.keys()].sort((a, b) => a - b);
+  const hashPrefix = () => createHash("sha256").update(JSON.stringify([game.id, game.slot]));
+  const append = (hash, row) => hash.update(row).update("\n");
+  const encode = (id) => canonicalJson(rows.get(id));
+  const oldest = ids[0] ?? null;
+  const head = ids.at(-1) ?? null;
+  let hash = hashPrefix();
+  let at = 0;
+  let offset = 0;
+  let reset;
+  if (parsed) {
+    const position = Number(parsed[1]);
+    const anchor = ids.indexOf(position);
+    offset = Number(parsed[2]);
+    for (; at <= anchor; at++) append(hash, encode(ids[at]));
+    const size = anchor >= 0 && offset ? Buffer.byteLength(encode(position)) : 0;
+    if (
+      anchor < 0 ||
+      hash.copy().digest("hex") !== parsed[3] ||
+      (offset && (size <= JOURNAL_BYTES || offset >= size || offset % JOURNAL_FRAGMENT_BYTES))
+    ) {
+      reset = oldest !== null && position < oldest ? "retention" : "historyChanged";
+      hash = hashPrefix();
+      cursor = null;
+      at = offset = 0;
+    } else if (offset) at = anchor;
+  }
+
+  let previous = at ? ids[at - 1] : 0;
+  let bytes = 0;
+  let fragment;
+  for (; at < ids.length && entries.length < limit; at++) {
+    const id = ids[at];
+    const encoded = encode(id);
+    const size = Buffer.byteLength(encoded);
+    if (entries.length && bytes + size + 1 > JOURNAL_BYTES) break;
+    if (!offset && id > previous + 1) gaps.push({ from: previous + 1, to: id - 1 });
+    if (!offset) append(hash, encoded);
+    const digest = hash.copy().digest("hex");
+    if (size > JOURNAL_BYTES) {
+      const end = Math.min(offset + JOURNAL_FRAGMENT_BYTES, size);
+      fragment = {
+        id,
+        offset,
+        totalBytes: size,
+        base64: Buffer.from(encoded).subarray(offset, end).toString("base64"),
+      };
+      cursor = `${id}:${end === size ? 0 : end}:${digest}`;
+      if (end === size) at++;
+      break;
+    }
+    entries.push(rows.get(id));
+    cursor = `${id}:0:${digest}`;
+    previous = id;
+    bytes += size + 1;
+  }
+  return {
+    ready: true,
+    entries,
+    oldest,
+    head,
+    gaps,
+    cursor,
+    hasMore: at < ids.length,
+    ...(fragment ? { fragment } : {}),
+    ...(reset ? { reset } : {}),
+  };
+}
+
+function compactPrompt(game, scoped = false) {
   const { prompt, view } = game;
-  const cards = visibleCards(view, prompt);
+  const cards = visibleCards(view, prompt, scoped ? game.slot : null);
   const names = {};
   const referenced = (value) => {
     if (typeof value === "string") {
+      const stackItem = view?.stack.find((item) => item.id === value);
+      const stackSource = stackItem?.sourceCard;
+      const hiddenStack =
+        scoped &&
+        (stackItem?.isCasting ||
+          stackSource?.isFaceDown ||
+          stackSource?.visibility === "hidden" ||
+          ["hand", "library", "sideboard"].includes(stackSource?.zone));
       const name =
         cards.get(value)?.identity?.name ??
         view?.players.find((player) => player.id === value)?.name ??
-        view?.stack.find((item) => item.id === value)?.identity?.name;
+        (hiddenStack ? undefined : stackItem?.identity?.name);
       if (name) names[value] = name;
     } else if (value && typeof value === "object") Object.values(value).forEach(referenced);
   };
   const compact = (value) => {
     if (Array.isArray(value)) return value.map(compact);
     if (!isObject(value)) return value;
+    if (value.visibility === "hidden" || (scoped && value.isFaceDown))
+      return { id: value.id, visibility: "hidden" };
     if (value.identity && value.id) return compactCard(value, true);
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, compact(entry)]));
   };
@@ -642,8 +794,15 @@ function compactPrompt(game) {
   return {
     id: promptKey(game),
     type: prompt.input.type,
-    ...(prompt.sourceCard ? { source: compactCard(prompt.sourceCard, true) } : {}),
-    ...(prompt.sourceAbilityText ? { sourceAbilityText: prompt.sourceAbilityText } : {}),
+    ...(prompt.sourceCard &&
+    prompt.sourceCard.visibility !== "hidden" &&
+    !(scoped && prompt.sourceCard.isFaceDown)
+      ? { source: compactCard(prompt.sourceCard, true) }
+      : {}),
+    ...(prompt.sourceAbilityText &&
+    !(scoped && (prompt.sourceCard?.isFaceDown || prompt.sourceCard?.visibility === "hidden"))
+      ? { sourceAbilityText: prompt.sourceAbilityText }
+      : {}),
     input,
     names,
     answer: PROMPTS[prompt.input.type]?.forms(prompt.input) ?? [],
@@ -683,6 +842,7 @@ export class Seat {
     this.attendedUntil = 0;
     this.commandAt = 0;
     this.returning = false;
+    this.control = null;
   }
 
   changed() {
@@ -850,7 +1010,11 @@ export class Seat {
     clearInterval(this.keepalive);
     this.ws = null;
     if (this.phase !== "online") return;
-    if (this.game) this.game.prompt = null;
+    this.releaseController(this.control?.id);
+    if (this.game) {
+      this.game.prompt = null;
+      this.game.resyncing = true;
+    }
     this.setPhase("reconnecting", "connection lost");
     void this.reconnect();
   }
@@ -879,6 +1043,8 @@ export class Seat {
 
   setRoom(room) {
     this.room = room;
+    if (this.control && !this.unrankedHostedGame(this.control.game))
+      this.releaseController(this.control.id);
     const roomId = room?.room_id ?? null;
     if (this.identity.roomId !== roomId) {
       this.identity.roomId = roomId;
@@ -915,6 +1081,8 @@ export class Seat {
       case "SessionTakenOver":
         clearInterval(this.keepalive);
         this.ws = null;
+        if (this.game) this.game.prompt = null;
+        this.releaseController(this.control?.id);
         this.setPhase("failed", "another connection took over this seat");
         break;
       case "Error":
@@ -933,6 +1101,7 @@ export class Seat {
   endGame(over) {
     this.game.over = over;
     this.game.prompt = null;
+    this.releaseController(this.control?.id);
     if (this.game.sent && !this.game.sent.outcome)
       Object.assign(this.game.sent, { outcome: "accepted", confirmedBy: "gameOver" });
   }
@@ -941,9 +1110,12 @@ export class Seat {
     const index = message.player_order.indexOf(this.name);
     if (index < 0) return;
     if (this.game?.id === message.game_id) {
+      this.releaseController(this.control?.id);
       this.game.prompt = null;
+      this.game.resyncing = true;
       return;
     }
+    this.releaseController(this.control?.id);
     this.game = {
       id: message.game_id,
       roomId: message.room_id,
@@ -987,6 +1159,7 @@ export class Seat {
   }
 
   promptArrived(game, prompt) {
+    if (game.over) return;
     if (prompt.input.type === "gameOver") {
       if (!game.over) this.endGame("finished");
       return;
@@ -1000,11 +1173,14 @@ export class Seat {
     }
     const sent = game.sent;
     if (sent?.promptId === prompt.promptId) {
+      if (!game.resyncing && !["rejected", "notDelivered"].includes(sent.outcome)) return;
       if (!sent.outcome) sent.outcome = "notDelivered";
     } else {
       if (sent && !sent.outcome) sent.noEffect = JSON.stringify(prompt.input) === sent.input;
       this.confirm(game, "prompt");
     }
+    game.resyncing = false;
+    if (game.handoff?.promptId !== prompt.promptId) game.handoff = null;
     game.prompt = prompt;
     this.answerTrivial();
   }
@@ -1067,6 +1243,7 @@ export class Seat {
     game.sent = sent;
     game.prompt = null;
     game.error = null;
+    this.changed();
     return sent;
   }
 
@@ -1093,6 +1270,7 @@ export class Seat {
       game: game && {
         id: game.id,
         you: game.slot,
+        ...(this.control ? { controller: "realtime" } : {}),
         ...(game.over ? { over: game.over, winnerId: game.view?.winnerId ?? null } : {}),
         ...(game.prompt ? { openPrompt: promptKey(game) } : {}),
         ...(game.sent ? { lastAnswer: answerSummary(game) } : {}),
@@ -1100,14 +1278,14 @@ export class Seat {
     };
   }
 
-  snapshot(brief) {
+  snapshot(brief, showPrompt = true) {
     const { game } = this;
     const { room: _room, name: _name, ...status } = this.status();
     const auto = game?.auto;
     return {
       ...status,
       ...(auto?.passes || auto?.answers.length ? { auto } : {}),
-      prompt: game?.prompt ? compactPrompt(game) : null,
+      prompt: showPrompt && game?.prompt ? compactPrompt(game) : null,
       ...(brief || !game?.view ? {} : { view: compactView(game.view, game.slot) }),
     };
   }
@@ -1137,6 +1315,108 @@ export class Seat {
     if (id !== undefined && id !== this.game.id)
       throw new SeatError("staleGame", `The current game is ${this.game.id}`);
     return this.game;
+  }
+
+  scopedGame({ game: id, seat }) {
+    const game = this.game;
+    if (
+      !game ||
+      id !== game.id ||
+      seat !== game.slot ||
+      this.room?.room_id !== game.roomId ||
+      this.phase === "failed" ||
+      this.phase === "loggedOut"
+    )
+      throw new SeatError("staleScope", "This game and seat are not bound to the connection");
+    return game;
+  }
+
+  context(input) {
+    const game = this.scopedGame(input);
+    const { view } = game;
+    const live = this.phase === "online" && !game.over;
+    const hand = (live ? (view?.zones ?? []) : [])
+      .filter((zone) => zone.ownerId === game.slot && zone.zone === "hand")
+      .flatMap((zone) =>
+        zone.cards
+          .filter((card) => card.visibility === "visible")
+          .map((card) => compactCard(card, true)),
+      );
+    return {
+      game: game.id,
+      seat: game.slot,
+      phase: this.phase,
+      over: game.over,
+      view: view ? compactView(view, game.slot, true) : null,
+      hand,
+      prompt: live && game.prompt ? compactPrompt(game, true) : null,
+      journal: journalPage(game, input.cursor, input.limit),
+    };
+  }
+
+  unrankedHostedGame(game) {
+    return (
+      this.room?.room_id === game.roomId &&
+      this.room.status === "InGame" &&
+      this.room.hosted === true &&
+      this.room.engine === "Forge" &&
+      this.room.ranked?.enabled === false
+    );
+  }
+
+  availableController(input) {
+    const game = this.scopedGame(input);
+    if (this.phase !== "online" || game.over || !this.unrankedHostedGame(game))
+      throw new SeatError(
+        "controllerUnavailable",
+        "Realtime requires a live unranked hosted Forge seat",
+      );
+    if (this.control) throw new SeatError("controllerBusy", "Realtime already controls this seat");
+    return game;
+  }
+
+  claimController(input) {
+    const game = this.availableController(input);
+    const expiresAt = Math.min(input.expiresAt, Date.now() + MAX_CONTROL_MS);
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())
+      throw new SeatError("controllerUnavailable", "The controller reservation has expired");
+    const id = randomUUID();
+    const timer = setTimeout(() => this.releaseController(id), expiresAt - Date.now()).unref();
+    this.control = { game, id, timer, expiresAt };
+    this.changed();
+    return { id, expiresAt };
+  }
+
+  releaseController(id) {
+    if (!this.control || this.control.id !== id) return;
+    const { game, timer } = this.control;
+    clearTimeout(timer);
+    this.control = null;
+    game.handoff = { id: randomUUID(), promptId: game.prompt?.promptId ?? game.sent?.promptId };
+    this.attendedUntil = 0;
+    this.changed();
+  }
+
+  controlledGame(input) {
+    const game = this.scopedGame(input);
+    if (
+      !this.control ||
+      this.control.id !== input.controller ||
+      this.control.game !== game ||
+      this.control.expiresAt <= Date.now()
+    )
+      throw new SeatError("staleController", "This controller no longer owns the seat");
+    return game;
+  }
+
+  async controllerDecision(input, caller) {
+    while (!caller.gone) {
+      const game = this.controlledGame(input);
+      const prompt = game.prompt ? promptKey(game) : null;
+      if (prompt && prompt !== input.after) return { prompt };
+      await this.nextChange();
+    }
+    return null;
   }
 
   async listRooms() {
@@ -1215,8 +1495,20 @@ export class Seat {
   }
 
   // The table's own server plays these bots, so they do not depend on any player's device.
-  async setBots(names) {
+  async setBots(names, provider = "forge") {
     const { players, max_players: limit, status, format, room_id: roomId } = this.requireRoom();
+    if (!["forge", "manabot"].includes(provider))
+      throw new SeatError("usage", "Bot provider is forge or manabot");
+    if (
+      provider === "manabot" &&
+      (this.room.hosted !== true ||
+        this.room.engine !== "Forge" ||
+        this.room.ranked?.enabled !== false)
+    )
+      throw new SeatError(
+        "controllerUnavailable",
+        "ManaBot selection requires an unranked hosted Forge lobby",
+      );
     const humans = players.filter((player) => !player.is_bot);
     const controller = humans.find((player) => player.connected);
     if (controller?.username !== this.name)
@@ -1242,7 +1534,7 @@ export class Seat {
           messageId: randomUUID(),
           roomId,
           payload: decks.length
-            ? { type: "spawnBot", decks, forgeAi: true }
+            ? { type: "spawnBot", decks, forgeAi: provider === "forge" }
             : { type: "removeBot" },
         },
       },
@@ -1351,13 +1643,17 @@ export class Seat {
   async wait({ timeoutMs, change, brief }) {
     const before = JSON.stringify([this.status(), this.game?.viewText]);
     const ready = () =>
-      this.game?.prompt ||
+      (this.game?.prompt && !this.control) ||
       this.phase === "failed" ||
       this.phase === "loggedOut" ||
       this.game?.over ||
       (change && JSON.stringify([this.status(), this.game?.viewText]) !== before);
     const reached = await this.until(ready, timeoutMs);
-    return { timedOut: !reached, ...this.snapshot(brief), ...this.news(brief) };
+    return {
+      timedOut: !reached,
+      ...this.snapshot(brief, !this.control),
+      ...this.news(brief),
+    };
   }
 
   attended(caller, prompt) {
@@ -1368,24 +1664,43 @@ export class Seat {
 
   // The open decision that nobody attends to: no wait or answer call is pending or has just ended.
   // The decision `after` was reported before; it counts again only if it is still open in againInMs.
-  async unattended({ after, againInMs }, caller) {
+  async unattended({ after, afterScope, againInMs }, caller) {
     const againAt = againInMs === undefined ? Infinity : Date.now() + againInMs;
     while (!caller.gone) {
       const { game } = this;
       const prompt = game?.prompt ? promptKey(game) : null;
+      const handoff =
+        prompt && game.handoff?.promptId === game.prompt.promptId ? game.handoff.id : null;
       let left;
-      const from = prompt === after ? againAt : 0;
-      if (prompt && from < Infinity && !this.callers.size) {
+      const repeat =
+        prompt === after &&
+        (afterScope
+          ? afterScope.game === game?.id &&
+            afterScope.seat === game?.slot &&
+            (!handoff || afterScope.handoff === handoff)
+          : !handoff);
+      const from = repeat ? againAt : 0;
+      if (
+        prompt &&
+        this.phase === "online" &&
+        !this.control &&
+        from < Infinity &&
+        !this.callers.size
+      ) {
         left = Math.max(this.attendedUntil, from) - Date.now();
-        if (left <= 0) return { game: game.id, seat: game.slot, prompt };
+        if (left <= 0)
+          return { game: game.id, seat: game.slot, prompt, ...(handoff ? { handoff } : {}) };
       }
       await this.nextChange(left);
     }
     return null;
   }
 
-  async answer({ prompt: key, output, waitMs, brief }) {
-    const game = this.requireGame();
+  async answer(input) {
+    const { prompt: key, output, waitMs, brief, controller } = input;
+    const game = controller ? this.controlledGame(input) : this.requireGame();
+    if (!controller && this.control)
+      throw new SeatError("controllerBusy", "Realtime controls this seat");
     if (game.over) throw new SeatError("gameOver", "The game is over");
     const open = game.prompt ? promptKey(game) : null;
     if (key !== open) {
@@ -1402,12 +1717,13 @@ export class Seat {
     if (!shared) await this.until(() => sent.outcome, COMMAND_TIMEOUT_MS);
     const elapsedMs = Date.now() - sent.at;
     const result = { ...answerSummary(game, sent), elapsedMs };
+    if (controller) return { answer: { prompt: result.prompt, outcome: result.outcome } };
     if ((shared || sent.outcome === "accepted") && waitMs > elapsedMs)
       await this.until(
         () => game.prompt || game.over || this.game !== game || this.phase === "failed",
         waitMs - elapsedMs,
       );
-    return { answer: result, ...this.snapshot(brief), ...this.news(brief) };
+    return { answer: result, ...this.snapshot(brief, !this.control), ...this.news(brief) };
   }
 
   card(id) {
@@ -1483,8 +1799,8 @@ const COMMANDS = {
     await seat.setFormat(format);
     return seat.status();
   },
-  bots: async (seat, { decks }) => {
-    await seat.setBots(decks);
+  bots: async (seat, { decks, provider }) => {
+    await seat.setBots(decks, provider);
     return seat.status();
   },
   start: async (seat) => {
@@ -1515,6 +1831,15 @@ const COMMANDS = {
   },
   view: (seat) => seat.snapshot(false),
   log: (seat, { since }) => gameLog(seat.requireGame().view, since),
+  context: (seat, input) => seat.context(input),
+  controllerCheck: (seat, input) => Boolean(seat.availableController(input)),
+  controllerClaim: (seat, input) => seat.claimController(input),
+  controllerRelease: (seat, { controller }) => seat.releaseController(controller),
+  controllerDecision: (seat, input, caller) => seat.controllerDecision(input, caller),
+  controllerContext: (seat, input) => {
+    seat.controlledGame(input);
+    return seat.context(input);
+  },
   card: (seat, { card }) => seat.card(card),
   wait: (seat, request) => seat.wait(request),
   answer: (seat, request) => seat.answer(request),
@@ -1632,8 +1957,9 @@ async function serve(paths, options) {
         stop = command === "stop";
         if (!stop && !Object.hasOwn(COMMANDS, command))
           throw new SeatError("unknownCommand", "Unknown command");
-        if (command === "wait" || command === "answer") seat.callers.add(caller);
-        if (command !== "unattended") seat.commandAt = Date.now();
+        if (!seat.control && (command === "wait" || command === "answer")) seat.callers.add(caller);
+        if (command !== "unattended" && command !== "context" && !command.startsWith("controller"))
+          seat.commandAt = Date.now();
         const result = stop ? "stopped" : await COMMANDS[command](seat, payload, caller);
         reply = { ok: true, result };
       } catch (error) {
@@ -1704,7 +2030,7 @@ function commandPayload(command, words, options) {
     case "format":
       return { format: need(first, "a format") };
     case "bots":
-      return { decks: words };
+      return { decks: words, provider: options.provider };
     case "ranked":
       return { ranked: need(first, "on or off") };
     case "mode":
@@ -1713,6 +2039,13 @@ function commandPayload(command, words, options) {
       return { card: need(first, "a card id") };
     case "log":
       return { since: integer(Number(options.since ?? 0), 0, Number.MAX_SAFE_INTEGER, "--since") };
+    case "context":
+      return {
+        game: need(first, "the game id"),
+        seat: need(second, "the seat id"),
+        cursor: options.cursor,
+        limit: options.limit === undefined ? undefined : Number(options.limit),
+      };
     case "rematch":
     case "concede":
       return { game: need(first, "the game id") };

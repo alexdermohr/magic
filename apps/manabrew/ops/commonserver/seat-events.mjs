@@ -10,7 +10,8 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { request, stateDirectory } from "./seat-client.mjs";
 
-const USAGE = "Usage: seat-events.mjs [--state DIR] [--port 18190]";
+const USAGE =
+  "Usage: seat-events.mjs [--state DIR] [--port 18190] [--voice-origin HTTPS_ORIGIN --voice-subject USER]";
 const EVENT = "decision.needed";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const MAX_BODY_BYTES = 256 * 1024;
@@ -25,9 +26,27 @@ const INSTRUCTIONS = `One seat in a Manabrew game. You make its decisions.
 Subscribe to ${EVENT} once per session. It fires when a decision is open and no call is waiting for it, and once more if that decision stays open.
 On the event call wait: it returns the decision that is open now, which can be a later one. Choose, then call answer with its prompt id. The reply contains the next decision, so keep answering while it has a prompt.
 With prompt null, call wait again or end the turn: the next decision fires the event.
+Use context with the game and seat ids for progress and Chronicle replay without attending the decision.
+If answer returns controllerBusy, let Realtime play until decision.needed returns control.
 stalePrompt and duplicateAnswer mean the decision is already taken. After unconfirmed call wait, never repeat the answer.`;
 
 const TOOLS = [
+  {
+    name: "context",
+    description: "Read this seat's current context and the next page of the public Chronicle.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        game: { type: "string" },
+        seat: { type: "string" },
+        cursor: { type: "string", description: "Omit to start at the beginning of the Chronicle" },
+        limit: { type: "integer", minimum: 1, maximum: 40 },
+      },
+      required: ["game", "seat"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
   {
     name: "wait",
     description:
@@ -170,6 +189,7 @@ export class SeatEvents {
     const saved = existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) : {};
     this.subscription = saved.subscription ?? null;
     this.last = saved.last ?? null;
+    this.lastScope = saved.lastScope ?? null;
     this.rescueAt = saved.rescueAt ?? null;
     this.stopping = new AbortController();
     this.replaced = new AbortController();
@@ -178,8 +198,10 @@ export class SeatEvents {
 
   save() {
     const temporary = `${this.store}.${process.pid}`;
-    const { subscription, last, rescueAt } = this;
-    writeFileSync(temporary, JSON.stringify({ subscription, last, rescueAt }), { mode: 0o600 });
+    const { subscription, last, lastScope, rescueAt } = this;
+    writeFileSync(temporary, JSON.stringify({ subscription, last, lastScope, rescueAt }), {
+      mode: 0o600,
+    });
     renameSync(temporary, this.store);
   }
 
@@ -205,7 +227,7 @@ export class SeatEvents {
         await this.pause();
         continue;
       }
-      const { replaced, last, rescueAt } = this;
+      const { replaced, last, lastScope, rescueAt } = this;
       let decision;
       try {
         const reply = await request(
@@ -213,6 +235,7 @@ export class SeatEvents {
           {
             command: "unattended",
             after: last,
+            ...(lastScope ? { afterScope: lastScope } : {}),
             ...(rescueAt ? { againInMs: Math.max(0, rescueAt - Date.now()) } : {}),
           },
           AbortSignal.any([signal, replaced.signal]),
@@ -226,7 +249,12 @@ export class SeatEvents {
         continue;
       }
       if (!decision || replaced.signal.aborted || !this.active()) continue;
-      const rescue = decision.prompt === last;
+      const { game, seat, handoff = null } = decision;
+      const rescue =
+        decision.prompt === last &&
+        (lastScope
+          ? lastScope.game === game && lastScope.seat === seat && lastScope.handoff === handoff
+          : !handoff);
       const status = await this.deliver(this.subscription, decision, rescue);
       this.log(
         `${decision.prompt}${rescue ? " rescue" : ""}: callback answered ${status ?? "nothing"}`,
@@ -235,6 +263,7 @@ export class SeatEvents {
       if ((status >= 200 && status < 300) || status === 413) {
         failures = 0;
         this.last = decision.prompt;
+        this.lastScope = { game, seat, handoff };
         this.rescueAt = rescue || status === 413 ? null : Date.now() + this.rescueAfter;
         this.save();
       } else if (status === 410) {
@@ -275,10 +304,11 @@ export class SeatEvents {
     );
   }
 
-  async deliver(subscription, data, rescue) {
-    const eventId = `manabrew-${data.game}-${data.seat}-${data.prompt}${rescue ? "-rescue" : ""}`;
+  async deliver(subscription, { game, seat, prompt, handoff }, rescue) {
+    const transfer = handoff ? `-handoff-${handoff}` : "";
+    const eventId = `manabrew-${game}-${seat}-${prompt}${transfer}${rescue ? "-rescue" : ""}`;
     const timestamp = new Date().toISOString();
-    const event = { eventId, name: EVENT, timestamp, data, cursor: null };
+    const event = { eventId, name: EVENT, timestamp, data: { game, seat, prompt }, cursor: null };
     const { status } = await this.send(subscription, eventId, event).catch(() => ({}));
     return status;
   }
@@ -300,6 +330,7 @@ export class SeatEvents {
     await this.verify(subscription);
     if (this.subscription?.id !== id) {
       this.last = null;
+      this.lastScope = null;
       this.rescueAt = null;
       this.replaced.abort();
       this.replaced = new AbortController();
@@ -350,7 +381,12 @@ export class SeatEvents {
 
   async callTool({ name, arguments: input = {} }, signal) {
     let payload;
-    if (name === "wait") {
+    if (name === "context") {
+      const { game, seat, cursor, limit } = input;
+      if (typeof game !== "string" || typeof seat !== "string")
+        throw invalid("context needs game and seat");
+      payload = { command: "context", game, seat, cursor, limit };
+    } else if (name === "wait") {
       const seconds = input.timeoutSeconds ?? 25;
       if (!Number.isInteger(seconds) || seconds < 0 || seconds > 50)
         throw invalid("timeoutSeconds must be from 0 to 50");
@@ -363,7 +399,7 @@ export class SeatEvents {
     } else throw invalid("Unknown tool");
     const reply = await request(this.socket, payload, signal).catch((error) => ({
       ok: false,
-      error: { code: error.code, message: error.message },
+      error: { code: error.code ?? "seatUnavailable", message: "The seat could not be reached" },
     }));
     return {
       content: [{ type: "text", text: JSON.stringify(reply.ok ? reply.result : reply.error) }],
@@ -407,7 +443,7 @@ export class SeatEvents {
     try {
       return { jsonrpc: "2.0", id, result: await this.handle(message, signal) };
     } catch (error) {
-      if (!(error instanceof RpcError)) this.log(`${message.method} failed: ${error.message}`);
+      if (!(error instanceof RpcError)) this.log("MCP request failed");
       const {
         code,
         message: text,
@@ -460,7 +496,12 @@ export class SeatEvents {
 }
 
 async function main() {
-  const options = { state: join(homedir(), ".local", "state", "manabrew-seat"), port: "18190" };
+  const options = {
+    state: join(homedir(), ".local", "state", "manabrew-seat"),
+    port: "18190",
+    "voice-origin": "",
+    "voice-subject": "",
+  };
   const argv = process.argv.slice(2);
   for (let index = 0; index < argv.length; index += 2) {
     const name = argv[index].replace(/^--/, "");
@@ -473,11 +514,21 @@ async function main() {
   }
   process.umask(0o077);
   const directory = resolve(options.state);
+  const { socket } = stateDirectory(directory);
   const events = new SeatEvents({
-    socket: stateDirectory(directory).socket,
+    socket,
     store: join(directory, "events.json"),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
   });
+  if (options["voice-origin"] || options["voice-subject"]) {
+    const { SeatVoice } = await import("./seat-voice.mjs");
+    const voice = new SeatVoice({
+      socket,
+      origin: options["voice-origin"],
+      subject: options["voice-subject"],
+    });
+    await voice.listen(join(directory, "voice.sock"));
+  }
   await events.listen(Number(options.port));
   await events.run();
 }
