@@ -158,9 +158,10 @@ export class SeatVoiceBrowser {
         const lines = (tail + decoder.decode(value, { stream: true })).split("\n");
         tail = lines.pop();
         for (const line of lines) {
-          const { prompt } = JSON.parse(line);
-          if (prompt === session.lastPrompt) continue;
-          session.lastPrompt = session.openPrompt = session.pendingPrompt = prompt;
+          const { prompt, opening } = JSON.parse(line);
+          session.opening = opening;
+          if (prompt === session.openPrompt) continue;
+          session.openPrompt = session.pendingPrompt = prompt;
           this.respond(session);
         }
       }
@@ -205,11 +206,16 @@ export class SeatVoiceBrowser {
     const input = JSON.parse(args);
     const { controller } = session;
     if (name === "answer") {
+      const { opening } = session;
       const result = await this.json(
         { op: name, controller, prompt: input.prompt, answer: input.answer },
         session.stop.signal,
       );
-      if (result.answer.outcome !== "rejected" && session.openPrompt === input.prompt)
+      if (
+        result.answer.outcome !== "rejected" &&
+        session.openPrompt === input.prompt &&
+        session.opening === opening
+      )
         session.openPrompt = null;
       return result;
     }

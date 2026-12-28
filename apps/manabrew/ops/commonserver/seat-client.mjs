@@ -1198,6 +1198,7 @@ export class Seat {
     game.resyncing = false;
     if (game.handoff?.promptId !== prompt.promptId) game.handoff = null;
     game.prompt = prompt;
+    game.opening = (game.opening ?? 0) + 1;
     this.answerTrivial();
   }
 
@@ -1441,7 +1442,7 @@ export class Seat {
     while (!caller.gone) {
       const game = this.controlledGame(input);
       const prompt = game.prompt ? promptKey(game) : null;
-      if (prompt && prompt !== input.after) return { prompt };
+      if (prompt && game.opening !== input.after) return { prompt, opening: game.opening };
       await this.nextChange();
     }
     return null;

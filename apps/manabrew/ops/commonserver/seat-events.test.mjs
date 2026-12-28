@@ -757,6 +757,69 @@ test("voice returns the seat when the model fails or leaves a decision open", as
   assert.equal(refused.voice.session, null);
 });
 
+test("voice hears again about an accepted answer that Forge refused afterwards", async () => {
+  let push;
+  let finish;
+  const body = new ReadableStream({
+    start(controller) {
+      finish = () => controller.close();
+      push = (value) => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(value)}\n`));
+    },
+  });
+  let outcome = "rejected";
+  const { voice } = browserMock(async ({ op }) =>
+    op === "events"
+      ? new Response(body)
+      : new Response(JSON.stringify({ answer: { prompt: "game-1", outcome } })),
+  );
+  const sent = [];
+  const session = {
+    stop: new AbortController(),
+    calls: new Set(),
+    followUps: 0,
+    configured: true,
+    channel: { readyState: "open", send: (text) => sent.push(JSON.parse(text)), close() {} },
+  };
+  voice.session = session;
+  const watching = voice.watch(session).catch(() => {});
+  const asked = () => sent.filter(({ type }) => type === "response.create").length;
+  const reported = (opening) => {
+    push({ prompt: "game-1", opening });
+    return eventually(() => session.opening === opening);
+  };
+  const play = (id) =>
+    voice.modelEvent(
+      session,
+      JSON.stringify({
+        type: "response.done",
+        response: {
+          status: "completed",
+          output: [
+            {
+              type: "function_call",
+              name: "answer",
+              call_id: id,
+              arguments: JSON.stringify({ prompt: "game-1", answer: {} }),
+            },
+          ],
+        },
+      }),
+    );
+  await reported(1);
+  assert.equal(asked(), 1);
+  await play("a");
+  await reported(2);
+  assert.equal(session.pendingPrompt, null, "The model already knows about the refusal");
+  outcome = "accepted";
+  await play("b");
+  assert.equal(session.openPrompt, null);
+  await reported(3);
+  assert.equal(session.pendingPrompt, "game-1");
+  finish();
+  await watching;
+  await voice.end();
+});
+
 test("the default voice listener denies a session before reaching the seat socket", async () => {
   const voice = new SeatVoice({ socket: "/unused/seat.sock", origin: ORIGIN, subject: "player" });
   await assert.rejects(
@@ -1017,7 +1080,10 @@ test(
       ["abcdef01-11", "abcdef01-12", "abcdef01-13"],
       "The pending wait carries the second handoff of decision 12",
     );
-    assert.doesNotMatch(alice.log + bob.log + JSON.stringify(posted), /fixture-access|private-card|"sdp"/);
+    assert.doesNotMatch(
+      alice.log + bob.log + JSON.stringify(posted),
+      /fixture-access|private-card|"sdp"/,
+    );
 
     bob.prompt(23, bob.scope.seat, []);
     await eventually(async () => (await bob.command("status")).game.openPrompt === "abcdef01-23");

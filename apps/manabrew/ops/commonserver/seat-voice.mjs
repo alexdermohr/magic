@@ -228,7 +228,7 @@ export class SeatVoice {
     try {
       while (!live.aborted) {
         const result = await this.seatCall("controllerDecision", { ...session.scope, after }, live);
-        after = result.prompt;
+        after = result.opening;
         if (!outgoing.write(`${JSON.stringify(result)}\n`))
           await once(outgoing, "drain", { signal: live });
       }

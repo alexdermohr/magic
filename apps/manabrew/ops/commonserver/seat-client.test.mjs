@@ -183,6 +183,33 @@ test("a refusal reopens the prompt although a state already confirmed the answer
   assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
 });
 
+test("the voice controller hears again about a reopened prompt", async (t) => {
+  const { seat, prompt, engine, view } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  const { id } = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
+  t.after(() => seat.releaseController(id));
+  const controller = { ...SCOPE, controller: id };
+  const first = await seat.controllerDecision(controller, { gone: false });
+  const answer = seat.answer({
+    ...controller,
+    prompt: first.prompt,
+    output: { type: "act", actionId: CAST.id },
+  });
+  view([], { turn: 4 });
+  assert.equal((await answer).answer.outcome, "accepted");
+  const next = seat.controllerDecision({ ...controller, after: first.opening }, { gone: false });
+  engine({
+    kind: "error",
+    forPlayer: SCOPE.seat,
+    error: { code: "unknownActionId", message: "no", promptId: 11 },
+  });
+  prompt(11, choice);
+  const reopened = await next;
+  assert.equal(reopened.prompt, first.prompt);
+  assert.notEqual(reopened.opening, first.opening);
+});
+
 test("does not repeat an automatic answer without effect", () => {
   const { seat, sent, prompt } = table("auto");
   const forced = { type: "chooseNumber", min: 2, max: 2 };
@@ -742,7 +769,10 @@ test("only a valid handoff resumes automatic answers to the pending prompt, once
   );
 });
 
-for (const [transition, game] of [["resync", "game"], ["replacement", "next-game"]]) {
+for (const [transition, game] of [
+  ["resync", "game"],
+  ["replacement", "next-game"],
+]) {
   test(`game ${transition} clears the prompt before releasing its controller`, (t) => {
     const { seat, prompt, sent } = contextTable("auto");
     const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
