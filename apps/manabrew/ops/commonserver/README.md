@@ -254,6 +254,21 @@ outside the container's writable layer. It holds `ranked.jsonl`, the only copy o
 record: include it in backups and keep it when switching or rolling back the relay. Rules and format
 are in `docs/agents/RELAY.md`.
 
+`pull-ranked-record.py` copies the record to the Heim-PC every hour, next to the other pulled
+backups that Restic picks up. It never replaces a copy that the source does not continue; such a run
+fails and needs a look at both files. Install it from the pinned tool checkout:
+
+```sh
+mkdir -m 0700 -p ~/merges/manabrew-ranked-backup
+systemctl --user link "$PWD/ops/commonserver/manabrew-ranked-backup.service" \
+  "$PWD/ops/commonserver/manabrew-ranked-backup.timer"
+systemctl --user enable --now manabrew-ranked-backup.timer
+systemctl --user start manabrew-ranked-backup.service
+```
+
+To restore, stop the relay, put the copy back as `ranked.jsonl` (mode 0600, owned by the relay user)
+and start the relay. It reads the file only at startup.
+
 ## Durable hosted Forge relay authority (opt-in)
 
 The relay can restore the original hosted Forge room and seat identities after

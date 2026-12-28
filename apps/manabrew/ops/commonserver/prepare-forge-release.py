@@ -65,6 +65,10 @@ TOOL_FILES = {
     "ops/commonserver/bug-report.py",
     "ops/commonserver/manabrew-bug-report@.service",
     "ops/commonserver/test_frontdoor.py",
+    "ops/commonserver/pull-ranked-record.py",
+    "ops/commonserver/test_pull_ranked_record.py",
+    "ops/commonserver/manabrew-ranked-backup.service",
+    "ops/commonserver/manabrew-ranked-backup.timer",
 }
 
 
