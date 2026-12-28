@@ -160,7 +160,7 @@ export class SeatVoiceBrowser {
         for (const line of lines) {
           const { prompt } = JSON.parse(line);
           if (prompt === session.lastPrompt) continue;
-          session.lastPrompt = session.pendingPrompt = prompt;
+          session.lastPrompt = session.openPrompt = session.pendingPrompt = prompt;
           this.respond(session);
         }
       }
@@ -181,10 +181,13 @@ export class SeatVoiceBrowser {
       (!followUp && !session.pendingPrompt && !session.spoke)
     )
       return;
-    const { pendingPrompt } = session;
+    const { pendingPrompt, spoke } = session;
     session.pendingPrompt = null;
     session.spoke = false;
-    if (!followUp) session.followUps = 0;
+    if (pendingPrompt || !followUp) {
+      session.followUps = 0;
+      session.deciding = Boolean(pendingPrompt) && !spoke;
+    }
     session.busy = true;
     this.send(session, {
       type: "response.create",
@@ -201,11 +204,15 @@ export class SeatVoiceBrowser {
   async tool(session, { name, arguments: args }) {
     const input = JSON.parse(args);
     const { controller } = session;
-    if (name === "answer")
-      return this.json(
+    if (name === "answer") {
+      const result = await this.json(
         { op: name, controller, prompt: input.prompt, answer: input.answer },
         session.stop.signal,
       );
+      if (result.answer.outcome !== "rejected" && session.openPrompt === input.prompt)
+        session.openPrompt = null;
+      return result;
+    }
     if (name === "context") {
       const cursor = input.cursor ?? session.cursor;
       return this.json({ op: name, controller, cursor, limit: input.limit }, session.stop.signal);
@@ -225,10 +232,12 @@ export class SeatVoiceBrowser {
       this.respond(session);
     } else if (event.type === "error") await this.end(session);
     else if (event.type === "response.done") {
+      const { status } = event.response;
+      if (status !== "completed" && status !== "cancelled") return this.end(session);
       let answered = false;
       for (const item of event.response.output ?? []) {
         if (
-          event.response.status !== "completed" ||
+          status !== "completed" ||
           item.type !== "function_call" ||
           session.calls.has(item.call_id)
         )
@@ -256,7 +265,18 @@ export class SeatVoiceBrowser {
         answered = true;
       }
       session.busy = false;
-      this.respond(session, answered && ++session.followUps <= 8);
+      const followUp = answered && ++session.followUps <= 8;
+      if (
+        !followUp &&
+        status === "completed" &&
+        session.openPrompt &&
+        !session.pendingPrompt &&
+        !session.spoke
+      ) {
+        if (session.deciding) return this.end(session);
+        session.pendingPrompt = session.openPrompt;
+      }
+      this.respond(session, followUp);
     }
   }
 }

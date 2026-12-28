@@ -591,6 +591,65 @@ function browserMock(post) {
   };
 }
 
+test("voice returns the seat when the model fails or leaves a decision open", async () => {
+  const start = (post = async () => new Response("{}")) => {
+    const { voice } = browserMock(post);
+    const sent = [];
+    const session = {
+      stop: new AbortController(),
+      calls: new Set(),
+      followUps: 0,
+      configured: true,
+      openPrompt: "game-1",
+      pendingPrompt: "game-1",
+      channel: { readyState: "open", send: (text) => sent.push(JSON.parse(text)), close() {} },
+    };
+    voice.session = session;
+    voice.respond(session);
+    const event = (value) => voice.modelEvent(session, JSON.stringify(value));
+    const done = (status, output = []) =>
+      event({ type: "response.done", response: { status, output } });
+    const speak = () => event({ type: "input_audio_buffer.committed" });
+    const asked = () => sent.filter(({ type }) => type === "response.create");
+    return { voice, session, done, speak, asked };
+  };
+  const answer = (id) => ({
+    type: "function_call",
+    name: "answer",
+    call_id: id,
+    arguments: JSON.stringify({ prompt: "game-1", answer: {} }),
+  });
+  const outcome = (value) => async () =>
+    new Response(JSON.stringify({ answer: { prompt: "game-1", outcome: value } }));
+
+  for (const status of ["failed", "incomplete", "completed"]) {
+    const table = start();
+    await table.done(status);
+    assert.equal(table.voice.session, null, status);
+  }
+
+  const talk = start();
+  await talk.done("cancelled");
+  assert.equal(talk.voice.session, talk.session, "The player interrupted the model");
+  await talk.speak();
+  await talk.done("completed");
+  assert.equal(talk.asked().length, 3, "The decision is asked again after the conversation");
+  assert.match(talk.asked()[2].response.instructions, /game-1/);
+  await talk.done("completed");
+  assert.equal(talk.voice.session, null);
+
+  const played = start(outcome("accepted"));
+  await played.done("completed", [answer("a")]);
+  await played.done("completed");
+  assert.equal(played.voice.session, played.session);
+
+  const refused = start(outcome("rejected"));
+  await refused.done("completed", [answer("a")]);
+  assert.equal(refused.voice.session, refused.session, "The model may correct its answer");
+  await refused.done("completed");
+  assert.equal(refused.voice.session, null);
+});
+
 test("the default voice listener denies a session before reaching the seat socket", async () => {
   const voice = new SeatVoice({ socket: "/unused/seat.sock", origin: ORIGIN, subject: "player" });
   await assert.rejects(

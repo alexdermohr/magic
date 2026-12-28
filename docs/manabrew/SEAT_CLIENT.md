@@ -246,7 +246,9 @@ Prepaid credit balances can have delayed cutoff. [ChatGPT Plus](https://help.ope
 
 The seat daemon grants one Realtime controller at a time. Every answer still targets the current
 prompt ID, which Forge validates against its choices. With a voice controller active, Dot
-`answer` returns `controllerBusy`. **Return control to Dot**, browser or relay disconnect,
+`answer` returns `controllerBusy`. A failed model response, or a decision turn that ends without an
+accepted answer, returns the seat to Dot at once. After a player's question the model gets the open
+decision again first. **Return control to Dot**, browser or relay disconnect,
 game end, and lease expiry release the owner. An open prompt can wake Dot again under a new
 handoff delivery ID. The lease lasts up to five minutes. Reconnect in the same browser tab to
 reuse that game and seat's last completed Chronicle cursor. The tab stores only that cursor.
