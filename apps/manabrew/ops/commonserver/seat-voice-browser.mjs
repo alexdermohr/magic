@@ -233,7 +233,9 @@ export class SeatVoiceBrowser {
       session.configured = true;
       this.status("Voice connected");
       this.respond(session);
-    } else if (event.type === "input_audio_buffer.committed") {
+    } else if (event.type === "input_audio_buffer.speech_started") session.speaking = true;
+    else if (event.type === "input_audio_buffer.committed") {
+      session.speaking = false;
       session.spoke = true;
       this.respond(session);
     } else if (event.type === "error") await this.end(session);
@@ -271,6 +273,15 @@ export class SeatVoiceBrowser {
         answered = true;
       }
       session.busy = false;
+      // Only speech that is still being heard leads to another model turn after a cancelled one.
+      if (
+        status === "cancelled" &&
+        session.openPrompt &&
+        !session.pendingPrompt &&
+        !session.speaking &&
+        !session.spoke
+      )
+        return this.end(session);
       const followUp = answered && ++session.followUps <= 8;
       if (
         !followUp &&

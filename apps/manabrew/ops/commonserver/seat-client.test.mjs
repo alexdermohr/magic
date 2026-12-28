@@ -600,11 +600,11 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
     identity: { name: "Synthetic concealed face", isToken: true },
     visibility: "visible",
     isFaceDown: true,
-    types: ["Artifact", "Creature"],
+    types: ["Creature"],
     supertypes: ["Legendary"],
     subtypes: ["Eldrazi", "Dragon"],
-    power: "29",
-    toughness: "37",
+    power: "3",
+    toughness: "3",
     keywords: ["Annihilator"],
     grantedKeywords: ["Double strike"],
     tapped: true,
@@ -627,8 +627,7 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
     zone: "battlefield",
     summoningSick: true,
   };
-  const controlled = { ...facedown, id: "opaque-owned-id", controllerId: "player-0" };
-  const faceInHand = { ...controlled, id: "opaque-hand-id" };
+  const stolen = { ...facedown, id: "opaque-stolen-id", controllerId: "player-2" };
   const hiddenStack = {
     id: "opaque-stack-id",
     identity: { name: "Synthetic concealed spell" },
@@ -645,9 +644,8 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
   const publicEntry = { ...line(1, "A face-down card attacks"), cards: [] };
   view([turn([publicEntry])], {
     zones: [
-      { ownerId: "player-0", zone: "hand", count: 1, cards: [faceInHand] },
-      { ownerId: "player-0", zone: "battlefield", count: 1, cards: [controlled] },
       { ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] },
+      { ownerId: "player-2", zone: "battlefield", count: 1, cards: [stolen] },
     ],
     stack: [hiddenStack, hiddenStackWithSource],
     checkpoints: [{ log: ["Synthetic concealed checkpoint"] }],
@@ -672,14 +670,16 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
         { ...MANA, targetId: hiddenStack.id },
       ],
     },
-    { ...controlled, isFaceDown: false },
+    { ...stolen, isFaceDown: false },
   );
   const result = seat.context(SCOPE);
-  const privateData = /Synthetic concealed|Eldrazi|Dragon|Legendary|29\/37|Annihilator|Double strike/;
+  const privateData = /Synthetic concealed|Eldrazi|Dragon|Legendary|Annihilator|Double strike/;
   assert.doesNotMatch(JSON.stringify(result), privateData);
   const publicCard = {
     name: "Face-down card",
     isFaceDown: true,
+    types: "Creature",
+    pt: "3/3",
     tapped: true,
     isAttacking: true,
     attackTargetId: "player-2",
@@ -687,14 +687,12 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
     ownerId: "player-0",
     counters: { shield: 1 },
   };
-  assert.deepEqual(result.view.players[0].battlefield, [
-    { id: controlled.id, ...publicCard, controllerId: "player-0" },
-  ]);
   assert.deepEqual(result.view.players[1].battlefield, [
     { id: facedown.id, ...publicCard, controllerId: "player-1" },
   ]);
-  assert.equal(result.view.players[0].handCount, 1);
-  assert.deepEqual(result.hand, []);
+  assert.deepEqual(result.view.players[2].battlefield, [
+    { id: stolen.id, ...publicCard, controllerId: "player-2" },
+  ]);
   assert.deepEqual(result.view.stack, [
     { id: hiddenStack.id, controllerId: "player-1" },
     { id: hiddenStackWithSource.id, controllerId: "player-1" },
@@ -716,7 +714,7 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
       presentation: { title: "Synthetic concealed trigger", targets: [] },
       items: [{ id: "trigger", card: facedown, oracle: "Synthetic concealed trigger" }],
     },
-    controlled,
+    stolen,
   );
   const reorder = seat.context(SCOPE).prompt;
   assert.doesNotMatch(JSON.stringify(reorder), privateData);
@@ -727,8 +725,8 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
   const target = { id: facedown.id, kind: "card", intent: "tap" };
   offer(13, {
     type: "payManaCost",
-    cardId: controlled.id,
-    cardName: controlled.identity.name,
+    cardId: stolen.id,
+    cardName: stolen.identity.name,
     manaCost: "{2}{G}{G}",
     presentation: {
       title: "Synthetic concealed cost",
@@ -740,10 +738,112 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
   });
   const payment = seat.context(SCOPE).prompt;
   assert.doesNotMatch(JSON.stringify(payment), privateData);
-  assert.equal(payment.input.cardId, controlled.id);
+  assert.equal(payment.input.cardId, stolen.id);
   assert.equal(payment.input.manaCost, undefined);
   assert.deepEqual(payment.input.presentation.targets, [target]);
   assert.deepEqual(payment.answer, [{ type: "pay", auto: false }, { type: "cancel" }]);
+});
+
+test("scoped context shows the seat its own face-down card and what it can do", () => {
+  const { seat, view, prompt } = contextTable();
+  const own = {
+    id: "own",
+    identity: { name: "Own morph" },
+    visibility: "visible",
+    isFaceDown: true,
+    types: ["Creature"],
+    power: "2",
+    toughness: "2",
+    ownerId: "player-1",
+    controllerId: "player-0",
+    zone: "battlefield",
+  };
+  view([], { zones: [{ ownerId: "player-0", zone: "battlefield", count: 1, cards: [own] }] });
+  const turnUp = { ...CAST, type: "activateAbility", cardId: own.id, label: "Turn face up" };
+  prompt(11, { type: "chooseAction", actions: [turnUp] });
+  const context = seat.context(SCOPE);
+  const [shown] = context.view.players[0].battlefield;
+  assert.deepEqual([shown.name, shown.pt, shown.isFaceDown], ["Own morph", "2/2", true]);
+  assert.deepEqual(context.prompt.input.actions, [turnUp]);
+  assert.equal(context.prompt.names[own.id], "Own morph");
+});
+
+test("a public spell does not name the concealed card it targets", () => {
+  const { seat, view } = contextTable();
+  const facedown = {
+    id: "facedown",
+    identity: { name: "Secret face" },
+    visibility: "visible",
+    isFaceDown: true,
+    types: ["Creature"],
+    controllerId: "player-1",
+    zone: "battlefield",
+  };
+  const spell = (id, target) => ({
+    id,
+    controllerId: "player-0",
+    sourceId: `${id}-card`,
+    sourceCard: {
+      id: `${id}-card`,
+      identity: { name: "Murder" },
+      zone: "stack",
+      text: "Destroy target creature.",
+    },
+    text: `Destroy ${target}.`,
+    targets: [{ kind: "card", id: target, intent: "hostile", oracle: `Destroy ${target}.` }],
+  });
+  const hidden = spell("hidden", facedown.id);
+  hidden.text = hidden.targets[0].oracle = "Destroy Secret face.";
+  const open = spell("open", "bear");
+  view([], {
+    zones: [{ ownerId: "player-1", zone: "battlefield", count: 1, cards: [facedown] }],
+    stack: [hidden, open],
+  });
+  const { view: shown } = seat.context(SCOPE);
+  assert.doesNotMatch(JSON.stringify(shown), /Secret/);
+  assert.deepEqual(shown.stack, [
+    {
+      id: "hidden",
+      controllerId: "player-0",
+      name: "Murder",
+      text: "Destroy target creature.",
+      targets: [{ kind: "card", id: facedown.id, intent: "hostile" }],
+    },
+    {
+      id: "open",
+      controllerId: "player-0",
+      name: "Murder",
+      text: open.text,
+      targets: open.targets,
+    },
+  ]);
+});
+
+test("a prompt the node repeats without a new game start is open again", async () => {
+  const { seat, prompt, sent, view } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  const answer = { prompt: "game-11", output: { type: "act", actionId: CAST.id }, waitMs: 0 };
+  prompt(11, choice);
+  const lost = seat.answer(answer);
+  prompt(11, choice);
+  assert.equal((await lost).answer.outcome, "notDelivered");
+  assert.equal((await seat.unattended({}, { gone: false })).prompt, "game-11");
+  const second = seat.answer(answer);
+  view([], { turn: 4 });
+  assert.equal((await second).answer.outcome, "accepted");
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 11]);
+});
+
+test("a stale answer is refused although the error names the prompt that is open now", async () => {
+  const { seat, prompt, refuse } = contextTable();
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(11, choice);
+  const output = { type: "act", actionId: CAST.id };
+  const stale = seat.answer({ prompt: "game-11", output, waitMs: 0 });
+  refuse(12);
+  prompt(12, choice);
+  assert.equal((await stale).answer.outcome, "rejected");
+  assert.equal(seat.status().game.openPrompt, "game-12");
 });
 
 test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async (t) => {
@@ -768,7 +868,6 @@ test("controller claims are unranked, exclusive, expiring, and give the open pro
     code: "stalePrompt",
   });
   const first = seat.answer({ ...answer, ...controller });
-  prompt(11, choice);
   await assert.rejects(seat.answer({ ...answer, ...controller }), { code: "duplicateAnswer" });
   engine({ kind: "state", forPlayer: SCOPE.seat, state: { gameView: { ...VIEW, turn: 4 } } });
   assert.equal((await first).answer.outcome, "accepted");
@@ -820,7 +919,6 @@ for (const [mode, input, output, decider] of [
 
     const controlledAnswer = { ...SCOPE, ...answer, controller: lease.id };
     const pending = seat.answer(controlledAnswer);
-    prompt(11, input, decider);
     await assert.rejects(seat.answer(controlledAnswer), { code: "duplicateAnswer" });
     view([], { turn: 4 });
     const outcome = input.type === "diceRolled" ? "awaitingOtherSeats" : "accepted";
@@ -845,7 +943,6 @@ test("only a valid handoff resumes automatic answers to the pending prompt, once
 
   seat.releaseController(lease.id);
   seat.releaseController(lease.id);
-  prompt(11, input);
   assert.deepEqual(
     sent.map(({ promptId }) => promptId),
     [11],
@@ -887,7 +984,6 @@ for (const mode of ["full", "auto"]) {
 
     refuse(99);
     refuse();
-    prompt(11, original);
     assert.equal(seat.control.id, lease.id);
     assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
     let delivery = seat.unattended({ after: previous.prompt, afterScope: previous }, caller);
@@ -956,9 +1052,7 @@ test("a late voice refusal lets auto answer a different prompt that is already o
   refuse(11);
   assert.equal(seat.control, null);
   await assert.rejects(seat.answer({ ...voice, prompt: "game-12" }), { code: "staleController" });
-  refuse(11);
   view([], { turn: 5 });
-  prompt(12, choice);
   assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
   assert.equal(seat.status().game.openPrompt, undefined);
   assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12]);

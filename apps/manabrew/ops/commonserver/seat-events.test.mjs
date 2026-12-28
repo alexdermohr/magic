@@ -716,9 +716,10 @@ test("voice returns the seat when the model fails or leaves a decision open", as
     const event = (value) => voice.modelEvent(session, JSON.stringify(value));
     const done = (status, output = []) =>
       event({ type: "response.done", response: { status, output } });
+    const hear = () => event({ type: "input_audio_buffer.speech_started" });
     const speak = () => event({ type: "input_audio_buffer.committed" });
     const asked = () => sent.filter(({ type }) => type === "response.create");
-    return { voice, session, done, speak, asked };
+    return { voice, session, done, hear, speak, asked };
   };
   const answer = (id) => ({
     type: "function_call",
@@ -735,7 +736,12 @@ test("voice returns the seat when the model fails or leaves a decision open", as
     assert.equal(table.voice.session, null, status);
   }
 
+  const silent = start();
+  await silent.done("cancelled");
+  assert.equal(silent.voice.session, null, "Nothing would ask the model again");
+
   const talk = start();
+  await talk.hear();
   await talk.done("cancelled");
   assert.equal(talk.voice.session, talk.session, "The player interrupted the model");
   await talk.speak();

@@ -546,10 +546,20 @@ function compactCard(card, withText = false) {
   return result;
 }
 
+/** Only its controller may look at a face-down card. */
+const conceals = (card, slot) => Boolean(card?.isFaceDown) && card.controllerId !== slot;
+
 function concealed(card) {
-  const result = { id: card.id, name: "Face-down card", isFaceDown: true };
-  for (const key of ["tapped", "isAttacking", "phasedOut"])
-    if (card[key]) result[key] = true;
+  const result = {
+    id: card.id,
+    name: "Face-down card",
+    isFaceDown: true,
+    ...(card.types?.length ? { types: card.types.join(" ") } : {}),
+    ...(card.power != null && card.toughness != null
+      ? { pt: `${card.power}/${card.toughness}` }
+      : {}),
+  };
+  for (const key of ["tapped", "isAttacking", "phasedOut"]) if (card[key]) result[key] = true;
   for (const key of [
     "damage",
     "attachedTo",
@@ -563,10 +573,10 @@ function concealed(card) {
   return result;
 }
 
-function faceDownIds(view, prompt) {
+function faceDownIds(view, slot, prompt) {
   const ids = new Set();
   const add = (card) => {
-    if (card?.isFaceDown && card.id) ids.add(card.id);
+    if (conceals(card, slot) && card.id) ids.add(card.id);
   };
   for (const zone of view?.zones ?? []) zone.cards.forEach(add);
   for (const item of view?.stack ?? []) add(item.sourceCard);
@@ -576,15 +586,15 @@ function faceDownIds(view, prompt) {
   return ids;
 }
 
-const isFaceDown = (card, ids) => card?.isFaceDown || ids.has(card?.id);
+const isConcealed = (card, ids, slot) => conceals(card, slot) || ids.has(card?.id);
 
-function stackSourceHidden(item, faceDown) {
+function stackSourceHidden(item, faceDown, slot) {
   const source = item.sourceCard;
   return (
     item.isCasting ||
     faceDown.has(item.sourceId) ||
     (source
-      ? isFaceDown(source, faceDown) ||
+      ? isConcealed(source, faceDown, slot) ||
         source.visibility === "hidden" ||
         ["hand", "library", "sideboard"].includes(source.zone)
       : !item.identity)
@@ -595,7 +605,8 @@ function visibleCards(view, prompt, ownSeat) {
   const cards = new Map();
   const walk = (value) => {
     if (Array.isArray(value)) return value.forEach(walk);
-    if (!isObject(value) || value.visibility === "hidden" || (ownSeat && value.isFaceDown)) return;
+    if (!isObject(value) || value.visibility === "hidden" || (ownSeat && conceals(value, ownSeat)))
+      return;
     if (value.identity && value.id && !cards.has(value.id)) cards.set(value.id, value);
     Object.values(value).forEach(walk);
   };
@@ -614,7 +625,7 @@ export function compactView(
   view,
   slot,
   publicOnly = false,
-  faceDown = publicOnly && faceDownIds(view),
+  faceDown = publicOnly && faceDownIds(view, slot),
 ) {
   const zonesOf = (id) => {
     const zones = {};
@@ -624,11 +635,13 @@ export function compactView(
           card.visibility === "visible" &&
           (!publicOnly ||
             (PUBLIC_ZONES.has(zone.zone) &&
-              (!isFaceDown(card, faceDown) || zone.zone === "battlefield"))),
+              (!isConcealed(card, faceDown, slot) || zone.zone === "battlefield"))),
       );
       const withText = zone.zone === "hand" || zone.zone === "command";
       const shown = cards.map((card) =>
-        publicOnly && isFaceDown(card, faceDown) ? concealed(card) : compactCard(card, withText),
+        publicOnly && isConcealed(card, faceDown, slot)
+          ? concealed(card)
+          : compactCard(card, withText),
       );
       if (zone.zone === "hand" || zone.zone === "library") {
         zones[`${zone.zone}Count`] = zone.count;
@@ -651,15 +664,19 @@ export function compactView(
     ...(view.combatAssignments?.length ? { blocks: view.combatAssignments } : {}),
     stack: view.stack.map((item) => {
       const source = item.sourceCard;
-      const hidden = publicOnly && stackSourceHidden(item, faceDown);
+      const hidden = publicOnly && stackSourceHidden(item, faceDown, slot);
+      // Forge writes the targets into this text, so it could name a concealed one.
+      const guarded = publicOnly && item.targets?.some(({ id }) => faceDown.has(id));
       return {
         id: item.id,
         controllerId: item.controllerId,
         ...(!hidden
           ? {
               name: item.identity?.name ?? source?.identity?.name,
-              text: item.text,
-              targets: item.targets,
+              text: guarded ? source?.text : item.text,
+              targets: guarded
+                ? item.targets.map(({ kind, id, intent }) => ({ kind, id, intent }))
+                : item.targets,
             }
           : {}),
         ...(item.isCasting ? { isCasting: true } : {}),
@@ -808,15 +825,15 @@ function journalPage(game, cursor = null, limit = 20) {
 }
 
 function compactPrompt(game, faceDown) {
-  const { prompt, view } = game;
-  const cards = visibleCards(view, prompt, faceDown ? game.slot : null);
+  const { prompt, view, slot } = game;
+  const cards = visibleCards(view, prompt, faceDown ? slot : null);
   const hiddenStack = new Set();
   if (faceDown)
     for (const item of view?.stack ?? [])
-      if (stackSourceHidden(item, faceDown)) hiddenStack.add(item.id);
+      if (stackSourceHidden(item, faceDown, slot)) hiddenStack.add(item.id);
   const sourceHidden =
     prompt.sourceCard?.visibility === "hidden" ||
-    (faceDown && isFaceDown(prompt.sourceCard, faceDown));
+    (faceDown && isConcealed(prompt.sourceCard, faceDown, slot));
   const promptSourceHidden = faceDown && (sourceHidden || faceDown.has(prompt.input.cardId));
   const names = {};
   const referenced = (value) => {
@@ -835,7 +852,7 @@ function compactPrompt(game, faceDown) {
     const concealedId = faceDown?.has(value.id);
     if (
       value.visibility === "hidden" ||
-      (faceDown && value.isFaceDown) ||
+      (faceDown && conceals(value, slot)) ||
       (value.identity && concealedId)
     )
       return { id: value.id, visibility: "hidden" };
@@ -843,8 +860,10 @@ function compactPrompt(game, faceDown) {
     if (value.id && faceDown?.has(value.cardId))
       return { id: value.id, type: value.type, cardId: value.cardId };
     if (
-      faceDown && value.id && value.card &&
-      (value.card.visibility === "hidden" || isFaceDown(value.card, faceDown))
+      faceDown &&
+      value.id &&
+      value.card &&
+      (value.card.visibility === "hidden" || isConcealed(value.card, faceDown, slot))
     )
       return { id: value.id, card: compact(value.card) };
     if (value.kind && (concealedId || hiddenStack.has(value.id)))
@@ -870,9 +889,7 @@ function compactPrompt(game, faceDown) {
   return {
     id: promptKey(game),
     type: prompt.input.type,
-    ...(prompt.sourceCard && !sourceHidden
-      ? { source: compactCard(prompt.sourceCard, true) }
-      : {}),
+    ...(prompt.sourceCard && !sourceHidden ? { source: compactCard(prompt.sourceCard, true) } : {}),
     ...(prompt.sourceAbilityText && !promptSourceHidden
       ? { sourceAbilityText: prompt.sourceAbilityText }
       : {}),
@@ -1084,10 +1101,7 @@ export class Seat {
     this.ws = null;
     if (this.phase !== "online") return;
     this.releaseController(this.control?.id);
-    if (this.game) {
-      this.game.prompt = null;
-      this.game.resyncing = true;
-    }
+    if (this.game) this.game.prompt = null;
     this.setPhase("reconnecting", "connection lost");
     void this.reconnect();
   }
@@ -1184,7 +1198,6 @@ export class Seat {
     if (index < 0) return;
     if (this.game?.id === message.game_id) {
       this.game.prompt = null;
-      this.game.resyncing = true;
       this.releaseController(this.control?.id);
       return;
     }
@@ -1246,13 +1259,12 @@ export class Seat {
     }
     const sent = game.sent;
     if (sent?.promptId === prompt.promptId) {
-      if (!game.resyncing && !["rejected", "notDelivered"].includes(sent.outcome)) return;
+      // The node repeats only prompts it holds no answer for, also without a reconnect here.
       if (!sent.outcome) sent.outcome = "notDelivered";
     } else {
       if (sent && !sent.outcome) sent.noEffect = JSON.stringify(prompt.input) === sent.input;
       this.confirm(game, "prompt");
     }
-    game.resyncing = false;
     if (game.handoff?.promptId !== prompt.promptId) game.handoff = null;
     game.prompt = prompt;
     game.opening = (game.opening ?? 0) + 1;
@@ -1332,9 +1344,8 @@ export class Seat {
   errorArrived(game, error) {
     game.error = { code: error?.code, message: error?.message };
     const { sent } = game;
-    const promptId = error?.promptId;
-    if (!sent || (promptId == null && sent.outcome)) return;
-    if (promptId != null && promptId !== sent.promptId) return;
+    // Forge names the prompt that is open now, which for a stale answer is not the refused one.
+    if (!sent || (sent.outcome && error?.promptId !== sent.promptId)) return;
     const wasAccepted = sent.outcome === "accepted";
     Object.assign(sent, { outcome: "rejected", error: game.error });
     // Voice has cleared an accepted prompt. The refusal must hand it back to Dot.
@@ -1423,12 +1434,14 @@ export class Seat {
     const game = this.scopedGame(input);
     const { view } = game;
     const live = this.phase === "online" && !game.over;
-    const faceDown = faceDownIds(view, live ? game.prompt : null);
+    const faceDown = faceDownIds(view, game.slot, live ? game.prompt : null);
     const hand = (live ? (view?.zones ?? []) : [])
       .filter((zone) => zone.ownerId === game.slot && zone.zone === "hand")
       .flatMap((zone) =>
         zone.cards
-          .filter((card) => card.visibility === "visible" && !isFaceDown(card, faceDown))
+          .filter(
+            (card) => card.visibility === "visible" && !isConcealed(card, faceDown, game.slot),
+          )
           .map((card) => compactCard(card, true)),
       );
     return {

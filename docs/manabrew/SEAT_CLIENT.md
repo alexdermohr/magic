@@ -191,11 +191,12 @@ node seat-client.mjs context GAME_ID player-0 --cursor CURSOR
 
 The MCP arguments are `{game, seat, cursor?, limit?}`. The reply carries the compact public
 board in `view`, the seat's own visible `hand`, and Forge's legal choices in `prompt`.
-A face-down permanent appears as `Face-down card` with its opaque ID and public state, including
-control, tapped status, combat and counters. This applies to every controller. Type lines, power,
-toughness and keywords are omitted because the snapshot can carry the original characteristics
-and effects can change the face-down permanent. Prompts keep the legal action and target IDs and
-omit descriptions tied to the concealed face.
+The seat sees its own face-down cards in full, as their controller may, marked `isFaceDown`, and the
+labels of their actions, such as turning them face up. A face-down permanent another player controls
+appears as `Face-down card` with its opaque ID and public state: current card types, power and
+toughness, control, tapped status, combat and counters. Prompts keep the legal action and target IDs
+and omit descriptions tied to the concealed face. A stack item that targets such a permanent carries
+the rules text of its source instead of Forge's description, which could name the target.
 `journal.entries` replays Forge's public Chronicle records with their original `turn` metadata.
 The context call leaves the decision wait and answer channel available.
 
@@ -254,7 +255,8 @@ The seat daemon grants one Realtime controller at a time. Every answer still tar
 prompt ID, which Forge validates against its choices. With a voice controller active, Dot
 `answer` returns `controllerBusy` and automatic mode pauses. A failed model response, or a decision
 turn that ends without an accepted answer, returns the seat to Dot at once. After a player's
-question the model gets the open decision again first. **Return control to Dot**, browser or relay
+question the model gets the open decision again first. A cancelled response returns the seat
+too, unless the player is speaking, because only that speech starts another model turn. **Return control to Dot**, browser or relay
 disconnect, game end, and lease expiry release the owner. Voice can correct a refusal that arrives
 before acceptance. If Forge later refuses an answer for the same prompt ID after the seat marked it
 accepted, the lease ends and Dot takes any reissued prompt. Automatic mode leaves that prompt to
@@ -305,7 +307,8 @@ public events only and is the same for every seat. The client never joins as an 
 
 After a lost connection or a relay restart the process reconnects for up to ten minutes, reclaims
 the seat and asks for the open decision again. It clears the old prompt and waits for Forge to
-send the current prompt, which can reuse the same prompt ID. It stops when the access session has
+send the current prompt, which can reuse the same prompt ID. A prompt that Forge sends again without
+such a break, because the answer to it was lost, opens again too (`notDelivered`). It stops when the access session has
 expired (log in again) or when another connection took over the seat. After ten minutes without
 the relay it gives up and stays offline until the next login.
 
