@@ -140,6 +140,9 @@ callback that ChatGPT names when it subscribes.
 - If that decision is still open and unattended 90 seconds after the callback accepted the event, it
   fires one more time with the id suffix `-rescue`, and then never again. A `413` is not repeated, an
   expired subscription sends nothing, and a refused repeat is given up after 7 retries.
+- It also fires when the seat stops reconnecting to a running game, with a prompt id that ends in
+  `-offline`. `wait` then returns `failed` as phase and the reason, and the seat needs a new login. A
+  login that fails and a seat taken over by another connection fire nothing.
 - It carries only these three ids. The dot fetches the decision with the tool `wait` and answers with
   the tool `answer`, both the commands above. A late or second wake finds the prompt answered and
   gets `stalePrompt` or `duplicateAnswer`.
@@ -306,12 +309,13 @@ public events only and is the same for every seat. The client never joins as an 
 
 ## Reconnecting
 
-After a lost connection or a relay restart the process reconnects for up to ten minutes, reclaims
-the seat and asks for the open decision again. It clears the old prompt and waits for Forge to
-send the current prompt, which can reuse the same prompt ID. A prompt that Forge sends again without
-such a break, because the answer to it was lost, opens again too (`notDelivered`). It stops when the access session has
-expired (log in again) or when another connection took over the seat. After ten minutes without
-the relay it gives up and stays offline until the next login.
+After a lost connection or a relay restart the process reconnects for ten minutes, and during a game
+for as long as the relay holds the seat (`reconnect_timeout_s` of the table, 24 h at the private
+one). It reclaims the seat and asks for the open decision again. It clears the old prompt and waits
+for Forge to send the current prompt, which can reuse the same prompt ID. A prompt that Forge sends
+again without such a break, because the answer to it was lost, opens again too (`notDelivered`). It
+stops when the access session has expired (log in again) or when another connection took over the
+seat. Once it has given up, it stays offline until the next login.
 
 ## Isolated use
 

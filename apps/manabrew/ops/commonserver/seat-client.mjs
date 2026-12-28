@@ -933,17 +933,25 @@ export class Seat {
     this.commandAt = 0;
     this.returning = false;
     this.control = null;
+    this.heldMs = 0;
+    this.stranded = null;
   }
 
   changed() {
     for (const wake of this.waiters) wake();
   }
 
-  setPhase(phase, reason) {
+  setPhase(phase, reason, stranded = null) {
     this.phase = phase;
     this.reason = reason;
+    this.stranded = stranded;
     this.log(reason ? `${phase}: ${reason}` : phase);
     this.changed();
+  }
+
+  // No call waits for a failed reconnect, so a running game has to wake Dot.
+  giveUp(reason) {
+    this.setPhase("failed", reason, this.game && !this.game.over ? randomUUID() : null);
   }
 
   async until(check, timeoutMs) {
@@ -1083,8 +1091,8 @@ export class Seat {
       const ws = this.ws;
       this.ws = null;
       ws?.close();
-      if (this.phase !== "reconnecting" || ["relayRefused", "loginRequired"].includes(error.code))
-        this.setPhase("failed", error.message);
+      if (this.phase !== "reconnecting") this.setPhase("failed", error.message);
+      else if (["relayRefused", "loginRequired"].includes(error.code)) this.giveUp(error.message);
       throw error;
     }
   }
@@ -1107,7 +1115,8 @@ export class Seat {
   }
 
   async reconnect() {
-    const deadline = Date.now() + RECONNECT_WINDOW_MS;
+    const held = this.game && !this.game.over ? this.heldMs : 0;
+    const deadline = Date.now() + Math.max(RECONNECT_WINDOW_MS, held);
     for (let attempt = 0; this.phase === "reconnecting" && Date.now() < deadline; attempt++) {
       await new Promise((done) =>
         setTimeout(done, RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)]),
@@ -1119,7 +1128,7 @@ export class Seat {
         continue;
       }
     }
-    if (this.phase === "reconnecting") this.setPhase("failed", "the relay stayed unreachable");
+    if (this.phase === "reconnecting") this.giveUp("the relay stayed unreachable");
   }
 
   send(message) {
@@ -1130,6 +1139,7 @@ export class Seat {
 
   setRoom(room) {
     this.room = room;
+    if (room) this.heldMs = (room.reconnect_timeout_s ?? 0) * 1_000;
     if (this.control && !this.unrankedHostedGame(this.control.game))
       this.releaseController(this.control.id);
     const roomId = room?.room_id ?? null;
@@ -1793,10 +1803,12 @@ export class Seat {
   async unattended({ after, afterScope, againInMs }, caller) {
     const againAt = againInMs === undefined ? Infinity : Date.now() + againInMs;
     while (!caller.gone) {
-      const { game } = this;
-      const prompt = game?.prompt ? promptKey(game) : null;
+      const { game, stranded } = this;
+      const open = game?.prompt ? promptKey(game) : null;
+      const prompt = stranded ? promptKey(game, "offline") : open;
       const handoff =
-        prompt && game.handoff?.promptId === game.prompt.promptId ? game.handoff.id : null;
+        stranded ??
+        (open && game.handoff?.promptId === game.prompt.promptId ? game.handoff.id : null);
       let left;
       const repeat =
         prompt === after &&
@@ -1808,7 +1820,7 @@ export class Seat {
       const from = repeat ? againAt : 0;
       if (
         prompt &&
-        this.phase === "online" &&
+        (stranded || this.phase === "online") &&
         !this.control &&
         from < Infinity &&
         !this.callers.size

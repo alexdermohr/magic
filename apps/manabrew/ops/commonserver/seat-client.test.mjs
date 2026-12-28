@@ -461,6 +461,126 @@ test("a login after a pause returns only to a game that still holds the seat", a
   assert.equal(await outcome([room("Lobby")], { ...held, login: false }), false);
 });
 
+// A seat in a running game whose relay is gone; `reply` answers later connections.
+function outage(t, { over = null } = {}) {
+  const { WebSocket } = globalThis;
+  t.after(() => (globalThis.WebSocket = WebSocket));
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"] });
+  const relay = { reply: null, attempts: 0 };
+  globalThis.WebSocket = class extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() {
+      super();
+      relay.attempts++;
+      queueMicrotask(() => this.dispatchEvent(new Event(relay.reply ? "open" : "close")));
+    }
+    send(text) {
+      if (JSON.parse(text).type !== "Authenticate") return;
+      const data = JSON.stringify({ type: "AuthResult", ...relay.reply });
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data })));
+    }
+    close() {}
+  };
+  const { seat, prompt } = table("full");
+  const players = [{ username: "Dot" }];
+  const room = { room_id: "room", status: "InGame", players, reconnect_timeout_s: 86_400 };
+  seat.receive({ type: "RoomUpdate", room });
+  seat.credential = { key: "key" };
+  seat.game.over = over;
+  seat.closed(seat.ws);
+  const pass = async (seconds) => {
+    for (let second = 0; second < seconds; second++) {
+      t.mock.timers.tick(1_000);
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    }
+  };
+  return { seat, relay, prompt, pass };
+}
+
+test("the seat of a running game reconnects as long as the relay holds it", async (t) => {
+  const { seat, relay, pass } = outage(t);
+  await pass(23 * 3_600);
+  assert.equal(seat.phase, "reconnecting");
+  assert.ok(relay.attempts > 10_000);
+  relay.reply = { success: true, reconnected: true };
+  await pass(10);
+  assert.equal(seat.phase, "online");
+  clearInterval(seat.keepalive);
+});
+
+test("a seat gives up once the relay no longer holds it, after ten minutes without a game", async (t) => {
+  const running = outage(t);
+  await running.pass(24 * 3_600 + 10);
+  assert.equal(running.seat.phase, "failed");
+  t.mock.timers.reset();
+  const finished = outage(t, { over: "finished" });
+  await finished.pass(610);
+  assert.equal(finished.seat.phase, "failed");
+  assert.equal(finished.seat.stranded, null);
+});
+
+test("a seat that stops reconnecting to a running game wakes Dot, once per loss", async (t) => {
+  const { seat, relay, prompt, pass } = outage(t);
+  const caller = { gone: false };
+  let wake;
+  const next = (after) => {
+    wake = null;
+    const asked = after
+      ? { after: after.prompt, afterScope: { handoff: null, ...after } }
+      : { after: null };
+    void seat.unattended(asked, caller).then((event) => (wake = event));
+  };
+  next();
+  await pass(60);
+  assert.equal(wake, null);
+  relay.reply = { success: false, error: "Invalid server key" };
+  await pass(10);
+  const first = wake;
+  assert.deepEqual(first, {
+    game: "game",
+    seat: "player-0",
+    prompt: "game-offline",
+    handoff: first.handoff,
+  });
+  assert.deepEqual(
+    [seat.snapshot(true).phase, seat.snapshot(true).reason],
+    ["failed", "Invalid server key"],
+  );
+
+  next(first);
+  await assert.rejects(seat.login("key"), { code: "relayRefused" });
+  await pass(60);
+  assert.equal(wake, null);
+
+  relay.reply = { success: true, reconnected: true };
+  seat.identity.roomId = null;
+  await seat.login("key");
+  prompt(1, { type: "chooseAction", actions: [CAST] });
+  await pass(1);
+  assert.equal(wake.prompt, "game-1");
+
+  next(wake);
+  relay.reply = { success: false, error: "Invalid server key" };
+  seat.closed(seat.ws);
+  await pass(10);
+  assert.equal(wake.prompt, "game-offline");
+  assert.notEqual(wake.handoff, first.handoff);
+  caller.gone = true;
+});
+
+test("a seat taken over by another connection does not wake Dot", async (t) => {
+  const { seat } = table("full");
+  const caller = { gone: false };
+  const wake = seat.unattended({ after: null }, caller);
+  seat.receive({ type: "SessionTakenOver" });
+  assert.equal(seat.phase, "failed");
+  await new Promise((done) => setTimeout(done, 20));
+  caller.gone = true;
+  seat.changed();
+  assert.equal(await wake, null);
+});
+
 const SCOPE = { game: "game", seat: "player-0" };
 const HOSTED = {
   room_id: "room",
