@@ -64,8 +64,7 @@ fn cleanup_stale_state(state: &Arc<ServerState>) {
             continue;
         }
         let since = *room.humanless_since.get_or_insert(now);
-        let grace = Duration::from_secs(room.reconnect_timeout_s as u64) + RECONNECT_ABORT_MARGIN;
-        if now.duration_since(since) >= grace {
+        if now.duration_since(since) >= seat_grace(room) {
             humanless_rooms.push(entry.key().clone());
         }
     }
@@ -85,6 +84,15 @@ fn cleanup_stale_state(state: &Arc<ServerState>) {
             &room_id[..8.min(room_id.len())]
         );
         remove_room_and_clear_sessions(state, &room_id, GameEndReason::StaleExpired);
+    }
+}
+
+/// A finished table is held like a lobby. A longer retention protects running games only.
+fn seat_grace(room: &Room) -> Duration {
+    let grace = Duration::from_secs(room.reconnect_timeout_s as u64) + RECONNECT_ABORT_MARGIN;
+    match room.status {
+        RoomStatus::Finished => grace.min(LOBBY_DISCONNECTED_GRACE),
+        _ => grace,
     }
 }
 
@@ -132,8 +140,7 @@ fn abort_humanless_room(state: &Arc<ServerState>, room_id: &str) {
                 && !room.has_connected_human()
                 && !room.players.iter().filter(|seat| !seat.is_bot).any(|seat|
                     state.players.get(&seat.player_id).is_some_and(|p| p.connected))
-                && room.humanless_since.is_some_and(|since| since.elapsed()
-                    >= Duration::from_secs(u64::from(room.reconnect_timeout_s)) + RECONNECT_ABORT_MARGIN)
+                && room.humanless_since.is_some_and(|since| since.elapsed() >= seat_grace(room))
         })
     else {
         return;
@@ -158,20 +165,15 @@ pub fn schedule_host_resume_abort(
     room_id: String,
     host_player_id: String,
 ) {
-    let Some(timeout_s) = state
-        .rooms
-        .get(&room_id)
-        .map(|room| room.reconnect_timeout_s)
-    else {
+    let Some(grace) = state.rooms.get(&room_id).map(|room| seat_grace(&room)) else {
         return;
     };
-    let timeout = Duration::from_secs(timeout_s as u64);
     let disconnected_at = state
         .players
         .get(&host_player_id)
         .and_then(|p| p.disconnected_at);
 
-    let remaining = (timeout + RECONNECT_ABORT_MARGIN)
+    let remaining = grace
         .saturating_sub(disconnected_at.map_or(Duration::ZERO, |at| at.elapsed()));
     tokio::spawn(async move {
         tokio::time::sleep(remaining).await;
@@ -270,22 +272,32 @@ pub fn schedule_peer_host_loss(state: Arc<ServerState>, room_id: String, player_
     });
 }
 
+/// Seats lost while the game ran were scheduled with the long retention, which ends with the game.
+pub fn release_absent_seats(state: &Arc<ServerState>, room_id: &str) {
+    let absent: Vec<String> = state.rooms.get(room_id).map_or_else(Vec::new, |room| {
+        let seats = room.players.iter().filter(|seat| !seat.connected);
+        seats.map(|seat| seat.player_id.clone()).collect()
+    });
+    for player_id in absent {
+        schedule_seat_forfeit(state.clone(), room_id.to_string(), player_id);
+    }
+}
+
 pub fn schedule_seat_forfeit(state: Arc<ServerState>, room_id: String, player_id: String) {
-    let Some(timeout_s) = state
+    let Some(grace) = state
         .rooms
         .get(&room_id)
         .filter(|room| room.parent_limited_room.is_some() || !room.is_limited_session())
-        .map(|room| room.reconnect_timeout_s)
+        .map(|room| seat_grace(&room))
     else {
         return;
     };
-    let timeout = Duration::from_secs(timeout_s as u64);
     let disconnected_at = state
         .players
         .get(&player_id)
         .and_then(|p| p.disconnected_at);
 
-    let remaining = (timeout + RECONNECT_ABORT_MARGIN)
+    let remaining = grace
         .saturating_sub(disconnected_at.map_or(Duration::ZERO, |at| at.elapsed()));
     tokio::spawn(async move {
         tokio::time::sleep(remaining).await;
@@ -974,6 +986,32 @@ mod lobby_seat_tests {
         tokio::time::sleep(Duration::from_secs(15)).await;
         assert_eq!(seats(), 1, "the reconnect window is over");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_long_retention_ends_with_the_game() {
+        for held in [true, false] {
+            let (state, room_id) = table(state(), &[ALEX, DOT]);
+            {
+                let mut room = state.rooms.get_mut(&room_id).unwrap();
+                room.reconnect_timeout_s = 86_400;
+                room.status = if held { RoomStatus::InGame } else { RoomStatus::Finished };
+            }
+            let seats = || state.rooms.get(&room_id).unwrap().players.len();
+            mark_disconnected(&state, DOT, 0);
+            tokio::time::sleep(LOBBY_DISCONNECTED_GRACE - Duration::from_secs(10)).await;
+            assert_eq!(seats(), 2);
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            assert_eq!(seats(), if held { 2 } else { 1 });
+
+            state.rooms.get_mut(&room_id).unwrap().set_connected(ALEX, false);
+            state.players.get_mut(ALEX).unwrap().connected = false;
+            state.rooms.get_mut(&room_id).unwrap().humanless_since =
+                Instant::now().checked_sub(LOBBY_DISCONNECTED_GRACE);
+            cleanup_stale_state(&state);
+            let reopened = state.rooms.get(&room_id).unwrap().status == RoomStatus::Lobby;
+            assert_eq!(reopened, !held);
+        }
     }
 
     #[tokio::test(start_paused = true)]
