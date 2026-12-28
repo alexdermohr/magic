@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { chmodSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import { request, SeatError } from "./seat-client.mjs";
 
@@ -264,6 +264,14 @@ export class SeatVoice {
   }
 
   async listen(path) {
+    if (existsSync(path)) {
+      const running = await request(path, {}).then(
+        () => true,
+        (error) => error.code !== "notServing",
+      );
+      if (running) throw new SeatError("alreadyServing", "This seat already has a voice process");
+      unlinkSync(path);
+    }
     const server = createServer((incoming, outgoing) => {
       void this.handle(incoming, outgoing).catch(() => outgoing.destroy());
     });

@@ -443,7 +443,8 @@ export class SeatEvents {
     try {
       return { jsonrpc: "2.0", id, result: await this.handle(message, signal) };
     } catch (error) {
-      if (!(error instanceof RpcError)) this.log("MCP request failed");
+      if (!(error instanceof RpcError))
+        this.log(`${message.method} failed: ${error.code ?? error.name}`);
       const {
         code,
         message: text,

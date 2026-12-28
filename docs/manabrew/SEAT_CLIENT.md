@@ -191,6 +191,8 @@ node seat-client.mjs context GAME_ID player-0 --cursor CURSOR
 
 The MCP arguments are `{game, seat, cursor?, limit?}`. The reply carries the compact public
 board in `view`, the seat's own visible `hand`, and the exact `prompt` offered by Forge.
+A face-down permanent appears in `view` as `Face-down card` with its public state and no identity,
+also when the seat controls it.
 `journal.entries` contains each original public `entry` and its original `turn` metadata.
 The context call leaves the decision wait and answer channel available.
 

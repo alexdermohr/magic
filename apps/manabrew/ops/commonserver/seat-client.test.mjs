@@ -149,6 +149,23 @@ test("answers a redelivered prompt again and leaves a refused one to the operato
   assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
 });
 
+test("a refusal reopens the prompt although a state already confirmed the answer", async () => {
+  const { seat, engine, prompt } = table("full");
+  const choice = { type: "chooseAction", actions: [CAST] };
+  prompt(1, choice);
+  const answer = seat.answer({ prompt: "game-1", output: { type: "act", actionId: CAST.id } });
+  engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn: 4 } } });
+  await answer;
+  engine({
+    kind: "error",
+    forPlayer: "player-0",
+    error: { code: "unknownActionId", message: "no", promptId: 1 },
+  });
+  prompt(1, choice);
+  assert.equal(seat.status().game.openPrompt, "game-1");
+  assert.equal(seat.status().game.lastAnswer.outcome, "rejected");
+});
+
 test("does not repeat an automatic answer without effect", () => {
   const { seat, sent, prompt } = table("auto");
   const forced = { type: "chooseNumber", min: 2, max: 2 };
@@ -534,6 +551,11 @@ test("scoped prompt aliases and source data do not disclose the face of a concea
     identity: { name: "Synthetic concealed face" },
     visibility: "visible",
     isFaceDown: true,
+    types: ["Creature"],
+    power: "2",
+    toughness: "2",
+    text: "Synthetic concealed text",
+    commanderTax: 2,
   };
   const hiddenStack = {
     id: "opaque-stack-id",
@@ -554,6 +576,15 @@ test("scoped prompt aliases and source data do not disclose the face of a concea
   });
   const result = seat.context(SCOPE);
   assert.doesNotMatch(JSON.stringify(result), /Synthetic concealed/);
+  assert.deepEqual(result.view.players[1].battlefield, [
+    {
+      id: facedown.id,
+      name: "Face-down card",
+      types: "Creature",
+      pt: "2/2",
+      isFaceDown: true,
+    },
+  ]);
   assert.equal(result.prompt.names[facedown.id], undefined);
   assert.equal(result.prompt.names[hiddenStack.id], undefined);
 });

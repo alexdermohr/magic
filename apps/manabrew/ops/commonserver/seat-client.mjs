@@ -546,6 +546,16 @@ function compactCard(card, withText = false) {
   return result;
 }
 
+const concealed = (card) => ({
+  ...card,
+  identity: null,
+  manaCost: null,
+  effectiveManaCost: null,
+  commanderTax: null,
+  choices: null,
+  text: "",
+});
+
 function visibleCards(view, prompt, ownSeat) {
   const cards = new Map();
   const walk = (value) => {
@@ -569,11 +579,14 @@ export function compactView(view, slot, publicOnly = false) {
   const zonesOf = (id) => {
     const zones = {};
     for (const zone of view.zones.filter((entry) => entry.ownerId === id)) {
-      const cards = zone.cards.filter(
-        (card) =>
-          card.visibility === "visible" &&
-          (!publicOnly || (PUBLIC_ZONES.has(zone.zone) && !card.isFaceDown)),
-      );
+      const cards = zone.cards
+        .filter(
+          (card) =>
+            card.visibility === "visible" &&
+            (!publicOnly ||
+              (PUBLIC_ZONES.has(zone.zone) && (!card.isFaceDown || zone.zone === "battlefield"))),
+        )
+        .map((card) => (publicOnly && card.isFaceDown ? concealed(card) : card));
       const withText = zone.zone === "hand" || zone.zone === "command";
       const shown = cards.map((card) => compactCard(card, withText));
       if (zone.zone === "hand" || zone.zone === "library") {
@@ -1249,8 +1262,10 @@ export class Seat {
 
   errorArrived(game, error) {
     game.error = { code: error?.code, message: error?.message };
-    if (game.sent && !game.sent.outcome)
-      Object.assign(game.sent, { outcome: "rejected", error: game.error });
+    const { sent } = game;
+    // A state sent before the refusal can already have confirmed the answer.
+    if (sent && (!sent.outcome || error?.promptId === sent.promptId))
+      Object.assign(sent, { outcome: "rejected", error: game.error });
   }
 
   confirm(game, confirmedBy) {
@@ -1957,7 +1972,8 @@ async function serve(paths, options) {
         stop = command === "stop";
         if (!stop && !Object.hasOwn(COMMANDS, command))
           throw new SeatError("unknownCommand", "Unknown command");
-        if (!seat.control && (command === "wait" || command === "answer")) seat.callers.add(caller);
+        if (command === "wait" || (command === "answer" && !payload.controller))
+          seat.callers.add(caller);
         if (command !== "unattended" && command !== "context" && !command.startsWith("controller"))
           seat.commandAt = Date.now();
         const result = stop ? "stopped" : await COMMANDS[command](seat, payload, caller);

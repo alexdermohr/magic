@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, fork } from "node:child_process";
+import { execFile, fork, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -11,6 +11,7 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { request } from "./seat-client.mjs";
 import { SeatEvents, isPublic } from "./seat-events.mjs";
 import { SeatVoice } from "./seat-voice.mjs";
 import { SeatVoiceBrowser } from "./seat-voice-browser.mjs";
@@ -598,6 +599,27 @@ test("the default voice listener denies a session before reaching the seat socke
   );
 });
 
+test("a voice listener replaces a dead socket but never a live one", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "seat-voice-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "voice.sock");
+  const holder = spawn(process.execPath, [
+    "-e",
+    'require("node:net").createServer().listen(process.argv[1], () => console.log("up"))',
+    path,
+  ]);
+  await once(holder.stdout, "data");
+  holder.kill("SIGKILL");
+  await once(holder, "exit");
+  assert.ok(statSync(path).isSocket());
+  const open = () =>
+    new SeatVoice({ socket: "/unused/seat.sock", origin: ORIGIN, subject: "player" }).listen(path);
+  const server = await open();
+  t.after(() => server.close());
+  await assert.rejects(open(), { code: "alreadyServing" });
+  assert.equal((await proxyRequest(path, "player", { op: "check" })).status, 503);
+});
+
 test(
   "two isolated seats use the CLI, MCP, and mock Realtime entry points",
   { timeout: 15_000 },
@@ -775,7 +797,12 @@ test(
     assert.equal(a.negotiations, 2);
     assert.equal(b.negotiations, 1);
     assert.doesNotMatch(alice.log + bob.log, /fixture-access|private-card|"sdp"/);
+    const waiting = request(alice.socket, { command: "wait", timeoutMs: 10_000, brief: true });
+    await alice.command("status");
     await a.voice.end();
+    assert.equal((await waiting).result.prompt.id, "abcdef01-12");
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal(posted.length, 2, "The pending wait already carries the decision");
     await b.voice.end();
   },
 );
