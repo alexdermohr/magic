@@ -1,4 +1,4 @@
-1 Gahiji, Honored One
+1 Jetmir, Nexus of Revels
 1 Birds of Paradise
 1 Gilded Goose
 1 Arboreal Grazer
@@ -11,7 +11,7 @@
 1 Sovereign Okinec Ahau
 1 Mirri, Weatherlight Duelist
 1 Marisi, Breaker of the Coil
-1 Jetmir, Nexus of Revels
+1 Gahiji, Honored One
 1 Goreclaw, Terror of Qal Sisma
 1 Kona, Rescue Beastie
 1 Scute Swarm

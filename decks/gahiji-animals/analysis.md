@@ -1,5 +1,7 @@
 # Gahiji, Honored One — Das Tierreich (Bracket 3)
 
+> **Aktualisierung 2026-12-29:** Aktiver Commander ist jetzt Jetmir, Nexus of Revels. Gahiji, Honored One bleibt in den 99; alle übrigen Karten sind unverändert. Der dauerhafte Deck-Slug bleibt unverändert. Jetmir belohnt das breite eigene Tier- und Spielsteinbrett bei 3/6/9 Kreaturen mit gestaffelten Stärkeboni und Wachsamkeit/Trampelschaden/Doppelschlag. Die folgende Analyse dokumentiert den historischen Gahiji-Stand.
+
 **Stand:** 2026-10-17 · **Format:** Commander (100 Karten) · **Ziel:** Bracket 3 / Upgraded · **Farbidentität:** Naya (R/G/W) · **Commander:** Gahiji, Honored One.
 
 ## Konzept und Grenzen
