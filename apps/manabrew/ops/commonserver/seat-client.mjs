@@ -1893,6 +1893,10 @@ export class Seat {
   async selectDeck(wanted) {
     this.requireRoom();
     const [deck] = await this.findDecks([wanted]);
+    return this.applyDeck(deck);
+  }
+
+  async applyDeck(deck) {
     await this.command(
       {
         type: "SetDeckSelection",
@@ -1906,7 +1910,27 @@ export class Seat {
   }
 
   async setReady(ready) {
-    this.requireRoom();
+    const room = this.requireRoom();
+    if (ready && this.player && room.status === "Lobby" && !this.me()?.selected_deck_name) {
+      const ws = this.ws;
+      const name = "Hakbal of the Surging Soul";
+      const [deck] = await this.findDecks([name]);
+      if (
+        this.ws !== ws ||
+        this.room?.room_id !== room.room_id ||
+        this.room.status !== "Lobby" ||
+        !this.me() ||
+        this.me().selected_deck_name
+      )
+        throw new SeatError("staleScope", "Lobby changed while selecting the deck");
+      await this.applyDeck(deck);
+      if (
+        this.room?.room_id !== room.room_id ||
+        this.room.status !== "Lobby" ||
+        this.me()?.selected_deck_name !== name
+      )
+        throw new SeatError("staleScope", "Check this seat's deck before readying");
+    }
     await this.command(
       { type: "SetReady", ready },
       () => this.me()?.ready === ready || this.room?.status === "InGame",

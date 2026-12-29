@@ -4,6 +4,7 @@ import { useGameStore } from "@/stores/useGameStore";
 import type { ChatMessagePayload } from "@/types/server";
 import { localTableVoice } from "./tableVoice";
 import { MessageSquare } from "lucide-react";
+import { AppSelect, AppSelectOption } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { ChatPanel } from "@/components/lobby/ChatPanel";
 import { useChatStore } from "@/stores/useChatStore";
@@ -68,7 +69,7 @@ function TableAudio({ room, game, name }: { room: string; game: string; name: st
         void useChatStore
           .getState()
           .send("Room", text)
-          .catch(() => setStatus("Senden fehlgeschlagen"));
+          .catch(() => setStatus("Could not send message"));
       },
       setStatus,
     );
@@ -114,26 +115,24 @@ function TableAudio({ room, game, name }: { room: string; game: string; name: st
           setEnabled(!enabled);
         }}
       >
-        {enabled ? "Stimmen aus" : "Tischstimmen an"}
+        {enabled ? "Turn off table voices" : "Enable table voices"}
       </Button>
       {enabled && (
         <>
-          <select
-            aria-label="Ansprache am Tisch"
-            value={target}
-            onChange={(event) => setTarget(event.target.value)}
-          >
-            <option value="">Alle</option>
+          <AppSelect aria-label="Address a player" value={target} onValueChange={setTarget}>
+            <AppSelectOption value="">Everyone</AppSelectOption>
             {players
               ?.filter((p) => p.username !== name && !p.is_bot)
               .map((p) => (
-                <option key={p.username}>{p.username}</option>
+                <AppSelectOption key={p.username} value={p.username}>
+                  {p.username}
+                </AppSelectOption>
               ))}
-          </select>
+          </AppSelect>
           <Button size="sm" variant="outline" onClick={() => voice.current?.listen(target)}>
-            Sprechen
+            Speak
           </Button>
-          <p>Ein Satz pro Klick. Das Transkript geht an den ganzen Tisch.</p>
+          <p>Speak one sentence in German. Everyone at the table will see the transcript.</p>
           <span role="status">{status}</span>
         </>
       )}

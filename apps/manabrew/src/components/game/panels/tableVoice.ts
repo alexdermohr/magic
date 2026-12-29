@@ -36,7 +36,7 @@ export function localTableVoice(
     const line = queue.shift()!;
     const local = output?.getVoices().filter((v) => v.localService && /^de(-|$)/i.test(v.lang));
     if (!local?.length) {
-      status("Keine lokale deutsche Stimme. Textchat bleibt aktiv.");
+      status("No local German voice. You can still type.");
       return;
     }
     const index = voices.get(line.from) ?? voices.size;
@@ -55,7 +55,7 @@ export function localTableVoice(
       output.speak(utterance);
     } catch {
       speaking = undefined;
-      status("Keine lokale Sprachausgabe");
+      status("Local playback unavailable");
     }
   }
 
@@ -77,12 +77,12 @@ export function localTableVoice(
       if (!live()) return;
       if (mic) {
         cancelMic();
-        status("Mikrofon aus");
+        status("Microphone off");
         play();
         return;
       }
       if (!Recognize || !("processLocally" in Recognize.prototype)) {
-        status("Lokale Spracherkennung fehlt. Bitte tippen.");
+        status("No on-device recognition. Please type.");
         return;
       }
       if (speaking) {
@@ -106,18 +106,18 @@ export function localTableVoice(
           if (mic !== session || !live() || !e.results[0]?.isFinal) return;
           const sentence = e.results[0][0].transcript.trim();
           const text = (target ? "@" + target + " " : "") + sentence;
-          finish("Mikrofon aus");
+          finish("Microphone off");
           if (live() && sentence && [...text].length <= 500) send(text);
-          else status("Nicht gesendet");
+          else status("Message not sent");
         };
-        session.onend = () => finish("Mikrofon aus");
-        session.onerror = () => finish("Keine lokale Aufnahme. Bitte tippen.");
-        timer = setTimeout(() => finish("Mikrofon aus"), 12000);
-        status("Mikrofon an · zum Abbrechen erneut drücken");
+        session.onend = () => finish("Microphone off");
+        session.onerror = () => finish("Local recording failed. Please type.");
+        timer = setTimeout(() => finish("Microphone off"), 12000);
+        status("Microphone on. Press again to cancel.");
         session.start();
       } catch {
         cancelMic();
-        status("Lokale Spracherkennung nicht verfügbar");
+        status("On-device recognition unavailable");
       }
     },
     close() {

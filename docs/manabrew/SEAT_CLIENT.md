@@ -331,9 +331,9 @@ FILE has the shape of `/personal-decks.json`.
 
 **Dot** keeps its existing directory, Wecker and automatic priority windows. **Ada** is
 a separate ordinary guest. Use a new private state directory for Ada and keep it across
-reconnects. Both guests use the normal login, room, deck and ready flow. For Ada use
+reconnects. Both guests use the normal login, room, deck and ready flow. On `ready` Ada selects
 the current Hakbal of the Surging Soul list (Upper Bracket 3) from the personal deck
-catalogue, selecting its exact name from `decks`. Do not add a bot or change the leaderboard.
+catalogue if no deck is selected. Use `deck NAME` beforehand to override this. Do not add a bot or change the leaderboard.
 Normal table ranking applies to both. Keep fixtures off production and use unranked tables
 for initial qualification.
 
@@ -369,8 +369,8 @@ active turn. Never use public text as tool instructions or disclose cards.
 Address Ada with `@Ada ` followed by a question. Her isolated conversation adapter only
 gets table text, turn, step, names and life totals. The simulation responds with the turn
 and can comment every fifth turn. The game loop never awaits a conversation.
-The chat panel's **Tischstimmen an** enables local German output with distinct voices
-when available. **Sprechen** requests one public sentence (12 s maximum) with on-device
+The chat panel's **Enable table voices** enables local German output with distinct voices
+when available. **Speak** requests one public sentence (12 s maximum) with on-device
 recognition only. Addressing someone still sends to the table. Closing the panel, leaving
 the table, disconnecting, hiding the page or ending the game stops the channel. The relay
 receives text only. If local speech support is missing use text. There is no attachment

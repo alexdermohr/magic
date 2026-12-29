@@ -1919,7 +1919,7 @@ test("table speech requires local voices, a gesture per sentence and an active g
       (text) => status.push(text),
     );
   open().listen("");
-  assert.match(status[0], /fehlt/);
+  assert.match(status[0], /No on-device/);
   window.SpeechRecognition = Recorder;
   const voice = open();
   voice.say("Dot", "Hallo!");
@@ -1949,4 +1949,31 @@ test("table speech requires local voices, a gesture per sentence and an active g
   assert.equal(sessions[1].closed, true);
   assert.equal(spoken.length, 3);
   assert.equal(sent.length, 1);
+});
+
+test("API seat defaults to Hakbal in the lobby and preserves an explicit selection", async () => {
+  const { seat } = api();
+  seat.room.status = "Lobby";
+  const name = "Hakbal of the Surging Soul";
+  seat.decks = async () => [{ name }];
+  const sent = [];
+  seat.ws.send = (text) => {
+    const msg = JSON.parse(text);
+    sent.push(msg.type);
+    if (msg.type === "SetDeckSelection") seat.me().selected_deck_name = msg.deck_name;
+    if (msg.type === "SetReady") seat.me().ready = msg.ready;
+  };
+  await seat.setReady(true);
+  assert.equal(seat.me().selected_deck_name, name);
+  await seat.setReady(false);
+  seat.me().selected_deck_name = "Other";
+  await seat.setReady(true);
+  assert.deepEqual(sent, ["SetDeckSelection", "SetReady", "SetReady", "SetReady"]);
+  delete seat.me().selected_deck_name;
+  seat.decks = async () => {
+    seat.room = null;
+    return [{ name }];
+  };
+  await assert.rejects(seat.setReady(true), { code: "staleScope" });
+  assert.equal(sent.length, 4);
 });
