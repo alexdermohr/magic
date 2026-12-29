@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { getPlatform } from "@/platform";
 import type { RankedRecord } from "@/protocol";
 import type { RankedRecordPayload } from "@/types/server";
-import { gameResult } from "./ranked.utils";
+import { gameResult, MIN_RANKED_GAMES, rankedStats, sortRankedPlayers } from "./ranked.utils";
 
 interface RankedRecordDialogProps {
   onClose: () => void;
@@ -32,6 +32,10 @@ export function RankedRecordDialog({ onClose }: RankedRecordDialogProps) {
     return unsubscribe;
   }, []);
   const you = record?.you;
+  const percent = new Intl.NumberFormat(undefined, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  });
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="max-w-lg">
@@ -40,7 +44,8 @@ export function RankedRecordDialog({ onClose }: RankedRecordDialogProps) {
           Ranked record
         </DialogTitle>
         <DialogDescription>
-          Wins and losses in ranked games between players. Bots are not rated.
+          Win rate in rated games between players. Bots are not rated. Players with fewer than
+          {MIN_RANKED_GAMES} rated games are provisional.
         </DialogDescription>
         {!record && (
           <p className="py-6 text-center text-ui-meta italic text-muted-foreground">
@@ -58,27 +63,39 @@ export function RankedRecordDialog({ onClose }: RankedRecordDialogProps) {
               <TableHeader>
                 <TableRow>
                   <TableHead>Player</TableHead>
+                  <TableHead className="text-right">Games</TableHead>
                   <TableHead className="text-right">Won</TableHead>
                   <TableHead className="text-right">Lost</TableHead>
+                  <TableHead className="text-right">Win rate</TableHead>
                   {you && <TableHead className="text-right">You against them</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {record.players.map((player) => (
-                  <TableRow key={player.id} className={cn(player.id === you && "bg-muted/40")}>
-                    <TableCell className="font-medium">
-                      {stripUsernameTag(player.username)}
-                      {player.id === you && " (you)"}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{player.wins}</TableCell>
-                    <TableCell className="text-right tabular-nums">{player.losses}</TableCell>
-                    {you && (
-                      <TableCell className="text-right tabular-nums">
-                        {player.id !== you && `${player.your_wins}:${player.your_losses}`}
+                {sortRankedPlayers(record.players).map((player) => {
+                  const stats = rankedStats(player);
+                  return (
+                    <TableRow key={player.id} className={cn(player.id === you && "bg-muted/40")}>
+                      <TableCell className="font-medium">
+                        {stripUsernameTag(player.username)}
+                        {player.id === you && " (you)"}
+                        {stats.provisional && (
+                          <div className="text-ui-meta font-normal text-muted-foreground">Provisional</div>
+                        )}
                       </TableCell>
-                    )}
-                  </TableRow>
-                ))}
+                      <TableCell className="text-right tabular-nums">{stats.games}</TableCell>
+                      <TableCell className="text-right tabular-nums">{player.wins}</TableCell>
+                      <TableCell className="text-right tabular-nums">{player.losses}</TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {stats.winRate === null ? "—" : percent.format(stats.winRate)}
+                      </TableCell>
+                      {you && (
+                        <TableCell className="text-right tabular-nums">
+                          {player.id !== you && `${player.your_wins}:${player.your_losses}`}
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
             <h3 className="px-2 pt-4 pb-1 text-ui-meta font-semibold uppercase tracking-wide text-muted-foreground">

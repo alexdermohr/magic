@@ -24,3 +24,28 @@ export function gameResult(game: RankedGame): string {
   const winner = game.seats.find((seat) => seat.won);
   return `${stripUsernameTag(winner?.username ?? "")} won`;
 }
+
+export const MIN_RANKED_GAMES = 5;
+
+type RankedCounts = { wins: number; losses: number };
+
+export function rankedStats({ wins, losses }: RankedCounts) {
+  const games = wins + losses;
+  return {
+    games,
+    winRate: games === 0 ? null : wins / games,
+    provisional: games < MIN_RANKED_GAMES,
+  };
+}
+
+export function sortRankedPlayers<T extends RankedCounts>(players: readonly T[]): T[] {
+  return [...players].sort((a, b) => {
+    const left = rankedStats(a);
+    const right = rankedStats(b);
+    return (
+      Number(left.provisional) - Number(right.provisional) ||
+      (right.winRate ?? -1) - (left.winRate ?? -1) ||
+      right.games - left.games
+    );
+  });
+}
