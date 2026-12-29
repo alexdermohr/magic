@@ -472,25 +472,29 @@ async fn a_lobby_seat_survives_a_lost_socket_and_the_game_can_start_without_it()
 }
 
 #[tokio::test]
-async fn a_player_missing_since_the_game_does_not_hold_the_finished_table() {
+async fn a_player_missing_since_the_game_keeps_five_minutes_and_the_bot_stays() {
     let directory = Directory::new();
     let relay = Relay::open(&directory.0).await;
     let mut table = table(&relay).await;
     let game = table.start().await;
     relay.state.rooms.get_mut(&table.room).unwrap().reconnect_timeout_s = 86_400;
     drop(table.dot);
-    table.alex.update(|room| away(room, "dot")).await;
+    drop(table.bot);
+    table
+        .alex
+        .update(|room| away(room, "dot") && away(room, "bot"))
+        .await;
     for mut player in relay.state.players.iter_mut() {
-        if player.username == "dot" {
+        if player.username == "dot" || player.username == "bot" {
             player.disconnected_at = Instant::now().checked_sub(Duration::from_secs(600));
         }
     }
     let result = json!({"type": "ReportGameOutcome", "game_id": game, "outcome": won(ALEX)});
     table.host.send(result).await;
     table.host.send(json!({"type": "FinishGame", "game_id": game})).await;
-    let finished = table.alex.update(|room| room["rematch"]["cancelled"] == true).await;
+    let finished = table.alex.update(|room| room["status"] == "Finished").await;
     assert_eq!(finished["status"], "Finished");
-    assert!(seat(&finished, "dot").is_none());
-    table.alex.send(json!({"type": "ReturnToLobby", "game_id": game})).await;
-    table.alex.update(|room| room["status"] == "Lobby").await;
+    assert_eq!(finished["rematch"]["cancelled"], false);
+    assert!(seat(&finished, "dot").is_some(), "absence before the end does not spend the post-finish hold");
+    assert!(seat(&finished, "bot").is_some(), "an absent bot is not forfeited at the finish");
 }

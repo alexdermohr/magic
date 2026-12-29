@@ -30,8 +30,12 @@ class StoreTests(unittest.TestCase):
     def test_damaged_source_never_replaces_the_copy(self):
         pull.store(b"one\ntwo\n", self.target)
         for damaged in (b"", b"one\n", b"one\ntw", b"new\n", b"one\nTWO\nthree\n"):
-            with self.subTest(damaged), self.assertRaises(SystemExit):
+            with self.subTest(damaged), self.assertRaises(SystemExit) as raised:
                 pull.store(damaged, self.target)
+            message = str(raised.exception)
+            trimmed = damaged[: damaged.rfind(b"\n") + 1]
+            self.assertIn("(8 bytes)", message)
+            self.assertIn(f"source has {len(trimmed)} bytes", message)
             self.assertEqual(self.target.read_bytes(), b"one\ntwo\n")
 
 

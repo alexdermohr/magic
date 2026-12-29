@@ -26,7 +26,7 @@ const INSTRUCTIONS = `One seat in a Manabrew game. You make its decisions.
 Subscribe to ${EVENT} once per session. It fires when a decision is open and no call is waiting for it, and once more if that decision stays open.
 On the event call wait: it returns the decision that is open now, which can be a later one. Choose, then call answer with its prompt id. The reply contains the next decision, so keep answering while it has a prompt.
 With prompt null, call wait again or end the turn: the next decision fires the event.
-The event also fires when the seat stopped reconnecting to a running game. wait then returns phase failed with the reason: the seat needs a new login, and if you cannot do that, tell the user.
+The event also fires when the seat stopped reconnecting to a running game, or when a reconnect is accepted but the seat is gone. wait then returns phase failed with the reason: the seat needs a new login, and if you cannot do that, tell the user.
 Use context with the game and seat ids for progress and Chronicle replay without attending the decision.
 If answer returns controllerBusy, let Realtime play until decision.needed returns control.
 stalePrompt and duplicateAnswer mean the decision is already taken. After unconfirmed call wait, never repeat the answer.`;
@@ -84,7 +84,7 @@ const EVENTS = [
   {
     name: EVENT,
     description:
-      "This seat has an open decision and no call is waiting for it. Fires once per decision, and once more if it stays open. Also fires when the seat lost a running game's connection for good.",
+      "This seat has an open decision and no call is waiting for it. Fires once per decision, and once more if it stays open. Also fires when the seat lost a running game's connection for good, including a reconnect that finds the seat gone.",
     delivery: ["webhook"],
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     payloadSchema: {

@@ -272,14 +272,27 @@ pub fn schedule_peer_host_loss(state: Arc<ServerState>, room_id: String, player_
     });
 }
 
-/// Seats lost while the game ran were scheduled with the long retention, which ends with the game.
+/// Human seats lost while the game ran keep a full lobby grace from FinishGame.
+/// The timer armed during the game still runs; it must not expire this hold.
+/// A bot is not a seat that returns, and removing one cancels the rematch.
 pub fn release_absent_seats(state: &Arc<ServerState>, room_id: &str) {
     let absent: Vec<String> = state.rooms.get(room_id).map_or_else(Vec::new, |room| {
-        let seats = room.players.iter().filter(|seat| !seat.connected);
-        seats.map(|seat| seat.player_id.clone()).collect()
+        room.players
+            .iter()
+            .filter(|seat| !seat.is_bot && !seat.connected)
+            .map(|seat| seat.player_id.clone())
+            .collect()
     });
     for player_id in absent {
-        schedule_seat_forfeit(state.clone(), room_id.to_string(), player_id);
+        // A fresh five minutes. The absence before FinishGame does not count,
+        // and this timer is not itself extended again.
+        arm_seat_forfeit(
+            state.clone(),
+            room_id.to_string(),
+            player_id,
+            LOBBY_DISCONNECTED_GRACE,
+            false,
+        );
     }
 }
 
@@ -292,15 +305,48 @@ pub fn schedule_seat_forfeit(state: Arc<ServerState>, room_id: String, player_id
     else {
         return;
     };
+    let elapsed = state
+        .players
+        .get(&player_id)
+        .and_then(|player| player.disconnected_at)
+        .map_or(Duration::ZERO, |at| at.elapsed());
+    // Captured while the game is still running. A later finish must not let
+    // this deadline cut the post-finish hold short. A timer armed after the
+    // finish already uses the finished grace and must not be lengthened.
+    let cover_finish_hold = state
+        .rooms
+        .get(&room_id)
+        .is_some_and(|room| room.status == RoomStatus::InGame);
+    arm_seat_forfeit(
+        state,
+        room_id,
+        player_id,
+        grace.saturating_sub(elapsed),
+        cover_finish_hold,
+    );
+}
+
+fn arm_seat_forfeit(
+    state: Arc<ServerState>,
+    room_id: String,
+    player_id: String,
+    remaining: Duration,
+    cover_finish_hold: bool,
+) {
     let disconnected_at = state
         .players
         .get(&player_id)
-        .and_then(|p| p.disconnected_at);
-
-    let remaining = grace
-        .saturating_sub(disconnected_at.map_or(Duration::ZERO, |at| at.elapsed()));
+        .and_then(|player| player.disconnected_at);
     tokio::spawn(async move {
         tokio::time::sleep(remaining).await;
+        let extra = if cover_finish_hold {
+            finished_hold_left(&state, &room_id)
+        } else {
+            None
+        };
+        if let Some(extra) = extra {
+            tokio::time::sleep(extra).await;
+        }
 
         let username = state.players.get(&player_id).map(|p| p.username.clone());
         let _session_guard = username.as_deref().map(|name| state.lock_session(name));
@@ -333,12 +379,37 @@ pub fn schedule_seat_forfeit(state: Arc<ServerState>, room_id: String, player_id
     });
 }
 
+/// Time still left of the five minutes that start when the game finishes.
+/// `None` when the room is not in that hold, so an in-game timer is unchanged.
+fn finished_hold_left(state: &Arc<ServerState>, room_id: &str) -> Option<Duration> {
+    let room = state.rooms.get(room_id)?;
+    if room.status != RoomStatus::Finished {
+        return None;
+    }
+    let started = room.finished_at?;
+    LOBBY_DISCONNECTED_GRACE
+        .checked_sub(started.elapsed())
+        .filter(|left| !left.is_zero())
+}
+
 fn forfeit_seat(state: &Arc<ServerState>, room_id: &str, player_id: &str) {
     let (username, info, parent_id) = {
         let Some(mut room) = state.rooms.get_mut(room_id) else {
             return;
         };
-        if !room.players.iter().any(|slot| slot.player_id == player_id) { return; }
+        let Some(bot) = room
+            .players
+            .iter()
+            .find(|slot| slot.player_id == player_id)
+            .map(|slot| slot.is_bot)
+        else {
+            return;
+        };
+        // A bot that is internally disconnected is not an absent human. Dropping
+        // it at the end of the game cancels rematch for everyone still seated.
+        if bot && room.status == RoomStatus::Finished {
+            return;
+        }
         if crate::recovery::invalidate(state, &mut room).is_err() { return; }
         let Some(slot) = room.remove_player(player_id) else {
             return;
@@ -580,14 +651,19 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                 }
             }
             Some(RoomStatus::Finished) => {
-                let host = state
+                let (host, bot) = state
                     .rooms
                     .get_mut(rid)
                     .map(|mut room| {
                         room.set_connected(player_id, false);
-                        room.is_host(player_id)
+                        let host = room.is_host(player_id);
+                        let bot = room
+                            .players
+                            .iter()
+                            .any(|slot| slot.player_id == player_id && slot.is_bot);
+                        (host, bot)
                     })
-                    .unwrap_or(false);
+                    .unwrap_or((false, false));
                 broadcast_to_room(
                     state,
                     rid,
@@ -601,7 +677,8 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                 }
                 if host {
                     schedule_host_resume_abort(state.clone(), rid.clone(), player_id.to_string());
-                } else {
+                } else if !bot {
+                    // A bot is not an absent human. Forfeiting it here cancels rematch.
                     schedule_seat_forfeit(state.clone(), rid.clone(), player_id.to_string());
                 }
             }
@@ -1036,5 +1113,155 @@ mod lobby_seat_tests {
         assert_eq!(seats(), 0);
         assert_eq!(state.rooms.get(&room_id).unwrap().format, GameFormat::Any);
         assert!(!state.players.contains_key(ALEX));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_seat_absent_before_the_end_keeps_five_minutes_and_a_bot_does_not_cancel_rematch() {
+        const BOT: &str = "00000000-0000-4000-8000-000000000004";
+        for hold in ["expires", "reconnect", "rekey"] {
+            let (state, room_id) = table(state(), &[ALEX, DOT]);
+            connect(&state, BOT);
+            lobby::join_room_sync(&state, BOT, &room_id, false, true, None, None).unwrap();
+            {
+                let mut room = state.rooms.get_mut(&room_id).unwrap();
+                room.reconnect_timeout_s = 90;
+                room.status = RoomStatus::InGame;
+            }
+            mark_disconnected(&state, BOT, 0);
+            {
+                let mut room = state.rooms.get_mut(&room_id).unwrap();
+                room.reconnect_timeout_s = 86_400;
+                room.rematch = Some(crate::protocol::RematchInfo {
+                    game_id: "game".into(),
+                    players: vec![crate::protocol::RematchPlayerInfo {
+                        username: ALEX.into(),
+                        intent: crate::protocol::RematchIntent::Deciding,
+                    }],
+                    cancelled: false,
+                });
+            }
+            mark_disconnected(&state, DOT, 0);
+            state.players.get_mut(DOT).unwrap().disconnected_at =
+                Instant::now().checked_sub(Duration::from_secs(600));
+            {
+                let mut room = state.rooms.get_mut(&room_id).unwrap();
+                room.status = RoomStatus::Finished;
+                room.finished_at = Some(tokio::time::Instant::now());
+            }
+            release_absent_seats(&state, &room_id);
+
+            let seated = |name: &str| {
+                state
+                    .rooms
+                    .get(&room_id)
+                    .unwrap()
+                    .players
+                    .iter()
+                    .any(|seat| seat.username == name)
+            };
+            let cancelled = || {
+                state
+                    .rooms
+                    .get(&room_id)
+                    .unwrap()
+                    .rematch
+                    .as_ref()
+                    .unwrap()
+                    .cancelled
+            };
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(seated(DOT) && seated(BOT), "{hold}: present immediately after finish");
+            assert!(!cancelled(), "{hold}");
+
+            tokio::time::sleep(Duration::from_secs(99)).await;
+            assert!(seated(BOT), "{hold}: an absent bot is not forfeited");
+            assert!(!cancelled(), "{hold}: the bot must not cancel rematch");
+            assert!(seated(DOT), "{hold}: still reconnectable before five minutes");
+            match hold {
+                "reconnect" => {
+                    let mut player = state.players.get_mut(DOT).unwrap();
+                    player.connected = true;
+                    player.disconnected_at = None;
+                    drop(player);
+                    state.rooms.get_mut(&room_id).unwrap().set_connected(DOT, true);
+                }
+                "rekey" => {
+                    state
+                        .rooms
+                        .get_mut(&room_id)
+                        .unwrap()
+                        .players
+                        .iter_mut()
+                        .find(|seat| seat.username == DOT)
+                        .unwrap()
+                        .player_id = "rekeyed".into();
+                }
+                _ => {}
+            }
+            tokio::time::sleep(Duration::from_secs(199)).await;
+            assert!(seated(DOT) && seated(BOT), "{hold}: held at 299s");
+            assert!(!cancelled(), "{hold}");
+            assert!(lobby::return_to_lobby_sync(&state, ALEX, "game").is_err());
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(seated(BOT), "{hold}");
+            if hold == "expires" {
+                assert!(!seated(DOT), "{hold}: free only after five minutes");
+                assert!(cancelled());
+                lobby::return_to_lobby_sync(&state, ALEX, "game").unwrap();
+                assert_eq!(state.rooms.get(&room_id).unwrap().status, RoomStatus::Lobby);
+            } else {
+                assert!(seated(DOT), "{hold}: reconnect or rekey disarms the forfeit");
+                assert!(!cancelled(), "{hold}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_in_game_forfeit_cannot_cut_the_post_finish_hold_short() {
+        let (state, room_id) = table(state(), &[ALEX, DOT]);
+        {
+            let mut room = state.rooms.get_mut(&room_id).unwrap();
+            room.reconnect_timeout_s = 86_400;
+            room.status = RoomStatus::InGame;
+        }
+        mark_disconnected(&state, DOT, 0);
+        // 86_405s grace, so 200s remain when the game ends.
+        tokio::time::sleep(Duration::from_secs(86_205)).await;
+        {
+            let mut room = state.rooms.get_mut(&room_id).unwrap();
+            room.status = RoomStatus::Finished;
+            room.finished_at = Some(tokio::time::Instant::now());
+        }
+        release_absent_seats(&state, &room_id);
+        let seated = || {
+            state
+                .rooms
+                .get(&room_id)
+                .unwrap()
+                .players
+                .iter()
+                .any(|seat| seat.username == DOT)
+        };
+        tokio::time::sleep(Duration::from_secs(250)).await;
+        assert!(seated(), "the in-game timer was due 200s after the finish");
+        tokio::time::sleep(Duration::from_secs(51)).await;
+        assert!(!seated());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_disconnect_after_the_finish_keeps_its_own_grace() {
+        let (state, room_id) = table(state(), &[ALEX, DOT]);
+        {
+            let mut room = state.rooms.get_mut(&room_id).unwrap();
+            room.reconnect_timeout_s = 90;
+            room.status = RoomStatus::Finished;
+            room.finished_at = Some(tokio::time::Instant::now());
+        }
+        mark_disconnected(&state, DOT, 0);
+        let seats = || state.rooms.get(&room_id).unwrap().players.len();
+        tokio::time::sleep(Duration::from_secs(94)).await;
+        assert_eq!(seats(), 2);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(seats(), 1, "a later disconnect is not stretched to the finish hold");
     }
 }

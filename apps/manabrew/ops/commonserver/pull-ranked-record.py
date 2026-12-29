@@ -18,7 +18,10 @@ def store(data, target):
     data = data[:data.rfind(b"\n") + 1]  # like the relay, ignore an unfinished last line
     known = target.read_bytes() if target.exists() else b""
     if not data.startswith(known):
-        raise SystemExit(f"Ranked record does not continue the copy, kept {target}")
+        raise SystemExit(
+            f"Ranked record does not continue the copy, kept {target} "
+            f"({len(known)} bytes); source has {len(data)} bytes"
+        )
     if data == known:
         return
     fresh = target.with_name(target.name + ".tmp")
@@ -27,6 +30,11 @@ def store(data, target):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(fresh, target)
+    directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 if __name__ == "__main__":

@@ -476,7 +476,23 @@ function outage(t, { over = null } = {}) {
       queueMicrotask(() => this.dispatchEvent(new Event(relay.reply ? "open" : "close")));
     }
     send(text) {
-      if (JSON.parse(text).type !== "Authenticate") return;
+      const message = JSON.parse(text);
+      if (message.type === "ListRooms" && relay.reply?.success) {
+        const data = JSON.stringify({
+          type: "RoomList",
+          rooms: [
+            {
+              room_id: "room",
+              status: "InGame",
+              players: [{ username: "Dot" }],
+              reconnect_timeout_s: 86_400,
+            },
+          ],
+        });
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data })));
+        return;
+      }
+      if (message.type !== "Authenticate") return;
       const data = JSON.stringify({ type: "AuthResult", ...relay.reply });
       queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data })));
     }
@@ -579,6 +595,162 @@ test("a seat taken over by another connection does not wake Dot", async (t) => {
   caller.gone = true;
   seat.changed();
   assert.equal(await wake, null);
+});
+
+// Auth succeeds. `rooms` is the list the relay returns for the saved table.
+function accepted(t, rooms, { reconnected = true } = {}) {
+  const { WebSocket } = globalThis;
+  t.after(() => (globalThis.WebSocket = WebSocket));
+  const sent = [];
+  globalThis.WebSocket = class extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() {
+      super();
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(text) {
+      const message = JSON.parse(text);
+      sent.push(message.type);
+      const reply = {
+        Authenticate: { type: "AuthResult", success: true, reconnected },
+        ListRooms: { type: "RoomList", rooms },
+      };
+      const data = JSON.stringify(reply[message.type] ?? { type: "None" });
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data })));
+    }
+    close() {}
+  };
+  const { seat } = table("full");
+  seat.receive({
+    type: "RoomUpdate",
+    room: {
+      room_id: "room",
+      status: "InGame",
+      players: [{ username: "Dot" }],
+      reconnect_timeout_s: 86_400,
+    },
+  });
+  seat.credential = { key: "key" };
+  seat.phase = "reconnecting";
+  return { seat, sent };
+}
+
+async function oneWake(seat) {
+  const caller = { gone: false };
+  let wake;
+  void seat.unattended({ after: null }, caller).then((event) => (wake = event));
+  await seat.connect();
+  for (let turn = 0; turn < 20 && !wake; turn++) await Promise.resolve();
+  assert.equal(seat.phase, "failed");
+  assert.equal(seat.game.over, null);
+  assert.equal(wake.prompt, "game-offline");
+  assert.equal(typeof wake.handoff, "string");
+  const first = wake;
+  wake = null;
+  void seat
+    .unattended(
+      { after: first.prompt, afterScope: { handoff: first.handoff, game: first.game, seat: first.seat } },
+      caller,
+    )
+    .then((event) => (wake = event));
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(wake, null);
+  caller.gone = true;
+  seat.changed();
+  clearInterval(seat.keepalive);
+  return first;
+}
+
+test("auth success after the seat is gone wakes Dot once and does not take another seat", async (t) => {
+  const gone = [
+    { room_id: "room", status: "InGame", players: [{ username: "Alex" }], reconnect_timeout_s: 86_400 },
+  ];
+  for (const reconnected of [true, false]) {
+    const { seat, sent } = accepted(t, gone, { reconnected });
+    await oneWake(seat);
+    assert.equal(sent.includes("JoinRoom"), false);
+  }
+  const lobby = [{ room_id: "room", status: "Lobby", players: [{ username: "Dot" }] }];
+  const { seat, sent } = accepted(t, lobby, { reconnected: true });
+  await oneWake(seat);
+  assert.equal(sent.includes("LeaveRoom"), true);
+  assert.equal(sent.includes("JoinRoom"), false);
+});
+
+test("a seat the relay still holds rejoins without a wake", async (t) => {
+  const held = (status) => [
+    { room_id: "room", status, players: [{ username: "Dot" }], reconnect_timeout_s: 86_400 },
+  ];
+  for (const status of ["InGame", "Finished"]) {
+    for (const reconnected of [true, false]) {
+      const { seat, sent } = accepted(t, held(status), { reconnected });
+      const caller = { gone: false };
+      let wake;
+      void seat.unattended({ after: null }, caller).then((event) => (wake = event));
+      await seat.connect();
+      await new Promise((done) => setTimeout(done, 30));
+      assert.equal(wake, undefined, status);
+      assert.equal(seat.phase, "online");
+      assert.equal(seat.stranded, null);
+      assert.equal(seat.game.over, null);
+      assert.equal(sent.includes(reconnected ? "RequestResync" : "JoinRoom"), true);
+      caller.gone = true;
+      seat.changed();
+      clearInterval(seat.keepalive);
+    }
+  }
+});
+
+test("a room list that drops a running seat wakes Dot once", async () => {
+  const { seat } = table("full");
+  seat.receive({
+    type: "RoomUpdate",
+    room: { room_id: "room", status: "InGame", players: [{ username: "Dot" }] },
+  });
+  seat.phase = "online";
+  const caller = { gone: false };
+  let wake;
+  void seat.unattended({ after: null }, caller).then((event) => (wake = event));
+  seat.receive({ type: "RoomList", rooms: [{ room_id: "room", status: "InGame", players: [] }] });
+  for (let turn = 0; turn < 20 && !wake; turn++) await Promise.resolve();
+  assert.equal(wake.prompt, "game-offline");
+  assert.equal(seat.phase, "failed");
+  assert.equal(seat.game.over, null);
+  const first = wake;
+  wake = null;
+  void seat
+    .unattended(
+      { after: first.prompt, afterScope: { handoff: first.handoff, game: first.game, seat: first.seat } },
+      caller,
+    )
+    .then((event) => (wake = event));
+  seat.receive({ type: "RoomList", rooms: [] });
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(wake, null);
+  caller.gone = true;
+  seat.changed();
+});
+
+test("a room update that drops a running seat wakes Dot and does not invent a result", async () => {
+  const { seat } = table("full");
+  seat.receive({
+    type: "RoomUpdate",
+    room: { room_id: "room", status: "InGame", players: [{ username: "Dot" }] },
+  });
+  const caller = { gone: false };
+  let wake;
+  void seat.unattended({ after: null }, caller).then((event) => (wake = event));
+  seat.receive({
+    type: "RoomUpdate",
+    room: { room_id: "room", status: "Finished", players: [{ username: "Alex" }] },
+  });
+  for (let turn = 0; turn < 20 && !wake; turn++) await Promise.resolve();
+  assert.equal(wake.prompt, "game-offline");
+  assert.equal(seat.phase, "failed");
+  assert.equal(seat.game.over, null);
+  caller.gone = true;
+  seat.changed();
 });
 
 const SCOPE = { game: "game", seat: "player-0" };

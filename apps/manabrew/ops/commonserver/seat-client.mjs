@@ -1071,7 +1071,22 @@ export class Seat {
       this.setPhase("online");
       live = ws;
       const { roomId } = this.identity;
-      const kept = !this.returning || !roomId || (await this.keepsSeat(roomId));
+      const running = Boolean(this.game && !this.game.over);
+      // A fresh login always asks. So does a reconnect that still has a local
+      // game: the relay may have released the seat, and this process cannot
+      // see a finished table's shorter hold while it is offline.
+      let kept = !this.returning || !roomId;
+      if (!kept || (running && roomId)) kept = await this.keepsSeat(roomId);
+      if (running && roomId && !kept) {
+        if (this.phase === "online") {
+          const listed = (this.rooms ?? []).find((room) => room.room_id === roomId);
+          if (listed && this.sitsIn(listed)) this.send({ type: "LeaveRoom" });
+          this.setRoom(null);
+          this.giveUp("the relay no longer holds this seat");
+        }
+        this.returning = false;
+        return;
+      }
       if (auth.reconnected) {
         if (!kept && this.room?.status === "Lobby") {
           this.send({ type: "LeaveRoom" });
@@ -1099,8 +1114,13 @@ export class Seat {
 
   // A table that went back to the lobby during the pause is another session.
   async keepsSeat(roomId) {
-    const room = (await this.listRooms()).find((entry) => entry.room_id === roomId);
-    return Boolean(room && room.status !== "Lobby" && this.sitsIn(room));
+    this.checkingSeat = true;
+    try {
+      const room = (await this.listRooms()).find((entry) => entry.room_id === roomId);
+      return Boolean(room && room.status !== "Lobby" && this.sitsIn(room));
+    } finally {
+      this.checkingSeat = false;
+    }
   }
 
   closed(ws) {
@@ -1153,18 +1173,30 @@ export class Seat {
     switch (message.type) {
       case "RoomList": {
         this.rooms = message.rooms;
+        const previous = this.room?.room_id;
         const seated = message.rooms.find((room) => this.sitsIn(room));
         if (seated || this.room) this.setRoom(seated ?? null);
+        // keepsSeat is in the middle of deciding. connect() wakes once, and
+        // must still be able to leave a lobby seat before that.
+        if (this.checkingSeat) break;
+        if (this.room?.status === "Lobby" && this.game && !this.game.over) this.endGame("aborted");
+        else if (previous && !seated && this.phase === "online" && this.game && !this.game.over)
+          this.giveUp("the relay no longer holds this seat");
         break;
       }
       case "RankedRecord":
         this.record = message.record;
         break;
-      case "RoomUpdate":
-        if (this.sitsIn(message.room)) this.setRoom(message.room);
-        else if (message.room.room_id === this.room?.room_id) this.setRoom(null);
+      case "RoomUpdate": {
+        const same = message.room.room_id === this.room?.room_id;
+        const sits = this.sitsIn(message.room);
+        if (sits) this.setRoom(message.room);
+        else if (same) this.setRoom(null);
         if (this.room?.status === "Lobby" && this.game && !this.game.over) this.endGame("aborted");
+        else if (same && !sits && this.phase === "online" && this.game && !this.game.over)
+          this.giveUp("the relay no longer holds this seat");
         break;
+      }
       case "GameStarted":
         this.gameStarted(message);
         break;
