@@ -132,9 +132,12 @@ node seat-client.mjs forget GAME_ID SEAT_ID KEY
 
 The opt-in uses the browser checkbox's key. The deciding player, card name, wording, labels, and
 ordered player targets must match. `chooseBoolean` questions with a source card qualify. Card and
-spell targets require a new decision. The seat saves the answer when it sees a later native prompt
-for the same seat on the same connection. `answer.remembered` reports whether it saved the choice.
-If the engine produces no such confirmation within the answer timeout, the choice remains unset.
+spell targets require a new decision. The ordinary answer acknowledgment does not wait for the
+opt-in. The seat saves the choice only on a later native prompt for the same seat on the same
+connection within 15 seconds of submission. `answer.remembered` reports whether it was saved by
+the time of the reply; `false` may mean the opt-in is still pending. Use `remembered` to check later.
+Expiry, refusal, replay, game end, or loss of the eligible seat discards only the pending opt-in;
+it does not change an already accepted answer.
 
 The running seat keeps choices through a reconnect while the relay holds its place in the same game.
 A new game, a lost seat or a stopped seat process clears them. An identical new prompt uses the

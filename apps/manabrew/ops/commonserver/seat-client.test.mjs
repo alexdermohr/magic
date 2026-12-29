@@ -963,6 +963,106 @@ test("stale, refused, replayed and timed-out answers never establish a remembere
   assert.equal(sent.length, 3);
 });
 
+test("a state acknowledgment returns promptly while the remember opt-in awaits its own proof", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const fixture = contextTable();
+  const { seat, sent, view } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  t.mock.timers.tick(100);
+  view([], { turn: 4 });
+  const result = await Promise.race([
+    answer,
+    new Promise((resolve) => setImmediate(() => resolve(null))),
+  ]);
+  assert.ok(result, "the native state must acknowledge the answer without waiting for another prompt");
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.confirmedBy, "state");
+  assert.equal(result.timing.nativeAckMs, 100);
+  assert.equal(result.answer.remembered, false);
+  assert.deepEqual(seat.remembered(SCOPE), []);
+  offer(fixture, 2);
+  assert.equal(seat.remembered(SCOPE).length, 1);
+  assert.deepEqual(sent.map(({ promptId }) => promptId), [1, 2]);
+});
+
+test("expiry after an accepted answer drops only its pending remember opt-in", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const fixture = contextTable();
+  const { seat, sent, view } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  view([], { turn: 4 });
+  t.mock.timers.tick(15_001);
+  assert.equal((await answer).answer.outcome, "accepted");
+  assert.equal(seat.game.sent.remember, null);
+  offer(fixture, 2);
+  assert.deepEqual(seat.remembered(SCOPE), []);
+  assert.equal(sent.length, 1);
+});
+
+test("a game-ending remember answer is accepted but cannot be remembered", async () => {
+  const fixture = contextTable();
+  const { seat } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  offer(fixture, 2, { type: "gameOver" });
+  const result = await answer;
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.confirmedBy, "gameOver");
+  assert.equal(result.answer.remembered, false);
+  assert.deepEqual(seat.game.remembered, {});
+});
+
+test("a state that invalidates remember eligibility still confirms the answer", async () => {
+  const fixture = contextTable();
+  const { seat, view } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  view([], { decisionHistory: { rewinding: true } });
+  const result = await answer;
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.confirmedBy, "state");
+  assert.equal(result.answer.remembered, false);
+  assert.deepEqual(seat.game.remembered, {});
+});
+
+test("a shared opening confirms the answer without establishing a remembered choice", async () => {
+  const fixture = contextTable();
+  const { seat, sent } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  offer(fixture, 2, { type: "diceRolled", rolls: [{ playerId: "player-2", value: 20 }] }, "player-2");
+  const result = await answer;
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.remembered, false);
+  assert.deepEqual(seat.game.remembered, {});
+  assert.equal(sent.length, 1);
+});
+
+test("replay or takeover after the caller received its state acknowledgment cannot teach a choice", async () => {
+  for (const takeover of [false, true]) {
+    const fixture = contextTable();
+    const { seat, sent, view } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    view([], { turn: 4 });
+    assert.equal((await answer).answer.outcome, "accepted");
+    if (takeover) {
+      seat.receive({ type: "SessionTakenOver" });
+      assert.equal(seat.game.sent.remember, null);
+    } else {
+      offer(fixture, 1);
+      assert.equal(seat.game.sent.outcome, "notDelivered");
+      assert.equal(seat.snapshot(true).prompt.id, "game-1");
+      assert.equal(seat.game.sent.remember, null);
+      offer(fixture, 2);
+    }
+    assert.deepEqual(seat.game.remembered, {});
+    assert.equal(sent.length, 1);
+  }
+});
+
 test("a retained seat keeps confirmed choices on reconnect and gives an uncertain retry back to the operator", async () => {
   const fixture = contextTable();
   const { seat, sent } = fixture;
@@ -1009,7 +1109,7 @@ test("a disconnect or ownership loss before readback invalidates an opt-in", asy
   seat.ws = ws;
   offer(fixture, 2);
   seat.setPhase("online");
-  assert.equal((await answer).answer.outcome, "unconfirmed");
+  assert.equal((await answer).answer.outcome, "accepted");
   assert.deepEqual(seat.remembered(SCOPE), []);
   const second = remember(seat, "game-2");
   seat.receive({ type: "SessionTakenOver" });

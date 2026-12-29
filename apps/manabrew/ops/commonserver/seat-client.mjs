@@ -1382,10 +1382,7 @@ export class Seat {
   }
 
   cancelRemembering(sent) {
-    if (sent?.remember) {
-      sent.remember = null;
-      sent.outcome ??= "unconfirmed";
-    }
+    if (sent?.remember) sent.remember = null;
   }
 
   clearRemembered(game) {
@@ -1517,6 +1514,7 @@ export class Seat {
       case "SessionTakenOver":
         clearInterval(this.keepalive);
         this.ws = null;
+        this.cancelRemembering(this.game?.sent);
         if (this.game) this.game.prompt = null;
         this.releaseController(this.control?.id);
         this.setPhase("failed", "another connection took over this seat");
@@ -1772,7 +1770,17 @@ export class Seat {
     });
     const shared = input.type === "diceRolled";
     const sent = { promptId, at: Date.now(), shared, input: JSON.stringify(input), outcome: null };
-    if (remember) sent.remember = { ...remember, ws: this.ws };
+    if (remember) {
+      sent.remember = { ...remember, ws: this.ws };
+      // The opt-in is pending independently of the ordinary answer acknowledgment.
+      // Let the caller return promptly even if the next prompt belongs to a later turn.
+      setTimeout(() => {
+        if (game.sent === sent && sent.remember) {
+          this.cancelRemembering(sent);
+          this.changed();
+        }
+      }, COMMAND_TIMEOUT_MS).unref();
+    }
     if (auto) sent.auto = auto;
     if (game.sample) {
       sent.sample = game.sample;
@@ -1810,7 +1818,7 @@ export class Seat {
 
   confirm(game, confirmedBy) {
     const { sent } = game;
-    if (sent && !sent.outcome && !sent.remember) {
+    if (sent && !sent.outcome) {
       const acceptedAt = Date.now();
       Object.assign(sent, { outcome: "accepted", confirmedBy, acceptedAt });
       if (sent.sample) Object.assign(sent.sample, { accepted: acceptedAt, confirmedBy });
@@ -2345,7 +2353,7 @@ export class Seat {
     const { shared } = sent;
     game.auto = { passes: 0, answers: [] };
     if (!shared) await this.until(() => sent.outcome || interrupted(), COMMAND_TIMEOUT_MS);
-    this.cancelRemembering(sent);
+    if (interrupted() || sent.outcome !== "accepted") this.cancelRemembering(sent);
     const elapsedMs = Date.now() - sent.at;
     if (controller) {
       const { prompt, outcome } = answerSummary(game, sent);
