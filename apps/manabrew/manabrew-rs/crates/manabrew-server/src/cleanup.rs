@@ -298,13 +298,26 @@ pub fn release_absent_seats(state: &Arc<ServerState>, room_id: &str) {
     }
 }
 
+fn seat_forfeit_policy(room: &Room) -> Option<(Duration, bool)> {
+    (room.parent_limited_room.is_some() || !room.is_limited_session())
+        .then(|| (seat_grace(room), room.status == RoomStatus::InGame))
+}
+
 pub fn schedule_seat_forfeit(state: Arc<ServerState>, room_id: String, player_id: String) {
-    let Some((grace, cover_finish_hold)) = state
+    let policy = state
         .rooms
         .get(&room_id)
-        .filter(|room| room.parent_limited_room.is_some() || !room.is_limited_session())
-        .map(|room| (seat_grace(&room), room.status == RoomStatus::InGame))
-    else {
+        .and_then(|room| seat_forfeit_policy(&room));
+    schedule_with_policy(state, room_id, player_id, policy);
+}
+
+fn schedule_with_policy(
+    state: Arc<ServerState>,
+    room_id: String,
+    player_id: String,
+    policy: Option<(Duration, bool)>,
+) {
+    let Some((grace, cover_finish_hold)) = policy else {
         return;
     };
     let disconnected_at = state.players.get(&player_id).and_then(|p| p.disconnected_at);
@@ -321,6 +334,7 @@ pub fn schedule_seat_forfeit(state: Arc<ServerState>, room_id: String, player_id
 
 #[cfg(test)]
 thread_local! {
+    static FINISH_BEFORE_ARM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FINISH_BEFORE_LOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -550,14 +564,28 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                     .rooms
                     .get(rid)
                     .is_some_and(|room| room.parent_limited_room.is_some());
-                let holds_seat = {
-                    if let Some(mut room) = state.rooms.get_mut(rid) {
-                        room.set_connected(player_id, false);
-                        room.players.iter().any(|slot| slot.player_id == player_id)
-                    } else {
+                // FinishGame can take the lock as soon as the absence is visible.
+                let (holds_seat, policy) = {
+                    let Some(mut room) = state.rooms.get_mut(rid) else {
                         return;
-                    }
+                    };
+                    room.set_connected(player_id, false);
+                    let seated = room.players.iter().any(|slot| slot.player_id == player_id);
+                    (seated, seat_forfeit_policy(&room))
                 };
+                let schedule = || {
+                    schedule_with_policy(state.clone(), rid.clone(), player_id.to_string(), policy);
+                };
+
+                #[cfg(test)]
+                if FINISH_BEFORE_ARM.replace(false) {
+                    let mut room = state.rooms.get_mut(rid).unwrap();
+                    assert!(room.players.iter().any(|s| s.player_id == player_id && !s.connected));
+                    room.status = RoomStatus::Finished;
+                    room.finished_at = Some(tokio::time::Instant::now());
+                    drop(room);
+                    release_absent_seats(state, rid);
+                }
 
                 // A replicated engine does not die with its host: another
                 // seat takes over at once and the lost host becomes an
@@ -579,7 +607,7 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                         },
                     );
                     if holds_seat {
-                        schedule_seat_forfeit(state.clone(), rid.clone(), player_id.to_string());
+                        schedule();
                     }
                     let info = state.rooms.get(rid).map(|room| room.to_room_info());
                     if let Some(room) = info {
@@ -602,7 +630,7 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                     );
                     schedule_peer_host_loss(state.clone(), rid.clone(), player_id.to_string());
                     if paired_limited {
-                        schedule_seat_forfeit(state.clone(), rid.clone(), player_id.to_string());
+                        schedule();
                     }
                     return;
                 }
@@ -613,7 +641,7 @@ fn mark_disconnected_inner(state: &Arc<ServerState>, player_id: &str, our_genera
                     &rid[..8]
                 );
                 if holds_seat {
-                    schedule_seat_forfeit(state.clone(), rid.clone(), player_id.to_string());
+                    schedule();
                 }
                 broadcast_to_room(
                     state,
@@ -1223,6 +1251,28 @@ mod lobby_seat_tests {
         tokio::time::sleep(Duration::from_secs(250)).await;
         assert!(seated(), "the in-game timer was due 200s after the finish");
         tokio::time::sleep(Duration::from_secs(51)).await;
+        assert!(!seated());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn finish_between_disconnect_and_timer_preserves_the_full_hold() {
+        let (state, room_id) = table(state(), &[ALEX, DOT]);
+        {
+            let mut room = state.rooms.get_mut(&room_id).unwrap();
+            room.status = RoomStatus::InGame;
+            room.reconnect_timeout_s = 90;
+        }
+        FINISH_BEFORE_ARM.set(true);
+        mark_disconnected(&state, DOT, 0);
+        assert!(!FINISH_BEFORE_ARM.get());
+        let seated = || {
+            state.rooms.get(&room_id).unwrap().players.iter().any(|s| s.player_id == DOT)
+        };
+        tokio::time::sleep(Duration::from_secs(96)).await;
+        assert!(seated(), "the 95s disconnect timer cut the finish hold short");
+        tokio::time::sleep(Duration::from_secs(203)).await;
+        assert!(seated());
+        tokio::time::sleep(Duration::from_secs(2)).await;
         assert!(!seated());
     }
 
