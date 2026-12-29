@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Prompt } from "@/protocol";
+import type { PromptInput, PromptRequest } from "@/protocol";
+import { GAME_CARD_DEFAULTS } from "@/lib/gameCard";
 import {
   findRememberedAnswer,
   makeRememberedAnswer,
@@ -11,7 +12,9 @@ import { useRememberedAnswersStore } from "@/stores/useRememberedAnswersStore";
 const game = vi.hoisted(() => ({ gameInstanceId: "game-1" }));
 vi.mock("@/stores/useGameStore", () => ({ useGameStore: { getState: () => game } }));
 
-const input = {
+type BooleanPrompt = PromptRequest<Extract<PromptInput, { type: "chooseBoolean" }>>;
+
+const input: BooleanPrompt["input"] = {
   type: "chooseBoolean",
   presentation: {
     title: "Taurean Mauler",
@@ -22,12 +25,16 @@ const input = {
   confirmLabel: "Yes",
   denyLabel: "No",
 };
-const prompt = {
-  promptId: 1,
+const prompt: BooleanPrompt = {
+  promptId: "1",
   decidingPlayerId: "player-0",
-  sourceCard: { id: "mauler", identity: { name: "Taurean Mauler" } },
+  sourceCard: {
+    ...GAME_CARD_DEFAULTS,
+    id: "mauler",
+    identity: { ...GAME_CARD_DEFAULTS.identity, name: "Taurean Mauler" },
+  },
   input,
-} as unknown as Prompt;
+};
 
 beforeEach(() => {
   game.gameInstanceId = "game-1";
@@ -49,7 +56,7 @@ describe("remembered answers", () => {
     expect(rememberedAnswerKey(prompt)).toBe(key);
     const store = useRememberedAnswersStore;
     store.getState().remember(prompt, false);
-    const repeated = { ...prompt, promptId: 2 };
+    const repeated: BooleanPrompt = { ...prompt, promptId: "2" };
     expect(findRememberedAnswer(repeated, store.getState().answers)).toEqual(
       makeRememberedAnswer(prompt, false)?.answer,
     );
@@ -63,12 +70,11 @@ describe("remembered answers", () => {
   });
 
   it("rejects card and spell targets and keys distinct players and wording separately", () => {
-    const variant = (patch: Partial<typeof input.presentation>) =>
-      ({
-        ...prompt,
-        input: { ...input, presentation: { ...input.presentation, ...patch } },
-      }) as Prompt;
-    for (const kind of ["card", "spell"])
+    const variant = (patch: Partial<typeof input.presentation>): BooleanPrompt => ({
+      ...prompt,
+      input: { ...input, presentation: { ...input.presentation, ...patch } },
+    });
+    for (const kind of ["card", "spell"] as const)
       expect(rememberedAnswerKey(variant({ targets: [{ kind, id: "player-2" }] }))).toBeNull();
     const entry = makeRememberedAnswer(prompt, true)!;
     const answers = { [entry.key]: entry.answer };

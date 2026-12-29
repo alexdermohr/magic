@@ -154,8 +154,26 @@ in the seat client can start a new one; that needs an event input of the operato
 node seat-events.mjs --port 18190          # MCP on http://127.0.0.1:18190/mcp, next to serve
 ```
 
-For a flat seat installation, copy `src/lib/rememberedAnswers.ts` next to `seat-client.mjs` and
-`seat-events.mjs` from the same Git revision. Node 24 loads this shared browser module directly.
+For a flat seat installation, the two seat programs and their local dependencies form a single
+five-file release. Node 24 loads the shared browser matcher directly; omitting it leaves the flat
+seat unable to start. Stage all five files from the same exact, approved Git revision outside the
+live seat directory, then check their imports without starting a seat or opening a socket:
+
+```sh
+# Run from the repository root, pinned to the approved revision.
+REV=$(git rev-parse --verify HEAD)
+STAGE=$(mktemp -d)
+for file in seat-client.mjs seat-events.mjs seat-voice.mjs seat-voice-browser.mjs; do
+  git show "$REV:apps/manabrew/ops/commonserver/$file" > "$STAGE/$file" || exit 1
+done
+git show "$REV:apps/manabrew/src/lib/rememberedAnswers.ts" > "$STAGE/rememberedAnswers.ts" || exit 1
+node "$STAGE/seat-client.mjs" help || exit 1
+(cd "$STAGE" && node --input-type=module -e 'await import("./seat-events.mjs"); await import("./seat-voice.mjs"); await import("./seat-voice-browser.mjs")') || exit 1
+```
+
+Only after gameplay is idle and the operator has stopped the old seat processes should the complete
+staged bundle replace the flat release. Keep all five together for rollback as well. A syntax check
+alone does not verify that imports are resolvable; the CLI and module smoke test above does.
 
 It is a separate long-running process with the same state directory, reached through its own Secure
 MCP Tunnel and added to ChatGPT as a custom plugin. The dot subscribes to `decision.needed` once
