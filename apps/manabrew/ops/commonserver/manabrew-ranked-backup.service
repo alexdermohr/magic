@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy the Manabrew ranked record off the Commonserver
+
+[Service]
+Type=oneshot
+Environment=PATH=/run/current-system/sw/bin
+ExecStart=/run/current-system/sw/bin/python3 -I -B %h/.local/share/manabrew-deck-reconcile/tools/apps/manabrew/ops/commonserver/pull-ranked-record.py %h/merges/manabrew-ranked-backup/ranked.jsonl
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=2min

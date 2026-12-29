@@ -29,6 +29,8 @@ jobs:
         run: python3 -B -m unittest discover -s apps/manabrew/ops/commonserver -p test_web_release.py
       - name: Test Commonserver deck reconciliation
         run: python3 -B -m unittest discover -s apps/manabrew/ops/commonserver -p test_deck_reconcile.py
+      - name: Test ranked record backup
+        run: python3 -B -m unittest discover -s apps/manabrew/ops/commonserver -p test_pull_ranked_record.py
       - name: Test local Commander outcome report
         run: python3 -B -m unittest discover -s apps/manabrew/scripts/latency -p test_match_summary.py
       - name: Check PR freshness

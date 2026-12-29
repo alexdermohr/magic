@@ -1230,6 +1230,7 @@ fn launch_game(state: &ServerState, room: &mut Room) -> Result<StartedGame, Serv
     room.table_bracket = None;
     room.rematch = None;
     room.humanless_since = None;
+    room.finished_at = None;
     room.replay = Some(replay);
     Ok(StartedGame {
         game_id,
@@ -1298,6 +1299,7 @@ pub fn finish_game_sync(
         cancelled,
     });
     room.status = RoomStatus::Finished;
+    room.finished_at = Some(tokio::time::Instant::now());
     room.humanless_since = None;
     for seat in &mut room.players {
         seat.ready = false;
@@ -1305,7 +1307,12 @@ pub fn finish_game_sync(
     if let Some(replay) = &mut room.replay {
         replay.queued_inputs.clear();
     }
-    Ok((room_id, room.to_room_info()))
+    let info = room.to_room_info();
+    drop(room);
+    // Only the transition arms the hold. A repeated FinishGame must not
+    // start another five minutes for the same absence.
+    crate::cleanup::release_absent_seats(state, &room_id);
+    Ok((room_id, info))
 }
 
 pub fn set_rematch_intent_sync(
@@ -1409,6 +1416,7 @@ pub fn return_to_lobby_sync(
     }
     crate::recovery::invalidate(state, &mut room)?;
     room.status = RoomStatus::Lobby;
+    room.finished_at = None;
     room.rematch = None;
     room.replay = None;
     for seat in &mut room.players {
@@ -1495,6 +1503,7 @@ pub(crate) fn reset_room_to_lobby_if(
             false
         });
         room.status = RoomStatus::Lobby;
+        room.finished_at = None;
         room.rematch = None;
         let paired_limited = room.parent_limited_room.is_some();
         let children = if paired_limited {
