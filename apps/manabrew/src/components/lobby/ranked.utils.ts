@@ -38,6 +38,15 @@ export function rankedStats({ wins, losses }: RankedCounts) {
   };
 }
 
+// Only games won by the viewer or this opponent belong to the direct record.
+export function headToHeadStats(player: { your_wins: number; your_losses: number }) {
+  const { games, winRate } = rankedStats({
+    wins: player.your_wins,
+    losses: player.your_losses,
+  });
+  return { games, winRate };
+}
+
 export function sortRankedPlayers<T extends RankedCounts>(players: readonly T[]): T[] {
   return [...players].sort((a, b) => {
     const left = rankedStats(a);

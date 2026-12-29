@@ -14,7 +14,13 @@ import { cn } from "@/lib/utils";
 import { getPlatform } from "@/platform";
 import type { RankedRecord } from "@/protocol";
 import type { RankedRecordPayload } from "@/types/server";
-import { gameResult, MIN_RANKED_GAMES, rankedStats, sortRankedPlayers } from "./ranked.utils";
+import {
+  gameResult,
+  headToHeadStats,
+  MIN_RANKED_GAMES,
+  rankedStats,
+  sortRankedPlayers,
+} from "./ranked.utils";
 
 interface RankedRecordDialogProps {
   onClose: () => void;
@@ -41,11 +47,12 @@ export function RankedRecordDialog({ onClose }: RankedRecordDialogProps) {
       <DialogContent className="max-w-lg">
         <DialogTitle className="flex items-center gap-2">
           <Trophy className="h-4 w-4" />
-          Ranked record
+          Ranked leaderboard
         </DialogTitle>
         <DialogDescription>
-          Win rate in rated games between players. Bots are not rated. Players with fewer than
-          {MIN_RANKED_GAMES} rated games are provisional.
+          Win rate in rated games. Bots are not rated. Players with fewer than{" "}
+          {MIN_RANKED_GAMES} rated games are provisional. Direct win rate counts games won by
+          either you or that player.
         </DialogDescription>
         {!record && (
           <p className="py-6 text-center text-ui-meta italic text-muted-foreground">
@@ -63,16 +70,17 @@ export function RankedRecordDialog({ onClose }: RankedRecordDialogProps) {
               <TableHeader>
                 <TableRow>
                   <TableHead>Player</TableHead>
-                  <TableHead className="text-right">Games</TableHead>
+                  <TableHead className="text-right">Rated</TableHead>
                   <TableHead className="text-right">Won</TableHead>
                   <TableHead className="text-right">Lost</TableHead>
                   <TableHead className="text-right">Win rate</TableHead>
-                  {you && <TableHead className="text-right">You against them</TableHead>}
+                  {you && <TableHead className="text-right">You vs them</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {sortRankedPlayers(record.players).map((player) => {
                   const stats = rankedStats(player);
+                  const direct = headToHeadStats(player);
                   return (
                     <TableRow key={player.id} className={cn(player.id === you && "bg-muted/40")}>
                       <TableCell className="font-medium">
@@ -90,7 +98,17 @@ export function RankedRecordDialog({ onClose }: RankedRecordDialogProps) {
                       </TableCell>
                       {you && (
                         <TableCell className="text-right tabular-nums">
-                          {player.id !== you && `${player.your_wins}:${player.your_losses}`}
+                          {player.id !== you &&
+                            (direct.winRate === null ? (
+                              "—"
+                            ) : (
+                              <>
+                                <div>{player.your_wins}:{player.your_losses}</div>
+                                <div className="text-ui-meta text-muted-foreground">
+                                  {percent.format(direct.winRate)}
+                                </div>
+                              </>
+                            ))}
                         </TableCell>
                       )}
                     </TableRow>
