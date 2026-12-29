@@ -494,7 +494,8 @@ function proxyRequest(socketPath, subject, input, { signal, origin = ORIGIN } = 
   });
 }
 
-async function seatProcess(t, root, name, number) {
+async function seatProcess(t, root, name, number, dialog) {
+  const names = dialog ? ["Alex", "Dot", "Ada"] : ["Alice", "Bob"];
   const directory = mkdtempSync(join(root, "s-"));
   const socket = join(directory, "seat.sock");
   const fixture = join(directory, "relay.mjs");
@@ -533,6 +534,7 @@ async function seatProcess(t, root, name, number) {
       "--state",
       directory,
       "serve",
+      ...(dialog && name === "Ada" ? ["--player", "simulation"] : []),
       "--name",
       name,
       "--relay",
@@ -563,7 +565,7 @@ async function seatProcess(t, root, name, number) {
     format: "Commander",
     ranked: { enabled: false },
     max_players: 4,
-    players: ["Alice", "Bob"].map((username) => ({
+    players: names.map((username) => ({
       username,
       ready: true,
       connected: true,
@@ -635,20 +637,31 @@ async function seatProcess(t, root, name, number) {
       });
       child.send({ type: "AuthResult", success: true });
     } else if (message.type === "ListRooms") child.send({ type: "RoomList", rooms: [room] });
-    else if (message.state?.kind === "response") {
+    else if (message.type === "SendChat" && dialog && message.scope === "Room") {
+      for (const listener of dialog)
+        listener.send({
+          type: "ChatMessage",
+          scope: "Room",
+          room_id: room.room_id,
+          from: name,
+          text: message.text,
+          sent_at_ms: Date.now(),
+        });
+    } else if (message.state?.kind === "response") {
       sent.push(message.state);
       view(sent.length);
     }
   });
   const command = async (...args) =>
     JSON.parse((await run(process.execPath, [cli, "--state", directory, ...args])).stdout).result;
+  dialog?.push(child);
   await eventually(() => log.includes("serving "));
   await command("login", login);
   child.send({
     type: "GameStarted",
     game_id: scope.game,
     room_id: room.room_id,
-    player_order: ["Alice", "Bob"],
+    player_order: names,
   });
   view();
   await eventually(async () => {
@@ -1147,5 +1160,58 @@ test(
       bob.sent.slice(1).map(({ promptId }) => promptId),
       [21, 22, 23],
     );
+  },
+);
+
+test(
+  "three separate CLI players exchange Room chat while API and Dot decide",
+  { timeout: 12000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "seat-dialog-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const dialog = [];
+    const alex = await seatProcess(t, root, "Alex", 0, dialog);
+    const dot = await seatProcess(t, root, "Dot", 1, dialog);
+    const ada = await seatProcess(t, root, "Ada", 2, dialog);
+    assert.equal(new Set([alex, dot, ada].map((p) => p.sent[0].device)).size, 3);
+    const events = new SeatEvents({
+      socket: dot.socket,
+      store: join(dot.directory, "talk.json"),
+      log: () => {},
+    });
+    const tool = async (name, args) => {
+      const result = await events.callTool({ name, arguments: args });
+      assert.equal(result.isError, false, JSON.stringify(result.content));
+      return JSON.parse(result.content[0].text);
+    };
+    const chat = (p, text) =>
+      request(p.socket, { command: "talk", ...p.scope, text }).then((r) => r.result);
+    const post = await chat(alex, "@Ada Wie weit sind wir?");
+    assert.ok(post.queued);
+    await eventually(async () => (await tool("talk", dot.scope)).messages.length === 2);
+    dot.prompt(2);
+    ada.prompt(1);
+    await eventually(() => ada.sent.length === 2);
+    assert.equal(ada.sent[1].fromPlayer, "player-2");
+    assert.equal(ada.sent[1].action.output.type, "pass");
+    assert.ok((await tool("talk", { ...dot.scope, text: "Hallo zusammen!" })).queued);
+    const answer = await request(dot.socket, {
+      command: "answer",
+      prompt: "abcdef01-2",
+      output: { type: "pass" },
+      waitMs: 0,
+    });
+    assert.equal(answer.result.answer.outcome, "accepted");
+    for (const player of [alex, dot, ada]) {
+      const lines = (await chat(player)).messages;
+      assert.deepEqual(
+        lines.map((l) => l.from),
+        ["Alex", "Ada", "Dot"],
+      );
+      assert.match(lines[1].text, /@Alex.*Zug 1/);
+      assert.doesNotMatch(JSON.stringify(lines), /private-card/);
+    }
+    assert.equal(ada.sent.length, 2);
+    assert.equal(dot.sent.length, 2);
   },
 );

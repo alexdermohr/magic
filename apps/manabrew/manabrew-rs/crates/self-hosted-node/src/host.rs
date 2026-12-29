@@ -2972,8 +2972,15 @@ fn spawn_remote_prompt_forwarder(
             let per_seat = seat_usernames.is_some() && player_index != OBSERVER_SEAT;
             let slot = player_slot(player_index);
             let engine_ms = engine_clock.elapsed_ms();
-            if matches!(message, AgentMessage::Prompt(_)) {
+            if let AgentMessage::Prompt(prompt) = &message {
                 engine_clock.mark_decision_complete();
+                // Correlate with local seat timings only when this debug target is enabled.
+                // No card data, player names or changes to the protocol.
+                debug!(
+                    target: "manabrew_seat_timing",
+                    game = %game_id, seat = %slot, prompt = prompt.prompt_id,
+                    "decision_open"
+                );
             }
             let emit_started = Instant::now();
             let envelope = match &message {
