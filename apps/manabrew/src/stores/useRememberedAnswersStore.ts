@@ -1,11 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Prompt } from "@/protocol";
-import {
-  rememberedAnswerKey,
-  type RememberedAnswer,
-  type RememberedAnswers,
-} from "@/lib/rememberedAnswers";
+import { makeRememberedAnswer, type RememberedAnswers } from "@/lib/rememberedAnswers";
 import { useGameStore } from "@/stores/useGameStore";
 
 interface RememberedAnswersState {
@@ -23,15 +19,10 @@ export const useRememberedAnswersStore = create<RememberedAnswersState>()(
       gameInstanceId: null,
       answers: {},
       remember: (prompt, value) => {
-        const key = rememberedAnswerKey(prompt);
         const { gameInstanceId } = useGameStore.getState();
-        if (!key || !gameInstanceId || prompt.input.type !== "chooseBoolean") return;
-        const answer: RememberedAnswer = {
-          sourceName: prompt.sourceCard!.identity.name,
-          question: prompt.input.presentation.description ?? prompt.input.presentation.title,
-          answerLabel: value ? prompt.input.confirmLabel : prompt.input.denyLabel,
-          value,
-        };
+        const entry = makeRememberedAnswer(prompt, value);
+        if (!gameInstanceId || !entry) return;
+        const { key, answer } = entry;
         set((s) => ({
           gameInstanceId,
           answers: {
