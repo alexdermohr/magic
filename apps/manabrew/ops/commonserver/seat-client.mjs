@@ -1022,11 +1022,18 @@ export class Seat {
   }
 
   async connect() {
-    let live;
-    this.setPhase(this.phase === "reconnecting" ? "reconnecting" : "connecting");
+    const phase = this.phase === "reconnecting" ? "reconnecting" : "connecting";
+    this.setPhase(phase);
+    let live = this.ws;
+    const verify = () => {
+      if (this.ws !== live || this.phase !== phase)
+        throw new SeatError("relayClosed", "The connection changed during login");
+    };
     try {
       const { url, key, headers } = await this.relayAccess();
+      verify();
       const ws = new WebSocket(url, { headers });
+      live = ws;
       this.ws = ws;
       this.lastMessageAt = Date.now();
       const auth = await new Promise((done, fail) => {
@@ -1060,30 +1067,27 @@ export class Seat {
         });
         ws.addEventListener("error", () => {});
       });
+      verify();
       if (!auth.success)
         throw new SeatError("relayRefused", auth.error ?? "The relay refused the seat");
-      this.keepalive = setInterval(() => {
-        if (Date.now() - this.lastMessageAt > SILENCE_LIMIT_MS) {
-          ws.close();
-          this.closed(ws);
-        } else if (ws.readyState === WebSocket.OPEN) this.send({ type: "Ping" });
-      }, KEEPALIVE_MS);
-      this.setPhase("online");
-      live = ws;
       const { roomId } = this.identity;
       const running = Boolean(this.game && !this.game.over);
       // A fresh login always asks. So does a reconnect that still has a local
       // game: the relay may have released the seat, and this process cannot
       // see a finished table's shorter hold while it is offline.
       let kept = !this.returning || !roomId;
-      if (!kept || (running && roomId)) kept = await this.keepsSeat(roomId);
+      if (!kept || (running && roomId)) {
+        kept = await this.keepsSeat(roomId);
+        verify();
+        this.setRoom(this.rooms.find((room) => this.sitsIn(room)) ?? null);
+      }
       if (running && roomId && !kept) {
-        if (this.phase === "online") {
-          const listed = (this.rooms ?? []).find((room) => room.room_id === roomId);
-          if (listed && this.sitsIn(listed)) this.send({ type: "LeaveRoom" });
-          this.setRoom(null);
-          this.giveUp("the relay no longer holds this seat");
-        }
+        const listed = (this.rooms ?? []).find((room) => room.room_id === roomId);
+        if (listed && this.sitsIn(listed)) this.send({ type: "LeaveRoom" });
+        this.setRoom(null);
+        this.ws = null;
+        ws.close();
+        this.giveUp("the relay no longer holds this seat");
         this.returning = false;
         return;
       }
@@ -1101,8 +1105,17 @@ export class Seat {
       }
       this.returning = false;
       this.send({ type: "ListRooms" });
+      verify();
+      this.keepalive = setInterval(() => {
+        if (Date.now() - this.lastMessageAt > SILENCE_LIMIT_MS) {
+          ws.close();
+          this.closed(ws);
+        } else if (ws.readyState === WebSocket.OPEN) this.send({ type: "Ping" });
+      }, KEEPALIVE_MS);
+      this.setPhase("online");
     } catch (error) {
-      if (live && this.ws !== live) throw error;
+      if (this.ws !== live && this.ws != null) throw error;
+      if (this.phase !== phase) throw error;
       const ws = this.ws;
       this.ws = null;
       ws?.close();
@@ -1114,12 +1127,13 @@ export class Seat {
 
   // A table that went back to the lobby during the pause is another session.
   async keepsSeat(roomId) {
-    this.checkingSeat = true;
+    const ws = this.ws;
+    this.checkingSeat = ws;
     try {
-      const room = (await this.listRooms()).find((entry) => entry.room_id === roomId);
+      const room = (await this.listRooms(this.phase)).find((entry) => entry.room_id === roomId);
       return Boolean(room && room.status !== "Lobby" && this.sitsIn(room));
     } finally {
-      this.checkingSeat = false;
+      if (this.checkingSeat === ws) this.checkingSeat = null;
     }
   }
 
@@ -1127,6 +1141,7 @@ export class Seat {
     if (this.ws !== ws) return;
     clearInterval(this.keepalive);
     this.ws = null;
+    this.changed();
     if (this.phase !== "online") return;
     this.releaseController(this.control?.id);
     if (this.game) this.game.prompt = null;
@@ -1173,12 +1188,11 @@ export class Seat {
     switch (message.type) {
       case "RoomList": {
         this.rooms = message.rooms;
+        // Only connect may commit the seat once the socket is verified.
+        if (this.checkingSeat) break;
         const previous = this.room?.room_id;
         const seated = message.rooms.find((room) => this.sitsIn(room));
         if (seated || this.room) this.setRoom(seated ?? null);
-        // keepsSeat is in the middle of deciding. connect() wakes once, and
-        // must still be able to leave a lobby seat before that.
-        if (this.checkingSeat) break;
         if (this.room?.status === "Lobby" && this.game && !this.game.over) this.endGame("aborted");
         else if (previous && !seated && this.phase === "online" && this.game && !this.game.over)
           this.giveUp("the relay no longer holds this seat");
@@ -1188,6 +1202,7 @@ export class Seat {
         this.record = message.record;
         break;
       case "RoomUpdate": {
+        if (this.checkingSeat) break;
         const same = message.room.room_id === this.room?.room_id;
         const sits = this.sitsIn(message.room);
         if (sits) this.setRoom(message.room);
@@ -1447,15 +1462,17 @@ export class Seat {
     };
   }
 
-  async command(message, check, label) {
+  async command(message, check, label, phase = "online") {
+    const ws = this.ws;
+    const interrupted = () => this.ws !== ws || this.phase !== phase;
     this.relayError = null;
     this.send(message);
     const done = await this.until(
-      () => this.relayError || this.phase !== "online" || check(),
+      () => this.relayError || interrupted() || check(),
       COMMAND_TIMEOUT_MS,
     );
     if (this.relayError) throw new SeatError(this.relayError.code, this.relayError.message);
-    if (!done || !check()) throw new SeatError("unconfirmed", `The relay did not confirm ${label}`);
+    if (interrupted() || !done || !check()) throw new SeatError("unconfirmed", `The relay did not confirm ${label}`);
   }
 
   me() {
@@ -1581,9 +1598,9 @@ export class Seat {
     return null;
   }
 
-  async listRooms() {
+  async listRooms(phase) {
     this.rooms = null;
-    await this.command({ type: "ListRooms" }, () => this.rooms, "the table list");
+    await this.command({ type: "ListRooms" }, () => this.rooms, "the table list", phase);
     return this.rooms;
   }
 

@@ -473,11 +473,14 @@ function outage(t, { over = null } = {}) {
     constructor() {
       super();
       relay.attempts++;
+      relay.socket = this;
       queueMicrotask(() => this.dispatchEvent(new Event(relay.reply ? "open" : "close")));
     }
     send(text) {
       const message = JSON.parse(text);
+      if (message.type === "JoinRoom") relay.joined = true;
       if (message.type === "ListRooms" && relay.reply?.success) {
+        if (relay.silent) return;
         const data = JSON.stringify({
           type: "RoomList",
           rooms: [
@@ -513,6 +516,43 @@ function outage(t, { over = null } = {}) {
   };
   return { seat, relay, prompt, pass };
 }
+
+test("a missing table list after auth retries on a new socket", async (t) => {
+  const { seat, relay, pass } = outage(t);
+  relay.reply = { success: true, reconnected: true };
+  relay.silent = true;
+  await pass(16);
+  const old = relay.socket;
+  assert.equal(relay.attempts, 1);
+  assert.equal(seat.phase, "reconnecting");
+  relay.silent = false;
+  await pass(2);
+  old.dispatchEvent(new MessageEvent("message", { data: '{"type":"RoomList","rooms":[]}' }));
+  assert.equal(relay.attempts, 2);
+  assert.equal(seat.phase, "online");
+  assert.equal(seat.identity.roomId, "room");
+  assert.equal(seat.stranded, null);
+  assert.ok(!relay.joined);
+  clearInterval(seat.keepalive);
+});
+
+test("a socket closing with the list cannot erase the seat or start a second retry", async (t) => {
+  const { seat, relay, pass } = outage(t);
+  relay.reply = { success: true, reconnected: true };
+  relay.silent = true;
+  await pass(1);
+  relay.socket.dispatchEvent(new MessageEvent("message", { data: '{"type":"RoomList","rooms":[]}' }));
+  relay.socket.dispatchEvent(new Event("close"));
+  await pass(1);
+  assert.equal(seat.phase, "reconnecting");
+  assert.equal(seat.identity.roomId, "room");
+  relay.silent = false;
+  await pass(3);
+  assert.equal(relay.attempts, 2);
+  assert.equal(seat.phase, "online");
+  assert.equal(seat.stranded, null);
+  clearInterval(seat.keepalive);
+});
 
 test("the seat of a running game reconnects as long as the relay holds it", async (t) => {
   const { seat, relay, pass } = outage(t);
