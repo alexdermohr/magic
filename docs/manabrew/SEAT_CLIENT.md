@@ -132,12 +132,22 @@ node seat-client.mjs forget GAME_ID SEAT_ID KEY
 
 The opt-in uses the browser checkbox's key. The deciding player, card name, wording, labels, and
 ordered player targets must match. `chooseBoolean` questions with a source card qualify. Card and
-spell targets require a new decision. The ordinary answer acknowledgment does not wait for the
-opt-in. The seat saves the choice only on a later native prompt for the same seat on the same
-connection within 15 seconds of submission. `answer.remembered` reports whether it was saved by
-the time of the reply; `false` may mean the opt-in is still pending. Use `remembered` to check later.
-Expiry, refusal, replay, game end, or loss of the eligible seat discards only the pending opt-in;
-it does not change an already accepted answer.
+spell targets require a new decision.
+
+The ordinary answer acknowledgment does not wait for the opt-in. The seat saves the choice only when
+a later native prompt for the same game, seat and connection proves that Forge took the answer. There
+is no deadline: an opponent may think for minutes first. `answer.rememberStatus` and
+`game.remembering` in `wait` and `status` show the state of the latest opt-in:
+
+- `pending`: no later prompt for this seat yet. The choice is not applied.
+- `saved`: the choice applies to the next identical prompt.
+- `discarded`: with `reason` `replayed` (also a restored Forge worker), `rejected`, `rewound`,
+  `seatLost`, `disconnected`, `relayError`, `gameOver` or `forgotten`.
+
+`answer.remembered` is true only for `saved`. Discarding an opt-in does not change an accepted answer.
+A relay error discards an opt-in only while its answer has no acknowledgment. During an open vote to
+restore an earlier position, no choice is saved or applied; a declined vote leaves the opt-in pending.
+`remembered` lists saved and pending choices with their `status`, and `forget` removes either.
 
 The running seat keeps choices through a reconnect while the relay holds its place in the same game.
 A new game, a lost seat or a stopped seat process clears them. An identical new prompt uses the
@@ -202,8 +212,9 @@ callback that ChatGPT names when it subscribes.
 - One receiver at a time: a new subscription replaces the previous one. `events.json` in the state
   directory holds its signing key; do not print it.
 
-MCP `answer` uses a 2 s budget from submission for a follow-up prompt. Set `waitSeconds` from 0 to
-25 to adjust it. The seat still waits for the native response or the acknowledgment timeout. When
+MCP `answer` waits up to 25 s from submission for a follow-up prompt and returns as soon as it opens.
+Set `waitSeconds` from 0 to 25 to shorten it. With 2, a prompt that opens later needs another `wait`
+or the slower Wake. The seat still waits for the native response or the acknowledgment timeout. When
 the reply contains the next prompt, answer it directly. The Wake subscription handles a later
 unattended prompt. `timing.nativeAckMs` measures submission to the observed native acknowledgment.
 `timing.waitMs` measures the time spent waiting for a prompt. `timing.seatMs` and `timing.ipcMs`

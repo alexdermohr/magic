@@ -912,6 +912,13 @@ function compactPrompt(game, faceDown) {
 
 const promptKey = (game, promptId = game.prompt.promptId) => `${game.id.slice(0, 8)}-${promptId}`;
 
+const rememberingSummary = ({ key, answer, status, reason }) => ({
+  key,
+  ...answer,
+  status,
+  ...(reason ? { reason } : {}),
+});
+
 function unsignedToken(handle) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const iat = Math.floor(Date.now() / 1000);
@@ -1088,7 +1095,7 @@ export class Seat {
     this.phase = phase;
     this.reason = reason;
     this.stranded = stranded;
-    if (phase === "failed") this.clearRemembered(this.game);
+    if (phase === "failed") this.clearRemembered(this.game, "seatLost");
     if (phase === "online") this.answerTrivial();
     this.log(reason ? `${phase}: ${reason}` : phase);
     this.changed();
@@ -1286,7 +1293,7 @@ export class Seat {
     if (this.ws !== ws) return;
     clearInterval(this.keepalive);
     this.ws = null;
-    this.cancelRemembering(this.game?.sent);
+    this.discardRemembering(this.game, "disconnected");
     this.changed();
     if (this.phase !== "online") return;
     this.releaseController(this.control?.id);
@@ -1321,7 +1328,7 @@ export class Seat {
   setRoom(room) {
     this.room = room;
     if (this.game && (room?.room_id !== this.game.roomId || room?.status !== "InGame"))
-      this.clearRemembered(this.game);
+      this.clearRemembered(this.game, "seatLost");
     if (room) this.heldMs = (room.reconnect_timeout_s ?? 0) * 1_000;
     if (this.control && !this.unrankedHostedGame(this.control.game))
       this.releaseController(this.control.id);
@@ -1333,6 +1340,10 @@ export class Seat {
   }
 
   canRemember(game) {
+    return this.holdsSeat(game) && game.view.restoreVote?.status.type !== "pending";
+  }
+
+  holdsSeat(game) {
     return (
       !this.control &&
       !this.player &&
@@ -1342,8 +1353,7 @@ export class Seat {
       this.me()?.connected === true &&
       game.view?.gameId === game.id &&
       game.view.players?.some(({ id, status }) => id === game.slot && status === "playing") &&
-      !game.view.decisionHistory?.rewinding &&
-      game.view.restoreVote?.status !== "pending"
+      !game.view.decisionHistory?.rewinding
     );
   }
 
@@ -1364,30 +1374,71 @@ export class Seat {
 
   remembered(input) {
     const game = this.scopedGame(input);
-    if (!this.canRemember(game)) throw new SeatError("staleScope", "No live operator seat");
-    return Object.entries(game.remembered).map(([key, answer]) => ({ key, ...answer }));
+    if (!this.holdsSeat(game)) throw new SeatError("staleScope", "No live operator seat");
+    const saved = Object.entries(game.remembered).map(([key, answer]) => ({
+      key,
+      ...answer,
+      status: "saved",
+    }));
+    const { remembering } = game;
+    if (remembering?.status !== "pending") return saved;
+    return [...saved, { key: remembering.key, ...remembering.answer, status: "pending" }];
   }
 
   forget(input) {
     const game = this.scopedGame(input);
-    if (!this.canRemember(game)) throw new SeatError("staleScope", "No live operator seat");
+    if (!this.holdsSeat(game)) throw new SeatError("staleScope", "No live operator seat");
     const { key } = input;
     if (typeof key !== "string") throw new SeatError("usage", "forget needs a remembered key");
-    const pending = game.sent?.remember?.key === key;
-    if (pending) this.cancelRemembering(game.sent);
+    const pending = game.remembering?.key === key && game.remembering.status === "pending";
+    if (pending) this.discardRemembering(game, "forgotten");
     const forgotten = Object.hasOwn(game.remembered, key);
     delete game.remembered[key];
     if (pending) this.changed();
     return { forgotten: pending || forgotten };
   }
 
-  cancelRemembering(sent) {
-    if (sent?.remember) sent.remember = null;
+  discardRemembering(game, reason) {
+    if (game?.remembering?.status === "pending")
+      Object.assign(game.remembering, { status: "discarded", reason });
   }
 
-  clearRemembered(game) {
+  // Only a later prompt for this seat proves that Forge took the answer. It has no deadline, because
+  // an opponent may think for minutes before this seat is asked again.
+  settleRemembering(game, prompt, shared) {
+    const { remembering } = game;
+    if (remembering?.status !== "pending") return;
+    if (prompt.promptId <= remembering.promptId) this.discardRemembering(game, "replayed");
+    else if (remembering.ws !== this.ws || !this.holdsSeat(game))
+      this.discardRemembering(game, "seatLost");
+    else if (
+      !shared &&
+      prompt.decidingPlayerId === game.slot &&
+      Number.isSafeInteger(prompt.promptId) &&
+      this.canRemember(game)
+    ) {
+      game.remembered[remembering.key] = remembering.answer;
+      remembering.status = "saved";
+    }
+  }
+
+  // The node restores a crashed worker to its last committed decision, which can undo the answer.
+  nodeMessage({ from_player: from, state }) {
+    const { game } = this;
+    const { type, gameId, recoveryStatus } = state.payload ?? {};
+    if (
+      game &&
+      from === this.room?.host &&
+      type === "heartbeat" &&
+      gameId === game.id &&
+      recoveryStatus === "restoring"
+    )
+      this.discardRemembering(game, "replayed");
+  }
+
+  clearRemembered(game, reason) {
     if (!game) return;
-    this.cancelRemembering(game.sent);
+    this.discardRemembering(game, reason);
     game.remembered = {};
   }
 
@@ -1509,12 +1560,13 @@ export class Seat {
         this.send({ type: "ListRooms" });
         break;
       case "StateUpdate":
+        if (message.state?.kind === "roomRelay") this.nodeMessage(message);
         this.engineMessage(message.state, received);
         break;
       case "SessionTakenOver":
         clearInterval(this.keepalive);
         this.ws = null;
-        this.cancelRemembering(this.game?.sent);
+        this.discardRemembering(this.game, "seatLost");
         if (this.game) this.game.prompt = null;
         this.releaseController(this.control?.id);
         this.setPhase("failed", "another connection took over this seat");
@@ -1525,7 +1577,8 @@ export class Seat {
           return;
         }
         this.relayError = { code: message.code, message: message.message };
-        this.cancelRemembering(this.game?.sent);
+        if (this.game?.remembering?.sent.outcome === null)
+          this.discardRemembering(this.game, "relayError");
         break;
       default:
         return;
@@ -1540,7 +1593,7 @@ export class Seat {
   endGame(over) {
     this.game.over = over;
     this.game.prompt = null;
-    this.clearRemembered(this.game);
+    this.clearRemembered(this.game, "gameOver");
     this.releaseController(this.control?.id);
     if (this.game.sent && !this.game.sent.outcome) {
       this.confirm(this.game, "gameOver");
@@ -1552,7 +1605,7 @@ export class Seat {
     const index = message.player_order.indexOf(this.name);
     if (index < 0) return;
     const slot = `player-${index}`;
-    this.cancelRemembering(this.game?.sent);
+    this.discardRemembering(this.game, "disconnected");
     if (
       this.game?.id === message.game_id &&
       this.game.roomId === message.room_id &&
@@ -1573,6 +1626,7 @@ export class Seat {
       error: null,
       over: null,
       remembered: {},
+      remembering: null,
       auto: { passes: 0, answers: [] },
     };
     this.releaseController(this.control?.id);
@@ -1601,9 +1655,15 @@ export class Seat {
     if (view.gameId && view.gameId !== game.id) return;
     const text = JSON.stringify(view);
     if (text === game.viewText) return;
+    const voteBefore = game.view?.restoreVote;
     game.view = view;
     game.viewText = text;
-    if (game.sent?.remember && !this.canRemember(game)) this.cancelRemembering(game.sent);
+    const vote = view.restoreVote;
+    const restored =
+      vote?.status.type === "approved" &&
+      (vote.voteId !== voteBefore?.voteId || voteBefore.status.type !== "approved");
+    if (restored || view.decisionHistory?.rewinding) this.discardRemembering(game, "rewound");
+    if (!view.gameOver && !this.holdsSeat(game)) this.discardRemembering(game, "seatLost");
     if (!view.gameOver) this.player?.turn(game);
     this.confirm(game, "state");
     if (view.gameOver && !game.over) this.endGame("finished");
@@ -1628,34 +1688,17 @@ export class Seat {
     const open =
       game.prompt?.promptId === prompt.promptId &&
       (!this.player || JSON.stringify(game.prompt) === JSON.stringify(prompt));
+    this.settleRemembering(game, prompt, shared);
     if (sent?.promptId === prompt.promptId) {
       if (sent.sample) sent.sample.retracted = true;
       // The node repeats only prompts it holds no answer for. It sends the state first, which can
       // have confirmed a lost answer by mistake.
       if (sent.outcome !== "rejected")
         Object.assign(sent, { outcome: "notDelivered", confirmedBy: undefined });
-      this.cancelRemembering(sent);
       // Dot may have been woken for this prompt already, so its return needs its own delivery id.
       if (!open && !this.control) game.handoff = { id: randomUUID(), promptId: prompt.promptId };
     } else {
       if (sent && !sent.outcome) sent.noEffect = JSON.stringify(prompt.input) === sent.input;
-      if (sent?.remember) {
-        // A state alone can precede a resync of the unanswered prompt.
-        if (
-          !shared &&
-          prompt.decidingPlayerId === game.slot &&
-          Number.isSafeInteger(prompt.promptId) &&
-          prompt.promptId > sent.promptId &&
-          received - sent.at <= COMMAND_TIMEOUT_MS &&
-          sent.remember.ws === this.ws &&
-          this.canRemember(game)
-        ) {
-          const { key, answer } = sent.remember;
-          game.remembered[key] = answer;
-          sent.remembered = true;
-          sent.remember = null;
-        } else this.cancelRemembering(sent);
-      }
       this.confirm(game, "prompt");
     }
     if (game.handoff?.promptId !== prompt.promptId) game.handoff = null;
@@ -1770,17 +1813,8 @@ export class Seat {
     });
     const shared = input.type === "diceRolled";
     const sent = { promptId, at: Date.now(), shared, input: JSON.stringify(input), outcome: null };
-    if (remember) {
-      sent.remember = { ...remember, ws: this.ws };
-      // The opt-in is pending independently of the ordinary answer acknowledgment.
-      // Let the caller return promptly even if the next prompt belongs to a later turn.
-      setTimeout(() => {
-        if (game.sent === sent && sent.remember) {
-          this.cancelRemembering(sent);
-          this.changed();
-        }
-      }, COMMAND_TIMEOUT_MS).unref();
-    }
+    if (remember)
+      game.remembering = { ...remember, promptId, sent, ws: this.ws, status: "pending" };
     if (auto) sent.auto = auto;
     if (game.sample) {
       sent.sample = game.sample;
@@ -1799,10 +1833,11 @@ export class Seat {
     game.error = { code: error?.code, message: error?.message };
     const { sent } = game;
     if (!sent) return;
+    const remembering = game.remembering?.sent === sent && game.remembering.status === "pending";
     // Forge names the prompt that is open now. A stale answer is an earlier one than that.
     const named = error?.promptId === sent.promptId;
     if (error?.code === "stalePrompt") {
-      if (named && !sent.remember && sent.auto !== "remembered") {
+      if (named && !remembering && sent.auto !== "remembered") {
         // The answer to the open prompt is still on its way; only the repeat of that prompt follows.
         if (!game.prompt) game.echo = sent.promptId;
         return;
@@ -1811,7 +1846,7 @@ export class Seat {
     const wasCleared = named && sent.outcome && sent.outcome !== "rejected";
     if (sent.sample) sent.sample.retracted = true;
     Object.assign(sent, { outcome: "rejected", error: game.error });
-    this.cancelRemembering(sent);
+    if (remembering) this.discardRemembering(game, "rejected");
     // Voice has cleared an accepted prompt. The refusal must hand it back to Dot.
     if (wasCleared && this.control?.game === game) this.releaseController(this.control.id);
   }
@@ -1848,6 +1883,7 @@ export class Seat {
         ...(game.over ? { over: game.over, winnerId: game.view?.winnerId ?? null } : {}),
         ...(game.prompt ? { openPrompt: promptKey(game) } : {}),
         ...(game.sent ? { lastAnswer: answerSummary(game) } : {}),
+        ...(game.remembering ? { remembering: rememberingSummary(game.remembering) } : {}),
       },
     };
   }
@@ -1962,7 +1998,7 @@ export class Seat {
     if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())
       throw new SeatError("controllerUnavailable", "The controller reservation has expired");
     const id = randomUUID();
-    this.cancelRemembering(game.sent);
+    this.discardRemembering(game, "seatLost");
     const timer = setTimeout(() => this.releaseController(id), expiresAt - Date.now()).unref();
     this.control = { game, id, timer, expiresAt };
     this.changed();
@@ -2350,10 +2386,11 @@ export class Seat {
     const ws = this.ws;
     const interrupted = () => this.ws !== ws || this.game !== game || this.phase !== "online";
     const sent = this.submit(game, output, { controller, remember: choice });
+    const { remembering } = game;
+    if (!remember && remembering?.status !== "pending") game.remembering = null;
     const { shared } = sent;
     game.auto = { passes: 0, answers: [] };
     if (!shared) await this.until(() => sent.outcome || interrupted(), COMMAND_TIMEOUT_MS);
-    if (interrupted() || sent.outcome !== "accepted") this.cancelRemembering(sent);
     const elapsedMs = Date.now() - sent.at;
     if (controller) {
       const { prompt, outcome } = answerSummary(game, sent);
@@ -2363,7 +2400,11 @@ export class Seat {
     if (!interrupted() && (shared || sent.outcome === "accepted") && waitMs > elapsedMs)
       await this.until(() => game.prompt || game.over || interrupted(), waitMs - elapsedMs);
     const result = { ...answerSummary(game, sent), elapsedMs };
-    if (remember) result.remembered = sent.remembered === true;
+    if (remember)
+      Object.assign(result, {
+        remembered: remembering.status === "saved",
+        rememberStatus: remembering.status,
+      });
     const timing = {
       nativeAckMs: sent.outcome === "accepted" ? sent.acceptedAt - sent.at : null,
       waitMs: Math.round(performance.now() - waitStarted),

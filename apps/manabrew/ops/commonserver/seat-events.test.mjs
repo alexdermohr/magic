@@ -364,7 +364,7 @@ test("offers wait and answer as tools and only on the loopback address", async (
   } = await rpc("tools/list");
   const schemas = Object.fromEntries(tools.map(({ name, inputSchema }) => [name, inputSchema]));
   assert.equal(schemas.answer.properties.remember.type, "boolean");
-  assert.equal(schemas.answer.properties.waitSeconds.default, 2);
+  assert.equal(schemas.answer.properties.waitSeconds.default, 25);
   assert.deepEqual(schemas.remembered.required, ["game", "seat"]);
   assert.deepEqual(schemas.forget.required, ["game", "seat", "key"]);
   const tool = await rpc("tools/call", {
@@ -376,9 +376,14 @@ test("offers wait and answer as tools and only on the loopback address", async (
     command: "answer",
     prompt: "game-1",
     output: { type: "pass" },
-    waitMs: 2_000,
+    waitMs: 25_000,
     brief: false,
   });
+  const short = await rpc("tools/call", {
+    name: "answer",
+    arguments: { prompt: "game-1", answer: { type: "pass" }, waitSeconds: 2 },
+  });
+  assert.equal(JSON.parse(short.result.content[0].text).echoed.waitMs, 2_000);
   for (const extra of [{ remember: "true" }, { remember: true }, { waitSeconds: 26 }]) {
     assert.equal(
       (
@@ -791,6 +796,53 @@ async function seatProcess(
 }
 
 test(
+  "the default answer returns a decision that opens after a short pause without a wake",
+  { timeout: 20_000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "seat-pause-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const seat = await seatProcess(t, root, "Alice", 0);
+    const wakes = [];
+    const events = new SeatEvents({
+      socket: seat.socket,
+      store: join(root, "events.json"),
+      log: () => {},
+      post: async (url, headers, body) => {
+        const payload = JSON.parse(body);
+        if (payload.type !== "verification") wakes.push(payload.data.prompt);
+        return { status: 200, text: JSON.stringify({ challenge: payload.challenge }) };
+      },
+    });
+    t.after(() => events.stop());
+    const tool = async (name, args) => {
+      const { result } = await call(events, "tools/call", { name, arguments: args });
+      assert.equal(result.isError, false, JSON.stringify(result.content));
+      return JSON.parse(result.content[0].text);
+    };
+    const answerAndPause = async (prompt, waitSeconds) => {
+      const reply = tool("answer", {
+        prompt: `abcdef01-${prompt}`,
+        answer: { type: "decision", value: true },
+        ...(waitSeconds === undefined ? {} : { waitSeconds }),
+      });
+      await eventually(() => seat.sent.some(({ promptId }) => promptId === prompt));
+      const opened = new Promise((done) => setTimeout(() => done(seat.boolean(prompt + 1)), 3_000));
+      const { prompt: next } = await reply;
+      await opened;
+      return next?.id ?? null;
+    };
+    seat.boolean(1);
+    await tool("wait", { brief: true });
+    await subscribe(events);
+    void events.run();
+    assert.equal(await answerAndPause(1), "abcdef01-2");
+    assert.equal(await answerAndPause(2, 2), null);
+    assert.equal((await tool("wait", { brief: true })).prompt.id, "abcdef01-3");
+    assert.deepEqual(wakes, []);
+  },
+);
+
+test(
   "the flat seat release handles CLI, IPC and MCP remember and forget",
   { timeout: 12_000 },
   async (t) => {
@@ -856,7 +908,7 @@ test(
     assert.equal(result.answer.confirmedBy, "state");
     assert.equal(result.timing.waitMs, 0);
     assert.ok(result.timing.ipcMs >= result.timing.seatMs && result.timing.nativeAckMs >= 0);
-    assert.deepEqual(await tool("remembered", seat.scope), []);
+    assert.equal((await tool("remembered", seat.scope))[0].status, "pending");
     seat.boolean(2);
     await eventually(() => seat.sent.some(({ promptId }) => promptId === 2));
     const [{ key }] = await tool("remembered", seat.scope);
@@ -882,7 +934,9 @@ test(
     assert.equal(cliResult.answer.remembered, false);
     assert.equal(cliResult.answer.confirmedBy, "state");
     seat.prompt(4);
-    await eventually(async () => (await seat.command("remembered", game, player))[0]?.key === key);
+    await eventually(
+      async () => (await seat.command("remembered", game, player))[0]?.status === "saved",
+    );
     assert.deepEqual(await tool("forget", { ...seat.scope, key }), { forgotten: true });
     assert.deepEqual(await tool("remembered", seat.scope), []);
   },
