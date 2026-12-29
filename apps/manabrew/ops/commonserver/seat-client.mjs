@@ -17,10 +17,11 @@ import { pathToFileURL } from "node:url";
 
 const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
 
-  serve --name NAME [--url https://magic.commonthing.net] [--idle-exit MINUTES]
+  serve --name NAME [--player simulation] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
         [--relay ws://127.0.0.1:PORT --decks FILE]   hold the seat connection
   login FILE            read the access password (with --relay: the relay key) from FILE
-  status | rooms | decks | view | stop
+  status | rooms | decks | view | stop | timings
+  talk GAME SEAT [TEXT]                             read or send public room chat
   join ROOM [--password-file FILE]
   deck NAME | ready | unready | leave
   format Commander | start                           only for the longest-seated connected player
@@ -914,6 +915,136 @@ function unsignedToken(handle) {
   })}.`;
 }
 
+// The installed OpenAI transport does not prove a grant-only cutoff. Never
+// substitute its subscription fallback, a key from the environment, or Realtime.
+export function startPlayer(seat, { decide, converse, timeoutMs = 12000 } = {}) {
+  if (seat.player || seat.control || seat.name.toLowerCase() === "dot")
+    throw new SeatError("controllerBusy", "Use a separate API identity");
+  if (!decide || !/^ws:\/\/127\.0\.0\.1:\d+$/.test(seat.relay ?? ""))
+    throw new SeatError("grantUnavailable", "Only an isolated simulated model is available");
+  seat.setMode("auto");
+  const live = (game) => seat.atTable(game) && seat.room.hosted && seat.room.engine === "Forge";
+  const scope = (game) => ({ game: game.id, seat: game.slot });
+  let active, speaking;
+  function update() {
+    const game = seat.game;
+    if (speaking && (!live(speaking.game) || seat.ws !== speaking.ws)) speaking.abort.abort();
+    if (active) {
+      if (!active.current()) active.abort.abort();
+      return;
+    }
+    if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) return;
+    if (game.sent?.promptId === game.prompt.promptId && game.retryFor === game.prompt.promptId) {
+      game.sample.failed = true;
+      return;
+    }
+    game.retryFor = game.sent?.promptId === game.prompt.promptId ? game.prompt.promptId : null;
+    const { opening, prompt, sample } = game;
+    const original = JSON.stringify(prompt);
+    const ws = seat.ws;
+    const abort = new AbortController();
+    const current = () =>
+      live(game) &&
+      seat.ws === ws &&
+      game.opening === opening &&
+      game.prompt?.promptId === prompt.promptId &&
+      JSON.stringify(game.prompt) === original;
+    active = { current, abort };
+    game.attempted = opening;
+    sample.mode = "simulation";
+    function readback() {
+      if (!current()) return;
+      sample.failed = true;
+      if (game.resyncFor === prompt.promptId) return;
+      game.resyncFor = prompt.promptId;
+      game.prompt = null;
+      try {
+        seat.send({ type: "RequestResync" });
+      } catch {
+        /* reconnect owns recovery */
+      }
+    }
+    const timer = setTimeout(() => {
+      abort.abort();
+      readback();
+    }, timeoutMs);
+    // Keep ownership until even a slow cancellation settles. No concurrent retries.
+    void (async () => {
+      try {
+        const { hand, view, prompt: choice } = seat.context(scope(game), false);
+        const request = { ...scope(game), hand, view, prompt: choice };
+        sample.modelStart = Date.now();
+        const result = await decide(structuredClone(request), abort.signal);
+        sample.modelEnd = Date.now();
+        if (!current() || abort.signal.aborted) return;
+        if (result?.prompt !== choice.id || !isObject(result.answer))
+          throw new SeatError("invalidAnswer", "Mismatched model reply");
+        const sent = seat.submit(game, result.answer, { controller: player });
+        if (!sent.shared) {
+          const check = () => sent.outcome || !live(game) || seat.ws !== ws;
+          const ok = await seat.until(check, COMMAND_TIMEOUT_MS);
+          if (!ok && game.sent === sent && !game.prompt) seat.send({ type: "RequestResync" });
+        }
+        game.auto = { passes: 0, answers: [] };
+      } catch {
+        sample.failed = true;
+      } finally {
+        clearTimeout(timer);
+        active = null;
+        readback();
+        queueMicrotask(update);
+      }
+    })();
+  }
+  function speak(game, line) {
+    if (!converse || !live(game) || speaking || Date.now() - (game.commentAt ?? 0) < 4000) return;
+    game.commentAt = Date.now();
+    const ws = seat.ws;
+    const abort = new AbortController();
+    speaking = { game, ws, abort };
+    const timer = setTimeout(() => abort.abort(), 5000);
+    // No cards, prompt, journal, callbacks, or credentials cross this boundary.
+    const { turn, step, players } = game.view;
+    const publicInfo = {
+      name: seat.name,
+      line,
+      turn,
+      step,
+      players: players.map(({ name, life }) => ({ name, life })),
+      messages: game.chat?.slice(-6) ?? [],
+    };
+    setImmediate(async () => {
+      try {
+        if (abort.signal.aborted) return;
+        const text = await converse(structuredClone(publicInfo), abort.signal);
+        if (text && !abort.signal.aborted && live(game) && ws === seat.ws)
+          seat.talk({ ...scope(game), text });
+      } catch {
+        /* optional conversation */
+      } finally {
+        clearTimeout(timer);
+        speaking = null;
+      }
+    });
+  }
+  const player = {
+    update,
+    hear(game, line) {
+      if (game.view && line.text.toLowerCase().startsWith("@" + seat.name.toLowerCase() + " "))
+        speak(game, line);
+    },
+    turn(game) {
+      const turn = game.view?.turn;
+      if (turn > 0 && turn % 5 === 0 && game.commentTurn !== turn && live(game)) {
+        game.commentTurn = turn;
+        speak(game, null);
+      }
+    },
+  };
+  seat.player = player;
+  update();
+}
+
 export class Seat {
   constructor({ name, url, relay, decksFile, identity, saveIdentity, log }) {
     Object.assign(this, { name, relay, decksFile, identity, saveIdentity, log });
@@ -935,9 +1066,11 @@ export class Seat {
     this.control = null;
     this.heldMs = 0;
     this.stranded = null;
+    this.samples = [];
   }
 
   changed() {
+    this.player?.update();
     for (const wake of this.waiters) wake();
   }
 
@@ -1058,7 +1191,7 @@ export class Seat {
           if (message.type === "AuthResult") {
             clearTimeout(timer);
             done(message);
-          } else this.receive(message);
+          } else this.receive(message, this.lastMessageAt);
         });
         ws.addEventListener("close", () => {
           clearTimeout(timer);
@@ -1184,8 +1317,82 @@ export class Seat {
     }
   }
 
-  receive(message) {
+  // Talk never owns a prompt. Only project authenticated Room events, never the game context.
+  atTable(game = this.game) {
+    return Boolean(
+      game &&
+      game === this.game &&
+      !game.over &&
+      this.phase === "online" &&
+      this.room?.room_id === game.roomId &&
+      this.room.status === "InGame" &&
+      this.sitsIn(this.room) &&
+      this.ws?.readyState === WebSocket.OPEN,
+    );
+  }
+
+  roomMessage(message) {
+    const game = this.game;
+    if (
+      !this.atTable(game) ||
+      message.scope !== "Room" ||
+      message.room_id !== game.roomId ||
+      !this.room.players.some((p) => p.username === message.from) ||
+      typeof message.text !== "string" ||
+      message.text.length > 1000 ||
+      !Number.isSafeInteger(message.sent_at_ms)
+    )
+      return;
+    const line = { from: message.from, text: message.text, at: message.sent_at_ms };
+    const lines = (game.chat ??= []);
+    if (lines.some((x) => x.from === line.from && x.at === line.at)) return;
+    lines.push(line);
+    if (lines.length > 32) lines.shift();
+    game.lastTalk = Date.now();
+    if (line.from !== this.name) this.player?.hear(game, line);
+    else game.chatError = undefined;
+  }
+
+  talk(input) {
+    const game = this.scopedGame(input);
+    if (!this.atTable(game)) throw new SeatError("staleScope", "No live table");
+    if (input.text !== undefined) {
+      const text = typeof input.text === "string" ? input.text.trim() : "";
+      if (!text || [...text].length > 500 || /[\x00-\x1f\x7f]/u.test(text))
+        throw new SeatError("invalidChat", "Expected one line of 1–500 characters");
+      this.send({ type: "SendChat", scope: "Room", text });
+      return { queued: true }; // only a received echo establishes delivery
+    }
+    return { game: game.id, seat: game.slot, messages: game.chat ?? [], error: game.chatError };
+  }
+
+  timings() {
+    const groups = {};
+    for (const row of this.samples) {
+      if (!row.accepted || row.retracted || row.mode === "auto") continue;
+      const key = row.mode + (row.talk ? "+chat" : "+quiet");
+      (groups[key] ??= []).push(row.accepted - row.received);
+    }
+    const summary = {};
+    for (const [key, values] of Object.entries(groups)) {
+      values.sort((a, b) => a - b);
+      const n = values.length;
+      summary[key] = {
+        n,
+        median: (values[(n - 1) >> 1] + values[n >> 1]) / 2,
+        p95: values[Math.ceil(0.95 * n) - 1],
+        max: values.at(-1),
+        over10s: values.filter((ms) => ms > 10000).length,
+      };
+    }
+    return { summary, samples: this.samples };
+  }
+
+  receive(message, received = Date.now()) {
     switch (message.type) {
+      case "ChatMessage":
+        this.roomMessage(message);
+        return;
       case "RoomList": {
         this.rooms = message.rooms;
         // Only connect may commit the seat once the socket is verified.
@@ -1220,7 +1427,7 @@ export class Seat {
         this.send({ type: "ListRooms" });
         break;
       case "StateUpdate":
-        this.engineMessage(message.state);
+        this.engineMessage(message.state, received);
         break;
       case "SessionTakenOver":
         clearInterval(this.keepalive);
@@ -1230,6 +1437,10 @@ export class Seat {
         this.setPhase("failed", "another connection took over this seat");
         break;
       case "Error":
+        if (["chat_rate_limited", "invalid_chat_message"].includes(message.code)) {
+          if (this.game) this.game.chatError = message.code;
+          return;
+        }
         this.relayError = { code: message.code, message: message.message };
         break;
       default:
@@ -1246,8 +1457,10 @@ export class Seat {
     this.game.over = over;
     this.game.prompt = null;
     this.releaseController(this.control?.id);
-    if (this.game.sent && !this.game.sent.outcome)
-      Object.assign(this.game.sent, { outcome: "accepted", confirmedBy: "gameOver" });
+    if (this.game.sent && !this.game.sent.outcome) {
+      this.confirm(this.game, "gameOver");
+      if (over !== "finished" && this.game.sent.sample) this.game.sent.sample.retracted = true;
+    }
   }
 
   gameStarted(message) {
@@ -1273,7 +1486,7 @@ export class Seat {
     this.releaseController(this.control?.id);
   }
 
-  engineMessage(state) {
+  engineMessage(state, received) {
     const game = this.game;
     if (!game || !["state", "prompt", "error", "fatal"].includes(state?.kind)) return;
     if (state.kind === "fatal") {
@@ -1288,7 +1501,7 @@ export class Seat {
     }
     if (state.kind !== "prompt") game.echo = null;
     if (state.kind === "state") this.stateArrived(game, state.state.gameView);
-    else if (state.kind === "prompt") this.promptArrived(game, state.prompt);
+    else if (state.kind === "prompt") this.promptArrived(game, state.prompt, received);
     else this.errorArrived(game, state.error);
   }
 
@@ -1298,11 +1511,12 @@ export class Seat {
     if (text === game.viewText) return;
     game.view = view;
     game.viewText = text;
+    if (!view.gameOver) this.player?.turn(game);
     this.confirm(game, "state");
     if (view.gameOver && !game.over) this.endGame("finished");
   }
 
-  promptArrived(game, prompt) {
+  promptArrived(game, prompt, received = Date.now()) {
     if (game.over) return;
     if (prompt.input.type === "gameOver") {
       if (!game.over) this.endGame("finished");
@@ -1318,8 +1532,11 @@ export class Seat {
     const { sent, echo } = game;
     game.echo = null;
     if (echo === prompt.promptId) return;
-    const open = game.prompt?.promptId === prompt.promptId;
+    const open =
+      game.prompt?.promptId === prompt.promptId &&
+      (!this.player || JSON.stringify(game.prompt) === JSON.stringify(prompt));
     if (sent?.promptId === prompt.promptId) {
+      if (sent.sample) sent.sample.retracted = true;
       // The node repeats only prompts it holds no answer for. It sends the state first, which can
       // have confirmed a lost answer by mistake.
       if (sent.outcome !== "rejected")
@@ -1332,11 +1549,25 @@ export class Seat {
     }
     if (game.handoff?.promptId !== prompt.promptId) game.handoff = null;
     game.prompt = prompt;
-    if (!open) game.opening = (game.opening ?? 0) + 1;
+    if (!open) {
+      game.opening = (game.opening ?? 0) + 1;
+      game.sample = {
+        game: game.id,
+        seat: game.slot,
+        prompt: promptKey(game),
+        opening: game.opening,
+        received,
+        talk: received - (game.lastTalk ?? 0) < 15000,
+        mode: "operator",
+      };
+      this.samples.push(game.sample);
+      if (this.samples.length > 2048) this.samples.shift();
+    }
     this.answerTrivial();
   }
 
   setMode(mode) {
+    if (this.player) throw new SeatError("controllerBusy", "API player owns this seat");
     if (!["full", "auto"].includes(mode)) throw new SeatError("usage", "mode is full or auto");
     this.identity.mode = mode;
     this.saveIdentity(this.identity);
@@ -1388,6 +1619,10 @@ export class Seat {
   }
 
   submit(game, output, { auto, controller } = {}) {
+    if (this.player && (!this.atTable(game) || !this.room.hosted || this.room.engine !== "Forge"))
+      throw new SeatError("staleScope", "No live hosted table");
+    if (this.player && !auto && controller !== this.player)
+      throw new SeatError("controllerBusy", "API player owns this seat");
     if (this.control && (auto || controller !== this.control.id))
       throw new SeatError("controllerBusy", "Realtime controls this seat");
     const { promptId, input } = game.prompt;
@@ -1399,6 +1634,12 @@ export class Seat {
     const shared = input.type === "diceRolled";
     const sent = { promptId, at: Date.now(), shared, input: JSON.stringify(input), outcome: null };
     if (auto) sent.auto = auto;
+    if (game.sample) {
+      sent.sample = game.sample;
+      sent.sample.sent = sent.at;
+      if (auto) sent.sample.mode = "auto";
+      if (this.control) sent.sample.mode = "realtime";
+    }
     game.sent = sent;
     game.prompt = null;
     game.error = null;
@@ -1420,14 +1661,17 @@ export class Seat {
       }
     } else if (!named && (error?.promptId != null || sent.outcome)) return;
     const wasCleared = named && sent.outcome && sent.outcome !== "rejected";
+    if (sent.sample) sent.sample.retracted = true;
     Object.assign(sent, { outcome: "rejected", error: game.error });
     // Voice has cleared an accepted prompt. The refusal must hand it back to Dot.
     if (wasCleared && this.control?.game === game) this.releaseController(this.control.id);
   }
 
   confirm(game, confirmedBy) {
-    if (game.sent && !game.sent.outcome)
+    if (game.sent && !game.sent.outcome) {
       Object.assign(game.sent, { outcome: "accepted", confirmedBy });
+      if (game.sent.sample) Object.assign(game.sent.sample, { accepted: Date.now(), confirmedBy });
+    }
   }
 
   status() {
@@ -1436,6 +1680,10 @@ export class Seat {
       name: this.name,
       phase: this.phase,
       mode: this.identity.mode,
+      ...(this.player && this.game?.sample?.failed && this.game.prompt
+        ? { needsReadback: true }
+        : {}),
+      ...(this.player ? { player: "API (simulation)" } : {}),
       ...(this.reason ? { reason: this.reason } : {}),
       ...(this.misdelivered ? { misdelivered: this.misdelivered } : {}),
       room: room && roomSummary(room),
@@ -1472,7 +1720,8 @@ export class Seat {
       COMMAND_TIMEOUT_MS,
     );
     if (this.relayError) throw new SeatError(this.relayError.code, this.relayError.message);
-    if (interrupted() || !done || !check()) throw new SeatError("unconfirmed", `The relay did not confirm ${label}`);
+    if (interrupted() || !done || !check())
+      throw new SeatError("unconfirmed", `The relay did not confirm ${label}`);
   }
 
   me() {
@@ -1505,7 +1754,7 @@ export class Seat {
     return game;
   }
 
-  context(input) {
+  context(input, includeJournal = true) {
     const game = this.scopedGame(input);
     const { view } = game;
     const live = this.phase === "online" && !game.over;
@@ -1527,7 +1776,7 @@ export class Seat {
       view: view ? compactView(view, game.slot, true, faceDown) : null,
       hand,
       prompt: live && game.prompt ? compactPrompt(game, faceDown) : null,
-      journal: journalPage(game, input.cursor, input.limit),
+      ...(includeJournal ? { journal: journalPage(game, input.cursor, input.limit) } : {}),
     };
   }
 
@@ -1542,6 +1791,7 @@ export class Seat {
   }
 
   availableController(input) {
+    if (this.player) throw new SeatError("controllerBusy", "API player owns this seat");
     const game = this.scopedGame(input);
     if (this.phase !== "online" || game.over || !this.unrankedHostedGame(game))
       throw new SeatError(
@@ -1871,6 +2121,7 @@ export class Seat {
         prompt &&
         (stranded || this.phase === "online") &&
         !this.control &&
+        !this.player &&
         from < Infinity &&
         !this.callers.size
       ) {
@@ -1960,6 +2211,8 @@ function rankedSummary({ enabled, blocked }) {
 }
 
 const COMMANDS = {
+  timings: (seat) => seat.timings(),
+  talk: (seat, input) => seat.talk(input),
   status: (seat) => seat.status(),
   login: async (seat, { secret }) => {
     if (typeof secret !== "string" || !secret) throw new SeatError("noSecret", "Empty secret");
@@ -2123,6 +2376,30 @@ async function serve(paths, options) {
     saveIdentity: (value) => saveIdentity(paths.identity, value),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
   });
+  if (options.player === "simulation") {
+    // Loopback fixture only. Do not invent actions for prompts without a fixture answer.
+    startPlayer(seat, {
+      decide({ prompt }) {
+        const { id, input } = prompt;
+        if (input.type === "chooseAction") return { prompt: id, answer: { type: "pass" } };
+        if (input.type === "mulligan")
+          return { prompt: id, answer: { type: "mulliganDecision", keep: true } };
+        if (input.type === "chooseStartingPlayer")
+          return {
+            prompt: id,
+            answer: { type: "chooseStartingPlayerDecision", playerId: input.playerIds[0] },
+          };
+        throw new SeatError("noFixture", "Unsupported simulated prompt");
+      },
+      converse({ line, turn, players }) {
+        if (line) return "@" + line.from + " Wir sind in Zug " + turn + ".";
+        const alive = players.filter((p) => p.life > 0);
+        return alive.length
+          ? "Zug " + turn + ": Noch " + alive.length + " Spieler mit Lebenspunkten."
+          : null;
+      },
+    });
+  }
   const server = createServer({ allowHalfOpen: true }, (socket) => {
     let text = "";
     let handled = false;
@@ -2149,7 +2426,10 @@ async function serve(paths, options) {
           throw new SeatError("unknownCommand", "Unknown command");
         if (command === "wait" || (command === "answer" && !payload.controller))
           seat.callers.add(caller);
-        if (command !== "unattended" && command !== "context" && !command.startsWith("controller"))
+        if (
+          !["unattended", "context", "talk", "timings"].includes(command) &&
+          !command.startsWith("controller")
+        )
           seat.commandAt = Date.now();
         const result = stop ? "stopped" : await COMMANDS[command](seat, payload, caller);
         reply = { ok: true, result };
@@ -2210,6 +2490,8 @@ function commandPayload(command, words, options) {
   };
   const { brief = false, change = false } = options;
   switch (command) {
+    case "talk":
+      return { game: need(first, "game"), seat: need(second, "seat"), text: words[2] };
     case "login":
       return { secret: readSecret(need(first, "a file")) };
     case "join": {
@@ -2262,6 +2544,15 @@ async function main() {
   const { options, words } = parseArguments(process.argv.slice(2));
   const [command, ...rest] = words;
   if (!command || command === "help") return process.stderr.write(`${USAGE}\n`);
+  if (
+    command === "serve" &&
+    options.player !== undefined &&
+    (options.player !== "simulation" ||
+      !options.state ||
+      options.name !== "Ada" ||
+      !/^ws:\/\/127\.0\.0\.1:\d+$/.test(options.relay ?? ""))
+  )
+    throw new SeatError("grantUnavailable", "No proven grant-only API route");
   const paths = stateDirectory(
     resolve(options.state ?? join(homedir(), ".local", "state", "manabrew-seat")),
   );

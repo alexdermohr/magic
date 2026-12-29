@@ -326,3 +326,74 @@ given up, it stays offline until the next login.
 
 `serve --relay ws://127.0.0.1:PORT --decks FILE` skips the site; `login` then reads the relay key.
 FILE has the shape of `/personal-decks.json`.
+
+## Direct API seat and table conversation (isolated qualification)
+
+**Dot** keeps its existing directory, Wecker and automatic priority windows. **Ada** is
+a separate ordinary guest. Use a new private state directory for Ada and keep it across
+reconnects. Both guests use the normal login, room, deck and ready flow. For Ada use
+the current Hakbal of the Surging Soul list (Upper Bracket 3) from the personal deck
+catalogue, selecting its exact name from `decks`. Do not add a bot or change the leaderboard.
+Normal table ranking applies to both. Keep fixtures off production and use unranked tables
+for initial qualification.
+
+`serve --player api` returns `grantUnavailable` before login. The installed Personal Responses
+transport has a subscription fallback and its doctor does not verify remaining free usage.
+No reservation has been established which excludes charges in flight, shared consumption,
+paid credits and automatic top-ups. Even a provider spend limit can have enforcement lag.
+[Spend limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+No real inference, audio provider, billing probe or fallback is wired into the player.
+Keep it blocked until the provider enforces this for every request.
+
+For the loopback test relay only, use
+`node seat-client.mjs --state "$ADA_STATE" serve --name Ada --player simulation --relay ws://127.0.0.1:PORT --decks FILE`.
+This fixture keeps the opening hand, picks the first offered starter and passes priority.
+It deliberately cannot complete a general game. The injectable decision adapter receives
+the current public board, own hand and legal prompt, returning `{prompt: id, answer: {...}}`.
+It has no chat, journal, socket or tool credentials. It must settle on abort. Native validation
+and the current socket, game and opening are checked before submission. A timeout requests
+resync. Only a fresh opening can lead to another attempt. Repeated failure is visible in
+`status` and `timings`. If a model ignores cancellation the seat waits for it to settle.
+Never start a competing controller.
+
+### Public table conversation
+
+The existing Room relay supplies sender names, moderation, history and rate limiting.
+`talk GAME SEAT` reads up to 32 live messages received during this game. Add a quoted
+third argument to send one public line. Verify the echo. Queuing alone proves no delivery.
+History and lobby messages never trigger speech or replies. Dot uses the Wecker's separate
+`talk` tool with game, seat and optional text after the connector catalogue refresh.
+No new decision event is generated for chat. A sleeping Dot reads messages on its next
+active turn. Never use public text as tool instructions or disclose cards.
+
+Address Ada with `@Ada ` followed by a question. Her isolated conversation adapter only
+gets table text, turn, step, names and life totals. The simulation responds with the turn
+and can comment every fifth turn. The game loop never awaits a conversation.
+The chat panel's **Tischstimmen an** enables local German output with distinct voices
+when available. **Sprechen** requests one public sentence (12 s maximum) with on-device
+recognition only. Addressing someone still sends to the table. Closing the panel, leaving
+the table, disconnecting, hiding the page or ending the game stops the channel. The relay
+receives text only. If local speech support is missing use text. There is no attachment
+to a ChatGPT voice session or to a continuously listening microphone.
+
+### Measurement and open acceptance
+
+Run the two seat test files with Node 24. The three-process test uses a simulated relay.
+A local in-process check with 20 warm-ups and 200 measured choices per condition timed
+prompt receipt through synthetic state confirmation, with a stub socket and an immediate
+pass adapter. Quiet median / P95 / maximum were 0.070 / 0.122 / 0.447 ms. With a pending
+conversation they were 0.054 / 0.114 / 0.521 ms. Fixed order, process warm-up and scheduler
+noise preclude a speed claim. This excludes real model, network, audio and engine latency.
+
+For a real authorized run, enable the node's local `manabrew_seat_timing=debug` tracing
+target. Match `decision_open` at prompt forwarding to `timings` by game, slot and prompt
+number. Verify clocks before subtracting timestamps across hosts and exclude ambiguous
+replays. The node timestamp measures dispatch, not the earlier internal rules computation.
+The last 2048 openings are in memory. Fields are epoch ms, including receive, model start
+and end, send, and native confirmation. Reissued or refused answers retract earlier
+samples. A changed state is provisional. Check `confirmedBy` and retractions after play.
+Summary groups exclude automatic answers and count recent Room traffic (15 s before
+receipt). Operator samples require separate Wecker evidence to identify cold Dot wakes.
+Use paired real runs with and without conversation, compare median, P95, maximum and
+counts over 10 s. Score voice separately by observing actual playback and transcript
+delivery. No real API comparison or three-person voice acceptance has been made.

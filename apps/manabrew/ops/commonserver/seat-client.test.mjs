@@ -16,7 +16,7 @@ import { createServer, get } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Seat, passTo, promptAction, relayKey } from "./seat-client.mjs";
+import { Seat, startPlayer, passTo, promptAction, relayKey } from "./seat-client.mjs";
 import { SeatVoice } from "./seat-voice.mjs";
 
 // The file as Commonserver serves it: the source comment, then one assignment per setting.
@@ -1657,4 +1657,296 @@ test("closing voice preserves a listener that replaced its socket path", async (
   await new Promise((done) => original.close(done));
   assert.equal(lstatSync(path).ino, ino);
   assert.equal(await voiceStatus(path), 204);
+});
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const play = { type: "chooseAction", actions: [CAST] };
+const choose = ({ prompt }) => ({ prompt: prompt.id, answer: { type: "act", actionId: "cast" } });
+const scope = { game: "game", seat: "player-0" };
+
+function api(options = {}) {
+  const { seat, engine, prompt, refuse } = table("full");
+  seat.name = seat.identity.name = "Ada";
+  seat.setRoom({
+    room_id: "room",
+    status: "InGame",
+    engine: "Forge",
+    hosted: true,
+    ranked: { enabled: true },
+    players: ["Ada", "Dot", "Alex"].map((username) => ({ username, connected: true })),
+  });
+  const wire = [];
+  seat.ws.send = (data) => wire.push(JSON.parse(data));
+  startPlayer(seat, { decide: choose, ...options });
+  const accept = (n) =>
+    engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn: n } } });
+  return { seat, wire, engine, prompt, refuse, accept };
+}
+
+test("API seat: no provider, shared identity, second decision owner or fabricated prompt", async () => {
+  const { seat: dot } = table("auto");
+  assert.throws(() => startPlayer(dot, { decide: choose }), { code: "controllerBusy" });
+  dot.name = "Ada";
+  assert.throws(() => startPlayer(dot), { code: "grantUnavailable" });
+  dot.relay = "wss://example.test";
+  assert.throws(() => startPlayer(dot, { decide: choose }), { code: "grantUnavailable" });
+  const { seat, wire, prompt, accept } = api();
+  assert.throws(() => startPlayer(seat, { decide: choose }), { code: "controllerBusy" });
+  assert.throws(() => seat.claimController(scope), { code: "controllerBusy" });
+  prompt(1, play, "player-2");
+  prompt(2, { type: "chooseAction", actions: [MANA] });
+  assert.equal(wire[0].state.action.output.type, "pass");
+  prompt(3, play);
+  prompt(3, play);
+  await assert.rejects(seat.answer({ prompt: "game-3", output: { type: "pass" } }), {
+    code: "controllerBusy",
+  });
+  await tick();
+  assert.deepEqual(
+    wire.map((m) => m.state.promptId),
+    [2, 3],
+  );
+  accept(4);
+  await tick();
+  assert.equal(seat.timings().summary["simulation+quiet"].n, 1);
+  assert.equal(seat.room.ranked.enabled, true);
+});
+
+test("API seat: reject invalid output, resync, consume only a fresh native opening", async () => {
+  let n = 0;
+  const { wire, prompt, seat, accept } = api({
+    decide: (context) =>
+      ++n === 1
+        ? { prompt: context.prompt.id, answer: { type: "act", actionId: "not-offered" } }
+        : choose(context),
+  });
+  prompt(1, play);
+  await tick();
+  assert.deepEqual(wire, [{ type: "RequestResync" }]);
+  seat.changed();
+  assert.equal(n, 1);
+  prompt(1, play);
+  await tick();
+  accept(4);
+  await tick();
+  assert.equal(wire[1].state.action.output.actionId, "cast");
+  assert.equal(n, 2);
+  assert.equal(wire.length, 2);
+});
+
+test("API seat: late completion after reconnect cannot race a fresh decision", async () => {
+  let count = 0;
+  const gate = Promise.withResolvers();
+  const { seat, wire, prompt, accept } = api({
+    decide: async (context) => {
+      if (++count === 1) await gate.promise;
+      return choose(context);
+    },
+  });
+  prompt(7, play);
+  seat.setPhase("reconnecting");
+  seat.game.prompt = null;
+  seat.ws = { ...seat.ws };
+  seat.setPhase("online");
+  prompt(7, play);
+  assert.equal(count, 1);
+  gate.resolve();
+  await tick();
+  assert.equal(count, 2);
+  assert.equal(wire.length, 1);
+  accept(4);
+  await tick();
+  prompt(7, play); // native notDelivered after a provisional state confirmation
+  await tick();
+  assert.equal(wire.length, 2);
+  accept(6);
+  await tick();
+  assert.equal(seat.timings().summary["simulation+quiet"].n, 1);
+});
+
+test("API seat: model timeout causes readback, not a late answer", async () => {
+  const { prompt, wire } = api({
+    timeoutMs: 5,
+    decide: async (ctx, signal) => {
+      await once(signal, "abort");
+      return choose(ctx);
+    },
+  });
+  prompt(4, play);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(wire, [{ type: "RequestResync" }]);
+});
+
+test("Room chat, private context and stalled speech cannot cross or delay the seat", async () => {
+  const hold = Promise.withResolvers();
+  let dialog, decision;
+  const { seat, wire, prompt, engine, accept } = api({
+    decide: (ctx) => {
+      decision = ctx;
+      return choose(ctx);
+    },
+    converse: async (ctx) => {
+      dialog = ctx;
+      await hold.promise;
+      return "Hallo!";
+    },
+  });
+  const zone = (id, name) => ({
+    zone: "hand",
+    ownerId: id,
+    count: 1,
+    cards: [{ id, identity: { name }, visibility: "visible" }],
+  });
+  engine({
+    kind: "state",
+    forPlayer: "player-0",
+    state: { gameView: { ...VIEW, zones: [zone("player-0", "OWN"), zone("player-1", "OTHER")] } },
+  });
+  const line = {
+    type: "ChatMessage",
+    scope: "Room",
+    from: "Alex",
+    room_id: "room",
+    text: "@Ada Hallo",
+    sent_at_ms: 30,
+  };
+  for (const other of [
+    { scope: "Lobby" },
+    { room_id: "other" },
+    { from: "Ghost" },
+    { type: "ChatHistory" },
+  ])
+    seat.receive({ ...line, ...other });
+  assert.deepEqual(seat.talk(scope).messages, []);
+  assert.throws(() => seat.talk({ ...scope, seat: "player-1", text: "hi" }), {
+    code: "staleScope",
+  });
+  seat.receive(line);
+  seat.receive(line);
+  seat.receive({ ...line, from: "Dot", text: "Guten Tag" });
+  prompt(8, play);
+  await tick();
+  assert.equal(wire[0].state.promptId, 8);
+  assert.match(JSON.stringify(decision), /OWN/);
+  assert.doesNotMatch(JSON.stringify(decision), /OTHER|Hallo/);
+  assert.doesNotMatch(JSON.stringify(dialog), /OWN|OTHER|cast/);
+  assert.deepEqual(
+    seat.talk(scope).messages.map((l) => l.from),
+    ["Alex", "Dot"],
+  );
+  accept(4);
+  await tick();
+  assert.equal(seat.timings().summary["simulation+chat"].n, 1);
+  seat.endGame("finished");
+  hold.resolve();
+  await tick();
+  assert.equal(wire.length, 1);
+  assert.throws(() => seat.talk({ ...scope, text: "no" }), { code: "staleScope" });
+});
+
+test("Public chat distinguishes a queued send from delivery and keeps play errors separate", async () => {
+  const { wire, seat } = api({ converse: async () => "Hallo, Alex!" });
+  const msg = {
+    type: "ChatMessage",
+    scope: "Room",
+    from: "Alex",
+    room_id: "room",
+    text: "@Ada Hallo",
+    sent_at_ms: 11,
+  };
+  seat.receive(msg);
+  await tick();
+  assert.deepEqual(wire, [{ type: "SendChat", scope: "Room", text: "Hallo, Alex!" }]);
+  assert.equal(seat.talk(scope).messages.length, 1);
+  seat.receive({ ...msg, from: "Ada", text: wire[0].text, sent_at_ms: 12 });
+  assert.equal(seat.talk(scope).messages.length, 2);
+  seat.receive({ type: "Error", code: "chat_rate_limited" });
+  assert.equal(seat.relayError, null);
+  assert.equal(seat.talk(scope).error, "chat_rate_limited");
+});
+
+test("table speech requires local voices, a gesture per sentence and an active game", async (t) => {
+  const { localTableVoice } = await import("../../src/components/game/panels/tableVoice.ts");
+  const spoken = [],
+    sent = [],
+    sessions = [],
+    status = [];
+  class Recorder {
+    get processLocally() {
+      return this.local;
+    }
+    set processLocally(value) {
+      this.local = value;
+    }
+    start() {
+      assert.equal(this.processLocally, true);
+      sessions.push(this);
+    }
+    abort() {
+      this.closed = true;
+    }
+    result(text) {
+      this.onresult({ results: [{ 0: { transcript: text }, isFinal: true }] });
+    }
+  }
+  globalThis.window = {
+    speechSynthesis: {
+      getVoices: () =>
+        [false, true, true].map((localService, index) => ({ lang: "de-DE", localService, index })),
+      speak: (utterance) => spoken.push(utterance),
+      cancel: () => {},
+    },
+    SpeechRecognition: class {
+      start() {
+        assert.fail("remote microphone fallback");
+      }
+    },
+  };
+  globalThis.SpeechSynthesisUtterance = class {
+    constructor(text) {
+      this.text = text;
+    }
+  };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.SpeechSynthesisUtterance;
+  });
+  let live = true;
+  const open = () =>
+    localTableVoice(
+      () => live,
+      (text) => sent.push(text),
+      (text) => status.push(text),
+    );
+  open().listen("");
+  assert.match(status[0], /fehlt/);
+  window.SpeechRecognition = Recorder;
+  const voice = open();
+  voice.say("Dot", "Hallo!");
+  voice.say("Ada", "Guten Tag!");
+  assert.equal(spoken.length, 1);
+  spoken[0].onend();
+  assert.deepEqual(
+    spoken.map((u) => u.voice.index),
+    [1, 2],
+  );
+  spoken[1].onend();
+  assert.equal(sessions.length, 0);
+  voice.listen("Dot");
+  voice.say("Ada", "Bist du noch da?");
+  assert.equal(spoken.length, 2);
+  sessions[0].result("Ja");
+  sessions[0].result("Doppel");
+  assert.deepEqual(sent, ["@Dot Ja"]);
+  assert.equal(spoken.length, 3);
+  assert.equal(sessions[0].closed, true);
+  spoken[2].onend();
+  voice.listen("");
+  live = false;
+  voice.close();
+  sessions[1].result("Spät");
+  voice.say("Dot", "Zu spät");
+  assert.equal(sessions[1].closed, true);
+  assert.equal(spoken.length, 3);
+  assert.equal(sent.length, 1);
 });
