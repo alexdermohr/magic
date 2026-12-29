@@ -76,6 +76,7 @@ public final class ManaBrewInteractiveControllerTest {
         run("glarbPlaysLandFromTopOfLibrary", ManaBrewInteractiveControllerTest::glarbPlaysLandFromTopOfLibrary, failures);
         run("announcedXCountsImprovise", ManaBrewInteractiveControllerTest::announcedXCountsImprovise, failures);
         run("flavorNamedCommanderIsFoundInTheDeck", ManaBrewInteractiveControllerTest::flavorNamedCommanderIsFoundInTheDeck, failures);
+        run("faceDownRevealWaitsOnlyForPlayersInTheGame", ManaBrewInteractiveControllerTest::faceDownRevealWaitsOnlyForPlayersInTheGame, failures);
 
         run("hybridManaPayments", ManaBrewInteractiveControllerTest::hybridManaPayments, failures);
         run("coloredXPaymentProbePreservesDistinctColors", ManaBrewInteractiveControllerTest::coloredXPaymentProbePreservesDistinctColors, failures);
@@ -351,6 +352,30 @@ public final class ManaBrewInteractiveControllerTest {
         }
     }
 
+    private static void faceDownRevealWaitsOnlyForPlayersInTheGame() {
+        final Fixture f = new Fixture(4);
+        final List<Player> others = new ArrayList<>(f.game.getPlayers());
+        others.remove(f.p);
+        for (final Player other : others) {
+            f.add("Grizzly Bears", other, ZoneType.Battlefield).turnFaceDown(true);
+        }
+        f.bridge.answers.add(input -> {
+            assertEquals("revealCards", input.get("type").getAsString(), "prompt while in the game");
+            return "{\"type\":\"revealCards\",\"output\":{\"type\":\"revealCardsAcknowledged\"}}";
+        });
+        others.get(0).concede();
+        f.game.getAction().checkGameOverCondition();
+        assertEquals(1, f.bridge.prompts.size(), "reveals while in the game");
+
+        f.p.concede();
+        f.game.getAction().checkGameOverCondition();
+        others.get(1).concede();
+        f.game.getAction().checkGameOverCondition();
+        assertEquals(1, f.bridge.prompts.size(), "reveals after leaving the game");
+        assertTrue(f.game.isGameOver(), "game did not end");
+        assertTrue(others.get(2).getOutcome().hasWon(), "last player did not win");
+    }
+
     private static void assertTrue(final boolean condition, final String message) {
         if (!condition) {
             throw new AssertionError(message);
@@ -393,10 +418,15 @@ public final class ManaBrewInteractiveControllerTest {
         final ManaBrewInteractiveSession session;
 
         Fixture() {
+            this(2);
+        }
+
+        Fixture(final int playerCount) {
             final List<RegisteredPlayer> players = new ArrayList<>();
             final Deck deck = new Deck();
-            players.add(new RegisteredPlayer(deck).setPlayer(new LobbyPlayerAi("p1", null)));
-            players.add(new RegisteredPlayer(deck).setPlayer(new LobbyPlayerAi("p2", null)));
+            for (int i = 1; i <= playerCount; i++) {
+                players.add(new RegisteredPlayer(deck).setPlayer(new LobbyPlayerAi("p" + i, null)));
+            }
             final GameRules rules = new GameRules(GameType.Constructed);
             final Match match = new Match(rules, players, "ManaBrewInteractiveControllerTest");
             game = new Game(players, rules, match);

@@ -1464,6 +1464,9 @@ public final class ManaBrewInteractiveController extends PlayerController implem
     @Override
     public void reveal(
             final CardCollectionView cards, final ZoneType zone, final Player owner, final String messagePrefix, final boolean addMsgSuffix) {
+        if (player.hasLost()) {
+            return;
+        }
         session.awaitRevealCards(me(), cards, zone, owner == null ? player : owner, messagePrefix);
     }
 
