@@ -1764,17 +1764,30 @@ test("API seat: late completion after reconnect cannot race a fresh decision", a
   assert.equal(seat.timings().summary["simulation+quiet"].n, 1);
 });
 
-test("API seat: model timeout causes readback, not a late answer", async () => {
-  const { prompt, wire } = api({
+test("API seat: model timeout causes visible readback, not a late answer", async () => {
+  let calls = 0;
+  const { seat, prompt, wire, accept } = api({
     timeoutMs: 5,
     decide: async (ctx, signal) => {
-      await once(signal, "abort");
+      if (++calls === 1) await once(signal, "abort");
       return choose(ctx);
     },
   });
   prompt(4, play);
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.deepEqual(wire, [{ type: "RequestResync" }]);
+  assert.equal(seat.game.prompt, null, "waiting for a native reissue");
+  assert.equal(seat.status().phase, "online", "the transport remains connected");
+  assert.equal(seat.status().needsReadback, true, "lost resync is visible");
+  seat.changed();
+  assert.equal(calls, 1, "no blind retry");
+  prompt(4, play);
+  await tick();
+  assert.equal(wire[1].state.promptId, 4);
+  assert.equal(calls, 2);
+  accept(5);
+  await tick();
+  assert.equal(seat.status().needsReadback, undefined, "fresh confirmed decision clears the warning");
 });
 
 test("Room chat, private context and stalled speech cannot cross or delay the seat", async () => {
@@ -1949,6 +1962,62 @@ test("table speech requires local voices, a gesture per sentence and an active g
   assert.equal(sessions[1].closed, true);
   assert.equal(spoken.length, 3);
   assert.equal(sent.length, 1);
+});
+
+test("table speech preserves queued lines while local voices load", async (t) => {
+  const { localTableVoice } = await import("../../src/components/game/panels/tableVoice.ts");
+  const handlers = new Set(), spoken = [], operations = [];
+  let available = [], live = true;
+  globalThis.window = {
+    speechSynthesis: {
+      getVoices: () => available,
+      addEventListener: (type, fn) => {
+        assert.equal(type, "voiceschanged");
+        handlers.add(fn);
+      },
+      removeEventListener: (type, fn) => {
+        assert.equal(type, "voiceschanged");
+        handlers.delete(fn);
+      },
+      resume: () => operations.push("resume"),
+      speak: (utterance) => {
+        operations.push("speak");
+        spoken.push(utterance);
+      },
+      cancel: () => {},
+    },
+  };
+  globalThis.SpeechSynthesisUtterance = class {
+    constructor(text) {
+      this.text = text;
+    }
+  };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.SpeechSynthesisUtterance;
+  });
+  const voice = localTableVoice(() => live, () => {}, () => {});
+  voice.say("Dot", "Erste Nachricht");
+  voice.say("Ada", "Zweite Nachricht");
+  assert.equal(spoken.length, 0);
+  available = [{ lang: "de-DE", localService: false }];
+  for (const fn of handlers) fn();
+  assert.equal(spoken.length, 0, "never use a remote voice");
+  available.push({ lang: "de-DE", localService: true });
+  for (const fn of handlers) fn();
+  assert.deepEqual(spoken.map((u) => u.text), ["Dot sagt: Erste Nachricht"]);
+  assert.deepEqual(operations, ["resume", "speak"]);
+  spoken[0].onend();
+  assert.deepEqual(spoken.map((u) => u.text), [
+    "Dot sagt: Erste Nachricht",
+    "Ada sagt: Zweite Nachricht",
+  ]);
+  assert.deepEqual(operations, ["resume", "speak", "resume", "speak"]);
+  live = false;
+  voice.close();
+  assert.equal(handlers.size, 0, "unmount detaches voice listener");
+  for (const fn of handlers) fn();
+  assert.equal(spoken.length, 2);
 });
 
 test("API seat defaults to Hakbal in the lobby and preserves an explicit selection", async () => {
