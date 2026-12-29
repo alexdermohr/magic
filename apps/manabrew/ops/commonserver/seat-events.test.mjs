@@ -909,13 +909,14 @@ test(
     assert.equal(result.timing.waitMs, 0);
     assert.ok(result.timing.ipcMs >= result.timing.seatMs && result.timing.nativeAckMs >= 0);
     assert.equal((await tool("remembered", seat.scope))[0].status, "pending");
-    seat.boolean(2);
-    await eventually(() => seat.sent.some(({ promptId }) => promptId === 2));
+    seat.prompt(2);
+    seat.boolean(3);
+    await eventually(() => seat.sent.some(({ promptId }) => promptId === 3));
     const [{ key }] = await tool("remembered", seat.scope);
     assert.deepEqual(await seat.command("forget", game, player, key), { forgotten: true });
-    seat.boolean(3);
+    seat.boolean(4);
     const next = await tool("wait", { brief: true });
-    assert.equal(next.prompt.id, "abcdef01-3");
+    assert.equal(next.prompt.id, "abcdef01-4");
     const cliAnswer = seat.command(
       "answer",
       next.prompt.id,
@@ -928,12 +929,12 @@ test(
       "--wait",
       "0",
     );
-    await eventually(() => seat.sent.some(({ promptId }) => promptId === 3));
+    await eventually(() => seat.sent.some(({ promptId }) => promptId === 4));
     const cliResult = await cliAnswer;
     assert.equal(cliResult.answer.outcome, "accepted");
     assert.equal(cliResult.answer.remembered, false);
     assert.equal(cliResult.answer.confirmedBy, "state");
-    seat.prompt(4);
+    seat.prompt(5);
     await eventually(
       async () => (await seat.command("remembered", game, player))[0]?.status === "saved",
     );

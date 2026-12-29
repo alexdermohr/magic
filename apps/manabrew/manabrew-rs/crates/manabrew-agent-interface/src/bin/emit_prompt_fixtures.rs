@@ -27,6 +27,7 @@ fn wrap(inner: PromptInput) -> AgentPrompt {
             ..CardDto::default()
         }),
         source_ability_text: Some("Lightning Bolt deals 3 damage to any target.".to_string()),
+        engine_restored_at: None,
         input: inner,
     }
 }

@@ -180,5 +180,10 @@ pub struct AgentPrompt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_ability_text: Option<String>,
+    /// First prompt id after the host last restored or rewound its engine, 0 if it never did.
+    /// Answers to earlier prompts may have been undone. Hosts without this record omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub engine_restored_at: Option<u32>,
     pub input: PromptInput,
 }

@@ -1404,36 +1404,27 @@ export class Seat {
   }
 
   // Only a later prompt for this seat proves that Forge took the answer. It has no deadline, because
-  // an opponent may think for minutes before this seat is asked again.
+  // an opponent may think for minutes before this seat is asked again. A restored engine reissues an
+  // undone decision under a new id. The prompt itself says so; from a host that does not, the same
+  // question again proves nothing.
   settleRemembering(game, prompt, shared) {
     const { remembering } = game;
     if (remembering?.status !== "pending") return;
-    if (prompt.promptId <= remembering.promptId) this.discardRemembering(game, "replayed");
+    const { engineRestoredAt } = prompt;
+    if (prompt.promptId <= remembering.promptId || engineRestoredAt > remembering.promptId)
+      this.discardRemembering(game, "replayed");
     else if (remembering.ws !== this.ws || !this.holdsSeat(game))
       this.discardRemembering(game, "seatLost");
     else if (
       !shared &&
       prompt.decidingPlayerId === game.slot &&
       Number.isSafeInteger(prompt.promptId) &&
+      (engineRestoredAt !== undefined || rememberedAnswerKey(prompt) !== remembering.key) &&
       this.canRemember(game)
     ) {
       game.remembered[remembering.key] = remembering.answer;
       remembering.status = "saved";
     }
-  }
-
-  // The node restores a crashed worker to its last committed decision, which can undo the answer.
-  nodeMessage({ from_player: from, state }) {
-    const { game } = this;
-    const { type, gameId, recoveryStatus } = state.payload ?? {};
-    if (
-      game &&
-      from === this.room?.host &&
-      type === "heartbeat" &&
-      gameId === game.id &&
-      recoveryStatus === "restoring"
-    )
-      this.discardRemembering(game, "replayed");
   }
 
   clearRemembered(game, reason) {
@@ -1560,7 +1551,6 @@ export class Seat {
         this.send({ type: "ListRooms" });
         break;
       case "StateUpdate":
-        if (message.state?.kind === "roomRelay") this.nodeMessage(message);
         this.engineMessage(message.state, received);
         break;
       case "SessionTakenOver":
@@ -1664,6 +1654,9 @@ export class Seat {
       (vote.voteId !== voteBefore?.voteId || voteBefore.status.type !== "approved");
     if (restored || view.decisionHistory?.rewinding) this.discardRemembering(game, "rewound");
     if (!view.gameOver && !this.holdsSeat(game)) this.discardRemembering(game, "seatLost");
+    // A prompt that opened during a restore vote is proof once the vote was declined.
+    if (game.prompt)
+      this.settleRemembering(game, game.prompt, game.prompt.input.type === "diceRolled");
     if (!view.gameOver) this.player?.turn(game);
     this.confirm(game, "state");
     if (view.gameOver && !game.over) this.endGame("finished");
@@ -1833,20 +1826,30 @@ export class Seat {
     game.error = { code: error?.code, message: error?.message };
     const { sent } = game;
     if (!sent) return;
-    const remembering = game.remembering?.sent === sent && game.remembering.status === "pending";
+    const { outcome } = sent;
+    // The refused answer need not be the latest one: a shared roll may have been acknowledged since.
+    const { remembering } = game;
+    if (
+      remembering?.status === "pending" &&
+      error?.code !== "stalePrompt" &&
+      (error?.promptId ?? remembering.promptId) === remembering.promptId
+    ) {
+      Object.assign(remembering.sent, { outcome: "rejected", error: game.error });
+      this.discardRemembering(game, "rejected");
+    }
     // Forge names the prompt that is open now. A stale answer is an earlier one than that.
     const named = error?.promptId === sent.promptId;
     if (error?.code === "stalePrompt") {
-      if (named && !remembering && sent.auto !== "remembered") {
+      if (named) {
         // The answer to the open prompt is still on its way; only the repeat of that prompt follows.
         if (!game.prompt) game.echo = sent.promptId;
         return;
       }
-    } else if (!named && (error?.promptId != null || sent.outcome)) return;
-    const wasCleared = named && sent.outcome && sent.outcome !== "rejected";
+      this.discardRemembering(game, "rejected");
+    } else if (!named && (error?.promptId != null || outcome)) return;
+    const wasCleared = named && outcome && outcome !== "rejected";
     if (sent.sample) sent.sample.retracted = true;
     Object.assign(sent, { outcome: "rejected", error: game.error });
-    if (remembering) this.discardRemembering(game, "rejected");
     // Voice has cleared an accepted prompt. The refusal must hand it back to Dot.
     if (wasCleared && this.control?.game === game) this.releaseController(this.control.id);
   }
@@ -2385,9 +2388,14 @@ export class Seat {
       throw new SeatError("cannotRemember", "This decision cannot be remembered");
     const ws = this.ws;
     const interrupted = () => this.ws !== ws || this.game !== game || this.phase !== "online";
+    const answeredKey = rememberedAnswerKey(game.prompt);
     const sent = this.submit(game, output, { controller, remember: choice });
     const { remembering } = game;
-    if (!remember && remembering?.status !== "pending") game.remembering = null;
+    if (!remember) {
+      if (answeredKey === remembering?.key && output.value !== remembering.answer.value)
+        this.discardRemembering(game, "superseded");
+      else if (remembering?.status !== "pending") game.remembering = null;
+    }
     const { shared } = sent;
     game.auto = { passes: 0, answers: [] };
     if (!shared) await this.until(() => sent.outcome || interrupted(), COMMAND_TIMEOUT_MS);

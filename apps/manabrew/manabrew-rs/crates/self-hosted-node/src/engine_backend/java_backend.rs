@@ -1692,6 +1692,7 @@ fn run_hosted_engine_game_inner(
         request["journalRewind"] = json!(true);
         request["snapshotRecording"] = json!(false);
     }
+    let mut engine_record = EngineRecord { restored: retained_journal.is_some(), at: 0 };
     let (session_id, resumed, initial_offset) = if let Some(journal) = retained_journal {
         if recovery_root.is_none() {
             return Err("retained recovery directory is not configured".into());
@@ -1942,6 +1943,7 @@ fn run_hosted_engine_game_inner(
             decision_received = None;
             decision_submitted = None;
             state_revision = u64::MAX;
+            engine_record.restored = true;
             return Ok(true);
         }
 
@@ -1955,6 +1957,7 @@ fn run_hosted_engine_game_inner(
                 .checked_add(prompt_offset)
                 .ok_or("prompt id overflow")?;
             if last_prompt.as_ref().map(|p| p.prompt_id) != Some(prompt.prompt_id) {
+                engine_record.stamp(&mut prompt);
                 audit.prompt(&prompt);
                 if let Some(active) = recovery.as_mut() {
                     active.reserve_prompt(prompt.prompt_id)?;
@@ -2147,6 +2150,7 @@ fn run_hosted_engine_game_inner(
                 }
                 advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
                 state_revision = u64::MAX;
+                engine_record.restored = true;
                 decision_received = None;
                 decision_submitted = None;
                 last_activity = Instant::now();
@@ -2154,6 +2158,24 @@ fn run_hosted_engine_game_inner(
                 audit.mark("worker_restored");
             }
         }
+    }
+}
+
+/// Every prompt names the first one after the last restore, so a client can tell a reissued
+/// decision from a new one without another ordered message.
+#[cfg(forge_backend)]
+struct EngineRecord {
+    restored: bool,
+    at: u32,
+}
+
+#[cfg(forge_backend)]
+impl EngineRecord {
+    fn stamp(&mut self, prompt: &mut AgentPrompt) {
+        if std::mem::take(&mut self.restored) {
+            self.at = prompt.prompt_id;
+        }
+        prompt.engine_restored_at = Some(self.at);
     }
 }
 
@@ -2274,6 +2296,7 @@ fn game_over_prompt() -> AgentPrompt {
         deciding_player_id: "player-0".to_string(),
         source_card: None,
         source_ability_text: None,
+        engine_restored_at: None,
         input: PromptInput::GameOver(GameOverInput {}),
     }
 }
@@ -3726,6 +3749,31 @@ mod gc_log_tests {
         assert!(json.contains(
             r#""deck":[{"name":"Forest","setCode":"EOE","collectorNumber":"266","foil":true,"commander":false}]"#
         ));
+    }
+}
+
+#[cfg(all(test, forge_backend))]
+mod engine_record_tests {
+    use super::*;
+
+    #[test]
+    fn every_prompt_names_the_first_one_after_the_last_restore() {
+        let mut record = EngineRecord { restored: false, at: 0 };
+        let mut stamped = |restored: bool, id: u32| {
+            record.restored |= restored;
+            let mut prompt = AgentPrompt { prompt_id: id, ..game_over_prompt() };
+            record.stamp(&mut prompt);
+            serde_json::to_value(prompt).unwrap()["engineRestoredAt"].clone()
+        };
+        assert_eq!(stamped(false, 4), json!(0));
+        assert_eq!(stamped(true, 6), json!(6));
+        assert_eq!(stamped(false, 7), json!(6));
+        assert_eq!(stamped(true, 9), json!(9));
+
+        let mut cold = EngineRecord { restored: true, at: 0 };
+        let mut first = AgentPrompt { prompt_id: 40, ..game_over_prompt() };
+        cold.stamp(&mut first);
+        assert_eq!(first.engine_restored_at, Some(40));
     }
 }
 

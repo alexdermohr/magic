@@ -1692,8 +1692,11 @@ for line in sys.stdin:
                 }
             };
             assert_eq!(engine_clock.recovery_status(), Some(HostedRecoveryStatus::Ready));
+            assert_eq!(old.engine_restored_at, Some(0));
+            assert_eq!(restored.engine_restored_at, Some(restored.prompt_id));
             let mut normalized=serde_json::to_value(&restored).unwrap();
             normalized["promptId"]=json!(old.prompt_id);
+            normalized["engineRestoredAt"]=json!(0);
             assert_eq!(normalized,serde_json::to_value(&old).unwrap());
             assert_eq!(states,expected,"all seat/observer views must survive worker replacement");
             let action: PromptOutput=serde_json::from_value(answer(&normalized)).unwrap();
@@ -1707,7 +1710,10 @@ for line in sys.stdin:
                         assert!(matches!(error.code,ProtocolErrorCode::StalePrompt));
                         stale_rejected=true;
                     }
-                    AgentMessage::Prompt(prompt) if prompt.prompt_id>restored.prompt_id=>break prompt.prompt_id,
+                    AgentMessage::Prompt(prompt) if prompt.prompt_id>restored.prompt_id=>{
+                        assert_eq!(prompt.engine_restored_at, restored.engine_restored_at);
+                        break prompt.prompt_id;
+                    }
                     _=>{}
                 }
             };
