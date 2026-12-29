@@ -5,6 +5,7 @@
 1 Jaspera Sentinel
 1 Citanul Stalwart
 1 Smuggler's Copter
+1 Clown Car
 1 Unlicensed Hearse
 1 Esika's Chariot
 1 Cultivator's Caravan
@@ -41,7 +42,7 @@
 1 The Great Henge
 1 Guardian Project
 1 Garruk's Uprising
-1 Rishkar's Expertise
+1 Elemental Bond
 1 Return of the Wildspeaker
 1 Ohran Frostfang
 1 Monster Manual
@@ -55,8 +56,7 @@
 1 Elder Gargaroth
 1 Rampaging Baloths
 1 Craterhoof Behemoth
-1 Worldspine Wurm
-1 Sandwurm Convergence
+1 Kodama of the East Tree
 1 Regal Force
 1 Ojer Kaslem, Deepest Growth
 1 Hornet Queen
