@@ -1,4 +1,4 @@
-1 Gahiji, Honored One
+1 Jetmir, Nexus of Revels
 1 Birds of Paradise
 1 Gilded Goose
 1 Arboreal Grazer
@@ -11,9 +11,9 @@
 1 Sovereign Okinec Ahau
 1 Mirri, Weatherlight Duelist
 1 Marisi, Breaker of the Coil
-1 Jetmir, Nexus of Revels
+1 Gahiji, Honored One
 1 Goreclaw, Terror of Qal Sisma
-1 Kona, Rescue Beastie
+1 Jacked Rabbit
 1 Scute Swarm
 1 Toski, Bearer of Secrets
 1 Ohran Frostfang
@@ -23,12 +23,12 @@
 1 Silverback Elder
 1 Rampaging Baloths
 1 Craterhoof Behemoth
-1 Sylvan Primordial
-1 Ghalta, Stampede Tyrant
+1 Warren Warleader
+1 Baylen, the Haymaker
 1 Ghalta, Primal Hunger
 1 Etali, Primal Conqueror
 1 Trumpeting Carnosaur
-1 Thunderfoot Baloth
+1 Grand Crescendo
 1 Nightpack Ambusher
 1 Aven Mindcensor
 1 Selfless Savior

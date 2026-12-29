@@ -59,8 +59,8 @@ function commanderFixture(file) {
   const list = JSON.parse(readFileSync(file, "utf8")).decks;
   const find = (name) => list.find((entry) => entry.deck?.name.startsWith(name))?.deck;
   const player = find("Anowon");
-  const opponent = find("Gahiji");
-  assert(player && opponent, "personal Commander fixture requires Anowon and Gahiji");
+  const opponent = list.find((entry) => entry.slug === "gahiji-animals")?.deck ?? find("Jetmir") ?? find("Gahiji");
+  assert(player && opponent, "personal Commander fixture requires Anowon and the Animals deck");
   const flatten = (deck) =>
     [
       ...deck.cards.map((card) => ({ card, commander: false })),

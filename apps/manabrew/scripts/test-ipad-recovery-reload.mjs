@@ -118,7 +118,7 @@ try {
   );
   await page.getByRole("button", { name: /^Anowon, the Ruin Thief/ }).first().click();
   await page.getByRole("button", { name: /^Choose deck for Bot 1$/ }).click();
-  await page.getByRole("button", { name: /^Gahiji, Honored One/ }).first().click();
+  await page.getByRole("button", { name: /^(?:Jetmir, Nexus of Revels|Gahiji, Honored One)/ }).first().click();
   await page.getByRole("button", { name: /^Fight!?$/ }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: /^Fight!?$/ }).click();
   // Since 3.80 the Mulligan decision is a Pixi control, not an HTML KEEP

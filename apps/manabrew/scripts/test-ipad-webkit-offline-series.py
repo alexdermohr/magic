@@ -75,7 +75,7 @@ def probe():
                     page.get_by_role("button",name=re.compile("^Anowon, the Ruin Thief")).first.click(timeout=30000)
                     bot=page.get_by_role("button",name=re.compile("^Choose deck for Bot 1$"))
                     if bot.count():bot.click()
-                    page.get_by_role("button",name=re.compile("^Gahiji, Honored One")).first.click()
+                    page.get_by_role("button",name=re.compile("^(?:Jetmir, Nexus of Revels|Gahiji, Honored One)")).first.click()
                     page.get_by_role("button",name=re.compile("^Fight!?$")).first.click()
                     page.get_by_role("dialog").get_by_role("button",name=re.compile("^Fight!?$")).click()
                     seats=page.get_by_role("dialog").get_by_role("button",name=re.compile("1v1"))

@@ -1,5 +1,9 @@
 # Gahiji, Honored One — Das Tierreich (Bracket 3)
 
+> **Aktualisierung 2026-12-29:** Aktiver Commander ist jetzt Jetmir, Nexus of Revels. Gahiji, Honored One bleibt in den 99; die ursprüngliche Umstellung tauschte lediglich diese beiden Rollen. Der dauerhafte Deck-Slug bleibt unverändert. Jetmir belohnt das breite eigene Tier- und Spielsteinbrett bei 3/6/9 Kreaturen mit gestaffelten Stärkeboni und Wachsamkeit/Trampelschaden/Doppelschlag. Die folgende Analyse dokumentiert den historischen Gahiji-Stand.
+
+> **Vier gezielte Anpassungen (2026-12-29):** Ghalta, Stampede Tyrant → Baylen, the Haymaker (Spielsteine als Mana-/Kartenzieh-Engine); Sylvan Primordial → Warren Warleader (Offspring und angreifende Kaninchen bzw. Angriffsbonus); Kona, Rescue Beastie → Jacked Rabbit (Ravenous und wiederholte Kaninchenproduktion); Thunderfoot Baloth → Grand Crescendo (flexible Spielsteine und Schutz des eigenen breiten Boards). Terastodon war nur in der historischen Analyse, nicht in der aktiven Liste. Keine weiteren Karten geändert. Alle vier sind nach aktueller Scryfall-Abfrage Commander-legal, Naya-kompatibel und keine Game Changer.
+
 **Stand:** 2026-10-17 · **Format:** Commander (100 Karten) · **Ziel:** Bracket 3 / Upgraded · **Farbidentität:** Naya (R/G/W) · **Commander:** Gahiji, Honored One.
 
 ## Konzept und Grenzen
