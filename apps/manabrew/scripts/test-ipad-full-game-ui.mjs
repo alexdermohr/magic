@@ -2,7 +2,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright")
 
 const origin = process.argv[2] ?? "http://127.0.0.1:8088";
 const player = process.argv[3] ?? "Anowon, the Ruin Thief";
-const opponent = process.argv[4] ?? "Gahiji, Honored One";
+const opponent = process.argv[4] ?? "Animals (Jetmir/Gahiji)";
 const limitMs = Number(process.env.MANABREW_FULLGAME_LIMIT_MS ?? 720000);
 if (!Number.isFinite(limitMs) || limitMs <= 0) throw new Error("Invalid full-game time limit");
 const context = await chromium.launchPersistentContext(
@@ -79,7 +79,7 @@ try {
     .click();
   await page.getByRole("button", { name: /^Choose deck for Bot 1$/ }).click();
   await page
-    .getByRole("button", { name: new RegExp("^" + opponent.split(",")[0]) })
+    .getByRole("button", { name: process.argv[4] ? new RegExp("^" + opponent.split(",")[0]) : /^(?:Jetmir, Nexus of Revels|Gahiji, Honored One)/ })
     .first()
     .click();
   await page

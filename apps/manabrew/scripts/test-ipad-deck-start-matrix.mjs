@@ -108,7 +108,8 @@ async function runBatch(limit, offset) {
         }
 
         const opponent =
-          collection.decks.find((entry) => entry.deck.name === "Gahiji, Honored One")?.deck ??
+          collection.decks.find((entry) => entry.slug === "gahiji-animals")?.deck ??
+          collection.decks.find((entry) => /^(?:Jetmir, Nexus of Revels|Gahiji, Honored One)/.test(entry.deck.name))?.deck ??
           collection.decks[0].deck;
 
         async function run(deck, index) {

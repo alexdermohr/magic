@@ -99,7 +99,7 @@ try {
   await page.goto(origin + "/play/offline/constructed", { waitUntil: "domcontentloaded" });
   await assertNoFullOfflineInstall(page);
   await page.getByRole("button", { name: /^Anowon, the Ruin Thief/ }).first().click();
-  await page.getByRole("button", { name: /^Gahiji, Honored One/ }).first().click();
+  await page.getByRole("button", { name: /^(?:Jetmir, Nexus of Revels|Gahiji, Honored One)/ }).first().click();
   await page.getByRole("button", { name: /^Fight!?$/ }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: /^Fight!?$/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: /1v1/ }).click();

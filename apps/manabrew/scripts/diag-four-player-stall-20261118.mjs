@@ -187,7 +187,7 @@ try {
     .click();
   // Since 3.80, a Commander pod is configured in the roster, not after Fight.
   await page.getByRole("button", { name: /^Add bot$/ }).click();
-  await page.getByRole("button", { name: /^Gahiji, Honored One/ }).first().click();
+  await page.getByRole("button", { name: /^(?:Jetmir, Nexus of Revels|Gahiji, Honored One)/ }).first().click();
   await page.getByRole("button", { name: /^Add bot$/ }).click();
   await page.getByRole("button", { name: /^Anowon, the Ruin Thief/ }).first().click();
   await page

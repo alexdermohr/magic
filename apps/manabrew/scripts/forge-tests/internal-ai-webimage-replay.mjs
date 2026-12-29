@@ -108,9 +108,12 @@ function runMatrix() {
 
 async function playProcess() {
   assert(["record", "restore"].includes(values.mode) && values["snapshot-out"]);
-  const names = ["Arahbo", "Rin and Seri", "Gahiji", "Anowon"];
+  const names = ["Arahbo", "Rin and Seri", "Jetmir", "Anowon"];
   const list = JSON.parse(readFileSync(decksFile, "utf8")).decks;
-  const decks = names.map((name) => list.find((entry) => entry.deck?.name.startsWith(name))?.deck);
+  const find = (name) => list.find((entry) => entry.deck?.name.startsWith(name))?.deck;
+  const decks = names.map((name) => name === "Jetmir"
+    ? list.find((entry) => entry.slug === "gahiji-animals")?.deck ?? find("Jetmir") ?? find("Gahiji")
+    : find(name));
   assert(
     decks.every((deck) => deck?.format === "commander" && deck.commanders?.length),
     "Fixture requires the four named Commander decks",

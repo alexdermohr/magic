@@ -48,7 +48,7 @@ try {
     .first()
     .click();
   await page
-    .getByRole("button", { name: /^Gahiji,/ })
+    .getByRole("button", { name: /^(?:Jetmir, Nexus of Revels|Gahiji, Honored One)/ })
     .first()
     .click();
   await page
