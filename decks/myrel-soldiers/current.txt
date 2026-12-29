@@ -48,7 +48,7 @@
 1 Reconnaissance
 1 Smothering Tithe
 1 Tocasia's Welcome
-1 Veteran Soldier
+1 The Queen of Dale
 1 Renewed Solidarity
 1 Trouble in Pairs
 1 Akroma's Will
@@ -59,7 +59,7 @@
 1 Path to Exile
 1 Generous Gift
 1 Call the Coppercoats
-1 Stroke of Midnight
+1 Bilbo's Gambit
 1 Enlightened Tutor
 1 Elspeth, Storm Slayer
 1 Eiganjo, Seat of the Empire

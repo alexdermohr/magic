@@ -41,7 +41,7 @@ Deck
 1 Skullclamp
 1 Idol of Oblivion
 1 Genesis Chamber
-1 Staff of the Storyteller
+1 Belladonna Took
 1 Phyrexian Altar
 
 1 Smothering Tithe
