@@ -1676,13 +1676,16 @@ export class Seat {
 
   status() {
     const { room, game } = this;
+    const sample = game?.sample;
+    // A resync deliberately clears the prompt. A lost resync response must
+    // still be visible until a fresh opening or native confirmation arrives.
+    const needsReadback =
+      this.player && !game?.over && sample?.failed && (!sample.accepted || sample.retracted);
     return {
       name: this.name,
       phase: this.phase,
       mode: this.identity.mode,
-      ...(this.player && this.game?.sample?.failed && this.game.prompt
-        ? { needsReadback: true }
-        : {}),
+      ...(needsReadback ? { needsReadback: true } : {}),
       ...(this.player ? { player: "API (simulation)" } : {}),
       ...(this.reason ? { reason: this.reason } : {}),
       ...(this.misdelivered ? { misdelivered: this.misdelivered } : {}),

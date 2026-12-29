@@ -28,17 +28,25 @@ export function localTableVoice(
   let mic: Recognition | undefined;
   let speaking: SpeechSynthesisUtterance | undefined;
   let closed = false;
+  let awaitingVoices = false;
   let timer: ReturnType<typeof setTimeout>;
   const live = () => !closed && current();
 
   function play() {
     if (!live() || mic || speaking || !queue.length) return;
-    const line = queue.shift()!;
     const local = output?.getVoices().filter((v) => v.localService && /^de(-|$)/i.test(v.lang));
     if (!local?.length) {
-      status("No local German voice. You can still type.");
+      // Chrome may fill its local voice list asynchronously. Keep the line
+      // in the bounded queue until voiceschanged (or a later explicit play).
+      if (!awaitingVoices) status("Waiting for a local German voice. You can still type.");
+      awaitingVoices = true;
       return;
     }
+    if (awaitingVoices) {
+      awaitingVoices = false;
+      status("");
+    }
+    const line = queue.shift()!;
     const index = voices.get(line.from) ?? voices.size;
     voices.set(line.from, index);
     const utterance = new SpeechSynthesisUtterance(line.from + " sagt: " + line.text);
@@ -52,12 +60,15 @@ export function localTableVoice(
       play();
     };
     try {
+      output.resume?.();
       output.speak(utterance);
     } catch {
       speaking = undefined;
       status("Local playback unavailable");
     }
   }
+
+  output?.addEventListener?.("voiceschanged", play);
 
   function cancelMic() {
     clearTimeout(timer);
@@ -122,6 +133,7 @@ export function localTableVoice(
     },
     close() {
       closed = true;
+      output?.removeEventListener?.("voiceschanged", play);
       queue.length = 0;
       cancelMic();
       if (speaking) output.cancel();
