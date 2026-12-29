@@ -933,17 +933,25 @@ export class Seat {
     this.commandAt = 0;
     this.returning = false;
     this.control = null;
+    this.heldMs = 0;
+    this.stranded = null;
   }
 
   changed() {
     for (const wake of this.waiters) wake();
   }
 
-  setPhase(phase, reason) {
+  setPhase(phase, reason, stranded = null) {
     this.phase = phase;
     this.reason = reason;
+    this.stranded = stranded;
     this.log(reason ? `${phase}: ${reason}` : phase);
     this.changed();
+  }
+
+  // No call waits for a failed reconnect, so a running game has to wake Dot.
+  giveUp(reason) {
+    this.setPhase("failed", reason, this.game && !this.game.over ? randomUUID() : null);
   }
 
   async until(check, timeoutMs) {
@@ -1014,11 +1022,18 @@ export class Seat {
   }
 
   async connect() {
-    let live;
-    this.setPhase(this.phase === "reconnecting" ? "reconnecting" : "connecting");
+    const phase = this.phase === "reconnecting" ? "reconnecting" : "connecting";
+    this.setPhase(phase);
+    let live = this.ws;
+    const verify = () => {
+      if (this.ws !== live || this.phase !== phase)
+        throw new SeatError("relayClosed", "The connection changed during login");
+    };
     try {
       const { url, key, headers } = await this.relayAccess();
+      verify();
       const ws = new WebSocket(url, { headers });
+      live = ws;
       this.ws = ws;
       this.lastMessageAt = Date.now();
       const auth = await new Promise((done, fail) => {
@@ -1052,18 +1067,30 @@ export class Seat {
         });
         ws.addEventListener("error", () => {});
       });
+      verify();
       if (!auth.success)
         throw new SeatError("relayRefused", auth.error ?? "The relay refused the seat");
-      this.keepalive = setInterval(() => {
-        if (Date.now() - this.lastMessageAt > SILENCE_LIMIT_MS) {
-          ws.close();
-          this.closed(ws);
-        } else if (ws.readyState === WebSocket.OPEN) this.send({ type: "Ping" });
-      }, KEEPALIVE_MS);
-      this.setPhase("online");
-      live = ws;
       const { roomId } = this.identity;
-      const kept = !this.returning || !roomId || (await this.keepsSeat(roomId));
+      const running = Boolean(this.game && !this.game.over);
+      // A fresh login always asks. So does a reconnect that still has a local
+      // game: the relay may have released the seat, and this process cannot
+      // see a finished table's shorter hold while it is offline.
+      let kept = !this.returning || !roomId;
+      if (!kept || (running && roomId)) {
+        kept = await this.keepsSeat(roomId);
+        verify();
+        this.setRoom(this.rooms.find((room) => this.sitsIn(room)) ?? null);
+      }
+      if (running && roomId && !kept) {
+        const listed = (this.rooms ?? []).find((room) => room.room_id === roomId);
+        if (listed && this.sitsIn(listed)) this.send({ type: "LeaveRoom" });
+        this.setRoom(null);
+        this.ws = null;
+        ws.close();
+        this.giveUp("the relay no longer holds this seat");
+        this.returning = false;
+        return;
+      }
       if (auth.reconnected) {
         if (!kept && this.room?.status === "Lobby") {
           this.send({ type: "LeaveRoom" });
@@ -1078,27 +1105,43 @@ export class Seat {
       }
       this.returning = false;
       this.send({ type: "ListRooms" });
+      verify();
+      this.keepalive = setInterval(() => {
+        if (Date.now() - this.lastMessageAt > SILENCE_LIMIT_MS) {
+          ws.close();
+          this.closed(ws);
+        } else if (ws.readyState === WebSocket.OPEN) this.send({ type: "Ping" });
+      }, KEEPALIVE_MS);
+      this.setPhase("online");
     } catch (error) {
-      if (live && this.ws !== live) throw error;
+      if (this.ws !== live && this.ws != null) throw error;
+      if (this.phase !== phase) throw error;
       const ws = this.ws;
       this.ws = null;
       ws?.close();
-      if (this.phase !== "reconnecting" || ["relayRefused", "loginRequired"].includes(error.code))
-        this.setPhase("failed", error.message);
+      if (this.phase !== "reconnecting") this.setPhase("failed", error.message);
+      else if (["relayRefused", "loginRequired"].includes(error.code)) this.giveUp(error.message);
       throw error;
     }
   }
 
   // A table that went back to the lobby during the pause is another session.
   async keepsSeat(roomId) {
-    const room = (await this.listRooms()).find((entry) => entry.room_id === roomId);
-    return Boolean(room && room.status !== "Lobby" && this.sitsIn(room));
+    const ws = this.ws;
+    this.checkingSeat = ws;
+    try {
+      const room = (await this.listRooms(this.phase)).find((entry) => entry.room_id === roomId);
+      return Boolean(room && room.status !== "Lobby" && this.sitsIn(room));
+    } finally {
+      if (this.checkingSeat === ws) this.checkingSeat = null;
+    }
   }
 
   closed(ws) {
     if (this.ws !== ws) return;
     clearInterval(this.keepalive);
     this.ws = null;
+    this.changed();
     if (this.phase !== "online") return;
     this.releaseController(this.control?.id);
     if (this.game) this.game.prompt = null;
@@ -1107,7 +1150,8 @@ export class Seat {
   }
 
   async reconnect() {
-    const deadline = Date.now() + RECONNECT_WINDOW_MS;
+    const held = this.game && !this.game.over ? this.heldMs : 0;
+    const deadline = Date.now() + Math.max(RECONNECT_WINDOW_MS, held);
     for (let attempt = 0; this.phase === "reconnecting" && Date.now() < deadline; attempt++) {
       await new Promise((done) =>
         setTimeout(done, RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)]),
@@ -1119,7 +1163,7 @@ export class Seat {
         continue;
       }
     }
-    if (this.phase === "reconnecting") this.setPhase("failed", "the relay stayed unreachable");
+    if (this.phase === "reconnecting") this.giveUp("the relay stayed unreachable");
   }
 
   send(message) {
@@ -1130,6 +1174,7 @@ export class Seat {
 
   setRoom(room) {
     this.room = room;
+    if (room) this.heldMs = (room.reconnect_timeout_s ?? 0) * 1_000;
     if (this.control && !this.unrankedHostedGame(this.control.game))
       this.releaseController(this.control.id);
     const roomId = room?.room_id ?? null;
@@ -1143,18 +1188,30 @@ export class Seat {
     switch (message.type) {
       case "RoomList": {
         this.rooms = message.rooms;
+        // Only connect may commit the seat once the socket is verified.
+        if (this.checkingSeat) break;
+        const previous = this.room?.room_id;
         const seated = message.rooms.find((room) => this.sitsIn(room));
         if (seated || this.room) this.setRoom(seated ?? null);
+        if (this.room?.status === "Lobby" && this.game && !this.game.over) this.endGame("aborted");
+        else if (previous && !seated && this.phase === "online" && this.game && !this.game.over)
+          this.giveUp("the relay no longer holds this seat");
         break;
       }
       case "RankedRecord":
         this.record = message.record;
         break;
-      case "RoomUpdate":
-        if (this.sitsIn(message.room)) this.setRoom(message.room);
-        else if (message.room.room_id === this.room?.room_id) this.setRoom(null);
+      case "RoomUpdate": {
+        if (this.checkingSeat) break;
+        const same = message.room.room_id === this.room?.room_id;
+        const sits = this.sitsIn(message.room);
+        if (sits) this.setRoom(message.room);
+        else if (same) this.setRoom(null);
         if (this.room?.status === "Lobby" && this.game && !this.game.over) this.endGame("aborted");
+        else if (same && !sits && this.phase === "online" && this.game && !this.game.over)
+          this.giveUp("the relay no longer holds this seat");
         break;
+      }
       case "GameStarted":
         this.gameStarted(message);
         break;
@@ -1405,15 +1462,17 @@ export class Seat {
     };
   }
 
-  async command(message, check, label) {
+  async command(message, check, label, phase = "online") {
+    const ws = this.ws;
+    const interrupted = () => this.ws !== ws || this.phase !== phase;
     this.relayError = null;
     this.send(message);
     const done = await this.until(
-      () => this.relayError || this.phase !== "online" || check(),
+      () => this.relayError || interrupted() || check(),
       COMMAND_TIMEOUT_MS,
     );
     if (this.relayError) throw new SeatError(this.relayError.code, this.relayError.message);
-    if (!done || !check()) throw new SeatError("unconfirmed", `The relay did not confirm ${label}`);
+    if (interrupted() || !done || !check()) throw new SeatError("unconfirmed", `The relay did not confirm ${label}`);
   }
 
   me() {
@@ -1539,9 +1598,9 @@ export class Seat {
     return null;
   }
 
-  async listRooms() {
+  async listRooms(phase) {
     this.rooms = null;
-    await this.command({ type: "ListRooms" }, () => this.rooms, "the table list");
+    await this.command({ type: "ListRooms" }, () => this.rooms, "the table list", phase);
     return this.rooms;
   }
 
@@ -1793,10 +1852,12 @@ export class Seat {
   async unattended({ after, afterScope, againInMs }, caller) {
     const againAt = againInMs === undefined ? Infinity : Date.now() + againInMs;
     while (!caller.gone) {
-      const { game } = this;
-      const prompt = game?.prompt ? promptKey(game) : null;
+      const { game, stranded } = this;
+      const open = game?.prompt ? promptKey(game) : null;
+      const prompt = stranded ? promptKey(game, "offline") : open;
       const handoff =
-        prompt && game.handoff?.promptId === game.prompt.promptId ? game.handoff.id : null;
+        stranded ??
+        (open && game.handoff?.promptId === game.prompt.promptId ? game.handoff.id : null);
       let left;
       const repeat =
         prompt === after &&
@@ -1808,7 +1869,7 @@ export class Seat {
       const from = repeat ? againAt : 0;
       if (
         prompt &&
-        this.phase === "online" &&
+        (stranded || this.phase === "online") &&
         !this.control &&
         from < Infinity &&
         !this.callers.size

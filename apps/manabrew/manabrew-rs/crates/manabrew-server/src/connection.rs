@@ -2146,7 +2146,7 @@ fn handle_client_message(
         ClientMessage::FinishGame { game_id } => {
             match lobby::finish_game_sync(state, player_id, &game_id) {
                 Ok((room_id, room)) => {
-                    broadcast_to_room(state, &room_id, &ServerMessage::RoomUpdate { room })
+                    broadcast_to_room(state, &room_id, &ServerMessage::RoomUpdate { room });
                 }
                 Err(error) => send_error(sender, &error),
             }

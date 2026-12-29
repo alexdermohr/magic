@@ -217,7 +217,7 @@ from the repository root.
 
 ## Hosted Forge reconnect retention
 
-For the dedicated private relay, set `MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S=86400` on a relay build containing the hosted-Forge recovery policy. The operator override applies only to hosted Forge rooms without Draft/Sealed configuration, on both creation and relay-restart reconstruction. Ordinary rooms and Rust engines retain the 90-second cap. The maximum is 24 hours plus the existing five-second margin. This opt-in deliberately also retains absent opponents: connected players may wait for the missing seat for that duration instead of receiving an automatic concession after 90 seconds. Use it for the dedicated private table, not a public matchmaking relay. Keep the existing room and native-node concurrency limits; explicit leave and regular game end are unchanged. The Rust backend uses MpscTransport::new_relay (120-second response timeout); the native Forge host polls its independent action queue until a response, cancellation or game over. RoomNotFound during relay restart can be temporary while the host reconstructs the room, so the client backs off to 30 seconds between repeated misses rather than discarding a potentially recoverable game at 120 seconds. It still expires the advertised retention and handles explicit forfeiture. This preserves a live engine through long client absences, not through a native engine process loss. Durable journals and recovery from engine restarts are a separate acceptance requirement. Do not restart or replace the production relay/node while a user game is active. Verify a real four-seat Forge game resumes after more than 95 seconds with the same game ID and accepts an actual action before deployment.
+For the dedicated private relay, set `MANABREW_HOSTED_FORGE_RECONNECT_TIMEOUT_S=86400` on a relay build containing the hosted-Forge recovery policy. The operator override applies only to hosted Forge rooms without Draft/Sealed configuration, on both creation and relay-restart reconstruction. Ordinary rooms and Rust engines retain the 90-second cap. The maximum is 24 hours plus the existing five-second margin. This opt-in deliberately also retains absent opponents: connected players may wait for the missing seat for that duration instead of receiving an automatic concession after 90 seconds. Use it for the dedicated private table, not a public matchmaking relay. Keep the existing room and native-node concurrency limits; explicit leave is unchanged, and once a game has ended an absent human seat is released five minutes after that finish, even if the absence during the game was already longer. A bot seat is not released that way. The Rust backend uses MpscTransport::new_relay (120-second response timeout); the native Forge host polls its independent action queue until a response, cancellation or game over. RoomNotFound during relay restart can be temporary while the host reconstructs the room, so the client backs off to 30 seconds between repeated misses rather than discarding a potentially recoverable game at 120 seconds. It still expires the advertised retention and handles explicit forfeiture. This preserves a live engine through long client absences, not through a native engine process loss. Durable journals and recovery from engine restarts are a separate acceptance requirement. Do not restart or replace the production relay/node while a user game is active. Verify a real four-seat Forge game resumes after more than 95 seconds with the same game ID and accepts an actual action before deployment.
 
 The deployed relay is based on upstream 3.68.1, commit 23804ec6c226b13307f64ee7c91b20e6e57b3560. Run ./build-relay-reconnect.sh from this directory to build a candidate with the same upstream runtime image, a pinned amd64 Rust builder, the SHA-256-checked source archive and the versioned relay-reconnect.patch. This only builds a local image; it does not change any container. --prepare-only verifies the archive and patch without building. Record the resulting image ID and retain the original digest for rollback. The running node image and protocol are unchanged.
 
@@ -253,6 +253,22 @@ Set `MANABREW_RANKED_DIR` to a private (mode 0700), persistent directory owned b
 outside the container's writable layer. It holds `ranked.jsonl`, the only copy of the win/loss
 record: include it in backups and keep it when switching or rolling back the relay. Rules and format
 are in `docs/agents/RELAY.md`.
+
+`pull-ranked-record.py` copies the record to the Heim-PC every hour, next to the other pulled
+backups that Restic picks up. It never replaces a copy that the source does not continue; that
+failure reports both lengths and leaves the copy untouched. A successful replace is synced to the
+directory before the script exits. Install it from the pinned tool checkout:
+
+```sh
+mkdir -m 0700 -p ~/merges/manabrew-ranked-backup
+systemctl --user link "$PWD/ops/commonserver/manabrew-ranked-backup.service" \
+  "$PWD/ops/commonserver/manabrew-ranked-backup.timer"
+systemctl --user enable --now manabrew-ranked-backup.timer
+systemctl --user start manabrew-ranked-backup.service
+```
+
+To restore, stop the relay, put the copy back as `ranked.jsonl` (mode 0600, owned by the relay user)
+and start the relay. It reads the file only at startup.
 
 ## Durable hosted Forge relay authority (opt-in)
 

@@ -61,6 +61,10 @@ pub struct Room {
     // Present only while this room has a durable authority record.
     pub(crate) recovery_until: Option<i64>,
     pub humanless_since: Option<Instant>,
+    /// When the current game became Finished. The post-game seat hold is measured
+    /// from this instant, not from an earlier disconnect. Tokio's clock so a
+    /// paused test and the forfeit tasks share one timeline.
+    pub finished_at: Option<tokio::time::Instant>,
     pub limited_session_id: Option<String>,
     pub draft_clock: Option<crate::draft_clock::DraftClock>,
     pub parent_limited_room: Option<String>,
@@ -153,6 +157,7 @@ impl Room {
             resume_token: uuid::Uuid::new_v4().to_string(),
             recovery_until: None,
             humanless_since: None,
+            finished_at: None,
             limited_session_id: None,
             draft_clock: None,
             parent_limited_room: None,
