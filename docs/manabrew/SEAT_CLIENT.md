@@ -285,6 +285,19 @@ use the same one. It leaves out no visible card and no rules text:
 - `revision` changes with every new state of the table. Its first part changes with each game and each
   start of the seat process.
 
+### Changes only
+
+A caller which still has the last whole `view` and every reply after it passes the latest `revision`: `wait --since REVISION`, `answer … --since
+REVISION`, or `since` in the MCP tools. The reply then names that revision as `since`, has `changes` instead
+of `view`, and lists in `cards` only the faces that are new. The open decision is always complete.
+
+- A zone in `changes` lists cards under `changed` with their whole present state, and ids under `removed`.
+  New cards come last. If that is not the order of a graveyard, it is a list with all its cards. Any other
+  field has its new value. `ended` names fields which no longer apply, such as `blocks`.
+- The seat keeps its last eight replies with a board. For any other revision, after a reconnect or a restart of
+  the seat process, and without `since`, the reply has the whole `view`. A reply with `--brief` is no base.
+- `card ID` (MCP tool `card`) reads all the data of one visible card.
+
 ## Seat context and Chronicle replay
 
 `context` is a read-only CLI command and MCP tool. Use the full game ID and seat ID from

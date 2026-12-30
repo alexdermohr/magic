@@ -4034,6 +4034,105 @@ test("decision view: the revision follows the state, and a resync after a lost l
   assert.deepEqual(after.cards, before.cards);
 });
 
+const single = (entries = []) =>
+  Object.fromEntries(entries.flatMap(({ id, ids = [id], ...state }) => ids.map((one) => [one, state])));
+
+/** The view as a reader rebuilds it from an earlier one: every zone card by card. */
+function byCard(view) {
+  const players = view.players.map((player) =>
+    Object.fromEntries(
+      Object.entries(player)
+        .map(([key, value]) => [key, Array.isArray(value) && value.every((entry) => entry.id || entry.ids) ? single(value) : value])
+        .filter(([, value]) => typeof value !== "object" || Object.keys(value).length),
+    ),
+  );
+  return { ...view, players };
+}
+
+function apply(before, changes) {
+  const merge = (old, { ended = [], players, ...fields }) => {
+    const result = { ...old };
+    for (const key of ended) delete result[key];
+    for (const [key, value] of Object.entries(fields)) {
+      if (!value?.changed && !value?.removed) result[key] = key === "graveyard" ? single(value) : value;
+      else {
+        result[key] = { ...old[key], ...single(value.changed) };
+        for (const id of value.removed ?? []) delete result[key][id];
+        if (!Object.keys(result[key]).length) delete result[key];
+      }
+    }
+    return result;
+  };
+  const known = byCard(before);
+  const players = known.players.map((player) =>
+    merge(player, changes.players?.find(({ id }) => id === player.id) ?? {}),
+  );
+  return { ...merge(known, changes), players };
+}
+
+test("changes since a revision rebuild the whole view, and an unknown revision gets the whole view", () => {
+  const { seat, view, prompt } = contextTable();
+  const lands = [1, 2, 3].map((n) => ({ id: `forest-${n}`, identity: { name: "Forest" }, visibility: "visible", types: ["Land"], text: "{T}: Add {G}." }));
+  const board = (mine, theirs, extra) =>
+    view([], { zones: [inZone("battlefield", "player-0", ...mine), inZone("battlefield", "player-2", ...theirs)], ...extra });
+  board(lands, [MAMMOTH], { monarchId: "player-0" });
+  prompt(201, { type: "chooseAction", actions: [CAST] });
+  const first = seat.snapshot(false);
+  assert.deepEqual([first.changes, first.since], [undefined, undefined]);
+
+  assert.deepEqual(seat.snapshot(false, true, first.revision).changes, {});
+  board([lands[0], { ...lands[1], tapped: true }, lands[2]], [GARGAROTH], { turn: 4 });
+  const next = seat.snapshot(false, true, first.revision);
+  assert.deepEqual([next.view, next.since], [undefined, first.revision]);
+  assert.deepEqual(next.cards.map(({ name }) => name), ["Elder Gargaroth"], "only the new face");
+  assert.equal(next.changes.turn, 4);
+  assert.deepEqual(next.changes.ended, ["monarchId"]);
+  assert.deepEqual(next.changes.players[0].battlefield, { changed: [{ id: "forest-2", name: "Forest", tapped: true }] });
+  assert.deepEqual(next.changes.players.at(-1).battlefield.removed, [MAMMOTH.id]);
+  assert.equal(next.prompt.id, first.prompt.id, "the open decision is always complete");
+  assert.deepEqual(apply(first.view, next.changes), byCard(seat.snapshot(false).view));
+
+  board([], []);
+  const last = seat.snapshot(false, true, next.revision);
+  assert.deepEqual(last.cards, []);
+  assert.deepEqual(last.changes.players[0].battlefield.removed.sort(), lands.map(({ id }) => id));
+  assert.ok(seat.snapshot(false, true, "gone-1").view);
+});
+
+test("changes keep the order of a graveyard", () => {
+  const { seat, view } = contextTable();
+  const [a, b, c] = ["Bolt", "Shock", "Opt"].map((name) => ({ id: name, identity: { name }, visibility: "visible", types: ["Instant"], text: name }));
+  const graveyard = (...cards) => {
+    const { revision } = seat.game.view ? seat.snapshot(false) : {};
+    view([], { zones: [inZone("graveyard", "player-2", ...cards)] });
+    return seat.snapshot(false, true, revision).changes?.players?.at(-1).graveyard;
+  };
+  graveyard(a, b);
+  assert.deepEqual(graveyard(b, c), { changed: [{ id: "Opt", name: "Opt" }], removed: ["Bolt"] });
+  assert.deepEqual(graveyard(c, b).map(({ id }) => id), ["Opt", "Shock"]);
+  assert.deepEqual(graveyard(a, c, b).map(({ id }) => id), ["Bolt", "Opt", "Shock"]);
+});
+
+test("a face which only another reply with the same revision had is sent again", () => {
+  const { seat, view, prompt } = contextTable();
+  view([], { zones: [inZone("battlefield", "player-2", MAMMOTH)] });
+  const { revision } = seat.snapshot(false);
+  prompt(201, { type: "revealCards", cards: [{ ...GARGAROTH, visibility: "visible" }] });
+  assert.equal(seat.snapshot(false).revision, revision);
+  const reply = seat.snapshot(false, true, revision);
+  assert.deepEqual(reply.cards.map(({ name }) => name), ["Elder Gargaroth"]);
+});
+
+test("after a reconnect the reply has the whole view, whatever revision was given", () => {
+  const { seat, view } = contextTable();
+  view([], { zones: [inZone("battlefield", "player-2", MAMMOTH)] });
+  const { revision } = seat.snapshot(false);
+  seat.receive({ type: "GameStarted", game_id: seat.game.id, room_id: seat.game.roomId, player_order: VIEW.players.map(({ name }) => name) });
+  const reply = seat.snapshot(false, true, revision);
+  assert.deepEqual([reply.changes, reply.revision], [undefined, revision]);
+  assert.equal(faceOf(reply, "Thorn Mammoth").text, MAMMOTH.text);
+});
+
 test("a finished game leaves its result and the model usage in the log", () => {
   const lines = [];
   const { seat, view } = contextTable();
