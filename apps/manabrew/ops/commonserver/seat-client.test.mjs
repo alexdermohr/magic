@@ -3872,8 +3872,14 @@ test("decision view: a summoning sick Thorn Mammoth shows up as a possible block
   };
   const bear = { id: "bear", identity: { name: "Bear" }, types: ["Creature"], power: "2", toughness: "2", tapped: true };
   const zones = [inZone("battlefield", "player-0", MABEL, CRAGFLAME), inZone("battlefield", "player-2", MAMMOTH, bear)];
+  const legal = structuredClone(input);
+  legal.possibleBlocks = [{ attackerIds: ["mabel"], possibleBlockerIds: ["mammoth"] }];
+  const { prompt: known } = (await decisionViews(zones, legal)).ada;
+  assert.deepEqual(known.input.possibleBlocks, legal.possibleBlocks);
+
   const { ada, body, dot } = await decisionViews(zones, input);
   for (const shown of [ada, dot]) {
+    assert.equal(shown.prompt.input.possibleBlocks, undefined);
     assert.deepEqual(shown.prompt.input.attackTargets, [
       { ...input.attackTargets[0], untappedCreatures: [{ id: "mammoth", name: "Thorn Mammoth", pt: "6/6", keywords: ["Trample"] }] },
     ]);
@@ -3904,6 +3910,19 @@ test("decision view: both sides of the table read the same rules text and keywor
         name: "Elder Gargaroth", cost: "{3}{G}{G}", types: "Creature - Beast",
         keywords: ["Vigilance", "Reach", "Trample"], text: GARGAROTH.text,
       });
+  }
+});
+
+test("decision view: a permanent whose abilities an effect changed shows what it can do now", async () => {
+  const input = { type: "chooseAction", actions: [CAST] };
+  const silenced = { ...GARGAROTH, id: "silenced", keywords: [], abilityText: "" };
+  const { ada, dot } = await decisionViews([inZone("battlefield", "player-2", GARGAROTH, silenced)], input);
+  for (const shown of [ada, dot]) {
+    assert.equal(faceOf(shown, "Elder Gargaroth").text, GARGAROTH.text);
+    const [normal, changed] = shown.view.players[2].battlefield;
+    assert.deepEqual([normal.face, changed.face], [undefined, "Elder Gargaroth #2"]);
+    const { text, printedText, keywords } = faceOf(shown, "Elder Gargaroth #2");
+    assert.deepEqual([text, printedText, keywords], ["no abilities", GARGAROTH.text, []]);
   }
 });
 

@@ -90,6 +90,7 @@ fn main() {
         ChooseAttackers(choose_attackers::ChooseAttackersInput {
             attackers: vec![],
             attack_targets: vec![],
+            possible_blocks: None,
             error: None,
         }),
         ChooseBlockers(choose_blockers::ChooseBlockersInput {

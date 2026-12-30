@@ -3576,6 +3576,7 @@ mod commander_pressure_tests {
     fn declare_attacks(ai: &mut SimpleAi, attacker_ids: &[&str]) -> HashMap<String, String> {
         let input = PromptInput::ChooseAttackers(ChooseAttackersInput {
             error: None,
+            possible_blocks: None,
             attackers: attacker_ids
                 .iter()
                 .map(|id| AttackerOptionDto {

@@ -457,6 +457,10 @@ pub struct CardDto {
     #[ts(optional)]
     pub is_prototyped: Option<bool>,
     pub text: String,
+    // What a permanent can do now, if effects changed its abilities. `text` stays as printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ability_text: Option<String>,
     #[serde(default)]
     pub choices: Vec<CardChoiceDto>,
     pub controller_id: String,

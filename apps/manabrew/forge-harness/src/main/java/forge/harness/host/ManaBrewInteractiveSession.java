@@ -3141,24 +3141,35 @@ public final class ManaBrewInteractiveSession {
     ) {
         final Map<Card, GameEntity> suggested = combat.getAttackConstraints().getLegalAttackers().getLeft();
         final List<AttackerOptionDto> attackers = new java.util.ArrayList<>();
+        final Map<Card, List<GameEntity>> defendersByAttacker = new LinkedHashMap<>();
         for (final Card a : availableAttackers) {
             final List<String> validTargetIds = new java.util.ArrayList<>();
-            for (final GameEntity d : CombatChoiceSpace.legalDefendersForAttacker(a, combat)) {
+            final List<GameEntity> defenders = CombatChoiceSpace.legalDefendersForAttacker(a, combat);
+            for (final GameEntity d : defenders) {
                 validTargetIds.add(defenderId(d));
             }
+            defendersByAttacker.put(a, defenders);
             final boolean mustAttack =
                     a.isGoaded() || !StaticAbilityMustAttack.entitiesMustAttack(a).isEmpty();
             attackers.add(new AttackerOptionDto(
                     SnapshotExtractor.javaCardId(a), validTargetIds, mustAttack,
                     suggested.containsKey(a) ? defenderId(suggested.get(a)) : null));
         }
+        final Map<List<String>, List<String>> attackerIdsByBlockers = new LinkedHashMap<>();
+        CombatChoiceSpace.possibleBlockers(defendersByAttacker).forEach((attacker, blockers) ->
+                attackerIdsByBlockers.computeIfAbsent(
+                        blockers.stream().map(SnapshotExtractor::javaCardId).toList(), ids -> new java.util.ArrayList<>())
+                        .add(SnapshotExtractor.javaCardId(attacker)));
+        final List<PossibleBlocksDto> possibleBlocks = new java.util.ArrayList<>();
+        attackerIdsByBlockers.forEach((blockerIds, attackerIds) ->
+                possibleBlocks.add(new PossibleBlocksDto(attackerIds, blockerIds)));
         final List<AttackTargetDto> attackTargets = new java.util.ArrayList<>();
         for (final GameEntity defender : combat.getDefenders()) {
             attackTargets.add(new AttackTargetDto(
                     defenderId(defender), defender.getName(),
                     enumFromWire(defenderKind(defender), AttackTargetKind.class)));
         }
-        publishAgentPrompt("player-" + playerId, null, new ChooseAttackersInput(attackers, attackTargets, error));
+        publishAgentPrompt("player-" + playerId, null, new ChooseAttackersInput(attackers, attackTargets, possibleBlocks, error));
     }
 
     private void publishBlockersPrompt(

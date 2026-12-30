@@ -756,6 +756,7 @@ fn card_to_dto_with_face_visibility(
         saga_chapters,
         station_levels: None,
         text,
+        ability_text: None,
         unlocked_doors: (face_visible && card.is_room()).then(|| {
             [
                 (forge_foundation::CardStateName::LeftSplit, RoomDoor::Left),
