@@ -27,19 +27,29 @@ export async function readSelectedOfflineRelease(): Promise<string | null> {
   return null;
 }
 
-export async function readAvailableOfflineRelease(signal: AbortSignal): Promise<string | null> {
+interface OfflineReleaseProbe {
+  available: string | null;
+  siteLoginExpired: boolean;
+}
+
+export async function readAvailableOfflineRelease(signal: AbortSignal): Promise<OfflineReleaseProbe> {
+  const unknown = { available: null, siteLoginExpired: false };
   try {
     const response = await fetch("/offline-version.json?__offline_fetch=1", { cache: "no-store", signal });
-    if (!response.ok) return null;
+    if (response.status === 401 && response.headers.get("X-Manabrew-Site-Access") === "required")
+      return { available: null, siteLoginExpired: true };
+    if (!response.ok) return unknown;
     const data: unknown = await response.json();
     const version = data && typeof data === "object" ? (data as {version?: unknown}).version : null;
-    return typeof version === "string" && RELEASE.test(version) ? version : null;
-  } catch { return null; }
+    return typeof version === "string" && RELEASE.test(version)
+      ? { available: version, siteLoginExpired: false }
+      : unknown;
+  } catch { return unknown; }
 }
 
 export function useOfflineReleaseStatus(routeKey: string) {
-  const [status, setStatus] = useState<{ installed: string | null; available: string | null }>({
-    installed: null, available: null,
+  const [status, setStatus] = useState<OfflineReleaseProbe & { installed: string | null }>({
+    installed: null, available: null, siteLoginExpired: false,
   });
   useEffect(() => {
     let closed = false;
@@ -51,7 +61,7 @@ export function useOfflineReleaseStatus(routeKey: string) {
       const selected = await readSelectedOfflineRelease();
       if (closed) return;
       if (!selected) {
-        setStatus({ installed: null, available: null });
+        setStatus({ installed: null, available: null, siteLoginExpired: false });
         inFlight = false;
         return;
       }
@@ -59,12 +69,13 @@ export function useOfflineReleaseStatus(routeKey: string) {
       setStatus(previous => ({
         installed: selected,
         available: previous.installed === selected ? previous.available : null,
+        siteLoginExpired: previous.installed === selected && previous.siteLoginExpired,
       }));
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 5000);
       try {
-        const available = await readAvailableOfflineRelease(controller.signal);
-        if (!closed) setStatus({ installed: selected, available });
+        const probe = await readAvailableOfflineRelease(controller.signal);
+        if (!closed) setStatus({ installed: selected, ...probe });
       } finally {
         clearTimeout(timeout);
         controller = null;

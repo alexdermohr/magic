@@ -222,7 +222,8 @@ def run():
                     raise AssertionError("gateway did not start: " + diagnostic[-4000:])
                 assert sock.stat().st_mode & 0o777 == 0o660
                 for path in ("/offline-assets.json", "/personal-decks.json", "/config.js", "/api/auth/providers", "/__relay"):
-                    assert request(sock, path)[0] == 401, path
+                    status, headers, _ = request(sock, path)
+                    assert status == 401 and headers["X-Manabrew-Site-Access"] == "required", path
                 for path in ("/offline-setup.html", "/offline-sw.js", "/deck-storage-codec.js"):
                     status, headers, body = request(sock, path, {"Cookie": "app_cookie=private", "Authorization": "Bearer private"})
                     assert status == 200 and headers["Cache-Control"] == "private, no-store" and "Set-Cookie" not in headers, path

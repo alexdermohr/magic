@@ -275,6 +275,19 @@ export function AppShell() {
             }
           />
         )}
+        {showDeckSync && offlineRelease.siteLoginExpired && (
+          <div
+            role="status"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background py-2 pl-[calc(var(--safe-area-inset-left)+1rem)] pr-[calc(var(--safe-area-inset-right)+1rem)] text-ui-label"
+          >
+            <p>
+              The site login of this app has expired. Decks and offline games stay on this device.
+            </p>
+            <Button asChild size="sm" variant="outline">
+              <a href="/offline-setup.html?setup=1">Renew site login</a>
+            </Button>
+          </div>
+        )}
         <main
           className={cn(
             "relative isolate flex-1 min-h-0 overflow-auto",

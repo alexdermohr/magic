@@ -95,6 +95,7 @@
 
 		handle {
 			header Cache-Control "private, no-store"
+			header X-Manabrew-Site-Access "required"
 			@navigation {
 				method GET HEAD
 				header Accept *text/html*

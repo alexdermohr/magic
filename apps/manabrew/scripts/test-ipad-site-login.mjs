@@ -11,8 +11,8 @@ const files = {
   "/index.html": "<!doctype html><title>offline app</title>",
   "/offline-setup.html": setup
     .replace(/<form class="box" id="site-login"[\s\S]*?<\/form>/, "")
-    .replace("loginNeeded = fresh.status === 401;", "")
-    .replace('$("site-login").hidden = !loginNeeded;', "")
+    .replace("loginNeeded = true;", "")
+    .replaceAll(/\$\("site-login"\)\.hidden = \w+;/g, "")
     .replace('$("site-login").addEventListener', '$("state").addEventListener'),
   "/deck-storage-codec.js": stripTypeScriptTypes(await source("../src/lib/deckStorageCodec.ts")),
   "/offline-sw.js": await source("../public/offline-sw.js"),
@@ -44,7 +44,9 @@ const manifest = JSON.stringify({
 const password = "Zugang-ä";
 let session = "first";
 let served = files["/offline-setup.html"];
+let gate = { "X-Manabrew-Site-Access": "required" };
 const refused = [];
+const loaded = [];
 const types = {
   html: "text/html; charset=utf-8",
   js: "application/javascript",
@@ -73,7 +75,7 @@ const server = createServer((request, response) => {
     installer.includes(pathname) && !(request.headers.accept ?? "").includes("text/html");
   if (!open && !(request.headers.cookie ?? "").split("; ").includes("access=" + session)) {
     refused.push(pathname);
-    return response.writeHead(401).end();
+    return response.writeHead(401, gate).end();
   }
   const body =
     pathname === "/offline-assets.json"
@@ -84,6 +86,7 @@ const server = createServer((request, response) => {
           ? "<!doctype html><title>Game</title>"
           : files[pathname];
   if (body === undefined) return response.writeHead(404).end();
+  if (request.url.includes("__offline_fetch=" + version)) loaded.push(pathname);
   response.setHeader("Content-Type", types[pathname.split(".").at(-1)] ?? types.html);
   response.end(body);
 });
@@ -144,6 +147,42 @@ try {
     200,
   );
   assert.equal(await stored(), before);
+  await page.goto(origin + "/offline-setup.html?setup=1");
+  await page.waitForFunction(() =>
+    document.querySelector("#state").textContent.includes("vollständig offline"),
+  );
+  assert.equal(await page.locator("#site-login").isVisible(), false);
+
+  // One file is gone from storage. Without access nothing may start, afterwards only it is loaded.
+  await page.evaluate(async (name) => {
+    await (await caches.open(name)).delete("/personal-decks.json");
+  }, "manabrew-ipad-offline-" + version);
+  session = "third";
+  loaded.length = refused.length = 0;
+  await page.goto(origin + "/offline-setup.html");
+  await page.locator("#site-login").waitFor({ state: "visible" });
+  await page.waitForFunction(() =>
+    document.querySelector("#state").textContent.includes("Download erforderlich"),
+  );
+  assert.equal(await page.locator("#prepare").isDisabled(), true);
+  assert.equal(
+    await page.evaluate(
+      async (name) => (await (await caches.open(name)).match("/offline-ready.json"))?.text(),
+      "manabrew-ipad-offline-" + version,
+    ),
+    version,
+    "an expired login must not take back the installed release",
+  );
+  assert.ok(!refused.includes("/personal-decks.json"));
+  await page.locator("#site-password").fill(password);
+  await page.locator("#site-login-send").click();
+  await page.waitForURL("**/play/offline/constructed");
+  assert.deepEqual(loaded, ["/personal-decks.json"]);
+  assert.equal(await stored(), before);
+
+  // The same status without the gate's header is not the site login.
+  gate = {};
+  session = "fourth";
   await page.goto(origin + "/offline-setup.html?setup=1");
   await page.waitForFunction(() =>
     document.querySelector("#state").textContent.includes("vollständig offline"),
