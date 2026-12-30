@@ -379,6 +379,18 @@ test("offers wait and answer as tools and only on the loopback address", async (
     waitMs: 25_000,
     brief: false,
   });
+  const echoed = async (name, input) =>
+    JSON.parse((await rpc("tools/call", { name, arguments: input })).result.content[0].text).echoed;
+  assert.equal((await echoed("wait", { since: "ab-3" })).since, "ab-3");
+  assert.deepEqual(await echoed("card", { id: "engine-card-7" }), {
+    command: "card",
+    card: "engine-card-7",
+  });
+  for (const [name, input] of [
+    ["wait", { since: 3 }],
+    ["card", {}],
+  ])
+    assert.equal((await rpc("tools/call", { name, arguments: input })).error.code, -32602);
   const short = await rpc("tools/call", {
     name: "answer",
     arguments: { prompt: "game-1", answer: { type: "pass" }, waitSeconds: 2 },

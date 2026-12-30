@@ -36,11 +36,11 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   deck NAME | ready | unready | leave
   format Commander | start                           only for the longest-seated connected player
   bots [DECK...] [--provider forge|manabot]            seat server bots (default: forge)
-  wait [--timeout S] [--change] [--brief]            until a decision is open
+  wait [--timeout S] [--change] [--brief] [--since REVISION]   until a decision is open
   card ID                                            full visible card data
   log [--since ENTRY]                                public game log, oldest entry first
   context GAME SEAT [--cursor CURSOR] [--limit N]      read public Chronicle and own legal choices
-  answer PROMPT JSON [--wait S] [--brief]            JSON is one of the forms in prompt.answer
+  answer PROMPT JSON [--wait S] [--brief] [--since REVISION]   JSON is one of the forms in prompt.answer
     --remember --game GAME --seat SEAT               remember the confirmed choice for this game
   remembered GAME SEAT | forget GAME SEAT KEY         manage this game's remembered answers
   ranked on | off                                    whether the next game counts, same player only
@@ -57,6 +57,7 @@ const SILENCE_LIMIT_MS = 70_000;
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
 const RECONNECT_WINDOW_MS = 10 * 60_000;
 const MAX_AUTO_ANSWERS = 40;
+const REPLIES_KEPT = 8;
 const DECIDING_MS = 60_000;
 const BETWEEN_CALLS_MS = 10_000;
 const NEWS_LIMIT = 60;
@@ -616,6 +617,8 @@ class CardSheet {
   }
 }
 
+const faceName = ({ name, face: label = name }) => label;
+
 function compactCard(card, sheet) {
   const label = sheet.label(card);
   const result = {
@@ -885,6 +888,47 @@ export function compactView(
       ...zonesOf(player.id),
     })),
   };
+}
+
+const cardStates = (entries = []) =>
+  new Map(entries.flatMap(({ id, ids = [id], ...state }) => ids.map((one) => [one, state])));
+
+function cardChanges(before, now) {
+  const [old, present] = [cardStates(before), cardStates(now)];
+  const changed = [...present]
+    .filter(([id, state]) => JSON.stringify(old.get(id)) !== JSON.stringify(state))
+    .map(([id, state]) => ({ id, ...state }));
+  const removed = [...old.keys()].filter((id) => !present.has(id));
+  return {
+    ...(changed.length ? { changed: grouped(changed) } : {}),
+    ...(removed.length ? { removed } : {}),
+  };
+}
+
+const listsCards = (value) =>
+  Array.isArray(value) && value.every((entry) => isObject(entry) && (entry.id || entry.ids));
+
+/** What differs between two results of compactView. Zones change card by card, the rest as a whole. */
+export function viewChanges(before, now) {
+  const result = {};
+  const ended = [];
+  for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
+    const [old, value] = [before[key], now[key]];
+    if (JSON.stringify(old) === JSON.stringify(value)) continue;
+    if (key === "players")
+      result.players = value
+        .map((player) => ({
+          id: player.id,
+          ...viewChanges(old.find(({ id }) => id === player.id) ?? {}, player),
+        }))
+        .filter((player) => Object.keys(player).length > 1);
+    else if (key !== "stack" && listsCards(old ?? []) && listsCards(value ?? [])) {
+      const changes = cardChanges(old, value);
+      if (Object.keys(changes).length) result[key] = changes;
+    } else if (value === undefined) ended.push(key);
+    else result[key] = value;
+  }
+  return { ...result, ...(ended.length ? { ended } : {}) };
 }
 
 /** The public game log after entry `since`, oldest first, cut to its newest `limit` entries. */
@@ -1911,6 +1955,7 @@ export class Seat {
       this.game.slot === slot
     ) {
       this.game.prompt = null;
+      this.game.replies.clear();
       this.releaseController(this.control?.id);
       return;
     }
@@ -1923,6 +1968,7 @@ export class Seat {
       epoch: randomBytes(4).toString("hex"),
       revision: 0,
       faces: new Map(),
+      replies: new Map(),
       prompt: null,
       sent: null,
       error: null,
@@ -2217,24 +2263,38 @@ export class Seat {
     };
   }
 
-  snapshot(brief, showPrompt = true) {
+  snapshot(brief, showPrompt = true, since) {
     const { game } = this;
     const { room: _room, name: _name, ...status } = this.status();
     const auto = game?.auto;
     const sheet = new CardSheet(game?.faces);
     const prompt = showPrompt && game?.prompt ? this.presentPrompt(game, sheet) : null;
     const view =
-      brief || !game?.view
-        ? {}
-        : { view: compactView(game.view, game.slot, false, undefined, sheet) };
+      brief || !game?.view ? null : compactView(game.view, game.slot, false, undefined, sheet);
+    const base = view && game.replies.get(since);
+    const cards = sheet.list();
+    if (view) this.rememberReply(game, view, cards, base);
     return {
       ...status,
       ...(auto?.passes || auto?.answers.length ? { auto } : {}),
       ...(game?.view ? { revision: revisionOf(game) } : {}),
-      ...(game ? { cards: sheet.list() } : {}),
+      ...(base ? { since } : {}),
+      ...(game
+        ? { cards: base ? cards.filter((card) => !base.faces.has(faceName(card))) : cards }
+        : {}),
       prompt,
-      ...view,
+      ...(base ? { changes: viewChanges(base.view, view) } : view ? { view } : {}),
     };
+  }
+
+  rememberReply({ replies, ...game }, view, cards, base) {
+    const revision = revisionOf(game);
+    replies.delete(revision);
+    replies.set(revision, {
+      view,
+      faces: new Set([...(base?.faces ?? []), ...cards.map(faceName)]),
+    });
+    if (replies.size > REPLIES_KEPT) replies.delete(replies.keys().next().value);
   }
 
   async command(message, check, label, phase = "online") {
@@ -2667,7 +2727,7 @@ export class Seat {
     return log.entries.length ? { log } : {};
   }
 
-  async wait({ timeoutMs, change, brief }) {
+  async wait({ timeoutMs, change, brief, since }) {
     const started = performance.now();
     const before = change && JSON.stringify([this.status(), this.game?.viewText]);
     const ready = () =>
@@ -2680,7 +2740,7 @@ export class Seat {
     return {
       timedOut: !reached,
       timing: { waitMs: Math.round(performance.now() - started) },
-      ...this.snapshot(brief, !this.control),
+      ...this.snapshot(brief, !this.control, since),
       ...this.news(brief),
     };
   }
@@ -2729,7 +2789,7 @@ export class Seat {
   }
 
   async answer(input) {
-    const { prompt: key, output, waitMs, brief, controller, remember } = input;
+    const { prompt: key, output, waitMs, brief, since, controller, remember } = input;
     if (remember !== undefined && typeof remember !== "boolean")
       throw new SeatError("invalidAnswer", "remember must be a boolean");
     const game = controller
@@ -2788,7 +2848,12 @@ export class Seat {
       nativeAckMs: sent.outcome === "accepted" ? sent.acceptedAt - sent.at : null,
       waitMs: Math.round(performance.now() - waitStarted),
     };
-    return { answer: result, timing, ...this.snapshot(brief, !this.control), ...this.news(brief) };
+    return {
+      answer: result,
+      timing,
+      ...this.snapshot(brief, !this.control, since),
+      ...this.news(brief),
+    };
   }
 
   card(id) {
@@ -3140,7 +3205,7 @@ function commandPayload(command, words, options) {
     if (value === undefined) throw new SeatError("usage", `${command} needs ${label}`);
     return value;
   };
-  const { brief = false, change = false } = options;
+  const { brief = false, change = false, since } = options;
   switch (command) {
     case "talk":
       return { game: need(first, "game"), seat: need(second, "seat"), text: words[2] };
@@ -3184,7 +3249,7 @@ function commandPayload(command, words, options) {
     case "concede":
       return { game: need(first, "the game id") };
     case "wait":
-      return { timeoutMs: seconds(options.timeout, 25), change, brief };
+      return { timeoutMs: seconds(options.timeout, 25), change, brief, since };
     case "answer": {
       if (words.length !== 2) throw new SeatError("usage", "answer needs a prompt id and JSON");
       let output;
@@ -3198,7 +3263,14 @@ function commandPayload(command, words, options) {
       const remembered = options.remember
         ? { remember: true, game: need(options.game, "--game"), seat: need(options.seat, "--seat") }
         : {};
-      return { prompt: first, output, waitMs: seconds(options.wait, 20), brief, ...remembered };
+      return {
+        prompt: first,
+        output,
+        waitMs: seconds(options.wait, 20),
+        brief,
+        since,
+        ...remembered,
+      };
     }
     default:
       return {};
