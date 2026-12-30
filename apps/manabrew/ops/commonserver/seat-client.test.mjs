@@ -2322,7 +2322,10 @@ function api(options = {}) {
   startPlayer(seat, { decide: choose, ...options });
   const accept = (n) =>
     engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn: n } } });
-  return { seat, wire, engine, prompt, refuse, accept };
+  const others = (n) =>
+    engine({ kind: "state", forPlayer: "player-0",
+      state: { gameView: { ...VIEW, turn: n, activePlayerId: "player-2", priorityPlayerId: "player-2" } } });
+  return { seat, wire, engine, prompt, refuse, accept, others };
 }
 
 test("API seat: no provider, shared identity, second decision owner or fabricated prompt", async () => {
@@ -2438,14 +2441,15 @@ test("API seat: model timeout causes visible readback, not a late answer", async
 
 test("Room chat, private context and stalled speech cannot cross or delay the seat", async () => {
   const hold = Promise.withResolvers();
-  let dialog, decision;
+  let dialog, decision, chatSignal;
   const { seat, wire, prompt, engine, accept } = api({
     decide: (ctx) => {
       decision = ctx;
       return choose(ctx);
     },
-    converse: async (ctx) => {
+    converse: async (ctx, signal) => {
       dialog = ctx;
+      chatSignal = signal;
       await hold.promise;
       return "Hallo!";
     },
@@ -2483,9 +2487,12 @@ test("Room chat, private context and stalled speech cannot cross or delay the se
   seat.receive(line);
   seat.receive(line);
   seat.receive({ ...line, from: "Dot", text: "Guten Tag" });
+  await tick(); // establish a real in-flight chat before the game prompt
+  assert.ok(dialog);
   prompt(8, play);
   await tick();
   assert.equal(wire[0].state.promptId, 8);
+  assert.equal(chatSignal.aborted, true);
   assert.match(JSON.stringify(decision), /OWN/);
   assert.doesNotMatch(JSON.stringify(decision), /OTHER|Hallo/);
   assert.doesNotMatch(JSON.stringify(dialog), /OWN|OTHER|cast/);
@@ -2501,6 +2508,157 @@ test("Room chat, private context and stalled speech cannot cross or delay the se
   await tick();
   assert.equal(wire.length, 1);
   assert.throws(() => seat.talk({ ...scope, text: "no" }), { code: "staleScope" });
+});
+
+test("A directed line waits behind an active game decision then answers without blocking", async () => {
+  const hold = Promise.withResolvers();
+  let heard = false;
+  const { wire, seat, prompt, accept, others } = api({
+    decide: async ctx => { await hold.promise; return choose(ctx); },
+    converse: async () => { heard = true; return "Jetzt bin ich da."; },
+  });
+  prompt(8, play);
+  await tick();
+  seat.receive({ type: "ChatMessage", scope: "Room", from: "Alex", room_id: "room",
+    text: "@Ada Hallo", sent_at_ms: 11 });
+  await tick();
+  assert.equal(heard, false);
+  hold.resolve();
+  await tick();
+  assert.equal(wire[0].state.promptId, 8);
+  accept(4);
+  await tick();
+  assert.equal(heard, false, "Forge may open her next decision right away");
+  others(4);
+  await tick();
+  await tick();
+  assert.equal(heard, true);
+  assert.deepEqual(wire[1], { type: "SendChat", scope: "Room", text: "Jetzt bin ich da." });
+});
+
+const addressed = (text, at) => ({ type: "ChatMessage", scope: "Room", from: "Alex", room_id: "room", text, sent_at_ms: at });
+
+test("A question which a decision interrupts is asked again, at most three times", async () => {
+  const asked = [];
+  const { wire, seat, prompt, others } = api({
+    converse: (info, signal) => {
+      asked.push(info.line?.text);
+      return new Promise((done) => {
+        if (asked.length === 5) return done("Ja.");
+        signal.addEventListener("abort", () => done(null));
+      });
+    },
+  });
+  seat.receive(addressed("@Ada Erste?", 11));
+  await tick();
+  for (const id of [8, 9, 10, 11]) {
+    prompt(id, play);
+    await tick();
+    others(id * 10 + 1);
+    await tick();
+    await tick();
+  }
+  assert.equal(asked.length, 3);
+  assert.equal(wire.filter((m) => m.type === "BroadcastState").length, 4, "every decision went out");
+  seat.receive(addressed("@Ada Zweite?", 12));
+  await tick();
+  seat.receive(addressed("@Ada Dritte?", 13));
+  prompt(12, play);
+  await tick();
+  others(12);
+  await tick();
+  await tick();
+  assert.deepEqual(asked.slice(3), ["@Ada Zweite?", "@Ada Dritte?"], "only the latest question waits");
+  assert.deepEqual(wire.at(-1), { type: "SendChat", scope: "Room", text: "Ja." });
+});
+
+test("A question survives a line cut, an unanswered one is not repeated", async () => {
+  const asked = [];
+  const { seat, others } = api({
+    converse: async (info, signal) => {
+      asked.push(info.line.text);
+      if (asked.length === 1) await new Promise((done) => signal.addEventListener("abort", done));
+      return null;
+    },
+  });
+  seat.receive(addressed("@Ada Noch\nda?", 11));
+  await tick();
+  seat.phase = "reconnecting";
+  seat.changed();
+  await tick();
+  assert.equal(asked.length, 1);
+  seat.phase = "online";
+  others(4);
+  await tick();
+  await tick();
+  assert.deepEqual(asked, ["@Ada Noch da?", "@Ada Noch da?"]);
+  others(6);
+  await tick();
+  assert.equal(asked.length, 2);
+});
+
+test("Comments need another player's turn and give way to a question", async () => {
+  const asked = [];
+  const { seat, prompt, accept, others } = api({
+    converse: async (info) => { asked.push(info.line?.text ?? info.turn); return null; },
+  });
+  accept(5);
+  await tick();
+  assert.deepEqual(asked, [], "her own turn");
+  others(10);
+  await tick();
+  assert.deepEqual(asked, [10]);
+  prompt(8, play);
+  seat.receive(addressed("@Ada Wie steht es?", 11));
+  await tick();
+  others(15);
+  await tick();
+  await tick();
+  assert.deepEqual(asked, [10, "@Ada Wie steht es?"]);
+  await tick();
+  assert.deepEqual(asked, [10, "@Ada Wie steht es?", 15]);
+});
+
+test("An unanswered question of the last game does not silence the next one", async () => {
+  const asked = [];
+  const { seat, prompt, engine } = api({ converse: async (info) => { asked.push(info.line?.text ?? info.turn); return null; } });
+  prompt(8, play);
+  seat.receive(addressed("@Ada Zu spät?", 11));
+  seat.endGame("finished");
+  await tick();
+  seat.receive({ type: "GameStarted", game_id: "next", room_id: "room", player_order: ["Ada"] });
+  engine({ kind: "state", forPlayer: "player-0", state: { gameView: {
+    ...VIEW, gameId: "next", turn: 5, activePlayerId: "player-2", priorityPlayerId: "player-2" } } });
+  await tick();
+  assert.deepEqual(asked, [5]);
+});
+
+test("A comment waits until her last answer has settled", async () => {
+  const asked = [];
+  const { prompt, others } = api({ converse: async (info) => { asked.push(info.turn); return null; } });
+  prompt(8, play);
+  await tick();
+  others(5);
+  await tick();
+  await tick();
+  assert.deepEqual(asked, [5]);
+});
+
+test("Ada leaves a gap between two utterances and then answers the latest question", async () => {
+  const asked = [];
+  const { seat, wire } = api({ converse: async (info) => { asked.push(info.line.text); return "Ja."; } });
+  seat.receive(addressed("@Ada Eins?", 11));
+  await tick();
+  seat.game.talkedAt = Date.now() - 3900;
+  seat.receive(addressed("@Ada Zwei?", 12));
+  await tick();
+  seat.receive(addressed("@Ada Drei?", 13));
+  await tick();
+  assert.deepEqual(asked, ["@Ada Eins?"]);
+  seat.game.view.priorityPlayerId = "player-2";
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual(asked, ["@Ada Eins?", "@Ada Drei?"]);
+  assert.equal(wire.length, 2);
 });
 
 test("Public chat distinguishes a queued send from delivery and keeps play errors separate", async () => {
@@ -2608,6 +2766,49 @@ test("table speech requires local voices, a gesture per sentence and an active g
   assert.equal(sessions[1].closed, true);
   assert.equal(spoken.length, 3);
   assert.equal(sent.length, 1);
+});
+
+test("table speech unlocks iPadOS playback inside the tap", async (t) => {
+  const { localTableVoice, unlockTableVoice } = await import("../../src/components/game/panels/tableVoice.ts");
+  const spoken = [];
+  let tapping = false, unlocked = false, cancelled = 0, voices = [{ lang: "de-DE", localService: false }];
+  globalThis.window = {
+    speechSynthesis: {
+      getVoices: () => voices,
+      // WebKit's SpeechSynthesis::speak on iOS: no gesture, no speech and no event.
+      speak(utterance) {
+        unlocked ||= tapping;
+        if (unlocked) spoken.push(utterance);
+      },
+      cancel: () => cancelled++,
+    },
+  };
+  globalThis.SpeechSynthesisUtterance = class {
+    constructor(text) {
+      this.text = text;
+    }
+  };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.SpeechSynthesisUtterance;
+  });
+  const open = () => localTableVoice(() => true, () => {}, () => {});
+  tapping = true;
+  open().say("Ada", "Unhörbar");
+  assert.deepEqual(spoken, []);
+  tapping = true;
+  unlockTableVoice();
+  tapping = false;
+  assert.equal(spoken[0].volume, 0, "a remote voice stays silent");
+  voices = [{ lang: "de-DE", localService: true }];
+  const voice = open();
+  voice.say("Ada", "Hallo");
+  assert.equal(spoken[1].text, "Ada sagt: Hallo");
+  tapping = true;
+  unlockTableVoice();
+  assert.equal(spoken[2].voice, voices[0]);
+  voice.close();
+  assert.equal(cancelled, 1, "turning the voices off also ends the announcement");
 });
 
 test("table speech preserves queued lines while local voices load", async (t) => {
@@ -3017,7 +3218,7 @@ test("Responses adapter: cancellation during invalid-response cleanup stops furt
   assert.equal(requests, 1);
 });
 
-function nativeFixture(t) {
+function nativeFixture(t, standing = false) {
   const home = mkdtempSync(join(tmpdir(), "ada-native-"));
   const bin = join(home, ".local", "bin");
   mkdirSync(bin, { recursive: true });
@@ -3025,14 +3226,17 @@ function nativeFixture(t) {
   writeFileSync(native, "#!" + process.execPath + "\n" + `
     import { readFileSync } from "node:fs";
     const command = process.argv[2];
+    const standing = ${JSON.stringify(standing)};
     if (process.argv.length !== 3) process.exit(2);
     const input = readFileSync(0, "utf8");
     if (command === "seat-doctor" && input === "") {
       console.log(JSON.stringify({ client_verified: true, seat_contract: 2, billing_probe: false,
         route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
         reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
+        ...(standing ? { chat_contract: 1 } : {}),
         admission: { id: "a".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
-                     max_requests: 8, max_requests_per_game: 8 } }));
+                     ...(standing ? { standing: true } : {}),
+                     max_requests: standing ? 20 : 8, max_requests_per_game: standing ? 20 : 8 } }));
     } else if (command === "seat-responses") {
       const envelope = JSON.parse(input);
       if (envelope.admission_id !== "a".repeat(64)) process.exit(5);
@@ -3043,6 +3247,13 @@ function nativeFixture(t) {
         content: [{ type: "output_text", text: JSON.stringify({ prompt: data.prompt.id,
           answer: { type: "act", actionId: "cast" } }) }] }],
         usage: { input_tokens: 120, output_tokens: 12, total_tokens: 132 } }));
+    } else if (command === "seat-chat" && standing) {
+      const envelope = JSON.parse(input);
+      if (envelope.admission_id !== "a".repeat(64) || typeof envelope.game !== "string" ||
+          Object.keys(envelope).sort().join() !== "admission_id,game,public" ||
+          envelope.public.name !== "Ada" || "hand" in envelope.public) process.exit(6);
+      console.log(JSON.stringify({ status: "completed", text: "Hallo, Alex!",
+        usage: { input_tokens: 80, output_tokens: 8, total_tokens: 88 } }));
     } else process.exit(3);
   `, { mode: 0o700 });
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -3068,6 +3279,111 @@ test("Native Responses: actual child stdin wire, usage and isolated native seat 
   await assert.rejects(createNativeResponsesDecider({ invoke: async () =>
     ({client_verified: true, billing_probe: false, route: "responses_then_subscription", model: "gpt-5.4-nano"}) }),
     { code: "grantUnavailable" });
+});
+
+const PUBLIC_CHAT = {
+  name: "Ada", line: { from: "Alex", text: "@Ada Hallo", at: 42 },
+  turn: 3, step: "main1", players: [{ name: "Ada", life: 40 }, { name: "Alex", life: 38 }], messages: [],
+};
+
+test("Native public chat: actual child stdin, existing helper compatibility, shared usage", async (t) => {
+  const { native } = nativeFixture(t, true);
+  const provider = await createNativeResponsesDecider({
+    invoke: (command, body, signal) => invokeNativeSeat(command, body, signal, native),
+  });
+  assert.equal(provider.usage().maxRequests, 20);
+  assert.equal(provider.usage().maxRequestsPerGame, 20);
+  provider.beginGame(scope);
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo, Alex!");
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo, Alex!");
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), null);
+  assert.equal((await provider.decide(responsesContext("game-chat"))).answer.actionId, "cast");
+  assert.equal(provider.usage().attempts, 3);
+  assert.equal(provider.usage().responses, 3);
+  assert.equal(provider.usage().chat.attempts, 2);
+  assert.equal(provider.usage().chat.outputTokens, 16);
+  assert.equal(provider.usage().outputTokens, 28);
+  const old = await createNativeResponsesDecider({ invoke: async () => approvedDoctor() });
+  assert.equal(old.converse, undefined);
+});
+
+test("A standing admission sets the default limits, explicit tiny limits keep chat off", async () => {
+  const doctor = approvedDoctor(1000, 900);
+  doctor.admission.standing = true;
+  doctor.chat_contract = 1;
+  let calls = 0;
+  const invoke = async command => {
+    if (command === "seat-doctor") return doctor;
+    calls++;
+    return { status: "completed", text: "Hallo!", usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13 } };
+  };
+  const defaults = await createNativeResponsesDecider({ invoke });
+  assert.equal(defaults.usage().maxRequests, 1000);
+  assert.equal(defaults.usage().maxRequestsPerGame, 900);
+  assert.equal(await defaults.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo!");
+  const { chat_contract: _chat, ...older } = doctor;
+  const silent = await createNativeResponsesDecider({ invoke: async () => older });
+  assert.equal(silent.converse, undefined);
+  assert.equal(silent.usage().maxRequestsPerGame, 900, "an older helper still plays a whole game");
+  const tiny = await createNativeResponsesDecider({ invoke, maxRequests: 8 });
+  assert.equal(tiny.usage().maxRequests, 8);
+  assert.equal(tiny.converse, undefined);
+  const tightGame = await createNativeResponsesDecider({ invoke, maxRequests: 20, maxRequestsPerGame: 9 });
+  assert.equal(tightGame.converse, undefined);
+  assert.equal(calls, 1);
+});
+
+test("Native public chat: comments stop after a third of the budget, questions use the rest", async () => {
+  const doctor = approvedDoctor(1000, 900);
+  doctor.admission.standing = true;
+  doctor.chat_contract = 1;
+  const provider = await createNativeResponsesDecider({ invoke: async (command) =>
+    command === "seat-doctor" ? doctor
+      : { status: "completed", text: "Ja.", usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13 } } });
+  const signal = new AbortController().signal;
+  const count = async (info) => {
+    let answers = 0;
+    while (await provider.converse(info, signal, scope)) answers++;
+    return answers;
+  };
+  assert.equal(await count({ ...PUBLIC_CHAT, line: null }), 8);
+  assert.equal(await count(PUBLIC_CHAT), 16);
+  assert.equal(await provider.converse(PUBLIC_CHAT, signal, { game: "next", seat: "player-0" }), "Ja.");
+});
+
+test("Native public chat: a line which the helper refuses does not silence Ada", async () => {
+  const doctor = approvedDoctor(1000, 900);
+  doctor.admission.standing = true;
+  doctor.chat_contract = 1;
+  const sent = [];
+  const provider = await createNativeResponsesDecider({ invoke: async (command, body) => {
+    if (command === "seat-doctor") return doctor;
+    sent.push(body.public.messages.length);
+    return body.public.messages.length ? { error: "request_refused" }
+      : { status: "completed", text: "Ja.", usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13 } };
+  } });
+  const info = { ...PUBLIC_CHAT, messages: [{ from: "Dot", text: "Token: 3 Goblins", at: 41 }] };
+  assert.equal(await provider.converse(info, new AbortController().signal, scope), "Ja.");
+  assert.deepEqual(sent, [1, 0]);
+  assert.equal(provider.usage().chat.attempts, 1);
+});
+
+test("Native public chat: quota refusal, unknown usage and no retry", async () => {
+  const doctor = approvedDoctor(20, 20);
+  doctor.admission.standing = true;
+  doctor.chat_contract = 1;
+  let calls = 0;
+  const provider = await createNativeResponsesDecider({ maxRequests: 20, maxRequestsPerGame: 20,
+    invoke: async (command) => {
+      if (command === "seat-doctor") return doctor;
+      calls++;
+      return { error: "credit_balance_exhausted" };
+    } });
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), null);
+  assert.equal(provider.usage().stopped, "grantExhausted");
+  await assert.rejects(provider.decide(responsesContext()), { code: "grantUnavailable" });
+  assert.equal(calls, 1);
+  assert.equal(provider.usage().chat.unknownUsage, 1);
 });
 
 test("Native Responses: real CLI starts only a separate isolated Ada seat via canonical native doctor", async (t) => {

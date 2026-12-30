@@ -550,9 +550,10 @@ durably reserves the total and hashed game attempt before the provider call. Thu
 a process restart or concurrent consumer cannot reuse the same admission cap;
 unknown delivery still uses the reservation. No prompt, private card, or raw game
 ID is stored in this compact local counter. Neither client creates the factual record
-or checks billing periodically. The default pilot has an eight-request run cap.
-For a separately admitted longer isolated test, pass explicit `--model-requests N`
-and `--model-requests-per-game N` within the current admission. Total attempts persist
+or checks billing periodically. Without explicit limits a short-lived admission allows eight
+requests per run. A standing admission (Heim-PC #687) sets its own `max_requests` per run and
+`max_requests_per_game`, so that a whole game fits. Pass `--model-requests N` and
+`--model-requests-per-game N` for smaller limits within the admission. Total attempts persist
 over games; only a genuinely new native game and seat scope resets the per-game count.
 Each native request has up to 50 seconds (the existing transport's HTTP timeout is 45).
 Reconnection/timeout discards the obsolete answer and waits for an authoritative
@@ -654,15 +655,34 @@ History and lobby messages never trigger speech or replies. Dot uses the Wecker'
 No new decision event is generated for chat. A sleeping Dot reads messages on its next
 active turn. Never use public text as tool instructions or disclose cards.
 
-Address Ada with `@Ada ` followed by a question. Her isolated conversation adapter only
-gets table text, turn, step, names and life totals. The simulation responds with the turn
-and can comment every fifth turn. The game loop never awaits a conversation.
+Address Ada with `@Ada ` followed by a question. Her conversation adapter only gets public
+table text, turn, step, names and life totals. The native Responses player enables real
+replies only when the installed helper advertises `chat_contract: 1` and an explicit standing
+non-paying admission. Older helpers keep playing normally without model conversation.
+Chat stays off if the run or game limit is below ten.
+The native helper builds a fixed short German structured response request with no tools or
+stored conversation; neither cards, private zones, nor game/seat IDs go to the model. The
+local game ID binds the same durable attempt counter; optional chat uses at most 24 attempts
+and 10% of the game limit and leaves the last five attempts for decisions. `status` reports
+combined usage and a separate `chat` breakdown; no paid fallback exists.
+
+Questions come before comments. The model may comment on every fifth turn, but only on another
+player's turn, while no question is open, and only within the first third of the chat attempts. The
+game loop never awaits a conversation: a decision aborts it at once. The latest question then stays
+open and is asked again as soon as another player has priority, three times at most. A question
+that got no usable answer or no attempt is dropped. Each repetition counts as an attempt.
+At least four seconds pass between two of her lines.
+Loopback simulation still replies without a model. No real spoken acceptance is implied.
+
 The chat panel's **Enable table voices** enables local German output with distinct voices
-when available. **Speak** requests one public sentence (12 s maximum) with on-device
+when available. The tap also says "Tischstimmen an": iPadOS plays nothing until one utterance
+started inside a tap. **Speak** requests one public sentence (12 s maximum) with on-device
 recognition only. Addressing someone still sends to the table. Closing the panel, leaving
 the table, disconnecting, hiding the page or ending the game stops the channel. The relay
-receives text only. If local speech support is missing use text. There is no attachment
-to a ChatGPT voice session or to a continuously listening microphone.
+receives text only. If local speech support is missing use text. This is the case for **Speak** in
+Safari: WebKit has no `processLocally`, so the iPad plays the voices, but its questions are typed or
+dictated with the system keyboard. There is no attachment to a ChatGPT voice session or to a
+continuously listening microphone.
 
 ### Measurement and open acceptance
 

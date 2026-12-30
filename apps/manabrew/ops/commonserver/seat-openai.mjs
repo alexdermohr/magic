@@ -35,6 +35,9 @@ const INSTRUCTIONS = [
 
 // The native helper accepts only the instructions and fields of a contract it knows.
 const SEAT_CONTRACT = 2;
+const SEAT_CHAT_CONTRACT = 1;
+const CHAT_MAX_ATTEMPTS = 24;
+const CHAT_MAX_OUTPUT_TOKENS = 192;
 const MAX_INPUT_BYTES = 64 * 1024;
 const MAX_OUTPUT_TOKENS = 1024;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -384,6 +387,7 @@ export function createResponsesDecider({
   recoverTransient = false,
   retryDelaysMs = PROVIDER_RETRY_DELAYS_MS,
   admittedUntil = Infinity,
+  chatRequest,
 } = {}) {
   if (typeof reserve !== "function") throw unavailable();
   if (typeof model !== "string" || !model || model.trim() !== model)
@@ -396,6 +400,10 @@ export function createResponsesDecider({
     throw new SeatError("invalidModelLimit", "Per-game bound must fit the run bound");
   let scoped, stopped, gameBlocked, lastError, retryAt;
   let busy = false, gameAttempts = 0, unknownUsage = 0, nativeDenied = 0;
+  // Comments may use the first third only, so that questions still get answers late in a game.
+  const chatLimit = Math.min(CHAT_MAX_ATTEMPTS, Math.floor(maxRequestsPerGame / 10));
+  let chatBusy = false, gameChatAttempts = 0;
+  const chatUsage = { attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0, unknownUsage: 0, nativeDenied: 0 };
   let prompted = new Map();
   const newTurn = (number) => ({ number, recent: [], tried: new Map() });
   let turn = newTurn();
@@ -412,6 +420,7 @@ export function createResponsesDecider({
     if (scoped) priorGames.add(scoped.game);
     scoped = { game, seat };
     gameAttempts = 0;
+    gameChatAttempts = 0;
     prompted = new Map();
     turn = newTurn();
     gameBlocked = undefined;
@@ -587,10 +596,51 @@ export function createResponsesDecider({
     return result;
   }
 
+  // Optional public conversation shares the same local run and game attempt
+  // caps. It never delays the decision loop or retries an uncertain request.
+  async function converse(info, signal, scope) {
+    if (typeof chatRequest !== "function" || !recoverTransient || busy || chatBusy || signal?.aborted || ended()) return null;
+    try { beginGame(scope); } catch { return null; }
+    if (gameBlocked || Date.now() < (retryAt ?? 0) ||
+        gameChatAttempts >= (info.line ? chatLimit : Math.floor(chatLimit / 3)) ||
+        gameAttempts + 5 >= maxRequestsPerGame || usage.attempts + 5 >= maxRequests) return null;
+    chatBusy = true;
+    // Reserve before the native subprocess; uncertain delivery consumes the attempt.
+    usage.attempts++; gameAttempts++; chatUsage.attempts++; gameChatAttempts++;
+    let measured = false, denied = false;
+    try {
+      let reply = await chatRequest(info, scope, signal);
+      // Refused before it was sent, so another player's line may be the reason, such as "Token: 3 Goblins".
+      if (reply?.error === "request_refused" && info.messages.length)
+        reply = await chatRequest({ ...info, messages: [] }, scope, signal);
+      if (reply?.error === "credit_balance_exhausted") stopped = "grantExhausted";
+      if (reply?.error === "chat_limit" || Object.hasOwn(REFUSALS, reply?.error)) {
+        denied = true; nativeDenied++; chatUsage.nativeDenied++; return null;
+      }
+      if (reply?.usage) {
+        const used = usageOf(reply);
+        if (used.outputTokens > CHAT_MAX_OUTPUT_TOKENS) throw invalid();
+        measured = true; usage.responses++; chatUsage.responses++;
+        usage.inputTokens += used.inputTokens; usage.outputTokens += used.outputTokens;
+        chatUsage.inputTokens += used.inputTokens; chatUsage.outputTokens += used.outputTokens;
+      }
+      if (!measured || signal?.aborted || reply?.status !== "completed" ||
+          typeof reply.text !== "string" || [...reply.text].length > 500 ||
+          /[\x00-\x1f\x7f]/u.test(reply.text)) return null;
+      return reply.text.trim() || null;
+    } catch { return null; }
+    finally {
+      if (!measured && !denied) { unknownUsage++; chatUsage.unknownUsage++; }
+      chatBusy = false;
+    }
+  }
+
   return {
     decide,
+    ...(typeof chatRequest === "function" ? { converse } : {}),
     ...(recoverTransient ? { beginGame, resume } : {}),
     usage: () => ({ ...usage, maxRequests,
+      ...(typeof chatRequest === "function" ? { chat: { ...chatUsage, gameAttempts: gameChatAttempts } } : {}),
       ...(recoverTransient ? { maxRequestsPerGame, gameAttempts, unknownUsage,
         ...(lastError ? { lastError } : {}), ...(gameBlocked ? { gameBlocked } : {}),
         ...(nativeDenied ? { nativeDenied } : {}),
@@ -603,10 +653,10 @@ export function createResponsesDecider({
  * canonical local launcher; executable injection is for isolated tests only.
  * Private prompts travel on stdin, not argv, environment or logs. */
 export function invokeNativeSeat(command, body, signal, executable = join(homedir(), ".local", "bin", "heimgewebe-openai")) {
-  if (!["seat-doctor", "seat-responses"].includes(command) || signal?.aborted)
+  if (!["seat-doctor", "seat-responses", "seat-chat"].includes(command) || signal?.aborted)
     return Promise.reject(refused("transportRefused"));
   const input = body === undefined ? "" : JSON.stringify(body);
-  if (Buffer.byteLength(input) > 131072) return Promise.reject(refused("requestRefused"));
+  if (Buffer.byteLength(input) > (command === "seat-chat" ? 16384 : 131072)) return Promise.reject(refused("requestRefused"));
   return new Promise((resolve, reject) => {
     const child = spawn(executable, [command], { stdio: ["pipe", "pipe", "ignore"] });
     const chunks = [];
@@ -628,7 +678,7 @@ export function invokeNativeSeat(command, body, signal, executable = join(homedi
       signal?.removeEventListener("abort", stop);
       // Without a process nothing was sent, whatever else happened meanwhile.
       if (child.pid === undefined) return reject(refused("transportRefused"));
-      if (signal?.aborted && command === "seat-responses") return reject(transient());
+      if (signal?.aborted && ["seat-responses", "seat-chat"].includes(command)) return reject(transient());
       if (failed || code !== 0 || signal?.aborted) return reject(unavailable());
       try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); }
       catch { reject(unavailable()); }
@@ -659,7 +709,9 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
       !positiveInteger(admitted.max_requests) || admitted.max_requests > 1000 ||
       !positiveInteger(admitted.max_requests_per_game) || admitted.max_requests_per_game > admitted.max_requests)
     throw unavailable();
-  const runLimit = maxRequests ?? Math.min(8, admitted.max_requests);
+  const chatCapable = admitted.standing === true && doctor.chat_contract === SEAT_CHAT_CONTRACT;
+  // A standing admission already states its own limits, a short-lived one keeps the small pilot.
+  const runLimit = maxRequests ?? (admitted.standing === true ? admitted.max_requests : Math.min(8, admitted.max_requests));
   const gameLimit = maxRequestsPerGame ?? Math.min(runLimit, admitted.max_requests_per_game);
   if (!positiveInteger(runLimit) || runLimit > admitted.max_requests ||
       !positiveInteger(gameLimit) || gameLimit > runLimit || gameLimit > admitted.max_requests_per_game)
@@ -672,6 +724,13 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
     maxRequestsPerGame: gameLimit,
     retryDelaysMs,
     admittedUntil: admitted.expires_at_unix * 1000,
+    ...(chatCapable && runLimit >= 10 && gameLimit >= 10 ? {
+      chatRequest(info, scope, signal) {
+        // Only this explicit native capability is used for table conversation.
+        // Game identity is a local budget key, not part of the model context.
+        return invoke("seat-chat", { admission_id: admitted.id, game: scope.game, public: info }, signal);
+      },
+    } : {}),
     async reserve(scope, signal) {
       if (
         signal?.aborted ||

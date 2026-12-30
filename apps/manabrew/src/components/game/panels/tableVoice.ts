@@ -12,6 +12,20 @@ interface Recognition {
 
 type Recognizer = new () => Recognition;
 
+const localGerman = (output?: SpeechSynthesis) =>
+  output?.getVoices().filter((v) => v.localService && /^de(-|$)/i.test(v.lang)) ?? [];
+
+// iPadOS drops every utterance without an event until one was started inside a tap.
+export function unlockTableVoice() {
+  if (!window.speechSynthesis) return;
+  const [voice] = localGerman(window.speechSynthesis);
+  const utterance = new SpeechSynthesisUtterance("Tischstimmen an");
+  utterance.lang = "de-DE";
+  if (voice) utterance.voice = voice;
+  else utterance.volume = 0;
+  window.speechSynthesis.speak(utterance);
+}
+
 export function localTableVoice(
   current: () => boolean,
   send: (text: string) => void,
@@ -34,8 +48,8 @@ export function localTableVoice(
 
   function play() {
     if (!live() || mic || speaking || !queue.length) return;
-    const local = output?.getVoices().filter((v) => v.localService && /^de(-|$)/i.test(v.lang));
-    if (!local?.length) {
+    const local = localGerman(output);
+    if (!local.length) {
       // Chrome may fill its local voice list asynchronously. Keep the line
       // in the bounded queue until voiceschanged (or a later explicit play).
       if (!awaitingVoices) status("Waiting for a local German voice. You can still type.");
@@ -96,10 +110,8 @@ export function localTableVoice(
         status("No on-device recognition. Please type.");
         return;
       }
-      if (speaking) {
-        speaking = undefined;
-        output.cancel();
-      }
+      speaking = undefined;
+      output?.cancel();
       try {
         const session = new Recognize();
         session.processLocally = true;
@@ -136,7 +148,7 @@ export function localTableVoice(
       output?.removeEventListener?.("voiceschanged", play);
       queue.length = 0;
       cancelMic();
-      if (speaking) output.cancel();
+      output?.cancel();
     },
   };
 }

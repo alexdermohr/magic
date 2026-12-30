@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getPlatform } from "@/platform";
 import { useGameStore } from "@/stores/useGameStore";
 import type { ChatMessagePayload } from "@/types/server";
-import { localTableVoice } from "./tableVoice";
+import { localTableVoice, unlockTableVoice } from "./tableVoice";
 import { MessageSquare } from "lucide-react";
 import { AppSelect, AppSelectOption } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
@@ -111,6 +111,7 @@ function TableAudio({ room, game, name }: { room: string; game: string; name: st
         aria-pressed={enabled}
         onClick={() => {
           if (enabled) voice.current?.close();
+          else unlockTableVoice();
           setStatus("");
           setEnabled(!enabled);
         }}
