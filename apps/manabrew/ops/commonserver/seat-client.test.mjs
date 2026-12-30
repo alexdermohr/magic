@@ -2619,6 +2619,20 @@ test("Comments need another player's turn and give way to a question", async () 
   assert.deepEqual(asked, [10, "@Ada Wie steht es?", 15]);
 });
 
+test("An unanswered question of the last game does not silence the next one", async () => {
+  const asked = [];
+  const { seat, prompt, engine } = api({ converse: async (info) => { asked.push(info.line?.text ?? info.turn); return null; } });
+  prompt(8, play);
+  seat.receive(addressed("@Ada Zu spät?", 11));
+  seat.endGame("finished");
+  await tick();
+  seat.receive({ type: "GameStarted", game_id: "next", room_id: "room", player_order: ["Ada"] });
+  engine({ kind: "state", forPlayer: "player-0", state: { gameView: {
+    ...VIEW, gameId: "next", turn: 5, activePlayerId: "player-2", priorityPlayerId: "player-2" } } });
+  await tick();
+  assert.deepEqual(asked, [5]);
+});
+
 test("A comment waits until her last answer has settled", async () => {
   const asked = [];
   const { prompt, others } = api({ converse: async (info) => { asked.push(info.turn); return null; } });
@@ -3335,6 +3349,23 @@ test("Native public chat: comments stop after a third of the budget, questions u
   assert.equal(await count({ ...PUBLIC_CHAT, line: null }), 8);
   assert.equal(await count(PUBLIC_CHAT), 16);
   assert.equal(await provider.converse(PUBLIC_CHAT, signal, { game: "next", seat: "player-0" }), "Ja.");
+});
+
+test("Native public chat: a line which the helper refuses does not silence Ada", async () => {
+  const doctor = approvedDoctor(1000, 900);
+  doctor.admission.standing = true;
+  doctor.chat_contract = 1;
+  const sent = [];
+  const provider = await createNativeResponsesDecider({ invoke: async (command, body) => {
+    if (command === "seat-doctor") return doctor;
+    sent.push(body.public.messages.length);
+    return body.public.messages.length ? { error: "request_refused" }
+      : { status: "completed", text: "Ja.", usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13 } };
+  } });
+  const info = { ...PUBLIC_CHAT, messages: [{ from: "Dot", text: "Token: 3 Goblins", at: 41 }] };
+  assert.equal(await provider.converse(info, new AbortController().signal, scope), "Ja.");
+  assert.deepEqual(sent, [1, 0]);
+  assert.equal(provider.usage().chat.attempts, 1);
 });
 
 test("Native public chat: quota refusal, unknown usage and no retry", async () => {

@@ -17,12 +17,13 @@ const localGerman = (output?: SpeechSynthesis) =>
 
 // iPadOS drops every utterance without an event until one was started inside a tap.
 export function unlockTableVoice() {
+  if (!window.speechSynthesis) return;
   const [voice] = localGerman(window.speechSynthesis);
   const utterance = new SpeechSynthesisUtterance("Tischstimmen an");
   utterance.lang = "de-DE";
   if (voice) utterance.voice = voice;
   else utterance.volume = 0;
-  window.speechSynthesis?.speak(utterance);
+  window.speechSynthesis.speak(utterance);
 }
 
 export function localTableVoice(

@@ -609,7 +609,10 @@ export function createResponsesDecider({
     usage.attempts++; gameAttempts++; chatUsage.attempts++; gameChatAttempts++;
     let measured = false, denied = false;
     try {
-      const reply = await chatRequest(info, scope, signal);
+      let reply = await chatRequest(info, scope, signal);
+      // Refused before it was sent, so another player's line may be the reason, such as "Token: 3 Goblins".
+      if (reply?.error === "request_refused" && info.messages.length)
+        reply = await chatRequest({ ...info, messages: [] }, scope, signal);
       if (reply?.error === "credit_balance_exhausted") stopped = "grantExhausted";
       if (reply?.error === "chat_limit" || Object.hasOwn(REFUSALS, reply?.error)) {
         denied = true; nativeDenied++; chatUsage.nativeDenied++; return null;

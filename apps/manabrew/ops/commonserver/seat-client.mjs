@@ -1259,6 +1259,7 @@ export function startPlayer(
   }
   function update() {
     const game = seat.game;
+    if (question?.game !== game) question = undefined;
     // A decision never waits for speech.
     if (speaking && (!live(speaking.game) || seat.ws !== speaking.ws || game?.prompt)) {
       speaking.interrupted = true;
@@ -1275,7 +1276,7 @@ export function startPlayer(
     }
     if (game?.view && !game.prompt && game.view.priorityPlayerId !== game.slot) {
       const { turn, activePlayerId } = game.view;
-      if (question?.game === game) answerQuestion(game);
+      if (question) answerQuestion(game);
       // On its own turn the next decision would only interrupt the comment.
       else if (
         turn > 0 &&
@@ -1391,7 +1392,7 @@ export function startPlayer(
     !blocked() &&
     (!shared || seat.unrankedHostedGame(game));
   function answerQuestion(game) {
-    if (question?.game === game && quiet(game)) speak(game, question);
+    if (question && quiet(game)) speak(game, question);
   }
   function speak(game, asked) {
     const ws = seat.ws;
