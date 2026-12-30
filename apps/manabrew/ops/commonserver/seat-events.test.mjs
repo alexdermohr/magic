@@ -2,14 +2,23 @@ import assert from "node:assert/strict";
 import { execFile, fork, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { Seat, request } from "./seat-client.mjs";
 import { SeatEvents, isPublic } from "./seat-events.mjs";
@@ -350,6 +359,14 @@ test("offers wait and answer as tools and only on the loopback address", async (
   assert.equal(result.protocolVersion, "2025-06-18");
   assert.deepEqual(result.capabilities, { tools: {}, events: {} });
   assert.equal((await rpc("server/discover")).error.code, -32601);
+  const {
+    result: { tools },
+  } = await rpc("tools/list");
+  const schemas = Object.fromEntries(tools.map(({ name, inputSchema }) => [name, inputSchema]));
+  assert.equal(schemas.answer.properties.remember.type, "boolean");
+  assert.equal(schemas.answer.properties.waitSeconds.default, 25);
+  assert.deepEqual(schemas.remembered.required, ["game", "seat"]);
+  assert.deepEqual(schemas.forget.required, ["game", "seat", "key"]);
   const tool = await rpc("tools/call", {
     name: "answer",
     arguments: { prompt: "game-1", answer: { type: "pass" } },
@@ -362,6 +379,22 @@ test("offers wait and answer as tools and only on the loopback address", async (
     waitMs: 25_000,
     brief: false,
   });
+  const short = await rpc("tools/call", {
+    name: "answer",
+    arguments: { prompt: "game-1", answer: { type: "pass" }, waitSeconds: 2 },
+  });
+  assert.equal(JSON.parse(short.result.content[0].text).echoed.waitMs, 2_000);
+  for (const extra of [{ remember: "true" }, { remember: true }, { waitSeconds: 26 }]) {
+    assert.equal(
+      (
+        await rpc("tools/call", {
+          name: "answer",
+          arguments: { prompt: "game-1", answer: { type: "pass" }, ...extra },
+        })
+      ).error.code,
+      -32602,
+    );
+  }
   assert.equal(
     (await rpc("tools/call", { name: "wait", arguments: { timeoutSeconds: 51 } })).error.code,
     -32602,
@@ -494,7 +527,14 @@ function proxyRequest(socketPath, subject, input, { signal, origin = ORIGIN } = 
   });
 }
 
-async function seatProcess(t, root, name, number, dialog) {
+async function seatProcess(
+  t,
+  root,
+  name,
+  number,
+  dialog,
+  { script = cli, protectedStart = false } = {},
+) {
   const names = dialog ? ["Alex", "Dot", "Ada"] : ["Alice", "Bob"];
   const directory = mkdtempSync(join(root, "s-"));
   const socket = join(directory, "seat.sock");
@@ -505,7 +545,7 @@ async function seatProcess(t, root, name, number, dialog) {
   writeFileSync(
     fixture,
     `
-    import { Seat } from ${JSON.stringify(new URL("./seat-client.mjs", import.meta.url).href)};
+    import { Seat } from ${JSON.stringify(pathToFileURL(script).href)};
     const wait = Seat.prototype.wait;
     Seat.prototype.wait = function (options) {
       const result = wait.call(this, options);
@@ -528,8 +568,34 @@ async function seatProcess(t, root, name, number, dialog) {
   );
   writeFileSync(login, key, { mode: 0o600 });
   writeFileSync(decks, '{"decks":[]}');
+  const siteRequests = [];
+  let connection = ["--relay", "ws://127.0.0.1:1", "--decks", decks];
+  if (protectedStart) {
+    const cookie = "__Host-manabrew_access=fixture-session";
+    const site = createHttpServer((req, res) => {
+      siteRequests.push(req.url);
+      if (
+        req.url === "/auth/manabrew-access" &&
+        req.headers.authorization === `Basic ${Buffer.from(`player:${key}`).toString("base64")}`
+      ) {
+        res.writeHead(303, { "set-cookie": `${cookie}; Path=/; Secure`, location: "/" });
+        res.end();
+        return;
+      }
+      if (req.headers.cookie !== cookie) return res.writeHead(401).end();
+      if (req.url === "/config.js") return res.end(`relay = ${JSON.stringify({ password: key })}`);
+      if (req.url === "/personal-decks.json")
+        return res.end(
+          JSON.stringify({ decks: [{ deck: { name: "Fixture Deck", commanders: [] } }] }),
+        );
+      return res.writeHead(404).end();
+    });
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    t.after(() => site.close());
+    connection = ["--url", `http://127.0.0.1:${site.address().port}`];
+  }
   const child = fork(
-    cli,
+    script,
     [
       "--state",
       directory,
@@ -537,10 +603,7 @@ async function seatProcess(t, root, name, number, dialog) {
       ...(dialog && name === "Ada" ? ["--player", "simulation"] : []),
       "--name",
       name,
-      "--relay",
-      "ws://127.0.0.1:1",
-      "--decks",
-      decks,
+      ...connection,
     ],
     {
       execArgv: ["--import", fixture],
@@ -572,6 +635,8 @@ async function seatProcess(t, root, name, number, dialog) {
     })),
   };
   const sent = [];
+  const commands = [];
+  let lobby = { ...room, status: "Lobby", players: [] };
   const engine = (state) =>
     child.send({ type: "StateUpdate", state: { forPlayer: scope.seat, ...state } });
   const view = (last = 1) =>
@@ -587,6 +652,7 @@ async function seatProcess(t, root, name, number, dialog) {
           players: room.players.map(({ username }, index) => ({
             id: `player-${index}`,
             name: username,
+            status: "playing",
           })),
           zones: [
             {
@@ -626,8 +692,24 @@ async function seatProcess(t, root, name, number, dialog) {
         input: { type: "chooseAction", actions },
       },
     });
+  const boolean = (promptId) =>
+    engine({
+      kind: "prompt",
+      prompt: {
+        promptId,
+        decidingPlayerId: scope.seat,
+        sourceCard: { id: "mauler", identity: { name: "Taurean Mauler" } },
+        input: {
+          type: "chooseBoolean",
+          presentation: { title: "Put a +1/+1 counter on Taurean Mauler?", targets: [] },
+          confirmLabel: "Yes",
+          denyLabel: "No",
+        },
+      },
+    });
   let waits = 0;
   child.on("message", (message) => {
+    commands.push(message.type);
     if (message.type === "fixtureWaitStarted") waits++;
     else if (message.type === "Authenticate") {
       sent.push({
@@ -636,8 +718,19 @@ async function seatProcess(t, root, name, number, dialog) {
         device: message.identity.device,
       });
       child.send({ type: "AuthResult", success: true });
-    } else if (message.type === "ListRooms") child.send({ type: "RoomList", rooms: [room] });
-    else if (message.type === "SendChat" && dialog && message.scope === "Room") {
+    } else if (message.type === "ListRooms")
+      child.send({ type: "RoomList", rooms: [protectedStart ? lobby : room] });
+    else if (message.type === "JoinRoom" && protectedStart) {
+      if (message.room_id !== lobby.room_id || message.password !== key) return;
+      lobby = { ...lobby, players: [{ username: name, connected: true }] };
+      child.send({ type: "RoomUpdate", room: lobby });
+    } else if (message.type === "SetDeckSelection" && protectedStart) {
+      lobby.players[0].selected_deck_name = message.deck_name;
+      child.send({ type: "RoomUpdate", room: lobby });
+    } else if (message.type === "SetReady" && protectedStart) {
+      lobby.players[0].ready = message.ready;
+      child.send({ type: "RoomUpdate", room });
+    } else if (message.type === "SendChat" && dialog && message.scope === "Room") {
       for (const listener of dialog)
         listener.send({
           type: "ChatMessage",
@@ -653,10 +746,26 @@ async function seatProcess(t, root, name, number, dialog) {
     }
   });
   const command = async (...args) =>
-    JSON.parse((await run(process.execPath, [cli, "--state", directory, ...args])).stdout).result;
+    JSON.parse((await run(process.execPath, [script, "--state", directory, ...args])).stdout)
+      .result;
   dialog?.push(child);
   await eventually(() => log.includes("serving "));
-  await command("login", login);
+  const loggedIn = await command("login", login);
+  if (protectedStart) {
+    assert.equal(loggedIn.phase, "online");
+    assert.equal(loggedIn.rooms.length, 1);
+    await command("join", loggedIn.rooms[0].id, "--password-file", login);
+    await command("deck", "Fixture Deck");
+    await command("ready");
+    assert.deepEqual(commands, [
+      "Authenticate",
+      "ListRooms",
+      "JoinRoom",
+      "SetDeckSelection",
+      "SetReady",
+    ]);
+    assert.deepEqual(siteRequests, ["/auth/manabrew-access", "/config.js", "/personal-decks.json"]);
+  }
   child.send({
     type: "GameStarted",
     game_id: scope.game,
@@ -674,6 +783,7 @@ async function seatProcess(t, root, name, number, dialog) {
     scope,
     command,
     prompt,
+    boolean,
     view,
     sent,
     get waits() {
@@ -684,6 +794,154 @@ async function seatProcess(t, root, name, number, dialog) {
     },
   };
 }
+
+test(
+  "the default answer returns a decision that opens after a short pause without a wake",
+  { timeout: 20_000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "seat-pause-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const seat = await seatProcess(t, root, "Alice", 0);
+    const wakes = [];
+    const events = new SeatEvents({
+      socket: seat.socket,
+      store: join(root, "events.json"),
+      log: () => {},
+      post: async (url, headers, body) => {
+        const payload = JSON.parse(body);
+        if (payload.type !== "verification") wakes.push(payload.data.prompt);
+        return { status: 200, text: JSON.stringify({ challenge: payload.challenge }) };
+      },
+    });
+    t.after(() => events.stop());
+    const tool = async (name, args) => {
+      const { result } = await call(events, "tools/call", { name, arguments: args });
+      assert.equal(result.isError, false, JSON.stringify(result.content));
+      return JSON.parse(result.content[0].text);
+    };
+    const answerAndPause = async (prompt, waitSeconds) => {
+      const reply = tool("answer", {
+        prompt: `abcdef01-${prompt}`,
+        answer: { type: "decision", value: true },
+        ...(waitSeconds === undefined ? {} : { waitSeconds }),
+      });
+      await eventually(() => seat.sent.some(({ promptId }) => promptId === prompt));
+      const opened = new Promise((done) => setTimeout(() => done(seat.boolean(prompt + 1)), 3_000));
+      const { prompt: next } = await reply;
+      await opened;
+      return next?.id ?? null;
+    };
+    seat.boolean(1);
+    await tool("wait", { brief: true });
+    await subscribe(events);
+    void events.run();
+    assert.equal(await answerAndPause(1), "abcdef01-2");
+    assert.equal(await answerAndPause(2, 2), null);
+    assert.equal((await tool("wait", { brief: true })).prompt.id, "abcdef01-3");
+    assert.deepEqual(wakes, []);
+  },
+);
+
+test(
+  "the flat seat release handles CLI, IPC and MCP remember and forget",
+  { timeout: 12_000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "seat-release-"));
+    const release = join(root, "release");
+    mkdirSync(release);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    for (const file of [
+      "seat-client.mjs",
+      "seat-events.mjs",
+      "seat-voice.mjs",
+      "seat-voice-browser.mjs",
+    ])
+      copyFileSync(new URL(file, import.meta.url), join(release, file));
+    copyFileSync(
+      new URL("../../src/lib/rememberedAnswers.ts", import.meta.url),
+      join(release, "rememberedAnswers.ts"),
+    );
+    const seat = await seatProcess(t, root, "Alice", 0, null, {
+      script: join(release, "seat-client.mjs"),
+      protectedStart: true,
+    });
+    const { SeatEvents: ReleasedEvents } = await import(
+      pathToFileURL(join(release, "seat-events.mjs")).href
+    );
+    await using server = await new ReleasedEvents({
+      socket: seat.socket,
+      store: join(root, "events.json"),
+      log: () => {},
+    }).listen(0);
+    const tool = async (name, args) => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/mcp`, {
+        method: "POST",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+        signal: AbortSignal.timeout(3_000),
+      });
+      const { result, error } = await response.json();
+      assert.equal(error, undefined);
+      assert.equal(result.isError, false, JSON.stringify(result.content));
+      return JSON.parse(result.content[0].text);
+    };
+    const { game, seat: player } = seat.scope;
+    const decision = { type: "decision", value: true };
+    seat.boolean(1);
+    const observed = await tool("wait", { brief: true });
+    assert.equal(observed.prompt.canRemember, true);
+    const resultPromise = tool("answer", {
+      ...seat.scope,
+      prompt: observed.prompt.id,
+      answer: decision,
+      remember: true,
+      waitSeconds: 0,
+    });
+    await eventually(() => seat.sent.some(({ promptId }) => promptId === 1));
+    const result = await resultPromise;
+    assert.equal(result.answer.outcome, "accepted");
+    assert.equal(result.answer.remembered, false);
+    assert.equal(result.answer.confirmedBy, "state");
+    assert.equal(result.timing.waitMs, 0);
+    assert.ok(result.timing.ipcMs >= result.timing.seatMs && result.timing.nativeAckMs >= 0);
+    assert.equal((await tool("remembered", seat.scope))[0].status, "pending");
+    seat.prompt(2);
+    seat.boolean(3);
+    await eventually(() => seat.sent.some(({ promptId }) => promptId === 3));
+    const [{ key }] = await tool("remembered", seat.scope);
+    assert.deepEqual(await seat.command("forget", game, player, key), { forgotten: true });
+    seat.boolean(4);
+    const next = await tool("wait", { brief: true });
+    assert.equal(next.prompt.id, "abcdef01-4");
+    const cliAnswer = seat.command(
+      "answer",
+      next.prompt.id,
+      JSON.stringify(decision),
+      "--remember",
+      "--game",
+      game,
+      "--seat",
+      player,
+      "--wait",
+      "0",
+    );
+    await eventually(() => seat.sent.some(({ promptId }) => promptId === 4));
+    const cliResult = await cliAnswer;
+    assert.equal(cliResult.answer.outcome, "accepted");
+    assert.equal(cliResult.answer.remembered, false);
+    assert.equal(cliResult.answer.confirmedBy, "state");
+    seat.prompt(5);
+    await eventually(
+      async () => (await seat.command("remembered", game, player))[0]?.status === "saved",
+    );
+    assert.deepEqual(await tool("forget", { ...seat.scope, key }), { forgotten: true });
+    assert.deepEqual(await tool("remembered", seat.scope), []);
+  },
+);
 
 function browserMock(post) {
   const sent = [];

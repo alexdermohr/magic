@@ -180,5 +180,10 @@ pub struct AgentPrompt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_ability_text: Option<String>,
+    /// The latest prompt of the deciding player whose answer the engine took and kept, 0 if none.
+    /// Hosts without this record, and prompts that every seat acknowledges, omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_taken_prompt_id: Option<u32>,
     pub input: PromptInput,
 }

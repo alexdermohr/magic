@@ -73,6 +73,7 @@ const CAST = { type: "playCard", id: "cast", label: "Cast" };
 
 function table(mode) {
   const sent = [];
+  const commands = [];
   const saved = [];
   const seat = new Seat({
     name: "Dot",
@@ -81,7 +82,14 @@ function table(mode) {
     saveIdentity: (identity) => saved.push({ ...identity }),
     log: () => {},
   });
-  seat.ws = { readyState: WebSocket.OPEN, send: (text) => sent.push(JSON.parse(text).state) };
+  seat.ws = {
+    readyState: WebSocket.OPEN,
+    send(text) {
+      const message = JSON.parse(text);
+      commands.push(message.type);
+      sent.push(message.state);
+    },
+  };
   seat.phase = "online";
   seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
   const engine = (message) => seat.receive({ type: "StateUpdate", state: message });
@@ -89,6 +97,7 @@ function table(mode) {
   return {
     seat,
     sent,
+    commands,
     saved,
     engine,
     refuse: (promptId, code = "unknownActionId") =>
@@ -541,7 +550,9 @@ test("a socket closing with the list cannot erase the seat or start a second ret
   relay.reply = { success: true, reconnected: true };
   relay.silent = true;
   await pass(1);
-  relay.socket.dispatchEvent(new MessageEvent("message", { data: '{"type":"RoomList","rooms":[]}' }));
+  relay.socket.dispatchEvent(
+    new MessageEvent("message", { data: '{"type":"RoomList","rooms":[]}' }),
+  );
   relay.socket.dispatchEvent(new Event("close"));
   await pass(1);
   assert.equal(seat.phase, "reconnecting");
@@ -690,7 +701,10 @@ async function oneWake(seat) {
   wake = null;
   void seat
     .unattended(
-      { after: first.prompt, afterScope: { handoff: first.handoff, game: first.game, seat: first.seat } },
+      {
+        after: first.prompt,
+        afterScope: { handoff: first.handoff, game: first.game, seat: first.seat },
+      },
       caller,
     )
     .then((event) => (wake = event));
@@ -704,7 +718,12 @@ async function oneWake(seat) {
 
 test("auth success after the seat is gone wakes Dot once and does not take another seat", async (t) => {
   const gone = [
-    { room_id: "room", status: "InGame", players: [{ username: "Alex" }], reconnect_timeout_s: 86_400 },
+    {
+      room_id: "room",
+      status: "InGame",
+      players: [{ username: "Alex" }],
+      reconnect_timeout_s: 86_400,
+    },
   ];
   for (const reconnected of [true, false]) {
     const { seat, sent } = accepted(t, gone, { reconnected });
@@ -761,7 +780,10 @@ test("a room list that drops a running seat wakes Dot once", async () => {
   wake = null;
   void seat
     .unattended(
-      { after: first.prompt, afterScope: { handoff: first.handoff, game: first.game, seat: first.seat } },
+      {
+        after: first.prompt,
+        afterScope: { handoff: first.handoff, game: first.game, seat: first.seat },
+      },
       caller,
     )
     .then((event) => (wake = event));
@@ -823,6 +845,590 @@ function contextTable(mode = "full") {
     });
   return { ...fixture, view };
 }
+
+const MAULER = {
+  type: "chooseBoolean",
+  presentation: {
+    title: "Taurean Mauler",
+    description: "Put a +1/+1 counter on Taurean Mauler?",
+    text: "An opponent cast a spell.",
+    targets: [{ kind: "player", id: "player-2" }],
+  },
+  confirmLabel: "Yes",
+  denyLabel: "No",
+};
+const YES = { type: "decision", value: true };
+
+function offer(
+  fixture,
+  promptId,
+  input = MAULER,
+  decidingPlayerId = SCOPE.seat,
+  card = {},
+  extra = {},
+) {
+  fixture.engine({
+    kind: "prompt",
+    forPlayer: SCOPE.seat,
+    prompt: {
+      promptId,
+      decidingPlayerId,
+      sourceCard: { id: "mauler", identity: { name: "Taurean Mauler" }, ...card },
+      input,
+      ...extra,
+    },
+  });
+}
+
+const OTHER = { ...MAULER, denyLabel: "Decline" };
+
+const remember = (seat, prompt = "game-1") =>
+  seat.answer({ ...SCOPE, prompt, output: YES, remember: true, waitMs: 0, brief: true });
+
+test("the first opt-in needs a native successor and then answers each new identical prompt before wake", async () => {
+  const fixture = contextTable();
+  const { seat, sent, view } = fixture;
+  offer(fixture, 1);
+  assert.equal(seat.snapshot(true).prompt.canRemember, true);
+  assert.equal(sent.length, 0);
+  const caller = { gone: false };
+  assert.equal((await seat.unattended({}, caller)).prompt, "game-1");
+  const answer = remember(seat);
+  await assert.rejects(remember(seat), { code: "duplicateAnswer" });
+  view([], { turn: 4 });
+  assert.deepEqual(
+    seat.remembered(SCOPE).map(({ status }) => status),
+    ["pending"],
+  );
+  const nextWake = seat.unattended({ after: "game-1" }, caller);
+  offer(fixture, 2, OTHER);
+  offer(fixture, 3);
+  offer(fixture, 4);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [1, 3, 4],
+  );
+  assert.deepEqual(
+    sent.map(({ action }) => action.output),
+    [YES, YES, YES],
+  );
+  assert.equal((await answer).answer.remembered, true);
+  const [{ key, value, answerLabel }] = seat.remembered(SCOPE);
+  assert.deepEqual([value, answerLabel], [true, "Yes"]);
+  assert.deepEqual(JSON.parse(key), [
+    SCOPE.seat,
+    "Taurean Mauler",
+    MAULER.presentation.title,
+    MAULER.presentation.description,
+    MAULER.presentation.text,
+    "Yes",
+    "No",
+    ["player-2"],
+  ]);
+  assert.equal(seat.snapshot(true).auto.answers.length, 2);
+  assert.deepEqual(seat.forget({ ...SCOPE, key }), { forgotten: true });
+  offer(fixture, 5);
+  assert.equal((await nextWake).prompt, "game-5");
+  assert.equal(sent.length, 3);
+  assert.deepEqual(seat.remembered(SCOPE), []);
+});
+
+test("a remembered choice binds the exact presentation, labels, player targets and decider", async () => {
+  const fixture = contextTable("auto");
+  const { seat, sent } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  offer(fixture, 2, { ...MAULER, confirmLabel: "Pay" });
+  assert.equal((await answer).answer.confirmedBy, "prompt");
+  const variations = [
+    { ...MAULER, denyLabel: "Decline" },
+    { ...MAULER, presentation: { ...MAULER.presentation, text: "Another spell." } },
+    {
+      ...MAULER,
+      presentation: { ...MAULER.presentation, targets: [{ kind: "player", id: "player-0" }] },
+    },
+  ];
+  for (const [index, input] of variations.entries()) {
+    offer(fixture, index + 3, input);
+    assert.equal(seat.snapshot(true).prompt.canRemember, true);
+  }
+  offer(fixture, 6, MAULER, "player-2");
+  assert.equal(sent.length, 1);
+  for (const [index, kind] of ["card", "spell"].entries()) {
+    offer(fixture, index + 7, {
+      ...MAULER,
+      presentation: { ...MAULER.presentation, targets: [{ kind, id: "player-2" }] },
+    });
+    assert.equal(seat.snapshot(true).prompt.canRemember, undefined);
+    await assert.rejects(remember(seat, `game-${index + 7}`), { code: "cannotRemember" });
+  }
+  offer(fixture, 9, MAULER, SCOPE.seat, { visibility: "hidden" });
+  await assert.rejects(remember(seat, "game-9"), { code: "cannotRemember" });
+  assert.equal(sent.length, 1);
+});
+
+test("stale, refused and replayed answers never establish a remembered choice", async () => {
+  const fixture = contextTable();
+  const { seat, sent, view, refuse } = fixture;
+  offer(fixture, 1);
+  await assert.rejects(remember(seat, "game-0"), { code: "stalePrompt" });
+  let answer = remember(seat);
+  view([], { turn: 4 });
+  refuse(1);
+  offer(fixture, 1);
+  assert.equal((await answer).answer.remembered, false);
+  answer = remember(seat);
+  offer(fixture, 1);
+  assert.equal((await answer).answer.outcome, "notDelivered");
+  assert.equal(seat.status().game.remembering.reason, "replayed");
+  offer(fixture, 2);
+  assert.deepEqual(seat.remembered(SCOPE), []);
+  assert.equal(seat.snapshot(true).prompt.id, "game-2");
+  assert.equal(sent.length, 2);
+});
+
+test("a state acknowledgment returns promptly while the remember opt-in awaits its own proof", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const fixture = contextTable();
+  const { seat, sent, view } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  t.mock.timers.tick(100);
+  view([], { turn: 4 });
+  const result = await Promise.race([
+    answer,
+    new Promise((resolve) => setImmediate(() => resolve(null))),
+  ]);
+  assert.ok(
+    result,
+    "the native state must acknowledge the answer without waiting for another prompt",
+  );
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.confirmedBy, "state");
+  assert.equal(result.timing.nativeAckMs, 100);
+  assert.equal(result.answer.remembered, false);
+  assert.equal(result.answer.rememberStatus, "pending");
+  assert.deepEqual(seat.game.remembered, {});
+  offer(fixture, 2, OTHER);
+  assert.equal(seat.remembered(SCOPE)[0].status, "saved");
+  offer(fixture, 3);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [1, 3],
+  );
+});
+
+const vote = (type, voteId = 1) => ({ restoreVote: { voteId, status: { type } } });
+
+test("an opt-in outlasts any opponent's pause and shows that it is pending until the next own prompt", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  for (const acknowledged of [true, false]) {
+    const fixture = contextTable();
+    const { seat, sent, view } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    if (acknowledged) view([], { turn: 4 });
+    else t.mock.timers.tick(15_000);
+    const { answer: reply, game } = await answer;
+    assert.equal(reply.outcome, acknowledged ? "accepted" : "unconfirmed");
+    assert.equal(reply.rememberStatus, "pending");
+    assert.equal(game.remembering.status, "pending");
+    t.mock.timers.tick(10 * 60_000);
+    view([], { turn: 5 });
+    seat.receive({ type: "Error", code: "room_not_found", message: "Unrelated command" });
+    offer(fixture, 2, { type: "diceRolled", rolls: [] }, "player-2");
+    await seat.answer({ prompt: "game-2", output: { type: "diceRolledAcknowledged" }, waitMs: 0 });
+    const { game: waiting } = await seat.wait({ timeoutMs: 0, brief: true });
+    assert.equal(waiting.remembering.status, "pending");
+    assert.equal(waiting.remembering.answerLabel, "Yes");
+    offer(fixture, 3, { ...MAULER, confirmLabel: "Pay" });
+    assert.equal(seat.status().game.remembering.status, "saved");
+    offer(fixture, 4);
+    assert.equal(sent.at(-1).promptId, 4);
+    assert.deepEqual(sent.at(-1).action.output, YES);
+  }
+});
+
+test("every loss of proof discards a long-pending opt-in with its reason", async () => {
+  const cases = {
+    replayed: [(fixture) => offer(fixture, 1)],
+    notTaken: [(fixture) => offer(fixture, 6, OTHER, SCOPE.seat, {}, { lastTakenPromptId: 0 })],
+    rejected: [({ refuse }) => refuse(1)],
+    rewound: [
+      ({ view }) => view([], { decisionHistory: { rewinding: true } }),
+      ({ view }) => {
+        view([], vote("pending"));
+        view([], vote("approved"));
+      },
+    ],
+    seatLost: [
+      ({ seat }) => seat.receive({ type: "SessionTakenOver" }),
+      ({ seat }) => seat.receive({ type: "RoomUpdate", room: { ...HOSTED, status: "Finished" } }),
+    ],
+    disconnected: [
+      ({ seat }) => {
+        seat.reconnect = async () => {};
+        seat.closed(seat.ws);
+      },
+    ],
+    gameOver: [(fixture) => offer(fixture, 2, { type: "gameOver" })],
+  };
+  for (const [reason, losses] of Object.entries(cases))
+    for (const lose of losses) {
+      const fixture = contextTable();
+      const { seat, view } = fixture;
+      offer(fixture, 1);
+      const answer = remember(seat);
+      view([], { turn: 4 });
+      assert.equal((await answer).answer.outcome, "accepted");
+      lose(fixture);
+      const { status, reason: given } = seat.status().game.remembering;
+      assert.deepEqual([status, given], ["discarded", reason]);
+      offer(fixture, 7);
+      assert.deepEqual(seat.game.remembered, {});
+    }
+});
+
+test("an open or declined restore vote keeps the opt-in, and an earlier restore does not discard it", async () => {
+  const fixture = contextTable();
+  const { seat, sent, view } = fixture;
+  view([], vote("approved"));
+  offer(fixture, 1);
+  const answer = remember(seat);
+  view([], { turn: 4, ...vote("approved") });
+  assert.equal((await answer).answer.rememberStatus, "pending");
+  view([], vote("pending", 2));
+  offer(fixture, 2);
+  assert.equal(seat.snapshot(true).prompt.canRemember, undefined);
+  assert.equal(seat.status().game.remembering.status, "pending");
+  assert.equal(sent.length, 1);
+  view([], vote("declined", 2));
+  offer(fixture, 3, { ...MAULER, denyLabel: "Decline" });
+  assert.equal(seat.status().game.remembering.status, "saved");
+  offer(fixture, 4);
+  assert.equal(sent.at(-1).promptId, 4);
+});
+
+test("a game-ending remember answer is accepted but cannot be remembered", async () => {
+  const fixture = contextTable();
+  const { seat } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  offer(fixture, 2, { type: "gameOver" });
+  const result = await answer;
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.confirmedBy, "gameOver");
+  assert.equal(result.answer.remembered, false);
+  assert.deepEqual(seat.game.remembered, {});
+});
+
+test("a state that invalidates remember eligibility still confirms the answer", async () => {
+  const fixture = contextTable();
+  const { seat, view } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  view([], { decisionHistory: { rewinding: true } });
+  const result = await answer;
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.confirmedBy, "state");
+  assert.equal(result.answer.remembered, false);
+  assert.deepEqual(seat.game.remembered, {});
+});
+
+test("a shared opening confirms the answer without establishing a remembered choice", async () => {
+  const fixture = contextTable();
+  const { seat, sent } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  offer(
+    fixture,
+    2,
+    { type: "diceRolled", rolls: [{ playerId: "player-2", value: 20 }] },
+    "player-2",
+  );
+  const result = await answer;
+  assert.equal(result.answer.outcome, "accepted");
+  assert.equal(result.answer.remembered, false);
+  assert.deepEqual(seat.game.remembered, {});
+  assert.equal(sent.length, 1);
+});
+
+test("replay or takeover after the caller received its state acknowledgment cannot teach a choice", async () => {
+  for (const takeover of [false, true]) {
+    const fixture = contextTable();
+    const { seat, sent, view } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    view([], { turn: 4 });
+    assert.equal((await answer).answer.outcome, "accepted");
+    if (takeover) {
+      seat.receive({ type: "SessionTakenOver" });
+      assert.equal(seat.game.remembering.status, "discarded");
+    } else {
+      offer(fixture, 1);
+      assert.equal(seat.game.sent.outcome, "notDelivered");
+      assert.equal(seat.snapshot(true).prompt.id, "game-1");
+      assert.equal(seat.game.remembering.status, "discarded");
+      offer(fixture, 2);
+    }
+    assert.deepEqual(seat.game.remembered, {});
+    assert.equal(sent.length, 1);
+  }
+});
+
+test("a retained seat keeps confirmed choices on reconnect and gives an uncertain retry back to the operator", async () => {
+  const fixture = contextTable();
+  const { seat, sent } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  offer(fixture, 2, OTHER);
+  offer(fixture, 3);
+  assert.equal((await answer).answer.remembered, true);
+  const ws = seat.ws;
+  seat.reconnect = async () => {};
+  seat.closed(ws);
+  seat.ws = ws;
+  seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+  offer(fixture, 3);
+  seat.setPhase("online");
+  assert.equal((await seat.unattended({}, { gone: false })).prompt, "game-3");
+  offer(fixture, 4);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [1, 3, 4],
+  );
+  assert.equal(seat.remembered(SCOPE).length, 1);
+  seat.receive({
+    type: "GameStarted",
+    game_id: "game-next",
+    room_id: "room",
+    player_order: ["Dot"],
+  });
+  fixture.view([], { gameId: "game-next" });
+  offer(fixture, 5);
+  assert.deepEqual(seat.remembered({ ...SCOPE, game: "game-next" }), []);
+  await assert.rejects(remember(seat, "game-nex-5"), { code: "staleScope" });
+  assert.equal(sent.length, 3);
+});
+
+test("a disconnect or ownership loss before readback invalidates an opt-in", async () => {
+  const fixture = contextTable();
+  const { seat, sent, view } = fixture;
+  const ws = seat.ws;
+  seat.reconnect = async () => {};
+  offer(fixture, 1);
+  const answer = remember(seat);
+  view([], { turn: 4 });
+  seat.closed(ws);
+  seat.ws = ws;
+  offer(fixture, 2);
+  seat.setPhase("online");
+  assert.equal((await answer).answer.outcome, "accepted");
+  assert.deepEqual(seat.remembered(SCOPE), []);
+  const second = remember(seat, "game-2");
+  seat.receive({ type: "SessionTakenOver" });
+  assert.equal((await second).answer.remembered, false);
+  assert.throws(() => seat.remembered(SCOPE), { code: "staleScope" });
+  assert.equal(sent.length, 2);
+});
+
+test("an unconfirmed automatic answer requests native readback once and never submits a replay", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const fixture = contextTable();
+  const { seat, commands } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  offer(fixture, 2, OTHER);
+  offer(fixture, 3);
+  assert.equal((await answer).answer.remembered, true);
+  t.mock.timers.tick(15_000);
+  assert.deepEqual(commands, ["BroadcastState", "BroadcastState", "RequestResync"]);
+  offer(fixture, 3);
+  assert.equal((await seat.unattended({}, { gone: false })).prompt, "game-3");
+  t.mock.timers.tick(15_000);
+  assert.equal(commands.length, 3);
+});
+
+test("a saved choice answers the held prompt once a restore vote ends without a restore", async () => {
+  for (const [end, answered] of [
+    ["declined", [1, 3]],
+    ["unavailable", [1, 3]],
+    ["approved", [1]],
+  ]) {
+    const fixture = contextTable();
+    const { seat, sent, view } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    offer(fixture, 2, OTHER);
+    await answer;
+    view([], vote("pending"));
+    offer(fixture, 3);
+    assert.equal(seat.snapshot(true).prompt.id, "game-3");
+    view([], vote(end));
+    assert.deepEqual(ids(sent), answered);
+    if (end !== "approved") assert.equal(seat.game.sent.outcome, null);
+    view([], { turn: 5, ...vote(end) });
+    assert.deepEqual(ids(sent), answered);
+  }
+});
+
+const ACK = { type: "diceRolledAcknowledged" };
+const ids = (sent) => sent.map(({ promptId }) => promptId);
+
+test("a late refusal discards the opt-in even after a shared roll was acknowledged", async () => {
+  const fixture = contextTable();
+  const { seat, sent, view, refuse } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  view([], { turn: 4 });
+  assert.equal((await answer).answer.outcome, "accepted");
+  offer(fixture, 2, { type: "diceRolled", rolls: [] }, "player-2");
+  await seat.answer({ prompt: "game-2", output: ACK, waitMs: 0 });
+  refuse(1);
+  const { status, reason } = seat.status().game.remembering;
+  assert.deepEqual([status, reason], ["discarded", "rejected"]);
+  offer(fixture, 3);
+  assert.equal(seat.snapshot(true).prompt.id, "game-3");
+  assert.deepEqual(seat.game.remembered, {});
+  assert.deepEqual(ids(sent), [1, 2]);
+});
+
+test("a refusal of an older duplicate treats an answer alike with and without an opt-in", async () => {
+  for (const optIn of [false, true]) {
+    const fixture = contextTable();
+    const { seat, sent, view, refuse } = fixture;
+    offer(fixture, 1, OTHER);
+    const first = seat.answer({ prompt: "game-1", output: YES, waitMs: 0 });
+    offer(fixture, 2);
+    await first;
+    const answer = optIn
+      ? remember(seat, "game-2")
+      : seat.answer({ prompt: "game-2", output: YES, waitMs: 0 });
+    refuse(2, "stalePrompt");
+    offer(fixture, 2);
+    view([], { turn: 4 });
+    const { answer: reply, prompt } = await answer;
+    assert.equal(reply.outcome, "accepted");
+    assert.equal(prompt, null);
+    assert.equal(reply.rememberStatus, optIn ? "pending" : undefined);
+    assert.deepEqual(ids(sent), [1, 2]);
+  }
+});
+
+test("a prompt that opened during a restore vote settles the opt-in once the vote is declined", async () => {
+  const fixture = contextTable();
+  const { seat, view } = fixture;
+  offer(fixture, 1);
+  const answer = remember(seat);
+  view([], { turn: 4 });
+  await answer;
+  view([], vote("pending"));
+  offer(fixture, 2, OTHER);
+  assert.equal(seat.status().game.remembering.status, "pending");
+  view([], vote("declined"));
+  assert.equal(seat.status().game.remembering.status, "saved");
+  const second = remember(seat, "game-2");
+  offer(fixture, 3, { ...MAULER, confirmLabel: "Pay" });
+  await second;
+  assert.equal(seat.remembered(SCOPE).filter(({ status }) => status === "saved").length, 2);
+});
+
+test("the last taken answer separates a new identical question from a reissued one", async () => {
+  for (const [lastTakenPromptId, answered, status] of [
+    [1, [1, 6], "saved"],
+    [0, [1], "discarded"],
+    [undefined, [1], "pending"],
+  ]) {
+    const fixture = contextTable();
+    const { seat, sent, view } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    view([], { turn: 4 });
+    await answer;
+    const extra = lastTakenPromptId === undefined ? {} : { lastTakenPromptId };
+    offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
+    assert.deepEqual(ids(sent), answered);
+    assert.equal(seat.status().game.remembering.status, status);
+    assert.equal(seat.snapshot(true).prompt?.id ?? null, answered.length === 1 ? "game-6" : null);
+  }
+});
+
+test("a concession that makes the opt-in's answer stale leaves the reissued question open", async () => {
+  // Forge names the prompt that is open now, or none before it reissues the question.
+  for (const [open, extra] of [
+    [undefined, { lastTakenPromptId: 0 }],
+    [6, { lastTakenPromptId: 0 }],
+    [undefined, {}],
+    [6, {}],
+  ]) {
+    const fixture = contextTable();
+    const { seat, sent, refuse } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    if (open) offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
+    fixture.engine({
+      kind: "error",
+      forPlayer: SCOPE.seat,
+      error: { code: "stalePrompt", message: "not open", ...(open ? { promptId: open } : {}) },
+    });
+    offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
+    await answer;
+    assert.equal(seat.status().game.remembering.status, "discarded");
+    assert.deepEqual(ids(sent), [1]);
+    assert.equal(seat.snapshot(true).prompt?.id, "game-6");
+    refuse(6, "stalePrompt");
+    offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
+    assert.deepEqual(ids(sent), [1]);
+  }
+});
+
+test("a saved choice that Forge refuses is forgotten, a stale one is kept", async () => {
+  for (const [refused, code, kept] of [
+    [6, "unknownActionId", false],
+    [1, "unknownActionId", false],
+    [7, "stalePrompt", true],
+  ]) {
+    const fixture = contextTable();
+    const { seat, sent, refuse } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    offer(fixture, 6, MAULER, SCOPE.seat, {}, { lastTakenPromptId: 1 });
+    await answer;
+    assert.deepEqual(ids(sent), [1, 6]);
+    refuse(refused, code);
+    const { remembering } = seat.status().game;
+    assert.equal(remembering.status, kept ? "saved" : "discarded");
+    offer(fixture, 7, MAULER, SCOPE.seat, {}, { lastTakenPromptId: 1 });
+    assert.deepEqual(ids(sent), [1, 6]);
+    assert.equal(seat.snapshot(true).prompt?.id, "game-7");
+    const own = seat.answer({ prompt: "game-7", output: YES, waitMs: 0 });
+    offer(fixture, 8, MAULER, SCOPE.seat, {}, { lastTakenPromptId: 7 });
+    await own;
+    assert.deepEqual(ids(sent), kept ? [1, 6, 7, 8] : [1, 6, 7]);
+  }
+});
+
+test("the same question under a new id from a host that names no taken answer is no proof", async () => {
+  for (const value of [true, false]) {
+    const fixture = contextTable();
+    const { seat, sent, view } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    view([], { turn: 4 });
+    await answer;
+    offer(fixture, 6);
+    assert.equal(sent.length, 1);
+    assert.equal(seat.snapshot(true).prompt.id, "game-6");
+    assert.equal(seat.status().game.remembering.status, "pending");
+    const again = { prompt: "game-6", output: { type: "decision", value }, waitMs: 0, brief: true };
+    const reply = seat.answer(again);
+    offer(fixture, 7, OTHER);
+    await reply;
+    const { status, reason } = seat.status().game.remembering;
+    assert.deepEqual([status, reason], value ? ["saved", undefined] : ["discarded", "superseded"]);
+    assert.equal(seat.remembered(SCOPE).length, value ? 1 : 0);
+  }
+});
 
 test("replays every public Chronicle record in bounded pages without consuming another reader's cursor", () => {
   const { seat, view } = contextTable();
@@ -1030,7 +1636,10 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
     { id: hiddenStack.id, controllerId: "player-1" },
     { id: hiddenStackWithSource.id, controllerId: "player-1" },
   ]);
-  assert.deepEqual(result.journal.entries.map(({ entry }) => entry), [publicEntry]);
+  assert.deepEqual(
+    result.journal.entries.map(({ entry }) => entry),
+    [publicEntry],
+  );
   assert.equal(result.prompt.source, undefined);
   assert.equal(result.prompt.sourceAbilityText, undefined);
   assert.equal(result.prompt.names[facedown.id], undefined);
@@ -1164,7 +1773,10 @@ test("a prompt the node repeats without a new game start is open again", async (
   const second = seat.answer(answer);
   view([], { turn: 4 });
   assert.equal((await second).answer.outcome, "accepted");
-  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 11]);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [11, 11],
+  );
 });
 
 test("a repeated prompt is open again although the state before it confirmed the lost answer", async () => {
@@ -1208,11 +1820,17 @@ test("a stale refusal does not reopen a prompt that is already answered", async 
   prompt(12, pass);
   refuse(12, "stalePrompt");
   prompt(12, pass);
-  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12]);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [11, 12],
+  );
   assert.equal(seat.status().game.openPrompt, undefined);
   view([], { turn: 5 });
   prompt(12, pass);
-  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12, 12]);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [11, 12, 12],
+  );
 });
 
 test("controller claims are unranked, exclusive, expiring, and give the open prompt back to Dot", async (t) => {
@@ -1342,7 +1960,10 @@ for (const mode of ["full", "auto"]) {
       prompt: previous.prompt,
       output: { type: "act", actionId: CAST.id },
     };
-    assert.deepEqual(await seat.controllerDecision(controller, caller), { prompt: previous.prompt, opening: 1 });
+    assert.deepEqual(await seat.controllerDecision(controller, caller), {
+      prompt: previous.prompt,
+      opening: 1,
+    });
     const first = seat.answer(voice);
     view([], { turn: 4 });
     assert.deepEqual((await first).answer, { prompt: previous.prompt, outcome: "accepted" });
@@ -1395,10 +2016,13 @@ for (const mode of ["full", "auto"]) {
     await assert.rejects(seat.answer(dot), { code: "duplicateAnswer" });
     view([], { turn: 5 });
     assert.equal((await second).answer.outcome, "accepted");
-    assert.deepEqual(sent.map(({ promptId, action }) => [promptId, action.output]), [
-      [11, { type: "act", actionId: CAST.id }],
-      [11, { type: "act", actionId: MANA.id }],
-    ]);
+    assert.deepEqual(
+      sent.map(({ promptId, action }) => [promptId, action.output]),
+      [
+        [11, { type: "act", actionId: CAST.id }],
+        [11, { type: "act", actionId: MANA.id }],
+      ],
+    );
   });
 }
 
@@ -1424,7 +2048,10 @@ test("a late voice refusal lets auto answer a different prompt that is already o
   view([], { turn: 5 });
   assert.equal(seat.status().game.lastAnswer.outcome, "accepted");
   assert.equal(seat.status().game.openPrompt, undefined);
-  assert.deepEqual(sent.map(({ promptId }) => promptId), [11, 12]);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [11, 12],
+  );
 });
 
 test("a late voice refusal leaves the same prompt open for Dot after resync", async (t) => {
@@ -1448,7 +2075,10 @@ test("a late voice refusal leaves the same prompt open for Dot after resync", as
   refuse(11);
   assert.equal(seat.control, null);
   assert.equal((await seat.wait({ timeoutMs: 0, brief: true })).prompt?.id, "game-11");
-  assert.deepEqual(sent.map(({ promptId }) => promptId), [11]);
+  assert.deepEqual(
+    sent.map(({ promptId }) => promptId),
+    [11],
+  );
 });
 
 test("voice can correct a refusal that arrives before the answer is accepted", async (t) => {
@@ -1471,7 +2101,10 @@ test("voice can correct a refusal that arrives before the answer is accepted", a
   assert.equal(sent.length, 2);
 });
 
-for (const [transition, game] of [["resync", "game"], ["replacement", "next-game"]]) {
+for (const [transition, game] of [
+  ["resync", "game"],
+  ["replacement", "next-game"],
+]) {
   test(`game ${transition} clears the prompt before releasing its controller`, (t) => {
     const { seat, prompt, sent } = contextTable("auto");
     const lease = seat.claimController({ ...SCOPE, expiresAt: Date.now() + 10_000 });
@@ -1787,7 +2420,11 @@ test("API seat: model timeout causes visible readback, not a late answer", async
   assert.equal(calls, 2);
   accept(5);
   await tick();
-  assert.equal(seat.status().needsReadback, undefined, "fresh confirmed decision clears the warning");
+  assert.equal(
+    seat.status().needsReadback,
+    undefined,
+    "fresh confirmed decision clears the warning",
+  );
 });
 
 test("Room chat, private context and stalled speech cannot cross or delay the seat", async () => {
@@ -1966,8 +2603,11 @@ test("table speech requires local voices, a gesture per sentence and an active g
 
 test("table speech preserves queued lines while local voices load", async (t) => {
   const { localTableVoice } = await import("../../src/components/game/panels/tableVoice.ts");
-  const handlers = new Set(), spoken = [], operations = [];
-  let available = [], live = true;
+  const handlers = new Set(),
+    spoken = [],
+    operations = [];
+  let available = [],
+    live = true;
   globalThis.window = {
     speechSynthesis: {
       getVoices: () => available,
@@ -1996,7 +2636,11 @@ test("table speech preserves queued lines while local voices load", async (t) =>
     delete globalThis.window;
     delete globalThis.SpeechSynthesisUtterance;
   });
-  const voice = localTableVoice(() => live, () => {}, () => {});
+  const voice = localTableVoice(
+    () => live,
+    () => {},
+    () => {},
+  );
   voice.say("Dot", "Erste Nachricht");
   voice.say("Ada", "Zweite Nachricht");
   assert.equal(spoken.length, 0);
@@ -2005,13 +2649,16 @@ test("table speech preserves queued lines while local voices load", async (t) =>
   assert.equal(spoken.length, 0, "never use a remote voice");
   available.push({ lang: "de-DE", localService: true });
   for (const fn of handlers) fn();
-  assert.deepEqual(spoken.map((u) => u.text), ["Dot sagt: Erste Nachricht"]);
+  assert.deepEqual(
+    spoken.map((u) => u.text),
+    ["Dot sagt: Erste Nachricht"],
+  );
   assert.deepEqual(operations, ["resume", "speak"]);
   spoken[0].onend();
-  assert.deepEqual(spoken.map((u) => u.text), [
-    "Dot sagt: Erste Nachricht",
-    "Ada sagt: Zweite Nachricht",
-  ]);
+  assert.deepEqual(
+    spoken.map((u) => u.text),
+    ["Dot sagt: Erste Nachricht", "Ada sagt: Zweite Nachricht"],
+  );
   assert.deepEqual(operations, ["resume", "speak", "resume", "speak"]);
   live = false;
   voice.close();

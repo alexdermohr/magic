@@ -1692,6 +1692,7 @@ for line in sys.stdin:
                 }
             };
             assert_eq!(engine_clock.recovery_status(), Some(HostedRecoveryStatus::Ready));
+            assert!(old.last_taken_prompt_id.is_some_and(|taken| taken > 0 && taken < old.prompt_id));
             let mut normalized=serde_json::to_value(&restored).unwrap();
             normalized["promptId"]=json!(old.prompt_id);
             assert_eq!(normalized,serde_json::to_value(&old).unwrap());
@@ -1707,11 +1708,27 @@ for line in sys.stdin:
                         assert!(matches!(error.code,ProtocolErrorCode::StalePrompt));
                         stale_rejected=true;
                     }
-                    AgentMessage::Prompt(prompt) if prompt.prompt_id>restored.prompt_id=>break prompt.prompt_id,
+                    AgentMessage::Prompt(prompt) if seat==0 && prompt.prompt_id>restored.prompt_id=>break prompt,
+                    AgentMessage::Prompt(prompt) if prompt.prompt_id>restored.prompt_id=>{
+                        let action=serde_json::from_value(answer(&serde_json::to_value(&prompt).unwrap())).unwrap();
+                        txs[seat].send(ClientToServerMessage::Response {prompt_id:prompt.prompt_id,action}).unwrap();
+                    }
                     _=>{}
                 }
             };
             assert!(stale_rejected);
+            assert_eq!(advanced.last_taken_prompt_id, Some(restored.prompt_id));
+            txs[1].send(ClientToServerMessage::Directive {directive:DirectiveInput::Concede}).unwrap();
+            let reissued=loop {
+                let (seat,msg)=prompt_rx.recv_timeout(Duration::from_secs(60)).unwrap();
+                match msg {
+                    AgentMessage::Prompt(prompt) if seat==0 && prompt.prompt_id>advanced.prompt_id=>break prompt,
+                    _=>{}
+                }
+            };
+            assert_eq!(serde_json::to_value(&reissued.input).unwrap()["type"],serde_json::to_value(&advanced.input).unwrap()["type"]);
+            assert_eq!(reissued.last_taken_prompt_id, Some(restored.prompt_id),"a concession takes no answer of another seat");
+            let advanced=advanced.prompt_id;
             println!("HOSTED_LOOP_NATIVE_RECOVERY_PASS old={} restored={} next={advanced}",old.prompt_id,restored.prompt_id);
         }));
         cancel.store(true,std::sync::atomic::Ordering::Relaxed);

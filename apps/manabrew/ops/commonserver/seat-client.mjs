@@ -15,6 +15,14 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const installedMatcher = new URL("./rememberedAnswers.ts", import.meta.url);
+const { rememberedAnswerKey, makeRememberedAnswer } = await import(
+  (existsSync(installedMatcher)
+    ? installedMatcher
+    : new URL("../../src/lib/rememberedAnswers.ts", import.meta.url)
+  ).href
+);
+
 const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
 
   serve --name NAME [--player simulation] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
@@ -31,6 +39,8 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   log [--since ENTRY]                                public game log, oldest entry first
   context GAME SEAT [--cursor CURSOR] [--limit N]      read public Chronicle and own legal choices
   answer PROMPT JSON [--wait S] [--brief]            JSON is one of the forms in prompt.answer
+    --remember --game GAME --seat SEAT               remember the confirmed choice for this game
+  remembered GAME SEAT | forget GAME SEAT KEY         manage this game's remembered answers
   ranked on | off                                    whether the next game counts, same player only
   record                                             wins, losses and the latest ranked games
   mode full | auto                                   auto answers prompts without a choice locally
@@ -902,6 +912,13 @@ function compactPrompt(game, faceDown) {
 
 const promptKey = (game, promptId = game.prompt.promptId) => `${game.id.slice(0, 8)}-${promptId}`;
 
+const rememberingSummary = ({ key, answer, status, reason }) => ({
+  key,
+  ...answer,
+  status,
+  ...(reason ? { reason } : {}),
+});
+
 function unsignedToken(handle) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const iat = Math.floor(Date.now() / 1000);
@@ -1078,6 +1095,8 @@ export class Seat {
     this.phase = phase;
     this.reason = reason;
     this.stranded = stranded;
+    if (phase === "failed") this.clearRemembered(this.game, "seatLost");
+    if (phase === "online") this.answerTrivial();
     this.log(reason ? `${phase}: ${reason}` : phase);
     this.changed();
   }
@@ -1274,6 +1293,7 @@ export class Seat {
     if (this.ws !== ws) return;
     clearInterval(this.keepalive);
     this.ws = null;
+    this.discardRemembering(this.game, "disconnected");
     this.changed();
     if (this.phase !== "online") return;
     this.releaseController(this.control?.id);
@@ -1307,6 +1327,8 @@ export class Seat {
 
   setRoom(room) {
     this.room = room;
+    if (this.game && (room?.room_id !== this.game.roomId || room?.status !== "InGame"))
+      this.clearRemembered(this.game, "seatLost");
     if (room) this.heldMs = (room.reconnect_timeout_s ?? 0) * 1_000;
     if (this.control && !this.unrankedHostedGame(this.control.game))
       this.releaseController(this.control.id);
@@ -1315,6 +1337,109 @@ export class Seat {
       this.identity.roomId = roomId;
       this.saveIdentity(this.identity);
     }
+  }
+
+  canRemember(game) {
+    return this.holdsSeat(game) && game.view.restoreVote?.status.type !== "pending";
+  }
+
+  holdsSeat(game) {
+    return (
+      !this.control &&
+      !this.player &&
+      this.atTable(game) &&
+      this.room.hosted === true &&
+      this.room.engine === "Forge" &&
+      this.me()?.connected === true &&
+      game.view?.gameId === game.id &&
+      game.view.players?.some(({ id, status }) => id === game.slot && status === "playing") &&
+      !game.view.decisionHistory?.rewinding
+    );
+  }
+
+  rememberKey(game) {
+    const { prompt, slot, view } = game;
+    if (prompt?.decidingPlayerId !== slot) return null;
+    const key = rememberedAnswerKey(prompt);
+    if (
+      !key ||
+      !this.canRemember(game) ||
+      prompt.sourceCard.visibility === "hidden" ||
+      isConcealed(prompt.sourceCard, faceDownIds(view, slot, prompt), slot) ||
+      prompt.input.presentation.targets.some(({ id }) => !view?.players?.some((p) => p.id === id))
+    )
+      return null;
+    return key;
+  }
+
+  remembered(input) {
+    const game = this.scopedGame(input);
+    if (!this.holdsSeat(game)) throw new SeatError("staleScope", "No live operator seat");
+    const saved = Object.entries(game.remembered).map(([key, answer]) => ({
+      key,
+      ...answer,
+      status: "saved",
+    }));
+    const { remembering } = game;
+    if (remembering?.status !== "pending") return saved;
+    return [...saved, { key: remembering.key, ...remembering.answer, status: "pending" }];
+  }
+
+  forget(input) {
+    const game = this.scopedGame(input);
+    if (!this.holdsSeat(game)) throw new SeatError("staleScope", "No live operator seat");
+    const { key } = input;
+    if (typeof key !== "string") throw new SeatError("usage", "forget needs a remembered key");
+    const pending = game.remembering?.key === key && game.remembering.status === "pending";
+    if (pending) this.discardRemembering(game, "forgotten");
+    const forgotten = Object.hasOwn(game.remembered, key);
+    delete game.remembered[key];
+    if (pending) this.changed();
+    return { forgotten: pending || forgotten };
+  }
+
+  discardRemembering(game, reason) {
+    if (game?.remembering?.status === "pending")
+      Object.assign(game.remembering, { status: "discarded", reason });
+  }
+
+  // Forge refused the choice itself, so it must not answer the next identical prompt.
+  refuseRemembered(game, key) {
+    delete game.remembered[key];
+    if (game.remembering?.key === key)
+      Object.assign(game.remembering, { status: "discarded", reason: "rejected" });
+  }
+
+  // Only a later prompt for this seat can prove that Forge took the answer. It has no deadline,
+  // because an opponent may think for minutes first. The host names the answer it took last: a
+  // restore or a concession reissues an open decision under a new id. From a host that names none,
+  // the same question again proves nothing.
+  settleRemembering(game, prompt, shared) {
+    const { remembering } = game;
+    if (remembering?.status !== "pending") return;
+    const { promptId, key, answer, ws } = remembering;
+    if (prompt.promptId <= promptId) return this.discardRemembering(game, "replayed");
+    if (ws !== this.ws || !this.holdsSeat(game)) return this.discardRemembering(game, "seatLost");
+    if (shared || prompt.decidingPlayerId !== game.slot || !Number.isSafeInteger(prompt.promptId))
+      return;
+    const taken = prompt.lastTakenPromptId;
+    if (taken < promptId) return this.discardRemembering(game, "notTaken");
+    if (!this.canRemember(game)) return;
+    if (taken === undefined && rememberedAnswerKey(prompt) === key) return;
+    game.remembered[key] = answer;
+    remembering.status = "saved";
+  }
+
+  clearRemembered(game, reason) {
+    if (!game) return;
+    this.discardRemembering(game, reason);
+    game.remembered = {};
+  }
+
+  presentPrompt(game, faceDown) {
+    const prompt = compactPrompt(game, faceDown);
+    if (this.rememberKey(game)) prompt.canRemember = true;
+    return prompt;
   }
 
   // Talk never owns a prompt. Only project authenticated Room events, never the game context.
@@ -1403,6 +1528,7 @@ export class Seat {
         if (this.room?.status === "Lobby" && this.game && !this.game.over) this.endGame("aborted");
         else if (previous && !seated && this.phase === "online" && this.game && !this.game.over)
           this.giveUp("the relay no longer holds this seat");
+        else if (this.game?.prompt && this.canRemember(this.game)) this.answerTrivial();
         break;
       }
       case "RankedRecord":
@@ -1417,6 +1543,7 @@ export class Seat {
         if (this.room?.status === "Lobby" && this.game && !this.game.over) this.endGame("aborted");
         else if (same && !sits && this.phase === "online" && this.game && !this.game.over)
           this.giveUp("the relay no longer holds this seat");
+        else if (this.game?.prompt && this.canRemember(this.game)) this.answerTrivial();
         break;
       }
       case "GameStarted":
@@ -1432,6 +1559,7 @@ export class Seat {
       case "SessionTakenOver":
         clearInterval(this.keepalive);
         this.ws = null;
+        this.discardRemembering(this.game, "seatLost");
         if (this.game) this.game.prompt = null;
         this.releaseController(this.control?.id);
         this.setPhase("failed", "another connection took over this seat");
@@ -1442,6 +1570,8 @@ export class Seat {
           return;
         }
         this.relayError = { code: message.code, message: message.message };
+        if (this.game?.remembering?.sent.outcome === null)
+          this.discardRemembering(this.game, "relayError");
         break;
       default:
         return;
@@ -1456,6 +1586,7 @@ export class Seat {
   endGame(over) {
     this.game.over = over;
     this.game.prompt = null;
+    this.clearRemembered(this.game, "gameOver");
     this.releaseController(this.control?.id);
     if (this.game.sent && !this.game.sent.outcome) {
       this.confirm(this.game, "gameOver");
@@ -1466,7 +1597,13 @@ export class Seat {
   gameStarted(message) {
     const index = message.player_order.indexOf(this.name);
     if (index < 0) return;
-    if (this.game?.id === message.game_id) {
+    const slot = `player-${index}`;
+    this.discardRemembering(this.game, "disconnected");
+    if (
+      this.game?.id === message.game_id &&
+      this.game.roomId === message.room_id &&
+      this.game.slot === slot
+    ) {
       this.game.prompt = null;
       this.releaseController(this.control?.id);
       return;
@@ -1474,13 +1611,15 @@ export class Seat {
     this.game = {
       id: message.game_id,
       roomId: message.room_id,
-      slot: `player-${index}`,
+      slot,
       view: null,
       viewText: null,
       prompt: null,
       sent: null,
       error: null,
       over: null,
+      remembered: {},
+      remembering: null,
       auto: { passes: 0, answers: [] },
     };
     this.releaseController(this.control?.id);
@@ -1509,11 +1648,24 @@ export class Seat {
     if (view.gameId && view.gameId !== game.id) return;
     const text = JSON.stringify(view);
     if (text === game.viewText) return;
+    const voteBefore = game.view?.restoreVote;
     game.view = view;
     game.viewText = text;
+    const vote = view.restoreVote;
+    const restored =
+      vote?.status.type === "approved" &&
+      (vote.voteId !== voteBefore?.voteId || voteBefore.status.type !== "approved");
+    if (restored || view.decisionHistory?.rewinding) this.discardRemembering(game, "rewound");
+    if (!view.gameOver && !this.holdsSeat(game)) this.discardRemembering(game, "seatLost");
+    // A prompt that opened during a restore vote is proof once the vote was declined.
+    if (game.prompt)
+      this.settleRemembering(game, game.prompt, game.prompt.input.type === "diceRolled");
     if (!view.gameOver) this.player?.turn(game);
     this.confirm(game, "state");
     if (view.gameOver && !game.over) this.endGame("finished");
+    // Forge keeps the open prompt when a vote ends without a restore, so no new one follows.
+    if (voteBefore?.status.type === "pending" && vote?.status.type !== "pending" && !restored)
+      this.answerTrivial();
   }
 
   promptArrived(game, prompt, received = Date.now()) {
@@ -1535,6 +1687,7 @@ export class Seat {
     const open =
       game.prompt?.promptId === prompt.promptId &&
       (!this.player || JSON.stringify(game.prompt) === JSON.stringify(prompt));
+    this.settleRemembering(game, prompt, shared);
     if (sent?.promptId === prompt.promptId) {
       if (sent.sample) sent.sample.retracted = true;
       // The node repeats only prompts it holds no answer for. It sends the state first, which can
@@ -1577,23 +1730,31 @@ export class Seat {
 
   answerTrivial() {
     const { game } = this;
-    if (
-      this.control ||
-      this.identity.mode !== "auto" ||
-      !game?.prompt ||
-      this.ws?.readyState !== WebSocket.OPEN
-    )
-      return;
+    if (this.control || !game?.prompt || this.ws?.readyState !== WebSocket.OPEN) return;
     const last = game.sent;
     if (last?.outcome === "rejected" && (last.auto || last.promptId === game.prompt.promptId))
       return;
-    if (last?.auto && last.noEffect && last.auto !== "pass") return;
-    const answer = trivialAnswer(game.prompt);
+    if (last?.auto === "answer" && last.noEffect) return;
+    const { promptId } = game.prompt;
+    const key = this.rememberKey(game);
+    const remembered =
+      key && promptId > (game.lastRememberedPrompt ?? 0) && promptId > (last?.promptId ?? 0)
+        ? game.remembered[key]
+        : null;
+    const answer = remembered
+      ? trivial("answer remembered for this game", { type: "decision", value: remembered.value })
+      : this.identity.mode === "auto" && trivialAnswer(game.prompt);
     if (!answer) return;
     const prompt = compactPrompt(game);
     const passing = prompt.type === "chooseAction";
     try {
-      this.submit(game, answer.output, { auto: passing ? "pass" : "answer" });
+      const auto = remembered ? "remembered" : passing ? "pass" : "answer";
+      const sent = this.submit(game, answer.output, { auto });
+      if (remembered) {
+        sent.rememberedKey = key;
+        game.lastRememberedPrompt = promptId;
+        this.checkRememberedDelivery(game, sent, this.ws);
+      }
     } catch (error) {
       this.log(`left ${prompt.id} open: ${error.message}`);
       return;
@@ -1618,7 +1779,26 @@ export class Seat {
     }
   }
 
-  submit(game, output, { auto, controller } = {}) {
+  checkRememberedDelivery(game, sent, ws) {
+    setTimeout(() => {
+      if (
+        sent.outcome ||
+        game.prompt ||
+        game.sent !== sent ||
+        this.ws !== ws ||
+        !this.canRemember(game)
+      )
+        return;
+      sent.outcome = "unconfirmed";
+      try {
+        this.send({ type: "RequestResync" });
+      } catch {
+        // The socket's reconnect path owns recovery if it closed during readback.
+      }
+    }, COMMAND_TIMEOUT_MS).unref();
+  }
+
+  submit(game, output, { auto, controller, remember } = {}) {
     if (this.player && (!this.atTable(game) || !this.room.hosted || this.room.engine !== "Forge"))
       throw new SeatError("staleScope", "No live hosted table");
     if (this.player && !auto && controller !== this.player)
@@ -1633,6 +1813,8 @@ export class Seat {
     });
     const shared = input.type === "diceRolled";
     const sent = { promptId, at: Date.now(), shared, input: JSON.stringify(input), outcome: null };
+    if (remember)
+      game.remembering = { ...remember, promptId, sent, ws: this.ws, status: "pending" };
     if (auto) sent.auto = auto;
     if (game.sample) {
       sent.sample = game.sample;
@@ -1651,16 +1833,31 @@ export class Seat {
     game.error = { code: error?.code, message: error?.message };
     const { sent } = game;
     if (!sent) return;
+    const { outcome } = sent;
+    // The refused answer need not be the latest one: a shared roll may have been acknowledged since.
+    const { remembering } = game;
+    const optIn = remembering?.promptId;
+    if (
+      (remembering?.status === "pending" || remembering?.status === "saved") &&
+      error?.code !== "stalePrompt" &&
+      (error?.promptId ?? (remembering.status === "pending" && optIn)) === optIn
+    ) {
+      Object.assign(remembering.sent, { outcome: "rejected", error: game.error });
+      this.refuseRemembered(game, remembering.key);
+    }
     // Forge names the prompt that is open now. A stale answer is an earlier one than that.
     const named = error?.promptId === sent.promptId;
+    if (named && error.code !== "stalePrompt" && sent.rememberedKey)
+      this.refuseRemembered(game, sent.rememberedKey);
     if (error?.code === "stalePrompt") {
       if (named) {
         // The answer to the open prompt is still on its way; only the repeat of that prompt follows.
         if (!game.prompt) game.echo = sent.promptId;
         return;
       }
-    } else if (!named && (error?.promptId != null || sent.outcome)) return;
-    const wasCleared = named && sent.outcome && sent.outcome !== "rejected";
+      this.discardRemembering(game, "rejected");
+    } else if (!named && (error?.promptId != null || outcome)) return;
+    const wasCleared = named && outcome && outcome !== "rejected";
     if (sent.sample) sent.sample.retracted = true;
     Object.assign(sent, { outcome: "rejected", error: game.error });
     // Voice has cleared an accepted prompt. The refusal must hand it back to Dot.
@@ -1668,9 +1865,11 @@ export class Seat {
   }
 
   confirm(game, confirmedBy) {
-    if (game.sent && !game.sent.outcome) {
-      Object.assign(game.sent, { outcome: "accepted", confirmedBy });
-      if (game.sent.sample) Object.assign(game.sent.sample, { accepted: Date.now(), confirmedBy });
+    const { sent } = game;
+    if (sent && !sent.outcome) {
+      const acceptedAt = Date.now();
+      Object.assign(sent, { outcome: "accepted", confirmedBy, acceptedAt });
+      if (sent.sample) Object.assign(sent.sample, { accepted: acceptedAt, confirmedBy });
     }
   }
 
@@ -1697,6 +1896,7 @@ export class Seat {
         ...(game.over ? { over: game.over, winnerId: game.view?.winnerId ?? null } : {}),
         ...(game.prompt ? { openPrompt: promptKey(game) } : {}),
         ...(game.sent ? { lastAnswer: answerSummary(game) } : {}),
+        ...(game.remembering ? { remembering: rememberingSummary(game.remembering) } : {}),
       },
     };
   }
@@ -1708,7 +1908,7 @@ export class Seat {
     return {
       ...status,
       ...(auto?.passes || auto?.answers.length ? { auto } : {}),
-      prompt: showPrompt && game?.prompt ? compactPrompt(game) : null,
+      prompt: showPrompt && game?.prompt ? this.presentPrompt(game) : null,
       ...(brief || !game?.view ? {} : { view: compactView(game.view, game.slot) }),
     };
   }
@@ -1778,7 +1978,7 @@ export class Seat {
       over: game.over,
       view: view ? compactView(view, game.slot, true, faceDown) : null,
       hand,
-      prompt: live && game.prompt ? compactPrompt(game, faceDown) : null,
+      prompt: live && game.prompt ? this.presentPrompt(game, faceDown) : null,
       ...(includeJournal ? { journal: journalPage(game, input.cursor, input.limit) } : {}),
     };
   }
@@ -1811,6 +2011,7 @@ export class Seat {
     if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())
       throw new SeatError("controllerUnavailable", "The controller reservation has expired");
     const id = randomUUID();
+    this.discardRemembering(game, "seatLost");
     const timer = setTimeout(() => this.releaseController(id), expiresAt - Date.now()).unref();
     this.control = { game, id, timer, expiresAt };
     this.changed();
@@ -1865,15 +2066,18 @@ export class Seat {
   }
 
   async join(wanted, password) {
-    const rooms = await this.listRooms();
-    const matches = rooms.filter((room) => room.room_id === wanted || room.room_name === wanted);
-    if (matches.length !== 1)
-      throw new SeatError(
-        matches.length ? "ambiguousRoom" : "unknownRoom",
-        "Name one table by its id",
-        rooms.map(roomSummary),
-      );
-    const roomId = matches[0].room_id;
+    let roomId = this.rooms?.find((room) => room.room_id === wanted)?.room_id;
+    if (!roomId) {
+      const rooms = await this.listRooms();
+      const matches = rooms.filter((room) => room.room_id === wanted || room.room_name === wanted);
+      if (matches.length !== 1)
+        throw new SeatError(
+          matches.length ? "ambiguousRoom" : "unknownRoom",
+          "Name one table by its id",
+          rooms.map(roomSummary),
+        );
+      roomId = matches[0].room_id;
+    }
     if (this.room?.room_id === roomId) return;
     if (this.room) throw new SeatError("alreadySeated", `Leave ${this.room.room_name} first`);
     await this.command(
@@ -2103,7 +2307,8 @@ export class Seat {
   }
 
   async wait({ timeoutMs, change, brief }) {
-    const before = JSON.stringify([this.status(), this.game?.viewText]);
+    const started = performance.now();
+    const before = change && JSON.stringify([this.status(), this.game?.viewText]);
     const ready = () =>
       (this.game?.prompt && !this.control) ||
       this.phase === "failed" ||
@@ -2113,6 +2318,7 @@ export class Seat {
     const reached = await this.until(ready, timeoutMs);
     return {
       timedOut: !reached,
+      timing: { waitMs: Math.round(performance.now() - started) },
       ...this.snapshot(brief, !this.control),
       ...this.news(brief),
     };
@@ -2162,13 +2368,19 @@ export class Seat {
   }
 
   async answer(input) {
-    const { prompt: key, output, waitMs, brief, controller } = input;
-    const game = controller ? this.controlledGame(input) : this.requireGame();
+    const { prompt: key, output, waitMs, brief, controller, remember } = input;
+    if (remember !== undefined && typeof remember !== "boolean")
+      throw new SeatError("invalidAnswer", "remember must be a boolean");
+    const game = controller
+      ? this.controlledGame(input)
+      : remember
+        ? this.scopedGame(input)
+        : this.requireGame();
     if (!controller && this.control)
       throw new SeatError("controllerBusy", "Realtime controls this seat");
     if (game.over) throw new SeatError("gameOver", "The game is over");
     const open = game.prompt ? promptKey(game) : null;
-    if (key !== open) {
+    if (!open || key !== open) {
       const repeated = game.sent && key === promptKey(game, game.sent.promptId);
       throw new SeatError(
         repeated ? "duplicateAnswer" : "stalePrompt",
@@ -2176,22 +2388,46 @@ export class Seat {
         { openPrompt: open },
       );
     }
-    const sent = this.submit(game, output, { controller });
+    const choice =
+      remember &&
+      this.rememberKey(game) &&
+      output?.type === "decision" &&
+      typeof output.value === "boolean" &&
+      makeRememberedAnswer(game.prompt, output.value);
+    if (remember && !choice)
+      throw new SeatError("cannotRemember", "This decision cannot be remembered");
+    const ws = this.ws;
+    const interrupted = () => this.ws !== ws || this.game !== game || this.phase !== "online";
+    const answeredKey = rememberedAnswerKey(game.prompt);
+    const sent = this.submit(game, output, { controller, remember: choice });
+    const { remembering } = game;
+    if (!remember) {
+      if (answeredKey === remembering?.key && output.value !== remembering.answer.value)
+        this.discardRemembering(game, "superseded");
+      else if (remembering?.status !== "pending") game.remembering = null;
+    }
     const { shared } = sent;
     game.auto = { passes: 0, answers: [] };
-    if (!shared) await this.until(() => sent.outcome, COMMAND_TIMEOUT_MS);
+    if (!shared) await this.until(() => sent.outcome || interrupted(), COMMAND_TIMEOUT_MS);
     const elapsedMs = Date.now() - sent.at;
     if (controller) {
       const { prompt, outcome } = answerSummary(game, sent);
       return { answer: { prompt, outcome } };
     }
-    if ((shared || sent.outcome === "accepted") && waitMs > elapsedMs)
-      await this.until(
-        () => game.prompt || game.over || this.game !== game || this.phase === "failed",
-        waitMs - elapsedMs,
-      );
+    const waitStarted = performance.now();
+    if (!interrupted() && (shared || sent.outcome === "accepted") && waitMs > elapsedMs)
+      await this.until(() => game.prompt || game.over || interrupted(), waitMs - elapsedMs);
     const result = { ...answerSummary(game, sent), elapsedMs };
-    return { answer: result, ...this.snapshot(brief, !this.control), ...this.news(brief) };
+    if (remember)
+      Object.assign(result, {
+        remembered: remembering.status === "saved",
+        rememberStatus: remembering.status,
+      });
+    const timing = {
+      nativeAckMs: sent.outcome === "accepted" ? sent.acceptedAt - sent.at : null,
+      waitMs: Math.round(performance.now() - waitStarted),
+    };
+    return { answer: result, timing, ...this.snapshot(brief, !this.control), ...this.news(brief) };
   }
 
   card(id) {
@@ -2245,7 +2481,7 @@ const COMMANDS = {
     if (typeof secret !== "string" || !secret) throw new SeatError("noSecret", "Empty secret");
     await seat.login(secret);
     await seat.until(() => seat.rooms, COMMAND_TIMEOUT_MS);
-    return seat.status();
+    return { ...seat.status(), rooms: seat.rooms?.map(roomSummary) ?? [] };
   },
   rooms: async (seat) => (await seat.listRooms()).map(roomSummary),
   decks: async (seat) => (await seat.decks()).map((deck) => deck.name),
@@ -2313,6 +2549,8 @@ const COMMANDS = {
   card: (seat, { card }) => seat.card(card),
   wait: (seat, request) => seat.wait(request),
   answer: (seat, request) => seat.answer(request),
+  remembered: (seat, request) => seat.remembered(request),
+  forget: (seat, request) => seat.forget(request),
   unattended: (seat, request, caller) => seat.unattended(request, caller),
 };
 
@@ -2347,6 +2585,7 @@ function loadIdentity(path, name) {
 }
 
 export function request(socketPath, payload, signal) {
+  const started = performance.now();
   return new Promise((done, fail) => {
     const socket = createConnection({ path: socketPath, signal });
     let text = "";
@@ -2355,7 +2594,10 @@ export function request(socketPath, payload, signal) {
     socket.on("data", (chunk) => (text += chunk));
     socket.on("end", () => {
       try {
-        done(JSON.parse(text));
+        const reply = JSON.parse(text);
+        if (reply.result?.timing)
+          reply.result.timing.ipcMs = Math.round(performance.now() - started);
+        done(reply);
       } catch {
         fail(new SeatError("noAnswer", "The seat process ended without an answer"));
       }
@@ -2444,6 +2686,7 @@ async function serve(paths, options) {
       text += chunk;
       if (handled || !text.includes("\n")) return;
       handled = true;
+      const started = performance.now();
       let reply;
       let stop = false;
       try {
@@ -2459,6 +2702,7 @@ async function serve(paths, options) {
         )
           seat.commandAt = Date.now();
         const result = stop ? "stopped" : await COMMANDS[command](seat, payload, caller);
+        if (result?.timing) result.timing.seatMs = Math.round(performance.now() - started);
         reply = { ok: true, result };
       } catch (error) {
         reply = failure(error);
@@ -2482,7 +2726,7 @@ async function serve(paths, options) {
   process.kill(process.pid, "SIGTERM");
 }
 
-const FLAGS = { change: false, brief: false };
+const FLAGS = { change: false, brief: false, remember: false };
 
 function parseArguments(argv) {
   const options = {};
@@ -2546,12 +2790,20 @@ function commandPayload(command, words, options) {
         cursor: options.cursor,
         limit: options.limit === undefined ? undefined : Number(options.limit),
       };
+    case "remembered":
+    case "forget":
+      return {
+        game: need(first, "the game id"),
+        seat: need(second, "the seat id"),
+        ...(command === "forget" ? { key: need(words[2], "the remembered key") } : {}),
+      };
     case "rematch":
     case "concede":
       return { game: need(first, "the game id") };
     case "wait":
       return { timeoutMs: seconds(options.timeout, 25), change, brief };
     case "answer": {
+      if (words.length !== 2) throw new SeatError("usage", "answer needs a prompt id and JSON");
       let output;
       try {
         output = JSON.parse(need(second, "a prompt id and a JSON answer"));
@@ -2560,7 +2812,10 @@ function commandPayload(command, words, options) {
           ? error
           : new SeatError("invalidAnswer", "The answer is not valid JSON");
       }
-      return { prompt: first, output, waitMs: seconds(options.wait, 20), brief };
+      const remembered = options.remember
+        ? { remember: true, game: need(options.game, "--game"), seat: need(options.seat, "--seat") }
+        : {};
+      return { prompt: first, output, waitMs: seconds(options.wait, 20), brief, ...remembered };
     }
     default:
       return {};

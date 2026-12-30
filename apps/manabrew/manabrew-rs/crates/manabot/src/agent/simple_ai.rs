@@ -3597,6 +3597,7 @@ mod commander_pressure_tests {
                 deciding_player_id: "player-0".into(),
                 source_card: None,
                 source_ability_text: None,
+                last_taken_prompt_id: None,
                 input: input.clone(),
             })
             .expect("legal attack decision");
@@ -3689,6 +3690,7 @@ mod commander_pressure_tests {
                     deciding_player_id: "player-0".into(),
                     source_card: None,
                     source_ability_text: None,
+                    last_taken_prompt_id: None,
                     input: input.clone(),
                 })
                 .expect("block decision");
@@ -4217,6 +4219,7 @@ mod color_choice_tests {
                 ..Default::default()
             }),
             source_ability_text: None,
+            last_taken_prompt_id: None,
             input: PromptInput::ChooseBoolean(ChooseBooleanInput {
                 presentation: PromptPresentation {
                     title: "Pay 1 life".into(),
@@ -4569,6 +4572,7 @@ mod beneficial_activation_tests {
                 deciding_player_id: "player-0".into(),
                 source_card: None,
                 source_ability_text: None,
+                last_taken_prompt_id: None,
                 input: input.clone(),
             })
             .expect("legal action decision");
@@ -4724,6 +4728,7 @@ mod fetchland_activation_tests {
                 deciding_player_id: "player-0".into(),
                 source_card: None,
                 source_ability_text: None,
+                last_taken_prompt_id: None,
                 input: input.clone(),
             })
             .unwrap();
@@ -4881,6 +4886,7 @@ mod optional_debuff_targets_tests {
                 deciding_player_id: "player-0".into(),
                 source_card: None,
                 source_ability_text: None,
+                last_taken_prompt_id: None,
                 input: input.clone(),
             })
             .unwrap();
@@ -5004,7 +5010,7 @@ mod life_paid_library_filter_tests {
         });
         let result = ai.decide(AgentPrompt {
             prompt_id: 1, deciding_player_id: "player-0".into(),
-            source_card: None, source_ability_text: None, input: input.clone(),
+            source_card: None, source_ability_text: None, last_taken_prompt_id: None, input: input.clone(),
         }).unwrap();
         assert_eq!(input.validate_response(&result), Ok(()));
         matches!(result, PromptOutput::ChooseAction(ChooseActionOutput::Act {action_id}) if action_id == "filter")
@@ -5297,7 +5303,7 @@ mod life_paid_library_filter_tests {
         });
         let result = ai.decide(AgentPrompt {
             prompt_id:1,deciding_player_id:"player-0".into(),
-            source_card:None,source_ability_text:Some(effect.into()),input:input.clone(),
+            source_card:None,source_ability_text:Some(effect.into()),last_taken_prompt_id:None,input:input.clone(),
         }).unwrap();
         assert_eq!(input.validate_response(&result),Ok(()));
         let PromptOutput::Scry(ScryOutput::ScryDecision {zone_card_ids}) = result else { panic!("scry") };

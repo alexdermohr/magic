@@ -14,12 +14,15 @@ to it over a private Unix socket and prints one JSON line: `{"ok":true,"result":
 ```sh
 node seat-client.mjs serve --name Dot      # as a background job
 node seat-client.mjs login FILE            # FILE holds the site access password
-node seat-client.mjs rooms
 node seat-client.mjs join ROOM_ID
-node seat-client.mjs decks
 node seat-client.mjs deck "Deck name"
 node seat-client.mjs ready
 ```
+
+`login` includes the table list it received from the relay. Use an id from that list and the deck's
+name if you know it. `rooms` and `decks` fetch their current lists on request. Joining a listed id
+sends `JoinRoom` directly and waits for the relay to confirm the seat. A lookup by name uses a fresh
+list to check for ambiguity.
 
 The connected player who has been at the table longest runs it: `format Commander` first, because it
 clears readiness, then `bots "Deck A" "Deck B"` for one server bot per deck, and `start` when everyone
@@ -94,8 +97,8 @@ the end step on other turns. The engine still asks when something can be answere
 `mode full` (default) hands every prompt to the operator. `mode auto` applies the rules by which the
 web client answers a prompt itself: passing when nothing except mana can be activated, the only legal
 target, color, number or selection, a single recipient of combat damage, reveals and rolls. The
-choice is stored with the seat. Everything with a second legal answer, every optional cost and every
-prompt type the client does not know goes to the operator.
+choice is stored with the seat. Optional costs and other prompts with a choice go to the operator
+unless the operator has explicitly remembered that choice.
 
 `auto` in the next decision lists what was answered locally since the operator's last answer, with
 the reason. A prompt that comes back unchanged or was refused is not answered automatically a second
@@ -115,6 +118,52 @@ Before sending, the client refuses a prompt that is no longer open (`stalePrompt
 answered (`duplicateAnswer`), belongs to another game, or an option that was not offered
 (`invalidAnswer`).
 
+### Remembering one choice
+
+When a decision shows `canRemember`, you can choose to apply that answer to the same question in
+this game. Use `remember: true`, `game` and `seat` in the MCP `answer` call. Supply the full game id
+and seat id from the current `wait` or `answer` reply.
+
+```sh
+node seat-client.mjs answer PROMPT_ID '{"type":"decision","value":true}' --remember --game GAME_ID --seat SEAT_ID
+node seat-client.mjs remembered GAME_ID SEAT_ID
+node seat-client.mjs forget GAME_ID SEAT_ID KEY
+```
+
+The opt-in uses the browser checkbox's key. The deciding player, card name, wording, labels, and
+ordered player targets must match. `chooseBoolean` questions with a source card qualify. Card and
+spell targets require a new decision.
+
+The ordinary answer acknowledgment does not wait for the opt-in. The seat saves the choice only when
+a later native prompt for the same game, seat and connection proves that Forge took the answer. There
+is no deadline: an opponent may think for minutes first. A higher prompt id alone is no proof: a
+restored or rewound Forge engine, or another player's concession, reissues an open decision under a
+new id. Every hosted prompt therefore carries `lastTakenPromptId`, the latest prompt of this seat whose
+answer Forge took and kept. A successor that does not name the opt-in's prompt discards the opt-in. A
+host that does not send the field yet gives no such proof: there, the same question under a new id goes
+back to the operator, the opt-in stays pending, and the opposite answer discards it. `answer.rememberStatus` and
+`game.remembering` in `wait` and `status` show the state of the latest opt-in:
+
+- `pending`: no later prompt for this seat yet. The choice is not applied.
+- `saved`: the choice applies to every later identical prompt.
+- `discarded`: with `reason` `replayed`, `notTaken`, `rejected`, `rewound`,
+  `seatLost`, `disconnected`, `relayError`, `gameOver`, `superseded` or `forgotten`.
+
+`answer.remembered` is true only for `saved`. Discarding an opt-in does not change an accepted answer. If Forge later
+refuses the saved choice itself, the seat forgets it. A merely stale automatic answer keeps the choice but
+hands the reissued question to the operator.
+A relay error discards an opt-in only while its answer has no acknowledgment. During an open vote to
+restore an earlier position, no choice is saved or applied; once it is declined, a prompt that opened
+meanwhile counts as proof, and a saved choice answers the prompt that is still open.
+`remembered` lists saved and pending choices with their `status`, and `forget` removes either.
+
+The running seat keeps choices through a reconnect while the relay holds its place in the same game.
+A new game, a lost seat or a stopped seat process clears them. An identical new prompt uses the
+stored answer once before Wake, in both modes. If the automatic answer gets no readback, the seat
+requests a resync once. A reissued prompt goes back to the operator. `remembered` and `forget` are
+also MCP tools. The API simulation has its own seat, and the Realtime lease suspends this feature
+while it owns a seat.
+
 ## Waking the operator
 
 `wait` and `answer` only help while the operator's turn is running. Once a turn has ended, nothing
@@ -125,6 +174,27 @@ in the seat client can start a new one; that needs an event input of the operato
 ```sh
 node seat-events.mjs --port 18190          # MCP on http://127.0.0.1:18190/mcp, next to serve
 ```
+
+For a flat seat installation, the two seat programs and their local dependencies form a single
+five-file release. Node 24 loads the shared browser matcher directly; omitting it leaves the flat
+seat unable to start. Stage all five files from the same exact, approved Git revision outside the
+live seat directory, then check their imports without starting a seat or opening a socket:
+
+```sh
+# Run from the repository root, pinned to the approved revision.
+REV=$(git rev-parse --verify HEAD)
+STAGE=$(mktemp -d)
+for file in seat-client.mjs seat-events.mjs seat-voice.mjs seat-voice-browser.mjs; do
+  git show "$REV:apps/manabrew/ops/commonserver/$file" > "$STAGE/$file" || exit 1
+done
+git show "$REV:apps/manabrew/src/lib/rememberedAnswers.ts" > "$STAGE/rememberedAnswers.ts" || exit 1
+node "$STAGE/seat-client.mjs" help || exit 1
+(cd "$STAGE" && node --input-type=module -e 'await import("./seat-events.mjs"); await import("./seat-voice.mjs"); await import("./seat-voice-browser.mjs")') || exit 1
+```
+
+Only after gameplay is idle and the operator has stopped the old seat processes should the complete
+staged bundle replace the flat release. Keep all five together for rollback as well. A syntax check
+alone does not verify that imports are resolvable; the CLI and module smoke test above does.
 
 It is a separate long-running process with the same state directory, reached through its own Secure
 MCP Tunnel and added to ChatGPT as a custom plugin. The dot subscribes to `decision.needed` once
@@ -149,6 +219,16 @@ callback that ChatGPT names when it subscribes.
   gets `stalePrompt` or `duplicateAnswer`.
 - One receiver at a time: a new subscription replaces the previous one. `events.json` in the state
   directory holds its signing key; do not print it.
+
+MCP `answer` waits up to 25 s from submission for a follow-up prompt and returns as soon as it opens.
+Set `waitSeconds` from 0 to 25 to shorten it. With 2, a prompt that opens later needs another `wait`
+or the slower Wake. The seat still waits for the native response or the acknowledgment timeout. When
+the reply contains the next prompt, answer it directly. The Wake subscription handles a later
+unattended prompt. `timing.nativeAckMs` measures submission to the observed native acknowledgment.
+`timing.waitMs` measures the time spent waiting for a prompt. `timing.seatMs` and `timing.ipcMs`
+measure seat command processing and the complete local socket round trip. The Wecker service logs
+`deliveryMs` for each webhook request through its HTTP response. Connector and platform time lies
+outside these local measurements.
 
 The callback's `200` confirms receipt, not that the dot runs. OpenAI promises no latency; users have
 reported from
