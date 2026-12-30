@@ -3583,6 +3583,7 @@ mod commander_pressure_tests {
                     valid_target_ids: vec!["player-1".into(), "player-2".into()],
                     must_attack: false,
                     suggested_target_id: None,
+                    possible_blocker_ids: None,
                 })
                 .collect(),
             attack_targets: ["player-1", "player-2"]

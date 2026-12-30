@@ -3143,14 +3143,19 @@ public final class ManaBrewInteractiveSession {
         final List<AttackerOptionDto> attackers = new java.util.ArrayList<>();
         for (final Card a : availableAttackers) {
             final List<String> validTargetIds = new java.util.ArrayList<>();
-            for (final GameEntity d : CombatChoiceSpace.legalDefendersForAttacker(a, combat)) {
+            final List<GameEntity> defenders = CombatChoiceSpace.legalDefendersForAttacker(a, combat);
+            for (final GameEntity d : defenders) {
                 validTargetIds.add(defenderId(d));
+            }
+            final List<String> possibleBlockerIds = new java.util.ArrayList<>();
+            for (final Card blocker : CombatChoiceSpace.possibleBlockers(a, defenders)) {
+                possibleBlockerIds.add(SnapshotExtractor.javaCardId(blocker));
             }
             final boolean mustAttack =
                     a.isGoaded() || !StaticAbilityMustAttack.entitiesMustAttack(a).isEmpty();
             attackers.add(new AttackerOptionDto(
                     SnapshotExtractor.javaCardId(a), validTargetIds, mustAttack,
-                    suggested.containsKey(a) ? defenderId(suggested.get(a)) : null));
+                    suggested.containsKey(a) ? defenderId(suggested.get(a)) : null, possibleBlockerIds));
         }
         final List<AttackTargetDto> attackTargets = new java.util.ArrayList<>();
         for (final GameEntity defender : combat.getDefenders()) {

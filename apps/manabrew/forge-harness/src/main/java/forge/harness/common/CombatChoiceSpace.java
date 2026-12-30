@@ -8,7 +8,9 @@ import forge.game.combat.CombatUtil;
 import forge.game.player.Player;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 public final class CombatChoiceSpace {
     private CombatChoiceSpace() {}
@@ -35,6 +37,31 @@ public final class CombatChoiceSpace {
             }
         }
         return out;
+    }
+
+    /** The defenders' creatures which may block the attacker as the board is now, before any attack. */
+    public static List<Card> possibleBlockers(final Card attacker, final List<GameEntity> defenders) {
+        final Set<Player> defendingPlayers = new LinkedHashSet<>();
+        for (final GameEntity defender : defenders) {
+            defendingPlayers.add(defendingPlayer(defender));
+        }
+        final List<Card> out = new ArrayList<>();
+        for (final Player player : defendingPlayers) {
+            for (final Card blocker : player.getCreaturesInPlay()) {
+                if (CombatUtil.canBlock(attacker, blocker)) {
+                    out.add(blocker);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Player defendingPlayer(final GameEntity defender) {
+        if (defender instanceof Player) {
+            return (Player) defender;
+        }
+        final Card card = (Card) defender;
+        return card.isBattle() ? card.getProtectingPlayer() : card.getController();
     }
 
     public static List<Card> legalBlockers(final Player defender, final Combat combat) {

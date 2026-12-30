@@ -24,6 +24,7 @@ import forge.game.trigger.Trigger;
 import forge.game.trigger.WrappedAbility;
 import forge.game.zone.ZoneType;
 import forge.gui.GuiBase;
+import forge.harness.common.CombatChoiceSpace;
 import forge.harness.common.HeadlessGuiBase;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
@@ -59,8 +60,11 @@ public final class InteractiveSnapshotExtractorTest {
         }
         successiveControllerRollback();
         chronicleHidesHiddenCards();
+        possibleBlockersFollowTheRules();
+        changedAbilitiesAreShown();
         System.out.println("PASS: 12 stack identity/target rollbacks and successive control rollback");
         System.out.println("PASS: public chronicle hides face-down, drawn and private cards and follows a rollback");
+        System.out.println("PASS: possible blockers before an attack and changed abilities of permanents");
         System.out.println("PASS: mana preview, Fog preview cache isolation, and legacy restore");
     }
 
@@ -73,6 +77,54 @@ public final class InteractiveSnapshotExtractorTest {
         if (actual != expected) {
             throw new AssertionError("expected " + expected + " but got " + actual);
         }
+    }
+
+    private static void possibleBlockersFollowTheRules() {
+        final Game game = newGame();
+        final Player player = game.getPlayers().get(0);
+        final Player opponent = game.getPlayers().get(1);
+        final Card mabel = addCard("Mabel, Heir to Cragflame", player, ZoneType.Battlefield);
+        final Card drake = addCard("Wind Drake", player, ZoneType.Battlefield);
+        final Card unblockable = addCard("Phantom Warrior", player, ZoneType.Battlefield);
+        final Card mammoth = addCard("Thorn Mammoth", opponent, ZoneType.Battlefield);
+        final Card gargaroth = addCard("Elder Gargaroth", opponent, ZoneType.Battlefield);
+        final Card walker = addCard("Karn, Scion of Urza", opponent, ZoneType.Battlefield);
+        addCard("Forest", opponent, ZoneType.Battlefield);
+        addCard("Grizzly Bears", opponent, ZoneType.Battlefield).tap(false, null, null);
+        mammoth.setSickness(true);
+        assertEquals(true, mammoth.hasSickness());
+        assertEquals(List.of(mammoth, gargaroth), CombatChoiceSpace.possibleBlockers(mabel, List.of(opponent)));
+        assertEquals(List.of(mammoth, gargaroth), CombatChoiceSpace.possibleBlockers(mabel, List.of(walker, opponent)));
+        assertEquals(List.of(gargaroth), CombatChoiceSpace.possibleBlockers(drake, List.of(opponent)));
+        assertEquals(List.of(), CombatChoiceSpace.possibleBlockers(unblockable, List.of(opponent)));
+        assertEquals(List.of(), CombatChoiceSpace.possibleBlockers(mabel, List.of()));
+    }
+
+    private static void changedAbilitiesAreShown() {
+        final Game game = newGame();
+        final Player player = game.getPlayers().get(0);
+        final Card gargaroth = addCard("Elder Gargaroth", player, ZoneType.Battlefield);
+        final Card forest = addCard("Forest", player, ZoneType.Battlefield);
+        final String printed = InteractiveSnapshotExtractor.cardDto(game, gargaroth, true, player).text;
+        assertEquals(null, InteractiveSnapshotExtractor.cardDto(game, gargaroth, true, player).abilityText);
+        final Card lignify = addCard("Lignify", player, ZoneType.Battlefield);
+        lignify.attachToEntity(gargaroth, null, true);
+        final Card growth = addCard("Squirrel Nest", player, ZoneType.Battlefield);
+        growth.attachToEntity(forest, null, true);
+        game.getAction().checkStaticAbilities();
+        final var changed = InteractiveSnapshotExtractor.cardDto(game, gargaroth, true, player);
+        assertEquals("", changed.abilityText);
+        assertEquals(printed, changed.text);
+        assertEquals("0", changed.power);
+        final String land = InteractiveSnapshotExtractor.cardDto(game, forest, true, player).abilityText;
+        assertEquals("{T}: Add {G}.\n{T}: Create a 1/1 green Squirrel creature token.", land);
+        final Card tower = addCard("Reliquary Tower", player, ZoneType.Battlefield);
+        addCard("Blood Moon", player, ZoneType.Battlefield);
+        game.getAction().checkStaticAbilities();
+        assertEquals("{T}: Add {R}.", InteractiveSnapshotExtractor.cardDto(game, tower, true, player).abilityText);
+        game.getAction().exileEffect(lignify);
+        game.getAction().checkStaticAbilities();
+        assertEquals(null, InteractiveSnapshotExtractor.cardDto(game, gargaroth, true, player).abilityText);
     }
 
     private static void manaPreviewDoesNotChangeSpellAbility() {

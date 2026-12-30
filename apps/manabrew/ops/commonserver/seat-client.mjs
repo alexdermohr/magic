@@ -575,7 +575,11 @@ function face(card) {
       : {}),
     types: card.subtypes?.length ? `${types} - ${card.subtypes.join(" ")}` : types,
     ...(keywords.length || card.types?.includes("Creature") ? { keywords } : {}),
-    ...(card.text ? { text: card.text } : {}),
+    ...(card.abilityText !== undefined
+      ? { text: card.abilityText || "no abilities", printedText: card.text }
+      : card.text
+        ? { text: card.text }
+        : {}),
     ...(card.stationLevels?.length ? { stationLevels: card.stationLevels } : {}),
   };
 }
@@ -1043,6 +1047,20 @@ function untappedCreatures(view, { id, kind }, show) {
   return card && !card.types?.includes("Battle") ? { defendingPlayerId: card.controllerId } : {};
 }
 
+/** Many attackers can usually be blocked by the same creatures, so these lists are named once. */
+function sharePossibleBlocks(input) {
+  const blocks = new Map();
+  input.attackers = input.attackers.map(({ possibleBlockerIds, ...attacker }) => {
+    if (possibleBlockerIds) {
+      const key = possibleBlockerIds.join();
+      if (!blocks.has(key)) blocks.set(key, { attackerIds: [], possibleBlockerIds });
+      blocks.get(key).attackerIds.push(attacker.attackerId);
+    }
+    return attacker;
+  });
+  if (blocks.size) input.possibleBlocks = [...blocks.values()];
+}
+
 function compactPrompt(game, sheet, faceDown) {
   const { prompt, view, slot } = game;
   const cards = visibleCards(view, prompt, faceDown ? slot : null);
@@ -1090,6 +1108,7 @@ function compactPrompt(game, sheet, faceDown) {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, compact(entry)]));
   };
   const input = compact(prompt.input);
+  if (input.type === "chooseAttackers") sharePossibleBlocks(input);
   if (input.type === "chooseAttackers" && view)
     input.attackTargets = input.attackTargets?.map((target) => ({
       ...target,

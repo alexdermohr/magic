@@ -58,6 +58,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -826,6 +827,10 @@ public final class InteractiveSnapshotExtractor {
         dto.sagaChapters = sagaChapters(card.getCurrentState());
         dto.stationLevels = stationLevels(card.getCurrentState());
         dto.text = normalizedOracle(card.getCurrentState());
+        if (card.isInPlay() && !card.isFaceDown() && (card.hasRemoveIntrinsic()
+                || !card.getChangedCardTraits().isEmpty() || !card.getChangedCardTraitsByText().isEmpty())) {
+            dto.abilityText = abilityText(card);
+        }
         dto.choices = choices(game, card, viewerPlayer, secretChoiceVisibility);
         dto.controllerId = "player-" + SnapshotExtractor.playerIndex(game, card.getController());
         dto.ownerId = "player-" + ownerIndex;
@@ -1009,6 +1014,18 @@ public final class InteractiveSnapshotExtractor {
 
     private static String normalizedOracle(final CardState state) {
         return state.getOracleText().replace("\\n", "\n");
+    }
+
+    private static String abilityText(final Card card) {
+        final Set<String> lines = new LinkedHashSet<>();
+        for (final SpellAbility mana : card.getManaAbilities()) {
+            // Forge leaves the mana ability of a basic land type out of its own text.
+            if (mana.isSecondary()) {
+                lines.add(mana.getDescription().trim());
+            }
+        }
+        lines.add(card.getAbilityText().replaceAll("</?span[^>]*>", "").replaceAll("\\s*\\R\\s*", "\n").trim());
+        return String.join("\n", lines).trim();
     }
 
     private static List<StationLevelDto> stationLevels(final CardState state) {

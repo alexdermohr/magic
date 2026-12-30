@@ -101,7 +101,7 @@ function shortened({ log, recent, ...request }) {
     .sort((a, b) => rank(a) - rank(b) || b.text.length - a.text.length);
   for (const card of order) {
     if (excess <= 0) break;
-    const { text: _text, ...rest } = card;
+    const { text: _text, printedText: _printed, ...rest } = card;
     const brief = { ...rest, textOmitted: true };
     cards[cards.indexOf(card)] = brief;
     excess -= Buffer.byteLength(JSON.stringify(card)) - Buffer.byteLength(JSON.stringify(brief));
