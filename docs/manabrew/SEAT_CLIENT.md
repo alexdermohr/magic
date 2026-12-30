@@ -422,9 +422,8 @@ transport has a subscription fallback and its doctor does not verify remaining f
 No reservation has been established which excludes charges in flight, shared consumption,
 paid credits and automatic top-ups. Even a provider spend limit can have enforcement lag.
 [Spend limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
-No real inference or production admission has been proved; the explicit native pilot below
-is restricted to loopback and no audio provider, billing probe or fallback is added.
-Keep production API play blocked until the qualified route is accepted in a real test.
+The explicit native route below works on a loopback relay, and with `--shared-table` at the
+site's own table. It adds no audio provider, billing probe or fallback.
 
 For the loopback test relay only, use
 `node seat-client.mjs --state "$ADA_STATE" serve --name Ada --player simulation --relay ws://127.0.0.1:PORT --decks FILE`.
@@ -437,7 +436,7 @@ resync. Only a fresh opening can lead to another attempt. Repeated failure is vi
 `status` and `timings`. If a model ignores cancellation the seat waits for it to settle.
 Never start a competing controller.
 
-### Responses decision adapter (no live provider yet)
+### Responses decision adapter
 
 `ops/commonserver/seat-openai.mjs` implements the OpenAI Responses request and response
 conversion at the existing injected `decide` boundary. It accepts a qualified model name
@@ -469,25 +468,23 @@ answers. Its model latency fields still measure the whole adapter call. Public c
 continues on its separate existing injection boundary; it is not passed to this adapter
 and remains simulated until separately admitted.
 
-The installed Personal helper currently offers `responses_then_subscription`, not this
-one-request contract, and its public-data-only entry point must not receive the private
-seat. The native cost-policy owner is Heim-PC (`manifest/operator-entry.v1.json`,
+The Personal helper's older `responses_then_subscription` route and its public-data-only entry
+point must not receive the private seat. The native cost-policy owner is Heim-PC (`manifest/operator-entry.v1.json`,
 `scripts/heimgewebe_openai.py`, pinned Personal transport; see
 [Heim-PC #657](https://github.com/heimgewebe/heim-pc/pull/657)). That existing exception
 assumes a non-paying Personal organization; it does not exclude subsequent owner-side
 billing changes. OpenAI's own
 [API credit benefit documentation](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
-distinguishes included grants from paid API usage. A separate narrow native admission
-for private-seat Responses without subscription fallback is required. The provider
+distinguishes included grants from paid API usage. The seat therefore has its own narrow native
+admission without subscription fallback. The provider
 spends included credits before purchased credits; therefore the separate confirmed
 nonpaying organization condition (no purchased balance, no API payment method, and
 no auto recharge) is essential. The helper does not establish that condition itself.
 Do not start a parallel billing watcher or copy the existing credential.
 
-The proposed separate owner route is [Heim-PC #682](https://github.com/heimgewebe/heim-pc/pull/682).
-After that exact native policy/client is reviewed and installed, `--player responses`
-is available **only** for a separate Ada state directory, Ada identity, and isolated
-loopback relay. It calls the canonical local `heimgewebe-openai seat-doctor` first;
+That route is [Heim-PC #682](https://github.com/heimgewebe/heim-pc/pull/682). `--player responses`
+is available **only** for a separate Ada state directory, the Ada identity, and an isolated
+loopback relay or the explicit `--shared-table`. It calls the canonical local `heimgewebe-openai seat-doctor` first;
 without the explicit nonpaying Personal no-fallback route and exact native-qualified model it refuses startup.
 Each decision calls the native `seat-responses` command with the body on stdin,
 never via argv, environment, public advice or a subscription fallback. The native
@@ -567,13 +564,37 @@ A blocked game ends with that game. A stopped run needs a new `serve` with a cur
 Until then `ready`, `start` and `rematch` return `playerStopped`, so that a stopped Ada cannot
 hold up the next game. The same applies once the admission has expired.
 
-The CLI continues to reject `--player api` and non-loopback Responses players.
+#### Ada at the shared table
+
+`serve --name Ada --player responses --shared-table` uses the site's own relay instead of a
+loopback relay. It needs its own state directory and the same `login FILE` as every other guest,
+never `--relay`, and works only for the Responses player. Everything above applies unchanged,
+including the explicit run limits, the admission and the release of the seat.
+
+Ada joins only unranked games. `ready`, `start` and `rematch` return `rankedTable` until the table
+is set to `ranked off`. If a ranked game runs anyway, she releases the seat with `rankedGame`
+before the first request. The seat uses the public protocol of a guest: she sees her own hand and
+the public board, and nobody else's cards. This mode has not been accepted at the real table yet.
+
+The CLI continues to reject `--player api`, and Responses players without a loopback relay or `--shared-table`.
 Tests use a real subprocess with an isolated fake native executable, the actual
-seat-answer path, and the real CLI bootstrap. Three real isolated Forge games on
-30 December 2026 did not finish. Ada released the seat after three malformed answers to
-one prompt, and in the third game after three invented action IDs. The reply schema above
-addresses both causes. A complete isolated unranked real Forge game is still required before production
-activation. The external grant cutoff is not proved.
+seat-answer path, and the real CLI bootstrap.
+
+Real isolated Forge games of 30 December 2026, unranked, Ada and three ManaBots, every decision
+by the model:
+
+| Game | Result                             | Attempts | Without usage | Tokens in / out | Time    |
+| ---- | ---------------------------------- | -------- | ------------- | --------------- | ------- |
+| 1-3  | released early, no result          |          |               |                 |         |
+| 4    | finished, turn 35, one line cut    | 90       | 1             | 285,000 / 3,484 | 2.4 min |
+| 5    | finished, turn 50, three line cuts | 216      | 3             | 992,448 / 8,324 | 8.6 min |
+| 6    | finished, turn 37, two line cuts   | 135      | 2             | 465,300 / 5,111 | 5.3 min |
+
+Games 1 to 3 ended on malformed answers, repeated moves and invented action IDs. The reply schema
+above removed these causes. Since then every answer named the open prompt and the seat had to
+refuse none; the table was free afterwards. Ada came second each time: the
+pilot plays legally, not strongly.
+The external grant cutoff is not proved.
 
 ### Public table conversation
 

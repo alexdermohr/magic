@@ -2312,6 +2312,7 @@ function api(options = {}) {
   });
   const wire = [];
   seat.ws.send = (data) => wire.push(JSON.parse(data));
+  if (options.shared) Object.assign(seat, { relay: undefined, base: new URL("https://example.test") });
   startPlayer(seat, { decide: choose, ...options });
   const accept = (n) =>
     engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn: n } } });
@@ -2667,6 +2668,52 @@ test("table speech preserves queued lines while local voices load", async (t) =>
   assert.equal(handlers.size, 0, "unmount detaches voice listener");
   for (const fn of handlers) fn();
   assert.equal(spoken.length, 2);
+});
+
+test("API seat at the shared table: explicit, and unranked games only", async () => {
+  const { seat: other } = table("auto");
+  other.name = "Ada";
+  assert.throws(() => startPlayer(other, { decide: choose, shared: true }), { code: "grantUnavailable" });
+  Object.assign(other, { relay: undefined, base: new URL("https://example.test") });
+  assert.throws(() => startPlayer(other, { decide: choose }), { code: "grantUnavailable" });
+
+  let asked = 0;
+  const decide = (request) => { asked++; return choose(request); };
+  const { seat, wire, prompt } = api({ decide, shared: true });
+  prompt(1, play);
+  await tick();
+  assert.equal(asked, 0);
+  assert.deepEqual(wire, []);
+  assert.equal(seat.status().playerReleased, "rankedGame");
+  seat.room = { ...seat.room, status: "Lobby" };
+  await assert.rejects(seat.setReady(true), { code: "rankedTable" });
+  assert.deepEqual(wire, []);
+
+  const casual = api({ decide, shared: true });
+  casual.seat.room.ranked = { enabled: false };
+  casual.prompt(1, play);
+  await tick();
+  assert.equal(asked, 1);
+  assert.equal(casual.wire[0].state.action.output.actionId, "cast");
+});
+
+test("the CLI admits Ada at the shared table only for the Responses player", async (t) => {
+  const { home } = nativeFixture(t);
+  const cli = new URL("./seat-client.mjs", import.meta.url).pathname;
+  const run = async (...words) => {
+    const child = spawn(process.execPath, [cli, "--state", join(home, "state"), "serve", ...words],
+      { env: { ...process.env, HOME: home }, stdio: ["ignore", "pipe", "ignore"] });
+    let text = "";
+    child.stdout.on("data", (chunk) => (text += chunk));
+    await once(child, "close");
+    return JSON.parse(text).error.code;
+  };
+  const relay = ["--relay", "ws://127.0.0.1:9", "--decks", join(home, "decks.json")];
+  assert.equal(await run("--name", "Ada", "--player", "responses"), "grantUnavailable");
+  assert.equal(await run("--name", "Ada", "--player", "simulation", "--shared-table"), "grantUnavailable");
+  assert.equal(await run("--name", "Dot", "--player", "responses", "--shared-table"), "grantUnavailable");
+  assert.equal(await run("--name", "Ada", "--player", "responses", "--shared-table", ...relay), "grantUnavailable");
+  assert.equal(await run("--name", "Ada", "--shared-table"), "usage");
 });
 
 test("API seat defaults to Hakbal in the lobby and preserves an explicit selection", async () => {
