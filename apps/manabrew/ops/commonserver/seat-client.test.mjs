@@ -3204,6 +3204,9 @@ test("Native Responses: the reply schema offers what the open prompt offers, not
     [{ type: "chooseAttackers", attackers },
       [{ type: "declareAttackers", assignments: [{ attackerId: "b", targetId: "p2" }] }, { type: "declareAttackers", assignments: [] }],
       [{ type: "declareAttackers", assignments: [{ attackerId: "z", targetId: "p2" }] }]],
+    [{ type: "chooseAttackers", attackers: [{ attackerId: "a", validTargetIds: [] }] },
+      [{ type: "declareAttackers", assignments: [] }],
+      [{ type: "declareAttackers", assignments: [{ attackerId: "a", targetId: "p1" }] }]],
     [{ type: "chooseBlockers", attackers: blocked },
       [{ type: "declareBlockers", assignments: [{ blockerId: "x", attackerId: "a" }] }, { type: "declareBlockers", assignments: [] }],
       [{ type: "declareBlockers", assignments: [{ blockerId: "a", attackerId: "x" }] }]],
@@ -3222,6 +3225,8 @@ test("Native Responses: the reply schema offers what the open prompt offers, not
     [{ type: "diceRolled" }, [{ type: "diceRolledAcknowledged" }], [{}]],
     [{ type: "scry", cards, zones: ["top", "bottom"] }, [{ type: "scryDecision", zoneCardIds: [["c2"], ["c1", "c3"]] }],
       [{ type: "scryDecision", zoneCardIds: [["c1", "c2", "c3"]] }]],
+    [{ type: "scry", cards: [], zones: ["top"] }, [{ type: "scryDecision", zoneCardIds: [[]] }],
+      [{ type: "scryDecision", zoneCardIds: [["c1"]] }]],
     [{ type: "chooseNumber", min: 0, max: 3 }, [{ type: "numberDecision", chosenNumber: 3 }], [{ type: "numberDecision", chosenNumber: 4 }]],
     [{ type: "chooseDamageAssignmentOrder", blockerIds: ["x", "y"] },
       [{ type: "damageAssignmentOrderDecision", orderedBlockerIds: ["y", "x"] }],
@@ -3293,6 +3298,9 @@ test("Native Responses: a move that keeps leading back to the same state is no l
   await assert.rejects(ask(trapped, 4), { code: "noUsefulAnswer" });
   assert.equal(provider.usage().gameBlocked, "noUsefulAnswer");
   assert.equal(offers.length, 9, "nothing is sent for a prompt without a way out");
+  provider.resume();
+  assert.equal((await ask(trapped, 4)).type, "pay", "the operator's resume starts afresh");
+  assert.equal(provider.usage().attempts, 10, "used attempts stay used");
 });
 
 test("Native Responses: own answers of this turn are shown again, bounded and never across turns or games", async () => {
