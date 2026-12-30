@@ -7,6 +7,7 @@ import forge.ai.LobbyPlayerAi;
 import forge.card.CardStateName;
 import forge.deck.Deck;
 import forge.game.Game;
+import forge.game.GameEntity;
 import forge.game.GameObject;
 import forge.game.GameLogEntryType;
 import forge.game.GameRules;
@@ -30,6 +31,7 @@ import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
 
 import java.util.List;
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.Set;
@@ -93,11 +95,20 @@ public final class InteractiveSnapshotExtractorTest {
         addCard("Grizzly Bears", opponent, ZoneType.Battlefield).tap(false, null, null);
         mammoth.setSickness(true);
         assertEquals(true, mammoth.hasSickness());
-        assertEquals(List.of(mammoth, gargaroth), CombatChoiceSpace.possibleBlockers(mabel, List.of(opponent)));
-        assertEquals(List.of(mammoth, gargaroth), CombatChoiceSpace.possibleBlockers(mabel, List.of(walker, opponent)));
-        assertEquals(List.of(gargaroth), CombatChoiceSpace.possibleBlockers(drake, List.of(opponent)));
-        assertEquals(List.of(), CombatChoiceSpace.possibleBlockers(unblockable, List.of(opponent)));
-        assertEquals(List.of(), CombatChoiceSpace.possibleBlockers(mabel, List.of()));
+        assertEquals(List.of(mammoth, gargaroth), possibleBlockers(mabel, List.of(opponent)));
+        assertEquals(List.of(mammoth, gargaroth), possibleBlockers(mabel, List.of(walker, opponent)));
+        assertEquals(List.of(gargaroth), possibleBlockers(drake, List.of(opponent)));
+        assertEquals(List.of(), possibleBlockers(unblockable, List.of(opponent)));
+        assertEquals(List.of(), possibleBlockers(mabel, List.of()));
+        final Card menace = addCard("Boggart Brute", player, ZoneType.Battlefield);
+        assertEquals(List.of(mammoth, gargaroth), possibleBlockers(menace, List.of(opponent)));
+        gargaroth.tap(false, null, null);
+        assertEquals(List.of(), possibleBlockers(menace, List.of(opponent)));
+        assertEquals(List.of(mammoth), possibleBlockers(mabel, List.of(opponent)));
+    }
+
+    private static List<Card> possibleBlockers(final Card attacker, final List<GameEntity> defenders) {
+        return CombatChoiceSpace.possibleBlockers(Map.of(attacker, defenders)).get(attacker);
     }
 
     private static void changedAbilitiesAreShown() {
@@ -117,11 +128,16 @@ public final class InteractiveSnapshotExtractorTest {
         assertEquals(printed, changed.text);
         assertEquals("0", changed.power);
         final String land = InteractiveSnapshotExtractor.cardDto(game, forest, true, player).abilityText;
-        assertEquals("{T}: Add {G}.\n{T}: Create a 1/1 green Squirrel creature token.", land);
+        assertEquals("({T}: Add {G}.)\n{T}: Create a 1/1 green Squirrel creature token.", land);
         final Card tower = addCard("Reliquary Tower", player, ZoneType.Battlefield);
         addCard("Blood Moon", player, ZoneType.Battlefield);
         game.getAction().checkStaticAbilities();
         assertEquals("{T}: Add {R}.", InteractiveSnapshotExtractor.cardDto(game, tower, true, player).abilityText);
+        final Card glissa = addCard("Glissa Sunslayer", player, ZoneType.Battlefield);
+        addCard("Viridian Longbow", player, ZoneType.Battlefield).attachToEntity(glissa, null, true);
+        game.getAction().checkStaticAbilities();
+        final var armed = InteractiveSnapshotExtractor.cardDto(game, glissa, true, player);
+        assertEquals(armed.text + "\n{T}: Glissa Sunslayer deals 1 damage to any target.", armed.abilityText);
         game.getAction().exileEffect(lignify);
         game.getAction().checkStaticAbilities();
         assertEquals(null, InteractiveSnapshotExtractor.cardDto(game, gargaroth, true, player).abilityText);

@@ -277,7 +277,8 @@ use the same one. It leaves out no visible card and no rules text:
 - `summoningSick` says itself that it does not affect blocking.
 - For `chooseAttackers`, each attacked player has `untappedCreatures`. That is the state of the board, not
   a forecast. Which attacks and blocks are legal comes only from Forge: `possibleBlocks` names, for each
-  attacker, the creatures which may block it as the board is now. Effects of the attack itself are not in it.
+  attacker, the creatures which may block it as the board is now. A creature with
+  menace has none against a player with a single such creature. Effects of the attack itself are not in it.
 - A permanent whose abilities an effect changed has its present rules text in `text` and the printed one in
   `printedText`.
 - Player and card fields with their usual value are left out, for example a hand size of seven.

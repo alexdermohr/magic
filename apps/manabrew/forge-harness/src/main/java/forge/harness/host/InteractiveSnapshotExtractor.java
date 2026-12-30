@@ -29,12 +29,15 @@ import forge.card.CardStateName;
 import forge.card.CardTypeView;
 import forge.card.MagicColor;
 import forge.card.mana.ManaAtom;
+import forge.game.CardTraitBase;
 import forge.game.Game;
 import forge.game.GameEntity;
 import forge.ai.AiCache;
 import forge.ai.ComputerUtilCombat;
+import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.CardState;
+import forge.game.card.CardTraitChanges;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CounterEnumType;
 import forge.game.card.CounterType;
@@ -44,6 +47,7 @@ import forge.game.cost.CostAdjustment;
 import forge.game.keyword.KeywordInterface;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
+import forge.game.replacement.ReplacementEffect;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.spellability.TargetChoices;
@@ -62,6 +66,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -827,9 +832,8 @@ public final class InteractiveSnapshotExtractor {
         dto.sagaChapters = sagaChapters(card.getCurrentState());
         dto.stationLevels = stationLevels(card.getCurrentState());
         dto.text = normalizedOracle(card.getCurrentState());
-        if (card.isInPlay() && !card.isFaceDown() && (card.hasRemoveIntrinsic()
-                || !card.getChangedCardTraits().isEmpty() || !card.getChangedCardTraitsByText().isEmpty())) {
-            dto.abilityText = abilityText(card);
+        if (card.isInPlay() && !card.isFaceDown()) {
+            dto.abilityText = changedAbilityText(card);
         }
         dto.choices = choices(game, card, viewerPlayer, secretChoiceVisibility);
         dto.controllerId = "player-" + SnapshotExtractor.playerIndex(game, card.getController());
@@ -1016,16 +1020,82 @@ public final class InteractiveSnapshotExtractor {
         return state.getOracleText().replace("\\n", "\n");
     }
 
-    private static String abilityText(final Card card) {
-        final Set<String> lines = new LinkedHashSet<>();
-        for (final SpellAbility mana : card.getManaAbilities()) {
-            // Forge leaves the mana ability of a basic land type out of its own text.
-            if (mana.isSecondary()) {
-                lines.add(mana.getDescription().trim());
+    /**
+     * The rules text of a permanent whose abilities an effect changed, otherwise null. Card.getAbilityText
+     * would check conditions and targets across the battlefield and leave out modes without a target.
+     */
+    private static String changedAbilityText(final Card card) {
+        final List<CardTraitChanges> changes = new ArrayList<>(card.getChangedCardTraitsByText().values());
+        for (final Object change : card.getChangedCardTraits().values()) {
+            if (change instanceof CardTraitChanges) {
+                changes.add((CardTraitChanges) change);
             }
         }
-        lines.add(card.getAbilityText().replaceAll("</?span[^>]*>", "").replaceAll("\\s*\\R\\s*", "\n").trim());
-        return String.join("\n", lines).trim();
+        final boolean loses = card.hasRemoveIntrinsic() || changes.stream().anyMatch(change -> change.remove() != null);
+        if (!loses && changes.isEmpty()) {
+            return null;
+        }
+        final CardState state = card.getCurrentState();
+        final Set<String> added = new LinkedHashSet<>();
+        if (loses) {
+            state.getManaAbilities().forEach(ability -> added.add(ability.toString()));
+            addAbilityTexts(added, state.getTriggers(), state.getReplacementEffects(), state.getStaticAbilities(),
+                    state.getNonManaAbilities());
+        } else {
+            for (final CardTraitChanges change : changes) {
+                addAbilityTexts(added, change.getTriggers(), change.getReplacements(), change.getStaticAbilities(),
+                        change.getAbilities());
+            }
+        }
+        added.removeIf(String::isBlank);
+        if (!loses) {
+            if (added.isEmpty()) {
+                return null;
+            }
+            final String printed = normalizedOracle(state);
+            return printed.isEmpty() ? String.join("\n", added) : printed + "\n" + String.join("\n", added);
+        }
+        return String.join("\n", added);
+    }
+
+    private static void addAbilityTexts(final Set<String> out, final Iterable<Trigger> triggers,
+            final Iterable<ReplacementEffect> replacements, final Iterable<StaticAbility> statics,
+            final Iterable<SpellAbility> abilities) {
+        triggers.forEach(trigger -> addAbilityText(out, trigger, () -> triggerText(trigger)));
+        replacements.forEach(replacement -> addAbilityText(out, replacement, replacement::getDescription));
+        statics.forEach(ability -> addAbilityText(out, ability, ability::toString));
+        abilities.forEach(ability -> {
+            if (!ability.isSpell()) {
+                addAbilityText(out, ability, ability::toString);
+            }
+        });
+    }
+
+    private static void addAbilityText(final Set<String> out, final CardTraitBase trait, final Supplier<String> text) {
+        // Keywords have their own list.
+        if (trait.getKeyword() == null && !trait.isSecondary() && !trait.isClassAbility()) {
+            out.add(text.get().trim());
+        }
+    }
+
+    private static String triggerText(final Trigger trigger) {
+        final String text = trigger.toString();
+        if (!text.contains("ABILITY")) {
+            return text;
+        }
+        final SpellAbility ability = trigger.ensureAbility();
+        SpellAbility part = ability;
+        while (part != null) {
+            if (part.getApi() == ApiType.Charm) {
+                final StringBuilder modes = new StringBuilder("choose from these modes:");
+                part.getAdditionalAbilityList("Choices").forEach(mode ->
+                        modes.append("\n• ").append(mode.toString().trim()));
+                return text.replace("CARDNAME", trigger.getHostCard().getName()).replace("ABILITY", modes);
+            }
+            part = part.getApi() == ApiType.ImmediateTrigger || part.getApi() == ApiType.DelayedTrigger
+                    ? part.getAdditionalAbility("Execute") : part.getSubAbility();
+        }
+        return trigger.replaceAbilityText(text, ability);
     }
 
     private static List<StationLevelDto> stationLevels(final CardState state) {

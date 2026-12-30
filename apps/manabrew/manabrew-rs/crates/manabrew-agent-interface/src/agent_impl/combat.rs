@@ -45,7 +45,6 @@ pub(super) fn choose_attackers<T: Responder>(
             valid_target_ids: all_target_ids.clone(),
             must_attack: false,
             suggested_target_id: None,
-            possible_blocker_ids: None,
         })
         .collect();
     agent.send_prompt(
@@ -53,6 +52,7 @@ pub(super) fn choose_attackers<T: Responder>(
             manabrew_protocol::prompts::choose_attackers::ChooseAttackersInput {
                 attackers,
                 attack_targets,
+                possible_blocks: None,
                 error: None,
             },
         ),

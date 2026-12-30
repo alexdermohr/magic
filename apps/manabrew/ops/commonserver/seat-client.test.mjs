@@ -3873,15 +3873,9 @@ test("decision view: a summoning sick Thorn Mammoth shows up as a possible block
   const bear = { id: "bear", identity: { name: "Bear" }, types: ["Creature"], power: "2", toughness: "2", tapped: true };
   const zones = [inZone("battlefield", "player-0", MABEL, CRAGFLAME), inZone("battlefield", "player-2", MAMMOTH, bear)];
   const legal = structuredClone(input);
-  legal.attackers[0].possibleBlockerIds = ["mammoth"];
-  legal.attackers.push({ attackerId: "mouse", validTargetIds: ["player-2"], mustAttack: false, possibleBlockerIds: ["mammoth"] });
-  legal.attackers.push({ attackerId: "bird", validTargetIds: ["player-2"], mustAttack: false, possibleBlockerIds: [] });
+  legal.possibleBlocks = [{ attackerIds: ["mabel"], possibleBlockerIds: ["mammoth"] }];
   const { prompt: known } = (await decisionViews(zones, legal)).ada;
-  assert.deepEqual(known.input.possibleBlocks, [
-    { attackerIds: ["mabel", "mouse"], possibleBlockerIds: ["mammoth"] },
-    { attackerIds: ["bird"], possibleBlockerIds: [] },
-  ]);
-  assert.deepEqual(known.input.attackers[0], input.attackers[0]);
+  assert.deepEqual(known.input.possibleBlocks, legal.possibleBlocks);
 
   const { ada, body, dot } = await decisionViews(zones, input);
   for (const shown of [ada, dot]) {
