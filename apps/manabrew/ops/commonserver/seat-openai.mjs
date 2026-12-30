@@ -83,7 +83,8 @@ const some = (items, minItems = 0, maxItems) => ({
 // list of more than 250. A longer list stays open; promptAction checks it.
 function oneOf(values) {
   const known = [...new Set(values)];
-  return { type: "string", ...(known.length && known.length <= MAX_CHOICES && known.join("").length <= 15_000 ? { enum: known } : {}) };
+  const listed = known.length > 0 && known.length <= MAX_CHOICES && (known.length <= 250 || known.join("").length <= 15_000);
+  return { type: "string", ...(listed ? { enum: known } : {}) };
 }
 const each = (ids) => some(oneOf(ids), ids.length, ids.length);
 
@@ -107,7 +108,7 @@ const ANSWERS = {
     ...(cancellable ? [form("cancel")] : []),
   ],
   chooseAttackers: ({ attackers }) => [form("declareAttackers", {
-    assignments: pairs(attackers, {
+    assignments: pairs(attackers.filter(({ validTargetIds }) => validTargetIds.length), {
       attackerId: oneOf(attackers.map(({ attackerId }) => attackerId)),
       targetId: oneOf(attackers.flatMap(({ validTargetIds }) => validTargetIds)),
     }),
@@ -132,7 +133,7 @@ const ANSWERS = {
   revealCards: () => [form("revealCardsAcknowledged")],
   diceRolled: () => [form("diceRolledAcknowledged")],
   scry: ({ cards, zones }) =>
-    [form("scryDecision", { zoneCardIds: some(some(oneOf(cards.map(({ id }) => id))), zones.length, zones.length) })],
+    [form("scryDecision", { zoneCardIds: some(some(oneOf(cards.map(({ id }) => id)), 0, cards.length), zones.length, zones.length) })],
   chooseColor: ({ validColors, amount, repeatAllowed }) => [form("colorDecision", {
     chosenColors: shape(Object.fromEntries(validColors.map((color) => [color, integer(0, repeatAllowed ? amount : 1)]))),
   })],
@@ -140,21 +141,19 @@ const ANSWERS = {
     [form("numberDecision", { chosenNumber: min == null || max == null ? { type: "integer" } : integer(min, max) })],
   chooseDamageAssignmentOrder: ({ blockerIds }) =>
     [form("damageAssignmentOrderDecision", { orderedBlockerIds: each(blockerIds) })],
-  chooseCombatDamageAssignment: ({ blockerIds, defenderId, totalDamage }) => [form("combatDamageAssignmentDecision", {
-    assignments: pairs(blockerIds, {
-      assigneeId: oneOf([...blockerIds, ...(defenderId ? [defenderId] : [])]),
-      damage: integer(0, totalDamage),
-    }, 1),
-  })],
+  chooseCombatDamageAssignment: ({ blockerIds, defenderId, totalDamage }) => {
+    const ids = [...blockerIds, ...(defenderId ? [defenderId] : [])];
+    return [form("combatDamageAssignmentDecision", {
+      assignments: pairs(ids, { assigneeId: oneOf(ids), damage: integer(0, totalDamage) }),
+    })];
+  },
   chooseCards: ({ cards, min, max }) => [form("chooseCardsDecision", {
     chosenCardIds: some(oneOf(cards.map(({ id }) => id)), Math.min(min, cards.length), Math.min(max, cards.length)),
   })],
   reorder: ({ items }) => [form("reorderDecision", { orderedIds: each(items.map(({ id }) => id)) })],
 };
 
-function pairs(offered, properties, extra = 0) {
-  return some(shape(properties), 0, offered.length || extra ? undefined : 0);
-}
+const pairs = (offered, properties) => some(shape(properties), 0, offered.length ? undefined : 0);
 
 const moveOf = ({ type, actionId }) => (type === "act" ? `act ${actionId}` : type);
 const stateOf = ({ hand, view, prompt }) => JSON.stringify([hand, view, prompt.source, prompt.input]);
