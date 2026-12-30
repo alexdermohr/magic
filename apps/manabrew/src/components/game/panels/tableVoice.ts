@@ -18,11 +18,11 @@ const localGerman = (output?: SpeechSynthesis) =>
 // iPadOS drops every utterance without an event until one was started inside a tap.
 export function unlockTableVoice() {
   const [voice] = localGerman(window.speechSynthesis);
-  if (!voice) return;
   const utterance = new SpeechSynthesisUtterance("Tischstimmen an");
-  utterance.voice = voice;
-  utterance.lang = voice.lang;
-  window.speechSynthesis.speak(utterance);
+  utterance.lang = "de-DE";
+  if (voice) utterance.voice = voice;
+  else utterance.volume = 0;
+  window.speechSynthesis?.speak(utterance);
 }
 
 export function localTableVoice(
@@ -109,10 +109,8 @@ export function localTableVoice(
         status("No on-device recognition. Please type.");
         return;
       }
-      if (speaking) {
-        speaking = undefined;
-        output.cancel();
-      }
+      speaking = undefined;
+      output?.cancel();
       try {
         const session = new Recognize();
         session.processLocally = true;
@@ -149,7 +147,7 @@ export function localTableVoice(
       output?.removeEventListener?.("voiceschanged", play);
       queue.length = 0;
       cancelMic();
-      if (speaking) output.cancel();
+      output?.cancel();
     },
   };
 }

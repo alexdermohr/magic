@@ -13,6 +13,7 @@ import {
 import { createConnection, createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const installedMatcher = new URL("./rememberedAnswers.ts", import.meta.url);
@@ -1215,6 +1216,7 @@ function unsignedToken(handle) {
 
 const MAX_REPEATS = 16;
 const MAX_ASKS = 3;
+const TALK_GAP_MS = 4000;
 
 // The installed OpenAI transport does not prove a grant-only cutoff. Never
 // substitute its subscription fallback, a key from the environment, or Realtime.
@@ -1271,7 +1273,21 @@ export function startPlayer(
       if (!game || game.id === player.released.game) return;
       player.released = null;
     }
-    if (game && !game.prompt && game.view?.priorityPlayerId !== game.slot) answerQuestion(game);
+    if (game?.view && !game.prompt && game.view.priorityPlayerId !== game.slot) {
+      const { turn, activePlayerId } = game.view;
+      if (question?.game === game) answerQuestion(game);
+      // On its own turn the next decision would only interrupt the comment.
+      else if (
+        turn > 0 &&
+        turn % 5 === 0 &&
+        game.commentTurn !== turn &&
+        activePlayerId !== game.slot &&
+        quiet(game)
+      ) {
+        game.commentTurn = turn;
+        speak(game);
+      }
+    }
     if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) return;
     if (shared && !seat.unrankedHostedGame(game)) return release(game, "rankedGame");
     if (beginGame) {
@@ -1382,7 +1398,6 @@ export function startPlayer(
     const abort = new AbortController();
     const talk = { game, ws, abort };
     speaking = talk;
-    const timer = setTimeout(() => abort.abort(), 5000);
     // No cards, prompt, journal, callbacks, or credentials cross this boundary.
     const { turn, step, players } = game.view;
     const publicInfo = {
@@ -1394,12 +1409,19 @@ export function startPlayer(
       messages: game.chat?.slice(-6) ?? [],
     };
     setImmediate(async () => {
+      let timer;
       try {
-        if (abort.signal.aborted) return;
+        const gap = (game.talkedAt ?? 0) + TALK_GAP_MS - Date.now();
+        if (gap > 0) await sleep(gap, null, { signal: abort.signal });
+        abort.signal.throwIfAborted();
+        if (asked !== question) return;
         if (asked) asked.asks++;
+        timer = setTimeout(() => abort.abort(), 5000);
         const text = await converse(structuredClone(publicInfo), abort.signal, scope(game));
-        if (text && !abort.signal.aborted && live(game) && ws === seat.ws)
+        if (text && !abort.signal.aborted && live(game) && ws === seat.ws) {
           seat.talk({ ...scope(game), text });
+          game.talkedAt = Date.now();
+        }
       } catch {
         /* optional conversation */
       } finally {
@@ -1430,15 +1452,6 @@ export function startPlayer(
         return;
       question = { game, line, asks: 0 };
       answerQuestion(game);
-    },
-    turn(game) {
-      const turn = game.view?.turn;
-      if (turn > 0 && turn % 5 === 0 && game.commentTurn !== turn && live(game)) {
-        game.commentTurn = turn;
-        // On its own turn the next decision would only interrupt the comment.
-        if (question?.game !== game && game.view.activePlayerId !== game.slot && quiet(game))
-          speak(game);
-      }
     },
   };
   seat.player = player;
@@ -2061,7 +2074,6 @@ export class Seat {
     // A prompt that opened during a restore vote is proof once the vote was declined.
     if (game.prompt)
       this.settleRemembering(game, game.prompt, game.prompt.input.type === "diceRolled");
-    if (!view.gameOver) this.player?.turn(game);
     this.confirm(game, "state");
     if (view.gameOver && !game.over) this.endGame("finished");
     // Forge keeps the open prompt when a vote ends without a restore, so no new one follows.

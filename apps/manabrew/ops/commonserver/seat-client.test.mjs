@@ -2554,7 +2554,7 @@ test("A question which a decision interrupts is asked again, at most three times
   for (const id of [8, 9, 10, 11]) {
     prompt(id, play);
     await tick();
-    others(id);
+    others(id * 10 + 1);
     await tick();
     await tick();
   }
@@ -2615,6 +2615,36 @@ test("Comments need another player's turn and give way to a question", async () 
   await tick();
   await tick();
   assert.deepEqual(asked, [10, "@Ada Wie steht es?"]);
+  await tick();
+  assert.deepEqual(asked, [10, "@Ada Wie steht es?", 15]);
+});
+
+test("A comment waits until her last answer has settled", async () => {
+  const asked = [];
+  const { prompt, others } = api({ converse: async (info) => { asked.push(info.turn); return null; } });
+  prompt(8, play);
+  await tick();
+  others(5);
+  await tick();
+  await tick();
+  assert.deepEqual(asked, [5]);
+});
+
+test("Ada leaves a gap between two utterances and then answers the latest question", async () => {
+  const asked = [];
+  const { seat, wire } = api({ converse: async (info) => { asked.push(info.line.text); return "Ja."; } });
+  seat.receive(addressed("@Ada Eins?", 11));
+  await tick();
+  seat.game.talkedAt = Date.now() - 3900;
+  seat.receive(addressed("@Ada Zwei?", 12));
+  await tick();
+  seat.receive(addressed("@Ada Drei?", 13));
+  await tick();
+  assert.deepEqual(asked, ["@Ada Eins?"]);
+  seat.game.view.priorityPlayerId = "player-2";
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual(asked, ["@Ada Eins?", "@Ada Drei?"]);
+  assert.equal(wire.length, 2);
 });
 
 test("Public chat distinguishes a queued send from delivery and keeps play errors separate", async () => {
@@ -2727,15 +2757,16 @@ test("table speech requires local voices, a gesture per sentence and an active g
 test("table speech unlocks iPadOS playback inside the tap", async (t) => {
   const { localTableVoice, unlockTableVoice } = await import("../../src/components/game/panels/tableVoice.ts");
   const spoken = [];
-  let tapping = false, unlocked = false, voices = [{ lang: "de-DE", localService: false }];
+  let tapping = false, unlocked = false, cancelled = 0, voices = [{ lang: "de-DE", localService: false }];
   globalThis.window = {
     speechSynthesis: {
       getVoices: () => voices,
       // WebKit's SpeechSynthesis::speak on iOS: no gesture, no speech and no event.
       speak(utterance) {
         unlocked ||= tapping;
-        if (unlocked) spoken.push(utterance.text);
+        if (unlocked) spoken.push(utterance);
       },
+      cancel: () => cancelled++,
     },
   };
   globalThis.SpeechSynthesisUtterance = class {
@@ -2749,17 +2780,21 @@ test("table speech unlocks iPadOS playback inside the tap", async (t) => {
   });
   const open = () => localTableVoice(() => true, () => {}, () => {});
   tapping = true;
-  unlockTableVoice();
-  assert.equal(unlocked, false, "never use a remote voice");
-  voices = [{ lang: "de-DE", localService: true }];
-  tapping = false;
   open().say("Ada", "Unhörbar");
   assert.deepEqual(spoken, []);
   tapping = true;
   unlockTableVoice();
   tapping = false;
-  open().say("Ada", "Hallo");
-  assert.deepEqual(spoken, ["Tischstimmen an", "Ada sagt: Hallo"]);
+  assert.equal(spoken[0].volume, 0, "a remote voice stays silent");
+  voices = [{ lang: "de-DE", localService: true }];
+  const voice = open();
+  voice.say("Ada", "Hallo");
+  assert.equal(spoken[1].text, "Ada sagt: Hallo");
+  tapping = true;
+  unlockTableVoice();
+  assert.equal(spoken[2].voice, voices[0]);
+  voice.close();
+  assert.equal(cancelled, 1, "turning the voices off also ends the announcement");
 });
 
 test("table speech preserves queued lines while local voices load", async (t) => {
