@@ -20,3 +20,4 @@ baf6b6d7ab95a36d3af8118c5ccac1822d28c608e6e7a2949c07a18bd1b4d6e6  forge-ai/src/m
 20bba000f28053168a2a0edb334ca89965d62b6811b229ef449c7ccfe5d6a4b0  forge-ai/src/main/java/forge/ai/ability/CounterAi.java
 8246f0dc31de9b7beedd96664bdd66f0ca0ec76bd6beb1f10a573245ace31a43  forge-ai/src/main/java/forge/ai/ability/TokenAi.java
 deeaaf6000f27686922ffa88adbc9aa2b90dc408ee8961c1d8aed2978995c6ee  forge-ai/src/main/java/forge/ai/ability/ControlGainAi.java
+b510d52c336d80602d6ea550cd1025a0f6c57d56ce7f849bc9587586938fb4e8  forge-game/src/main/java/forge/game/ability/effects/CharmEffect.java

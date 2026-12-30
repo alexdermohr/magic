@@ -7,6 +7,7 @@
   "forge-ai-forced-attacks.patch": {"status": "unclassified", "note": "Forge AI behaviour."},
   "forge-ai-token-flood.patch": {"status": "upstream-candidate", "note": "AI stops making tokens once it has enough to win."},
   "forge-card-property-fastpath.patch": {"status": "unclassified", "note": "Performance; candidate if upstream Forge accepts it."},
+  "forge-charm-description-activator.patch": {"status": "upstream-candidate", "note": "AI no longer crashes the game over a modal trigger with a mandatory target on a card with a discard ability."},
   "forge-devotion-layer.patch": {"status": "upstream-candidate", "note": "Rules correction."},
   "forge-inert-immediate-guard.patch": {"status": "upstream-candidate", "note": "Rules correction."},
   "forge-mana-probe-scope.patch": {"status": "unclassified", "note": "AI mana probe scope."},
