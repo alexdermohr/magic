@@ -2319,7 +2319,7 @@ function api(options = {}) {
   const wire = [];
   seat.ws.send = (data) => wire.push(JSON.parse(data));
   if (options.shared) Object.assign(seat, { relay: undefined, base: new URL("https://example.test") });
-  startPlayer(seat, { decide: choose, ...options });
+  startPlayer(seat, { decide: choose, settleMs: 0, ...options });
   const accept = (n) =>
     engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn: n } } });
   const others = (n) =>
@@ -2569,6 +2569,32 @@ test("A question which a decision interrupts is asked again, at most three times
   await tick();
   await tick();
   assert.deepEqual(asked.slice(3), ["@Ada Zweite?", "@Ada Dritte?"], "only the latest question waits");
+  assert.deepEqual(wire.at(-1), { type: "SendChat", scope: "Room", text: "Ja." });
+});
+
+test("A burst of decisions costs no chat request, the question is answered after it", async () => {
+  const asked = [];
+  const { seat, wire, prompt, others } = api({
+    settleMs: 150,
+    converse: async (info) => { asked.push(info.line.text); return "Ja."; },
+  });
+  prompt(8, play);
+  seat.receive(addressed("@Ada Wie steht es?", 11));
+  for (const id of [9, 10, 11, 12, 13]) {
+    await tick();
+    others(id * 10 + 1);
+    await tick();
+    await tick();
+    prompt(id, play);
+  }
+  await tick();
+  others(141);
+  await tick();
+  await tick();
+  assert.deepEqual(asked, []);
+  assert.equal(wire.filter((m) => m.type === "BroadcastState").length, 6, "every decision went out");
+  await new Promise((done) => setTimeout(done, 250));
+  assert.deepEqual(asked, ["@Ada Wie steht es?"]);
   assert.deepEqual(wire.at(-1), { type: "SendChat", scope: "Room", text: "Ja." });
 });
 

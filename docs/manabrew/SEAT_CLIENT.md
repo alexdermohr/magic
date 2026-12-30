@@ -671,7 +671,8 @@ player's turn, while no question is open, and only within the first third of the
 game loop never awaits a conversation: a decision aborts it at once. The latest question then stays
 open and is asked again as soon as another player has priority, three times at most. A question
 that got no usable answer or no attempt is dropped. Each repetition counts as an attempt.
-At least four seconds pass between two of her lines.
+At least four seconds pass between two of her lines, and one second after her last decision:
+her decisions come in bursts, and waiting through one costs no attempt.
 Loopback simulation still replies without a model. No real spoken acceptance is implied.
 
 The chat panel's **Enable table voices** enables local German output with distinct voices
