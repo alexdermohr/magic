@@ -88,7 +88,9 @@ function shortened({ log, recent, ...request }) {
   const { hand, known, view: { stack, players }, prompt } = request;
   const zones = (own, names) => facesIn(players.filter((player) => Boolean(player.you) === own)
     .map((player) => names.map((name) => player[name])));
-  const kept = facesIn([hand, known, stack, prompt]).union(zones(true, ["battlefield", "command"])).union(zones(false, ["command"]));
+  // Before an attack the prompt repeats creatures of the board, which keep their rank there.
+  const { attackTargets: _targets, ...input } = prompt.input;
+  const kept = facesIn([hand, known, stack, { ...prompt, input }]).union(zones(true, ["battlefield", "command"])).union(zones(false, ["command"]));
   const board = zones(false, ["battlefield"]), ownPiles = zones(true, PILES);
   const rank = ({ name, face = name, types }) =>
     board.has(face) ? (/\bLand\b/.test(types) ? 2 : 3) : ownPiles.has(face) ? 1 : 0;

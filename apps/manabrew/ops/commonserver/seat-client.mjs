@@ -547,9 +547,16 @@ const VALUES_ON_CARD = [
   "unlockedDoors",
 ];
 
-// Forge names some keywords only in its own script language. Those carry an empty label.
+// Forge leaves the label empty for a keyword which is a whole sentence, such as "CARDNAME can't
+// block.", and for one which exists only in its script language. Only the first is a rule to show.
 const keywordNames = (card, keywords) =>
-  (keywords ?? []).map((keyword) => card.keywordLabels?.[keyword] ?? keyword).filter(Boolean);
+  (keywords ?? [])
+    .map(
+      (keyword) =>
+        (card.keywordLabels?.[keyword] ?? keyword) ||
+        (keyword.endsWith(".") ? keyword.replaceAll("CARDNAME", card.identity?.name) : ""),
+    )
+    .filter(Boolean);
 
 function face(card) {
   const types = [...(card.supertypes ?? []), ...(card.types ?? [])].join(" ");
@@ -711,16 +718,21 @@ function withoutConcealedNames(view, slot, prompt, concealedIds) {
   sort(prompt?.sourceCard);
   prompt?.input.cards?.forEach(sort);
   prompt?.input.items?.forEach(({ card }) => sort(card));
-  const names = [...secret]
+  const concealedNames = [...secret]
     .flatMap((name) => [name, ...name.split(" // ")])
-    .filter((name) => !known.has(name))
+    .filter((name) => !known.has(name));
+  // "Murder of Crows" stays whole although a concealed Murder is on the table.
+  const longer = [...known].filter((name) => concealedNames.some((part) => name.includes(part)));
+  const names = [...concealedNames, ...longer]
     .sort((a, b) => b.length - a.length)
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (!names.length) return (value) => value;
+  if (!concealedNames.length) return (value) => value;
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.join("|")})(?![\\p{L}\\p{N}])`, "gu");
   const clean = (value, key = "") => {
     if (typeof value === "string")
-      return /^(id|type|kind)$|Ids?$/.test(key) ? value : value.replace(pattern, "a hidden card");
+      return /^(id|type|kind)$|Ids?$/.test(key)
+        ? value
+        : value.replace(pattern, (name) => (known.has(name) ? name : "a hidden card"));
     if (Array.isArray(value)) return value.map((entry) => clean(entry, key));
     if (!isObject(value)) return value;
     return Object.fromEntries(Object.entries(value).map(([k, entry]) => [k, clean(entry, k)]));
@@ -780,6 +792,7 @@ const playerState = (player) => ({
   ...(Object.keys(player.commanderDamage ?? {}).length
     ? { commanderDamage: player.commanderDamage }
     : {}),
+  ...(player.teamNumber != null ? { teamNumber: player.teamNumber } : {}),
   ...Object.fromEntries(
     [
       "cardsDrawnThisTurn",
@@ -787,7 +800,6 @@ const playerState = (player) => ({
       "isExtraTurn",
       "extraTurnCount",
       "controlledBy",
-      "teamNumber",
       "hasCityBlessing",
       "ringLevel",
       "speed",
@@ -1002,16 +1014,28 @@ function journalPage(game, cursor = null, limit = 20) {
 
 /** The board state only. Whether a creature may block a given attacker is for Forge to say. */
 function untappedCreatures(view, { id, kind }, show) {
+  const battlefield = view.zones.filter((zone) => zone.zone === "battlefield");
+  // Forge lists the cards below a mutated creature as well.
+  const merged = new Set(
+    battlefield.flatMap(({ cards }) => cards.flatMap((card) => card.mergedCardIds ?? [])),
+  );
   const creatures = (owner) =>
-    (view.zones.find((zone) => zone.zone === "battlefield" && zone.ownerId === owner)?.cards ?? [])
+    (battlefield.find((zone) => zone.ownerId === owner)?.cards ?? [])
       .filter((card) => card.types?.includes("Creature") && !card.tapped && !card.phasedOut)
+      .filter((card) => !merged.has(card.id))
       .map((card) => {
-        const { id: cardId, name, pt, grantedKeywords = [] } = show(card);
+        const { id: cardId, name, face: label, pt, grantedKeywords = [] } = show(card);
         const keywords = [
           ...(conceals(card) ? [] : (face(card).keywords ?? [])),
           ...grantedKeywords,
         ];
-        return { id: cardId, name, pt, ...(keywords.length ? { keywords } : {}) };
+        return {
+          id: cardId,
+          name,
+          ...(label ? { face: label } : {}),
+          pt,
+          ...(keywords.length ? { keywords } : {}),
+        };
       });
   if (kind === "player") return { untappedCreatures: grouped(creatures(id)) };
   const card = view.zones.flatMap((zone) => zone.cards).find((entry) => entry.id === id);
@@ -1862,6 +1886,10 @@ export class Seat {
   endGame(over) {
     this.game.over = over;
     this.game.prompt = null;
+    const { id, view } = this.game;
+    const players = view?.players.map(({ name, status, life }) => ({ name, status, life }));
+    const modelUsage = this.player?.usage?.();
+    this.log(`game over: ${JSON.stringify({ game: id, over, turn: view?.turn, players, modelUsage })}`);
     this.clearRemembered(this.game, "gameOver");
     this.releaseController(this.control?.id);
     if (this.game.sent && !this.game.sent.outcome) {
@@ -2025,7 +2053,8 @@ export class Seat {
       ? trivial("answer remembered for this game", { type: "decision", value: remembered.value })
       : this.identity.mode === "auto" && trivialAnswer(game.prompt);
     if (!answer) return;
-    const prompt = compactPrompt(game, new CardSheet(new Map()));
+    const sheet = new CardSheet(game.faces);
+    const prompt = compactPrompt(game, sheet);
     const passing = prompt.type === "chooseAction";
     try {
       const auto = remembered ? "remembered" : passing ? "pass" : "answer";
@@ -2050,7 +2079,7 @@ export class Seat {
       reason: answer.reason,
       ...(source ? { source: source.name } : {}),
       ...(type === "revealCards" || type === "diceRolled"
-        ? { input, names }
+        ? { input, names, cards: sheet.list() }
         : { answer: answer.output, names }),
     });
     if (game.auto.answers.length > MAX_AUTO_ANSWERS) {

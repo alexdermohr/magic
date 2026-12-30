@@ -3951,6 +3951,40 @@ test("decision view: copies, transformed and changed cards of one name keep apar
   assert.equal(board()[1].isTransformed, true);
 });
 
+test("decision view: the creatures before an attack keep their face, and a mutated pile counts once", () => {
+  const { seat, view, prompt } = contextTable();
+  const mouse = (id, more = {}) => ({ id, identity: { name: "Mouse" }, types: ["Creature"], power: "1", toughness: "1", ...more });
+  const still = { grantedKeywords: ["CARDNAME can't block.", "ETBReplacement:Copy"], keywords: ["CARDNAME can't block.", "ETBReplacement:Copy"], keywordLabels: { "CARDNAME can't block.": "", "ETBReplacement:Copy": "" } };
+  const pile = [mouse("top", { tapped: true, mergedCardIds: ["below"] }), mouse("below", { power: "6" })];
+  view([], { zones: [inZone("battlefield", "player-2", mouse("plain"), mouse("deadly", { text: "Whenever Mouse blocks, destroy the attacker." }), mouse("still", still), ...pile)] });
+  prompt(202, { type: "chooseAttackers", attackers: [], attackTargets: [{ id: "player-2", kind: "player", label: "Alex" }] });
+  assert.deepEqual(seat.snapshot(false).prompt.input.attackTargets[0].untappedCreatures, [
+    { id: "plain", name: "Mouse", pt: "1/1" },
+    { id: "deadly", name: "Mouse", face: "Mouse #2", pt: "1/1" },
+    { id: "still", name: "Mouse", pt: "1/1", keywords: ["Mouse can't block."] },
+  ]);
+});
+
+test("decision view: a longer known name stays whole beside a concealed shorter one", () => {
+  const { seat, view, prompt } = contextTable();
+  const murder = { id: "facedown", identity: { name: "Murder" }, isFaceDown: true, types: ["Creature"] };
+  const crows = { id: "crows", identity: { name: "Murder of Crows" }, types: ["Creature"], visibility: "visible", zone: "hand" };
+  view([], { zones: [inZone("battlefield", "player-2", murder), inZone("hand", "player-0", crows)] });
+  prompt(203, { type: "chooseAction", actions: [{ ...CAST, cardId: "crows", label: "Cast Murder of Crows, not Murder" }] });
+  const { prompt: shown, cards } = seat.context(SCOPE, false);
+  assert.equal(shown.names.crows, "Murder of Crows");
+  assert.equal(shown.input.actions[0].label, "Cast Murder of Crows, not a hidden card");
+  assert.deepEqual(cards.map(({ name }) => name), ["Murder of Crows"]);
+});
+
+test("decision view: an automatic acknowledgement keeps the rules text of the revealed cards", () => {
+  const { seat, prompt } = contextTable("auto");
+  prompt(204, { type: "revealCards", cards: [{ ...GARGAROTH, visibility: "visible" }] });
+  const [answer] = seat.snapshot(false).auto.answers;
+  assert.equal(answer.input.cards[0].name, "Elder Gargaroth");
+  assert.equal(faceOf(answer, "Elder Gargaroth").text, GARGAROTH.text);
+});
+
 test("decision view: a revealed hand card is known only as long as Forge shows it, and only outside the board", () => {
   const { seat, view } = contextTable();
   const bolt = { id: "bolt", identity: { name: "Known Bolt" }, types: ["Instant"], text: "Deal 3 damage." };
@@ -3981,17 +4015,29 @@ test("decision view: the revision follows the state, and a resync after a lost l
   assert.deepEqual(after.cards, before.cards);
 });
 
+test("a finished game leaves its result and the model usage in the log", () => {
+  const lines = [];
+  const { seat, view } = contextTable();
+  seat.log = (line) => lines.push(line);
+  seat.player = { usage: () => ({ attempts: 45, inputTokens: 92198 }) };
+  view([], { gameOver: true });
+  const [line] = lines.filter((entry) => entry.startsWith("game over: "));
+  const result = JSON.parse(line.slice("game over: ".length));
+  assert.deepEqual([result.game, result.over, result.turn, result.modelUsage.attempts], ["game", "finished", 3, 45]);
+  assert.deepEqual(result.players[1], { name: "Bot", status: "lost" });
+});
+
 test("decision view: mana, land drops and unusual player states are shown, usual ones cost nothing", () => {
   const { seat, view } = contextTable();
   const [me, ...others] = VIEW.players;
-  const usual = { landsPlayedThisTurn: 0, maxLandPlaysPerTurn: 1, maxHandSize: 7, manaPool: { green: 0 }, ringLevel: 0, teamNumber: null };
+  const usual = { landsPlayedThisTurn: 0, maxLandPlaysPerTurn: 1, maxHandSize: 7, manaPool: { green: 0 }, ringLevel: 0 };
   view([], { players: [
-    { ...me, ...usual, life: 31, manaPool: { green: 3 }, landsPlayedThisTurn: 1, unlimitedHandSize: true, playerKeywords: ["Hexproof"], controlledBy: "player-2" },
+    { ...me, ...usual, life: 31, manaPool: { green: 3 }, landsPlayedThisTurn: 1, unlimitedHandSize: true, playerKeywords: ["Hexproof"], controlledBy: "player-2", teamNumber: 0 },
     ...others.map((player) => ({ ...player, ...usual, life: 40 })),
   ] });
   const [own, , alex] = seat.snapshot(false).view.players;
   assert.deepEqual(own, { id: "player-0", name: "Dot", status: "playing", life: 31, landsPlayed: "1/1", maxHandSize: "none",
-    keywords: ["Hexproof"], manaPool: { green: 3 }, controlledBy: "player-2", you: true });
+    keywords: ["Hexproof"], manaPool: { green: 3 }, teamNumber: 0, controlledBy: "player-2", you: true });
   assert.deepEqual(alex, { id: "player-2", name: "Alex", status: "playing", life: 40, landsPlayed: "0/1" });
 });
 
@@ -4018,6 +4064,11 @@ test("decision view: a large four player board fits into one request without los
   assert.ok(shortened.length > 0 && shortened.every(({ name, text }) => !name.startsWith("Permanent 0-") && text === undefined));
   assert.ok(ada.cards.every(({ name, text, textOmitted }) => name === "Saproling" || text || textOmitted));
   assert.ok(dot.cards.every(({ name, text }) => name === "Saproling" || text));
+
+  const attack = { type: "chooseAttackers", attackers: [], attackTargets: players.slice(1).map(({ id }) => ({ id, kind: "player", label: id })) };
+  const before = await decisionViews(zones, attack, { players });
+  assert.ok(Buffer.byteLength(before.body.input) <= 64 * 1024);
+  assert.equal(before.ada.prompt.input.attackTargets[2].untappedCreatures.length, 16);
 });
 
 test("Native Responses: hidden hand and library cards never reach the model, legal ones stay", async () => {

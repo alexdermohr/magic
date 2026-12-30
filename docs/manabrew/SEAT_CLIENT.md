@@ -602,7 +602,10 @@ including the explicit run limits, the admission and the release of the seat.
 Ada joins only unranked games. `ready`, `start` and `rematch` return `rankedTable` until the table
 is set to `ranked off`. If a ranked game runs anyway, she releases the seat with `rankedGame`
 before the first request. The seat uses the public protocol of a guest: she sees her own hand and
-the public board, and nobody else's cards. This mode has not been accepted at the real table yet.
+the public board, and nobody else's cards. On
+30 December 2026 one unranked game with Alex, Ada, Dot and a bot ran to its end this way (49 minutes, 45
+model requests, no lost line at Ada's seat). A reconnect and an API stop have been tested only on an
+isolated relay.
 
 The CLI continues to reject `--player api`, and Responses players without a loopback relay or `--shared-table`.
 Tests use a real subprocess with an isolated fake native executable, the actual
