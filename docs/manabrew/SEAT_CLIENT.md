@@ -149,7 +149,9 @@ back to the operator, the opt-in stays pending, and the opposite answer discards
 - `discarded`: with `reason` `replayed`, `notTaken`, `rejected`, `rewound`,
   `seatLost`, `disconnected`, `relayError`, `gameOver`, `superseded` or `forgotten`.
 
-`answer.remembered` is true only for `saved`. Discarding an opt-in does not change an accepted answer.
+`answer.remembered` is true only for `saved`. Discarding an opt-in does not change an accepted answer. If Forge later
+refuses the saved choice itself, the seat forgets it. A merely stale automatic answer keeps the choice but
+hands the reissued question to the operator.
 A relay error discards an opt-in only while its answer has no acknowledgment. During an open vote to
 restore an earlier position, no choice is saved or applied; once it is declined, a prompt that opened
 meanwhile counts as proof, and a saved choice answers the prompt that is still open.

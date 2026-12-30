@@ -1353,6 +1353,61 @@ test("the last taken answer separates a new identical question from a reissued o
   }
 });
 
+test("a concession that makes the opt-in's answer stale leaves the reissued question open", async () => {
+  // Forge names the prompt that is open now, or none before it reissues the question.
+  for (const [open, extra] of [
+    [undefined, { lastTakenPromptId: 0 }],
+    [6, { lastTakenPromptId: 0 }],
+    [undefined, {}],
+    [6, {}],
+  ]) {
+    const fixture = contextTable();
+    const { seat, sent, refuse } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    if (open) offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
+    fixture.engine({
+      kind: "error",
+      forPlayer: SCOPE.seat,
+      error: { code: "stalePrompt", message: "not open", ...(open ? { promptId: open } : {}) },
+    });
+    offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
+    await answer;
+    assert.equal(seat.status().game.remembering.status, "discarded");
+    assert.deepEqual(ids(sent), [1]);
+    assert.equal(seat.snapshot(true).prompt?.id, "game-6");
+    refuse(6, "stalePrompt");
+    offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
+    assert.deepEqual(ids(sent), [1]);
+  }
+});
+
+test("a saved choice that Forge refuses is forgotten, a stale one is kept", async () => {
+  for (const [refused, code, kept] of [
+    [6, "unknownActionId", false],
+    [1, "unknownActionId", false],
+    [7, "stalePrompt", true],
+  ]) {
+    const fixture = contextTable();
+    const { seat, sent, refuse } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    offer(fixture, 6, MAULER, SCOPE.seat, {}, { lastTakenPromptId: 1 });
+    await answer;
+    assert.deepEqual(ids(sent), [1, 6]);
+    refuse(refused, code);
+    const { remembering } = seat.status().game;
+    assert.equal(remembering.status, kept ? "saved" : "discarded");
+    offer(fixture, 7, MAULER, SCOPE.seat, {}, { lastTakenPromptId: 1 });
+    assert.deepEqual(ids(sent), [1, 6]);
+    assert.equal(seat.snapshot(true).prompt?.id, "game-7");
+    const own = seat.answer({ prompt: "game-7", output: YES, waitMs: 0 });
+    offer(fixture, 8, MAULER, SCOPE.seat, {}, { lastTakenPromptId: 7 });
+    await own;
+    assert.deepEqual(ids(sent), kept ? [1, 6, 7, 8] : [1, 6, 7]);
+  }
+});
+
 test("the same question under a new id from a host that names no taken answer is no proof", async () => {
   for (const value of [true, false]) {
     const fixture = contextTable();

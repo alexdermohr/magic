@@ -1403,6 +1403,13 @@ export class Seat {
       Object.assign(game.remembering, { status: "discarded", reason });
   }
 
+  // Forge refused the choice itself, so it must not answer the next identical prompt.
+  refuseRemembered(game, key) {
+    delete game.remembered[key];
+    if (game.remembering?.key === key)
+      Object.assign(game.remembering, { status: "discarded", reason: "rejected" });
+  }
+
   // Only a later prompt for this seat can prove that Forge took the answer. It has no deadline,
   // because an opponent may think for minutes first. The host names the answer it took last: a
   // restore or a concession reissues an open decision under a new id. From a host that names none,
@@ -1744,6 +1751,7 @@ export class Seat {
       const auto = remembered ? "remembered" : passing ? "pass" : "answer";
       const sent = this.submit(game, answer.output, { auto });
       if (remembered) {
+        sent.rememberedKey = key;
         game.lastRememberedPrompt = promptId;
         this.checkRememberedDelivery(game, sent, this.ws);
       }
@@ -1828,16 +1836,19 @@ export class Seat {
     const { outcome } = sent;
     // The refused answer need not be the latest one: a shared roll may have been acknowledged since.
     const { remembering } = game;
+    const optIn = remembering?.promptId;
     if (
-      remembering?.status === "pending" &&
+      (remembering?.status === "pending" || remembering?.status === "saved") &&
       error?.code !== "stalePrompt" &&
-      (error?.promptId ?? remembering.promptId) === remembering.promptId
+      (error?.promptId ?? (remembering.status === "pending" && optIn)) === optIn
     ) {
       Object.assign(remembering.sent, { outcome: "rejected", error: game.error });
-      this.discardRemembering(game, "rejected");
+      this.refuseRemembered(game, remembering.key);
     }
     // Forge names the prompt that is open now. A stale answer is an earlier one than that.
     const named = error?.promptId === sent.promptId;
+    if (named && error.code !== "stalePrompt" && sent.rememberedKey)
+      this.refuseRemembered(game, sent.rememberedKey);
     if (error?.code === "stalePrompt") {
       if (named) {
         // The answer to the open prompt is still on its way; only the repeat of that prompt follows.
