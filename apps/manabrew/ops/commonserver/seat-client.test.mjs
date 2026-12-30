@@ -2643,7 +2643,7 @@ test("Ada talks about the public table as it is when she speaks, and about nothi
   seat.receive(addressed("@Ada Was war das?", 11));
   await tick();
   assert.equal(info, undefined);
-  state([event(1, "Alex cast Grizzly Bears"), event(2, "Alex cast Serra Angel")],
+  state([event(1, "Alex cast Grizzly Bears"), event(2, "Alex cast Serra Angel (315)")],
     bear, card("bear2", "Grizzly Bears", "player-1"), card("angel", "Serra Angel", "player-1", { tapped: true, keywords: ["Flying"] }));
   await new Promise((done) => setTimeout(done, 250));
   assert.deepEqual(info.log.map(({ text }) => text), ["Alex cast Grizzly Bears", "Alex cast Serra Angel"]);

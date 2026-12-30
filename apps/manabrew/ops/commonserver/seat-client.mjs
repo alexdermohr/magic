@@ -970,7 +970,7 @@ export function gameLog(view, since = 0, limit = Infinity) {
 }
 
 const TALK_ZONES = new Set(["battlefield", "command", "graveyard"]);
-const TALK_LOG_LIMIT = 12;
+const TALK_LOG_LIMIT = 20;
 const TALK_CARDS_LIMIT = 80;
 const MAX_TALK_BYTES = 11_000;
 const oneLine = (text) => text.replace(/\p{Cc}+/gu, " ");
@@ -987,7 +987,8 @@ function publicTable(view, info) {
   const log = gameLog(view, 0, TALK_LOG_LIMIT).entries.map(({ turn, step, text }) => ({
     turn,
     ...(step ? { step } : {}),
-    text: oneLine(text),
+    // Forge tells some cards apart by their number, "Mutavault (315)".
+    text: oneLine(text).replace(/ \(\d+\)/g, ""),
   }));
   const players = info.players.map((player, index) => {
     const { id } = view.players[index];
