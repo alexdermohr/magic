@@ -1226,6 +1226,7 @@ export function startPlayer(
     decide,
     converse,
     timeoutMs = 12000,
+    settleMs = 1000,
     modelMode = "simulation",
     providerUsage,
     beginGame,
@@ -1376,6 +1377,7 @@ export function startPlayer(
       } finally {
         clearTimeout(timer);
         active = null;
+        game.decidedAt = Date.now();
         readback();
         queueMicrotask(update);
       }
@@ -1412,7 +1414,12 @@ export function startPlayer(
     setImmediate(async () => {
       let timer;
       try {
-        const gap = (game.talkedAt ?? 0) + TALK_GAP_MS - Date.now();
+        // Her decisions come in bursts, and each one that cuts her off costs a chat request.
+        const from = Math.max(
+          (game.talkedAt ?? 0) + TALK_GAP_MS,
+          (game.decidedAt ?? 0) + settleMs,
+        );
+        const gap = from - Date.now();
         if (gap > 0) await sleep(gap, null, { signal: abort.signal });
         abort.signal.throwIfAborted();
         if (asked !== question) return;
