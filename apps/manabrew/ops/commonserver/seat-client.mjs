@@ -71,7 +71,7 @@ const PUBLIC_ZONES = new Set([
   "attractions",
   "junkyard",
 ]);
-const STEPS = [
+export const STEPS = [
   "untap",
   "upkeep",
   "draw",

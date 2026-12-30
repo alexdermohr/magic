@@ -2707,7 +2707,7 @@ function responsesReply(body, answer = { type: "act", actionId: "cast" }, change
         role: "assistant",
         content: [{
           type: "output_text",
-          text: JSON.stringify({ prompt: prompt.id, type: answer.type, answer_json: JSON.stringify(answer) }),
+          text: JSON.stringify({ prompt: prompt.id, answer }),
         }],
       },
     ],
@@ -2987,7 +2987,7 @@ function nativeFixture(t) {
       if (body.store !== false || body.tools.length || data.seat !== "player-0" || body.model !== "gpt-6-luna" || body.reasoning?.effort !== "none") process.exit(4);
       console.log(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant",
         content: [{ type: "output_text", text: JSON.stringify({ prompt: data.prompt.id,
-          type: "act", answer_json: JSON.stringify({ actionId: "cast" }) }) }] }],
+          answer: { type: "act", actionId: "cast" } }) }] }],
         usage: { input_tokens: 120, output_tokens: 12, total_tokens: 132 } }));
     } else process.exit(3);
   `, { mode: 0o700 });
@@ -3065,19 +3065,19 @@ test("Native Responses: commentary ignored, one final answer required, multiple 
 
 test("Native Responses: the model learns why its answer was refused, nothing repairs it", async () => {
   const replies = [
-    { type: "chooseCardsDecision", answer_json: '[{"chosenCardIds":["c1"]}]' },
-    { type: "chooseCardsDecision", answer_json: '{"chosenCardIds":["c9"]}' },
-    { type: "chooseCardsDecision", answer_json: '{"chosenCardIds":["c1"]}' },
-    { type: "act", answer_json: '{"type":"pass","actionId":"cast"}' },
-    { type: "act", answer_json: '{"actionId":"cast"}' },
+    [{ chosenCardIds: ["c1"] }],
+    { type: "chooseCardsDecision", chosenCardIds: ["c9"] },
+    { type: "chooseCardsDecision", chosenCardIds: ["c1"] },
+    { type: "act", actionId: "undo:cast" },
+    { type: "act", actionId: "cast" },
   ];
   const seen = [];
   const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
     if (command === "seat-doctor") return approvedDoctor();
     const { prompt, rejected, recent } = JSON.parse(body.input);
-    seen.push({ types: body.text.format.schema.properties.type.enum, rejected, recent });
+    seen.push({ rejected, recent });
     const reply = responsesReply(body);
-    reply.output[1].content[0].text = JSON.stringify({ prompt: prompt.id, ...replies.shift() });
+    reply.output[1].content[0].text = JSON.stringify({ prompt: prompt.id, answer: replies.shift() });
     return reply;
   } });
   const context = responsesContext("game-60");
@@ -3087,15 +3087,165 @@ test("Native Responses: the model learns why its answer was refused, nothing rep
   await assert.rejects(provider.decide(context), { code: "invalidModelReply" });
   await assert.rejects(provider.decide(context), { code: "invalidModelReply" });
   assert.deepEqual((await provider.decide(context)).answer, { type: "chooseCardsDecision", chosenCardIds: ["c1"] });
-  assert.deepEqual(seen[0], { types: ["chooseCardsDecision"], rejected: undefined, recent: undefined });
-  assert.deepEqual(seen[1].rejected, { type: "chooseCardsDecision", answer_json: '[{"chosenCardIds":["c1"]}]',
-    reason: "answer_json must hold exactly one JSON object, not a list" });
+  assert.deepEqual(seen[0], { rejected: undefined, recent: undefined });
+  assert.deepEqual(seen[1].rejected, { answer: '[{"chosenCardIds":["c1"]}]',
+    reason: "the answer must be an object with a type" });
   assert.match(seen[2].rejected.reason, /c9/);
   await assert.rejects(provider.decide(responsesContext("game-61")), { code: "invalidModelReply" });
   assert.equal((await provider.decide(responsesContext("game-61"))).answer.actionId, "cast");
-  assert.deepEqual(seen[3].types, ["act", "pass"]);
   assert.equal(seen[3].rejected, undefined, "another prompt starts without the old refusal");
-  assert.match(seen[4].rejected.reason, /another type/);
+  assert.match(seen[4].rejected.reason, /not offered: undo:cast/);
+});
+
+// Checks a value against the strict subset which the adapter sends to the provider.
+function fits(schema, value) {
+  if (schema.anyOf) return schema.anyOf.some((entry) => fits(entry, value));
+  if (schema.type === "string") return typeof value === "string" && (!schema.enum || schema.enum.includes(value));
+  if (schema.type === "boolean") return typeof value === "boolean";
+  if (schema.type === "integer")
+    return Number.isInteger(value) && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
+  if (schema.type === "array")
+    return Array.isArray(value) && value.length >= (schema.minItems ?? 0) &&
+      value.length <= (schema.maxItems ?? Infinity) && value.every((entry) => fits(schema.items, entry));
+  assert.equal(schema.type, "object");
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.required, Object.keys(schema.properties));
+  return value !== null && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === schema.required.length &&
+    schema.required.every((key) => Object.hasOwn(value, key) && fits(schema.properties[key], value[key]));
+}
+
+function firstFields(schema) {
+  return schema.properties.answer.anyOf.map(({ properties }) => {
+    const [key, value] = Object.entries(properties)[0];
+    return key === "type" ? value.enum[0] : key;
+  });
+}
+
+async function schemaFor(input, answers) {
+  let schema;
+  const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
+    if (command === "seat-doctor") return approvedDoctor();
+    schema = body.text.format.schema;
+    return responsesReply(body, answers[0]);
+  } });
+  const context = responsesContext("game-90");
+  context.prompt.input = input;
+  context.prompt.answer = answers.map(({ type }) => ({ type }));
+  provider.beginGame(scope);
+  return { schema, answer: (await provider.decide(context)).answer, schemaNow: () => schema };
+}
+
+test("Native Responses: the reply schema offers what the open prompt offers, nothing else", async () => {
+  const attackers = [{ attackerId: "a", validTargetIds: ["p1"] }, { attackerId: "b", validTargetIds: ["p1", "p2"] }];
+  const blocked = [{ attackerId: "a", validBlockerIds: ["x", "y"] }, { attackerId: "b", validBlockerIds: [] }];
+  const cards = [{ id: "c1" }, { id: "c2" }, { id: "c3" }];
+  const cases = [
+    [{ type: "chooseStartingPlayer", playerIds: ["p0", "p1"] },
+      [{ type: "chooseStartingPlayerDecision", playerId: "p1" }], [{ type: "chooseStartingPlayerDecision", playerId: "p9" }]],
+    [{ type: "mulligan" }, [{ type: "mulliganDecision", keep: true }], [{ type: "mulliganDecision", keep: "yes" }]],
+    [{ type: "mulliganPutBack", handCardIds: ["c1", "c2"], count: 1 },
+      [{ type: "mulliganPutBackDecision", cardIds: ["c2"] }], [{ type: "mulliganPutBackDecision", cardIds: [] }]],
+    [play, [{ type: "act", actionId: "cast" }, { type: "pass" }, { type: "pass", exhaustStack: true },
+      { type: "pass", to: "nextStop" }, { type: "pass", to: "endTurn" },
+      { type: "pass", until: { playerId: "player-1", phase: "main2" } }],
+      [{ type: "act", actionId: "undo:cast" }, { type: "pass", to: "never" }, { type: "cancel" },
+        { type: "pass", until: { playerId: "player-9", phase: "main2" } }]],
+    [{ type: "payManaCost", actions: [{ id: "untap:f" }], cancellable: true, canConfirmFromPool: false },
+      [{ type: "pay" }, { type: "act", actionId: "untap:f" }, { type: "cancel" }],
+      [{ type: "act", actionId: "undo:f" }, { type: "pay", auto: false }]],
+    [{ type: "chooseAttackers", attackers },
+      [{ type: "declareAttackers", assignments: [{ attackerId: "b", targetId: "p2" }] }, { type: "declareAttackers", assignments: [] }],
+      [{ type: "declareAttackers", assignments: [{ attackerId: "z", targetId: "p2" }] }]],
+    [{ type: "chooseBlockers", attackers: blocked },
+      [{ type: "declareBlockers", assignments: [{ blockerId: "x", attackerId: "a" }] }, { type: "declareBlockers", assignments: [] }],
+      [{ type: "declareBlockers", assignments: [{ blockerId: "a", attackerId: "x" }] }]],
+    [{ type: "chooseBlockers", attackers: [blocked[1]] }, [{ type: "declareBlockers", assignments: [] }],
+      [{ type: "declareBlockers", assignments: [{ blockerId: "x", attackerId: "b" }] }]],
+    [{ type: "chooseBoardTargets", candidates: [{ id: "t", kind: "card" }], chosenTargets: 0, minTargets: 1, cancellable: true },
+      [{ type: "boardTargets", chosen: ["t"] }, { type: "cancel" }],
+      [{ type: "boardTargets", chosen: [] }, { type: "boardTargets", chosen: ["t", "t"] }]],
+    [{ type: "chooseBoardTargets", candidates: [], chosenTargets: 1, minTargets: 1, cancellable: false },
+      [{ type: "boardTargets", chosen: [] }], [{ type: "boardTargets", chosen: ["t"] }, { type: "cancel" }]],
+    [{ type: "chooseBoolean" }, [{ type: "decision", value: false }], [{ type: "decision", value: 1 }]],
+    [{ type: "chooseFromSelection", minTotal: 1, maxTotal: 1, options: [{ label: "A", weight: 1 }, { label: "B", weight: 1 }] },
+      [{ type: "selectionDecision", chosenIndices: [1] }],
+      [{ type: "selectionDecision", chosenIndices: [2] }, { type: "selectionDecision", chosenIndices: [] }]],
+    [{ type: "revealCards" }, [{ type: "revealCardsAcknowledged" }], [{ type: "pass" }]],
+    [{ type: "diceRolled" }, [{ type: "diceRolledAcknowledged" }], [{}]],
+    [{ type: "scry", cards, zones: ["top", "bottom"] }, [{ type: "scryDecision", zoneCardIds: [["c2"], ["c1", "c3"]] }],
+      [{ type: "scryDecision", zoneCardIds: [["c1", "c2", "c3"]] }]],
+    [{ type: "chooseNumber", min: 0, max: 3 }, [{ type: "numberDecision", chosenNumber: 3 }], [{ type: "numberDecision", chosenNumber: 4 }]],
+    [{ type: "chooseDamageAssignmentOrder", blockerIds: ["x", "y"] },
+      [{ type: "damageAssignmentOrderDecision", orderedBlockerIds: ["y", "x"] }],
+      [{ type: "damageAssignmentOrderDecision", orderedBlockerIds: ["y"] }]],
+    [{ type: "chooseCombatDamageAssignment", blockerIds: ["x"], defenderId: "p1", totalDamage: 3 },
+      [{ type: "combatDamageAssignmentDecision", assignments: [{ assigneeId: "x", damage: 1 }, { assigneeId: "p1", damage: 2 }] }],
+      [{ type: "combatDamageAssignmentDecision", assignments: [{ assigneeId: "p2", damage: 3 }] }]],
+    [{ type: "chooseCards", cards, min: 1, max: 2 }, [{ type: "chooseCardsDecision", chosenCardIds: ["c3", "c1"] }],
+      [{ type: "chooseCardsDecision", chosenCardIds: ["c1", "c2", "c3"] }, { type: "chooseCardsDecision", chosenCardIds: ["c9"] }]],
+    [{ type: "chooseCards", cards: [], min: 1, max: 1 }, [{ type: "chooseCardsDecision", chosenCardIds: [] }], [{ type: "act" }]],
+    [{ type: "reorder", items: [{ id: "i1" }, { id: "i2" }] }, [{ type: "reorderDecision", orderedIds: ["i2", "i1"] }],
+      [{ type: "reorderDecision", orderedIds: ["i1"] }]],
+  ];
+  for (const [input, offered, foreign] of cases) {
+    const { schemaNow, answer } = await schemaFor(input, offered);
+    const { answer: answers } = schemaNow().properties;
+    assert.deepEqual(answer, offered[0]);
+    for (const entry of offered) {
+      assert.ok(fits(answers, entry), `${input.type} offers ${JSON.stringify(entry)}`);
+      const prompt = { input };
+      assert.doesNotThrow(() => promptAction(prompt, entry, responsesContext().view, 0));
+    }
+    for (const entry of foreign) assert.ok(!fits(answers, entry), `${input.type} refuses ${JSON.stringify(entry)}`);
+    const first = firstFields(schemaNow());
+    assert.equal(new Set(first).size, first.length, `${input.type} forms differ in their first field`);
+  }
+  const colors = { type: "chooseColor", validColors: ["G", "W", "U"], amount: 1, repeatAllowed: false };
+  const picked = await schemaFor(colors, [{ type: "colorDecision", chosenColors: { G: 0, W: 1, U: 0 } }]);
+  assert.deepEqual(picked.answer, { type: "colorDecision", chosenColors: { W: 1 } });
+  assert.ok(!fits(picked.schemaNow().properties.answer, { type: "colorDecision", chosenColors: { W: 1, B: 1 } }));
+});
+
+test("Native Responses: a very long choice stays open for the validator instead of breaking the provider's limits", async () => {
+  const cards = Array.from({ length: 401 }, (_, index) => ({ id: `card-${index}` }));
+  const { schemaNow } = await schemaFor({ type: "chooseCards", cards, min: 1, max: 1 },
+    [{ type: "chooseCardsDecision", chosenCardIds: ["card-400"] }]);
+  assert.deepEqual(schemaNow().properties.answer.anyOf[0].properties.chosenCardIds.items, { type: "string" });
+});
+
+test("Native Responses: a move that keeps leading back to the same state is no longer offered", async () => {
+  const offers = [];
+  const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
+    if (command === "seat-doctor") return approvedDoctor(40, 40);
+    const forms = body.text.format.schema.properties.answer.anyOf;
+    offers.push(forms.map(({ properties }) => properties.type.enum[0]).join());
+    return responsesReply(body, forms[0].properties.actionId
+      ? { type: "act", actionId: forms[0].properties.actionId.enum[0] } : { type: forms[0].properties.type.enum[0] });
+  }, maxRequests: 40 });
+  provider.beginGame(scope);
+  let id = 100;
+  const ask = async (input, turn = 3) => {
+    const context = responsesContext("game-" + id++);
+    context.view.turn = turn;
+    context.prompt.input = input;
+    context.prompt.answer = ["pay", "act", "cancel", "pass"].map((type) => ({ type }));
+    return (await provider.decide(context)).answer;
+  };
+  const unpayable = { type: "payManaCost", canConfirmFromPool: false, cancellable: true, actions: [] };
+  assert.equal((await ask(unpayable)).type, "pay");
+  assert.equal((await ask(unpayable)).type, "pay");
+  assert.equal((await ask(unpayable)).type, "cancel");
+  assert.equal((await ask(play)).actionId, "cast");
+  assert.equal((await ask(play)).actionId, "cast");
+  assert.equal((await ask(play)).type, "pass");
+  assert.equal((await ask(play, 4)).actionId, "cast", "another turn starts afresh");
+  const trapped = { ...unpayable, cancellable: false };
+  await ask(trapped, 4);
+  await ask(trapped, 4);
+  await assert.rejects(ask(trapped, 4), { code: "noUsefulAnswer" });
+  assert.equal(provider.usage().gameBlocked, "noUsefulAnswer");
+  assert.equal(offers.length, 9, "nothing is sent for a prompt without a way out");
 });
 
 test("Native Responses: own answers of this turn are shown again, bounded and never across turns or games", async () => {

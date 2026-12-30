@@ -529,11 +529,19 @@ and game limits, and only one decision runs at a time:
 | The table replaced the prompt, for example a reconnect             | 8                                                                            |
 | Forge refused the submitted answer                                 | 2                                                                            |
 
-The model names the answer type in its own field, limited to the types in `prompt.answer`. If its
-answer is refused locally, the next attempt carries `rejected` with that answer and the reason; the
-adapter never repairs an answer. `recent` carries up to eight of this seat's own answers of the
-current turn, so that the model can see a loop such as tapping and untapping the same land. Both
-fields need the matching native helper, otherwise it refuses the request before sending it.
+The reply schema is built from the open prompt: only its offered answer forms, action IDs, cards,
+targets and numbers fit, so that the model cannot name an action which is not there. A list of more
+than 400 IDs stays open because of the provider's schema limits. The seat still checks every answer
+itself. If it refuses one, for example a wrong total, the next attempt carries `rejected` with that
+answer and the reason; the adapter never repairs an answer. `recent` carries up to eight of this
+seat's own answers of the current turn.
+
+An action or payment which led back to exactly the same hand, table and prompt twice within a turn
+is not offered a third time, for example a payment without any mana source left. Passing and
+cancelling always stay. If nothing is left, the game is blocked with `noUsefulAnswer`.
+
+The schema, `rejected` and `recent` need the matching native helper, otherwise it refuses the
+request before sending it. The helper accepts only a schema whose choices occur in the same prompt.
 
 `status.modelUsage` exposes attempts, measured tokens, `unknownUsage`, `lastError`, `retryAt`,
 `gameBlocked`, `stopped` and `nativeDenied`. An attempt without valid usage counts once in
@@ -561,10 +569,10 @@ hold up the next game. The same applies once the admission has expired.
 
 The CLI continues to reject `--player api` and non-loopback Responses players.
 Tests use a real subprocess with an isolated fake native executable, the actual
-seat-answer path, and the real CLI bootstrap. Two real isolated Forge games on
-30 December 2026 did not finish: Ada released the seat after three malformed answers
-to one prompt. The answer type, `rejected` and `recent` above address that cause. A
-complete isolated unranked real Forge game is still required before production
+seat-answer path, and the real CLI bootstrap. Three real isolated Forge games on
+30 December 2026 did not finish. Ada released the seat after three malformed answers to
+one prompt, and in the third game after three invented action IDs. The reply schema above
+addresses both causes. A complete isolated unranked real Forge game is still required before production
 activation. The external grant cutoff is not proved.
 
 ### Public table conversation
