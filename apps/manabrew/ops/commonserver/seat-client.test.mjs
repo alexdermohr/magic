@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { createServer, get } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { Seat, startPlayer, passTo, promptAction, relayKey, request } from "./seat-client.mjs";
 import { SeatVoice } from "./seat-voice.mjs";
@@ -3102,7 +3102,7 @@ test("Native Responses: transient unknown usage is bounded and needs a fresh leg
     if (command === "seat-doctor") return approvedDoctor();
     calls++;
     return { error: "provider_transient" };
-  } });
+  }, retryDelaysMs: [0] });
   const { seat, wire, prompt } = api({ decide: provider.decide,
     beginGame: provider.beginGame, providerUsage: provider.usage, timeoutMs: 50_000 });
   prompt(41, play);
@@ -3226,4 +3226,378 @@ test("Native Responses: actual child losing the terminal response counts unknown
   assert.equal(provider.usage().responses, 0);
   assert.equal(provider.usage().unknownUsage, 1);
   assert.equal(provider.usage().stopped, "providerStopped");
+});
+
+const REISSUE = { type: "RequestResync" };
+
+// A native helper that answers each request from `replies`, then with a legal action.
+async function pilot(replies, { max = 8, perGame = max, delays = [1, 1, 1, 1], ...options } = {}) {
+  let calls = 0, running = 0;
+  const provider = await createNativeResponsesDecider({
+    maxRequests: max,
+    maxRequestsPerGame: perGame,
+    retryDelaysMs: delays,
+    invoke: async (command, envelope, signal) => {
+      if (command === "seat-doctor") return approvedDoctor(600);
+      assert.equal(++running, 1, "one decision at a time");
+      try {
+        const reply = replies[calls++];
+        if (typeof reply === "function") return await reply(envelope.body, signal);
+        return reply ?? responsesReply(envelope.body);
+      } finally {
+        running--;
+      }
+    },
+  });
+  const game = api({
+    decide: provider.decide, beginGame: provider.beginGame, providerUsage: provider.usage,
+    resume: provider.resume, modelMode: "responses", timeoutMs: 50_000, ...options,
+  });
+  game.seat.room.ranked.enabled = false;
+  // The node sends the state and the open prompt again for each resync.
+  const reissue = async (id) => {
+    await eventually(() => game.wire.at(-1)?.type === "RequestResync" && !game.seat.game.prompt);
+    game.prompt(id, play);
+  };
+  return { ...game, provider, reissue, calls: () => calls, usage: () => game.seat.status().modelUsage };
+}
+
+async function eventually(check) {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail("condition not reached: " + check);
+}
+
+const answered = (wire) => wire.filter((entry) => entry.state).map(({ state }) => state.promptId);
+
+test("Native Responses: a short provider outage does not end Ada's game", async () => {
+  const table = await pilot([{ error: "provider_transient" }, { error: "provider_transient" }, { error: "provider_transient" }]);
+  table.prompt(70, play);
+  for (let i = 0; i < 3; i++) await table.reissue(70);
+  await eventually(() => answered(table.wire).length === 1);
+  table.accept(4);
+  table.prompt(71, play);
+  await eventually(() => answered(table.wire).length === 2);
+  assert.deepEqual(answered(table.wire), [70, 71]);
+  assert.equal(table.usage().unknownUsage, 3);
+  assert.equal(table.usage().attempts, 5);
+  assert.equal(table.usage().gameBlocked, undefined);
+  assert.equal(table.seat.status().playerReleased, undefined);
+});
+
+test("Native Responses: the provider's Retry-After outlasts a reissued prompt", async () => {
+  const table = await pilot([{ error: "provider_transient", retry_after_ms: 80 }]);
+  const started = Date.now();
+  table.prompt(72, play);
+  await eventually(() => table.usage().retryAt);
+  table.prompt(72, { ...play, actions: [...play.actions] });
+  table.seat.game.prompt = null;
+  table.prompt(72, play);
+  await tick();
+  assert.equal(table.calls(), 1);
+  await eventually(() => table.calls() === 2);
+  assert.ok(Date.now() - started >= 79);
+  for (const hint of [{ retry_after_ms: 600_000 }, { retry: false }]) {
+    const busy = await pilot([{ error: "provider_transient", ...hint }]);
+    busy.prompt(73, play);
+    await eventually(() => busy.seat.status().playerReleased);
+    assert.equal(busy.seat.status().playerReleased, "providerBusy");
+    assert.equal(busy.calls(), 1);
+  }
+});
+
+test("Native Responses: two illegal answers recover, the third one hands the prompt over", async () => {
+  const illegal = (body) => responsesReply(body, { type: "act", actionId: "fabricated" });
+  const table = await pilot([illegal, illegal]);
+  table.prompt(74, play);
+  for (let i = 0; i < 2; i++) await table.reissue(74);
+  await eventually(() => answered(table.wire).length === 1);
+  assert.equal(table.usage().responses, 3);
+
+  const stuck = await pilot([illegal, illegal, illegal]);
+  stuck.prompt(75, play);
+  for (let i = 0; i < 2; i++) await stuck.reissue(75);
+  await eventually(() => stuck.seat.status().playerReleased);
+  assert.equal(stuck.seat.status().playerReleased, "promptRetryLimit");
+  assert.equal(stuck.seat.status().game.openPrompt, "game-75");
+  assert.deepEqual(answered(stuck.wire), []);
+});
+
+test("Native Responses: reconnects neither use up the prompt's failures nor repeat without end", async () => {
+  const cut = (body, signal) => new Promise((resolve, reject) =>
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  const reconnect = async ({ seat, prompt }, id) => {
+    seat.setPhase("reconnecting");
+    seat.game.prompt = null;
+    seat.ws = { ...seat.ws };
+    seat.setPhase("online");
+    prompt(id, play);
+    await tick();
+  };
+  const table = await pilot([cut, cut, cut, cut, { error: "provider_transient" }], { max: 20 });
+  table.prompt(76, play);
+  await tick();
+  for (let i = 0; i < 4; i++) await reconnect(table, 76);
+  assert.equal(table.usage().lastError, "interrupted");
+  await table.reissue(76);
+  await eventually(() => answered(table.wire).length === 1);
+  assert.equal(table.usage().unknownUsage, 5);
+
+  const flapping = await pilot(Array(20).fill(cut), { max: 20 });
+  flapping.prompt(77, play);
+  await tick();
+  for (let i = 0; i < 12; i++) await reconnect(flapping, 77);
+  assert.equal(flapping.calls(), 8);
+  assert.equal(flapping.seat.status().playerReleased, "promptRetryLimit");
+});
+
+test("Native Responses: an exhausted run hands the open prompt to the operator and never readies again", async () => {
+  const cases = [
+    ["runLimit", 1, []],
+    ["grantExhausted", 8, [undefined, { error: "credit_balance_exhausted" }]],
+    ["providerStopped", 8, [undefined, { error: "provider_unavailable" }]],
+    ["modelUnavailable", 8, [undefined, { error: "model_unavailable" }]],
+    ["counterRefused", 8, [undefined, { error: "counter_refused" }]],
+  ];
+  for (const [reason, max, replies] of cases) {
+    const table = await pilot(replies, { max });
+    const { seat, wire, prompt, accept } = table;
+    prompt(81, play);
+    await eventually(() => answered(wire).length === 1);
+    accept(4);
+    await tick();
+    const wake = seat.unattended({ after: null }, { gone: false });
+    prompt(82, play);
+    await eventually(() => seat.status().playerReleased);
+    const status = seat.status();
+    assert.equal(status.playerReleased, reason);
+    assert.equal(status.modelUsage.stopped, reason);
+    assert.equal(status.needsReadback, true);
+    assert.equal(status.game.openPrompt, "game-82");
+    assert.equal(table.calls(), reason === "runLimit" ? 1 : 2);
+    assert.equal((await wake).prompt, "game-82");
+    assert.deepEqual(answered(wire), [81], "no invented answer");
+
+    // Either existing controller may take over; both never at once.
+    const claim = seat.claimController({ ...scope, expiresAt: Date.now() + 10_000 });
+    await assert.rejects(seat.answer({ prompt: "game-82", output: { type: "pass" } }), { code: "controllerBusy" });
+    assert.throws(() => seat.resumePlayer(scope), { code: "controllerBusy" });
+    seat.releaseController(claim.id);
+    const answer = seat.answer({ prompt: "game-82", output: { type: "pass" }, waitMs: 0 });
+    accept(5);
+    assert.equal((await answer).answer.outcome, "accepted");
+    assert.equal(seat.game.sent.sample.mode, "operator");
+    prompt(83, play);
+    await tick();
+    assert.equal(table.calls(), reason === "runLimit" ? 1 : 2);
+
+    assert.throws(() => seat.resumePlayer(scope), { code: "playerStopped" });
+    assert.equal(seat.status().playerReleased, reason);
+    seat.room.status = "Lobby";
+    await assert.rejects(seat.setReady(true), { code: "playerStopped" });
+    await assert.rejects(seat.start(), { code: "playerStopped" });
+    assert.throws(() => seat.rematch("game"), { code: "playerStopped" });
+    assert.ok(!wire.some(({ type }) => ["SetReady", "StartGame", "SetRematchIntent"].includes(type)));
+  }
+});
+
+test("Native Responses: the operator lets Ada continue after a longer outage", async () => {
+  const down = { error: "provider_transient" };
+  const table = await pilot([down, down], { delays: [1] });
+  table.prompt(84, play);
+  await table.reissue(84);
+  await eventually(() => table.seat.status().playerReleased);
+  assert.equal(table.calls(), 2);
+  assert.throws(() => table.seat.resumePlayer({ ...scope, game: "other" }), { code: "staleScope" });
+  table.seat.resumePlayer(scope);
+  await assert.rejects(table.seat.answer({ prompt: "game-84", output: { type: "pass" } }), { code: "controllerBusy" });
+  await eventually(() => answered(table.wire).length === 1);
+  assert.equal(table.usage().attempts, 3, "the run limit keeps every attempt");
+  assert.throws(() => table.seat.resumePlayer(scope), { code: "notReleased" });
+
+  const capped = await pilot([], { max: 8, perGame: 1 });
+  capped.prompt(85, play);
+  await eventually(() => answered(capped.wire).length === 1);
+  capped.accept(4);
+  capped.prompt(86, play);
+  await eventually(() => capped.seat.status().playerReleased);
+  assert.equal(capped.seat.status().playerReleased, "gameLimit");
+  assert.throws(() => capped.seat.resumePlayer(scope), { code: "playerStopped" });
+});
+
+test("Native Responses: a second game starts with Ada after a released one, never with a stopped run", async () => {
+  const table = await pilot([], { max: 2, perGame: 1 });
+  const { seat, wire, prompt, engine, accept } = table;
+  const next = (id) => {
+    seat.receive({ type: "GameStarted", game_id: id, room_id: "room", player_order: ["Ada"] });
+    engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, gameId: id } } });
+  };
+  prompt(87, play);
+  await eventually(() => answered(wire).length === 1);
+  accept(4);
+  prompt(88, play);
+  await eventually(() => seat.status().playerReleased === "gameLimit");
+  next("second");
+  assert.equal(seat.status().playerReleased, undefined);
+  prompt(1, play);
+  await eventually(() => answered(wire).length === 2);
+  assert.equal(seat.status().modelUsage.stopped, "runLimit");
+  next("third");
+  prompt(1, play);
+  await eventually(() => seat.status().playerReleased === "runLimit");
+  assert.equal(table.calls(), 2);
+});
+
+test("API seat: an answer the engine refuses twice goes to the operator", async () => {
+  const table = await pilot([]);
+  for (let i = 0; i < 3; i++) {
+    table.prompt(89, play);
+    await eventually(() => answered(table.wire).length === i + 1 || table.seat.status().playerReleased);
+    table.refuse(89);
+    await tick();
+  }
+  assert.deepEqual(answered(table.wire), [89, 89]);
+  assert.equal(table.seat.status().playerReleased, "answerRefused");
+});
+
+test("Native Responses: only the helper's own refusal leaves an attempt out of unknown usage", async () => {
+  const codes = { run_limit: "runLimit", policy_refused: "policyRefused", admission_refused: "admissionRefused",
+    counter_refused: "counterRefused", transport_refused: "transportRefused" };
+  for (const [error, stopped] of Object.entries(codes)) {
+    const { provider } = await pilot([undefined, { error }]);
+    await provider.decide(responsesContext("game-90"));
+    await assert.rejects(provider.decide(responsesContext("game-91")), { code: "grantUnavailable" });
+    const { attempts, responses, unknownUsage, nativeDenied, ...rest } = provider.usage();
+    assert.deepEqual([attempts, responses, unknownUsage, nativeDenied, rest.stopped], [2, 1, 0, 1, stopped]);
+  }
+  for (const reply of [{ error: "refused" }, { error: "constructor" }, { status: "failed", error: null }]) {
+    const { provider } = await pilot([reply]);
+    await assert.rejects(provider.decide(responsesContext("game-92")), { code: "grantUnavailable" });
+    assert.equal(provider.usage().unknownUsage, 1);
+    assert.equal(provider.usage().stopped, "providerStopped");
+  }
+  const refusedPrompt = await pilot([{ error: "request_refused" }]);
+  refusedPrompt.prompt(93, play);
+  await eventually(() => refusedPrompt.seat.status().playerReleased === "requestRefused");
+  assert.equal(refusedPrompt.usage().unknownUsage, 0);
+  assert.equal(refusedPrompt.usage().stopped, undefined);
+
+  const missing = await createNativeResponsesDecider({ invoke: (command, body, signal) =>
+    command === "seat-doctor" ? approvedDoctor() : invokeNativeSeat(command, body, signal, "/nonexistent/helper") });
+  await assert.rejects(missing.decide(responsesContext("game-94")), { code: "grantUnavailable" });
+  assert.equal(missing.usage().unknownUsage, 0);
+  assert.equal(missing.usage().stopped, "transportRefused");
+});
+
+test("Native Responses: an admission that runs out is visible before the next game", async () => {
+  const doctor = approvedDoctor();
+  doctor.admission.expires_at_unix = Math.floor(Date.now() / 1000) + 1;
+  const provider = await createNativeResponsesDecider({ invoke: async () => doctor });
+  assert.equal(provider.usage().stopped, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  assert.equal(provider.usage().stopped, "admissionExpired");
+  assert.equal(provider.usage().attempts, 0);
+});
+
+test("Native Responses: a large public board is shortened, an unavoidable one names its reason", async () => {
+  const card = (i, zone) => ({ id: `${zone}-${i}`, name: `Card ${i}`, types: "Legendary Creature - Merfolk Wizard Soldier", cost: "{2}{G}{U}", pt: "4/4", counters: { time: 1 } });
+  const cards = (zone, n) => Array.from({ length: n }, (_, i) => card(i, zone));
+  const context = responsesContext("game-95");
+  context.view.players[1].graveyard = cards("graveyard", 500);
+  context.view.players[1].battlefield = cards("battlefield", 3);
+  let sent;
+  const { provider } = await pilot([(body) => { sent = JSON.parse(body.input); return responsesReply(body); }]);
+  await provider.decide(context);
+  assert.deepEqual(sent.view.players[1].graveyard[7], { id: "graveyard-7", name: "Card 7", counters: { time: 1 } });
+  assert.equal(sent.view.players[1].graveyard.length, 500);
+  assert.deepEqual(sent.view.players[1].battlefield, context.view.players[1].battlefield);
+  assert.deepEqual([sent.hand, sent.prompt], [context.hand, context.prompt]);
+
+  const table = await pilot([]);
+  table.prompt(96, { type: "chooseAction", actions: [{ ...CAST, label: "x".repeat(70 * 1024) }] });
+  await eventually(() => table.seat.status().playerReleased);
+  assert.equal(table.seat.status().playerReleased, "inputTooLarge");
+  assert.equal(table.usage().lastError, "inputTooLarge");
+  assert.equal(table.usage().attempts, 0);
+  assert.deepEqual(table.wire, []);
+  const answer = table.seat.answer({ prompt: "game-96", output: { type: "pass" }, waitMs: 0 });
+  table.accept(4);
+  assert.equal((await answer).answer.outcome, "accepted");
+});
+
+test("Native Responses: hidden hand and library cards never reach the model, legal ones stay", async () => {
+  let sent;
+  const table = await pilot([(body) => { sent = body.input; return responsesReply(body); }]);
+  const card = (id, name, visibility = "visible", more = {}) => ({ id, identity: { name }, visibility, types: ["Creature"], ...more });
+  const zone = (ownerId, name, ...cards) => ({ ownerId, zone: name, count: cards.length, cards });
+  const target = (id, oracle) => ({ kind: "card", id, intent: "discard", oracle });
+  const source = card("duress", "Duress", "visible", { zone: "stack", text: "Target opponent reveals their hand." });
+  const spell = (id, text, ...targets) => ({ id, controllerId: "player-2", sourceId: "duress", sourceCard: source, identity: { name: "Duress" }, text, targets });
+  table.engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW,
+    zones: [
+      zone("player-0", "hand", card("own-1", "Own Dragon", "visible", { text: "Search for a HIDDEN DRAGON or Forest." })),
+      zone("player-0", "library", card("lib-1", "Secret Topdeck", "hidden"), card("lib-2", "Legal Tutor Target", "hidden")),
+      zone("player-1", "hand", card("hid-1", "HIDDEN DRAGON", "hidden"), card("hid-2", "Bear", "hidden")),
+      zone("player-1", "library", card("lib-3", "Sealed Fate // Broken Vow", "hidden")),
+      zone("player-2", "battlefield", card("bear", "Bear"), card("morph", "Masked Horror", "visible", { isFaceDown: true, controllerId: "player-2" })),
+    ],
+    stack: [
+      spell("s1", "Discard HIDDEN DRAGON.", target("hid-1", "Discard HIDDEN DRAGON.")),
+      spell("s2", "Player reveals HIDDEN DRAGON, then Broken Vow.", target("lib-3", "Sealed Fate")),
+      spell("s3", "Destroy Bear, not Masked Horror.", target("bear", "Destroy Bear.")),
+    ],
+  } } });
+  table.engine({ kind: "prompt", forPlayer: "player-0", prompt: { promptId: 97, decidingPlayerId: "player-0",
+    sourceAbilityText: "Choose for HIDDEN DRAGON or Secret Topdeck.",
+    input: {
+      type: "chooseAction",
+      presentation: { title: "Answer HIDDEN DRAGON", targets: [target("hid-1", "HIDDEN DRAGON")] },
+      cards: [card("lib-2", "Legal Tutor Target")],
+      actions: [{ ...CAST, cardId: "hid-1", label: "Copy HIDDEN DRAGON" }, { ...CAST, id: "tutor", cardId: "lib-2", label: "Take Legal Tutor Target" }],
+    } } });
+  await eventually(() => sent);
+  const { hand, view, prompt } = JSON.parse(sent);
+  const outside = JSON.stringify({ view, prompt });
+  assert.doesNotMatch(outside, /HIDDEN DRAGON|Secret Topdeck|Sealed Fate|Broken Vow|Masked Horror/);
+  assert.equal(hand[0].text, "Search for a HIDDEN DRAGON or Forest.", "a card this seat may read stays as printed");
+  assert.deepEqual(view.stack[0].targets, [{ kind: "card", id: "hid-1", intent: "discard" }]);
+  assert.deepEqual(view.stack[2].targets, [target("bear", "Destroy Bear.")]);
+  assert.equal(view.stack[2].text, "Destroy Bear, not a hidden card.");
+  assert.equal(prompt.input.actions.length, 2);
+  assert.equal(prompt.input.actions[0].cardId, "hid-1");
+  assert.equal(prompt.input.actions[1].label, "Take Legal Tutor Target");
+  assert.equal(prompt.names["lib-2"], "Legal Tutor Target");
+  assert.equal(prompt.names["hid-1"], undefined);
+  await eventually(() => answered(table.wire).length === 1);
+});
+
+test("the documented flat seat release starts Ada's Responses seat", async (t) => {
+  const { home } = nativeFixture(t);
+  const root = new URL("../../../../", import.meta.url).pathname;
+  const manual = readFileSync(join(root, "docs/manabrew/SEAT_CLIENT.md"), "utf8");
+  const [, steps] = /```sh\n(# Run from the repository root, pinned[^`]*)```/.exec(manual);
+  const stage = join(home, "stage");
+  mkdirSync(stage);
+  const build = spawn("bash", ["-c", steps.replace("$(mktemp -d)", JSON.stringify(stage))], {
+    cwd: root, stdio: ["ignore", "ignore", "pipe"],
+    env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
+  });
+  let errors = "";
+  build.stderr.on("data", (chunk) => (errors += chunk));
+  assert.deepEqual(await once(build, "close"), [0, null], errors);
+  const state = join(home, "state");
+  const child = spawn(process.execPath, [join(stage, "seat-client.mjs"), "--state", state, "serve", "--name", "Ada",
+    "--player", "responses", "--relay", "ws://127.0.0.1:9", "--decks", join(home, "decks.json")],
+    { env: { ...process.env, HOME: home }, stdio: ["ignore", "ignore", "ignore"] });
+  const closed = once(child, "close");
+  t.after(async () => { child.kill("SIGKILL"); await closed; });
+  let status;
+  for (let i = 0; i < 200 && !status; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    status = await request(join(state, "seat.sock"), { command: "status" }).catch(() => undefined);
+  }
+  assert.equal(status?.result.player, "API (responses)");
+  assert.equal(status.result.modelUsage.maxRequests, 8);
 });

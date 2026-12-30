@@ -176,24 +176,24 @@ node seat-events.mjs --port 18190          # MCP on http://127.0.0.1:18190/mcp, 
 ```
 
 For a flat seat installation, the two seat programs and their local dependencies form a single
-five-file release. Node 24 loads the shared browser matcher directly; omitting it leaves the flat
-seat unable to start. Stage all five files from the same exact, approved Git revision outside the
+six-file release. Node 24 loads the shared browser matcher directly; omitting it leaves the flat
+seat unable to start. Stage all six files from the same exact, approved Git revision outside the
 live seat directory, then check their imports without starting a seat or opening a socket:
 
 ```sh
 # Run from the repository root, pinned to the approved revision.
 REV=$(git rev-parse --verify HEAD)
 STAGE=$(mktemp -d)
-for file in seat-client.mjs seat-events.mjs seat-voice.mjs seat-voice-browser.mjs; do
+for file in seat-client.mjs seat-events.mjs seat-openai.mjs seat-voice.mjs seat-voice-browser.mjs; do
   git show "$REV:apps/manabrew/ops/commonserver/$file" > "$STAGE/$file" || exit 1
 done
 git show "$REV:apps/manabrew/src/lib/rememberedAnswers.ts" > "$STAGE/rememberedAnswers.ts" || exit 1
 node "$STAGE/seat-client.mjs" help || exit 1
-(cd "$STAGE" && node --input-type=module -e 'await import("./seat-events.mjs"); await import("./seat-voice.mjs"); await import("./seat-voice-browser.mjs")') || exit 1
+(cd "$STAGE" && node --input-type=module -e 'await import("./seat-events.mjs"); await import("./seat-openai.mjs"); await import("./seat-voice.mjs"); await import("./seat-voice-browser.mjs")') || exit 1
 ```
 
 Only after gameplay is idle and the operator has stopped the old seat processes should the complete
-staged bundle replace the flat release. Keep all five together for rollback as well. A syntax check
+staged bundle replace the flat release. Keep all six together for rollback as well. A syntax check
 alone does not verify that imports are resolvable; the CLI and module smoke test above does.
 
 It is a separate long-running process with the same state directory, reached through its own Secure
@@ -516,13 +516,41 @@ and `--model-requests-per-game N` within the current admission. Total attempts p
 over games; only a genuinely new native game and seat scope resets the per-game count.
 Each native request has up to 50 seconds (the existing transport's HTTP timeout is 45).
 Reconnection/timeout discards the obsolete answer and waits for an authoritative
-native opening; at most two attempts for that prompt in that game. The controller
-never sends a second action for the obsolete opening. Transient/unknown provider usage
-is counted explicitly, not assumed zero. Exhaustion, changed admission, unknown
-non-transient failure or run limit stop the run; repeated prompt or per-game limit
-blocks that game. `status.modelUsage` exposes attempts, measured tokens, unknownUsage,
-lastError, gameBlocked, stopped and nativeDenied (attempts refused by a previously consumed persistent native cap); terminal blocks keep the actual prompt and
-needsReadback visible rather than inventing a move or resyncing indefinitely.
+native opening. The controller never sends a second action for the obsolete opening.
+
+Failures of one prompt have separate bounds. Every attempt still counts against the run
+and game limits, and only one decision runs at a time:
+
+| Cause                                                              | Attempts                                                                     |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Provider unavailable, timeout, reply cut off (`408`, `429`, `5xx`) | 5, after waits of 1, 4, 15 and 45 s; a longer `Retry-After` up to 120 s wins |
+| Illegal or malformed model answer                                  | 3                                                                            |
+| The table replaced the prompt, for example a reconnect             | 8                                                                            |
+| Forge refused the submitted answer                                 | 2                                                                            |
+
+`status.modelUsage` exposes attempts, measured tokens, `unknownUsage`, `lastError`, `retryAt`,
+`gameBlocked`, `stopped` and `nativeDenied`. An attempt without valid usage counts once in
+`unknownUsage`. The only exception is a refusal code which the native helper creates before it
+contacts the provider (limits, admission, counter, policy, request or transport); those count in
+`nativeDenied`. Public graveyard and exile cards lose their printed type, cost and size if the
+context would exceed 64 KiB. If it is still too large, the reason is `inputTooLarge`.
+
+#### When Ada cannot continue
+
+A stopped run (`stopped`) or a blocked game (`gameBlocked`) releases the seat. The seat stays at
+the table, and `status.playerReleased` names the reason. No move is invented, no bot takes over
+and nobody concedes. The open prompt belongs to the operator of this seat, and `seat-events.mjs`
+reports it like any other unattended decision if it runs for this state directory. The operator chooses:
+
+- `answer PROMPT JSON` plays on by hand. An explicit voice claim works too.
+- `resume GAME SEAT` lets Ada decide again, for example after a provider outage. Used attempts
+  stay used. After `stopped` or `gameLimit` it returns `playerStopped`.
+- `leave` gives up the seat, `concede GAME` concedes. `stop` ends only the process: the relay
+  holds the seat, so leave the table first.
+
+A blocked game ends with that game. A stopped run needs a new `serve` with a current admission.
+Until then `ready`, `start` and `rematch` return `playerStopped`, so that a stopped Ada cannot
+hold up the next game. The same applies once the admission has expired.
 
 The CLI continues to reject `--player api` and non-loopback Responses players.
 Tests use a real subprocess with an isolated fake native executable, the actual

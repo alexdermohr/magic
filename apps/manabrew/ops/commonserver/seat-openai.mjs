@@ -26,7 +26,38 @@ const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
 const tokenCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const unavailable = () => new SeatError("grantUnavailable", "No authorized admitted Personal Responses request");
 const invalid = () => new SeatError("invalidModelReply", "Invalid Responses player output");
-const transient = () => new SeatError("providerTransient", "Responses interrupted; wait for native reissue");
+const transient = (hint = {}) =>
+  Object.assign(new SeatError("providerTransient", "Responses interrupted; wait for native reissue"), hint);
+const refused = (reason) =>
+  Object.assign(new SeatError("nativeRefused", "Refused before the provider request was sent"), { reason });
+
+// The closed set of codes which the native helper emits only before it contacts the provider.
+const REFUSALS = {
+  run_limit: "runLimit",
+  game_limit: "gameLimit",
+  request_refused: "requestRefused",
+  policy_refused: "policyRefused",
+  admission_refused: "admissionRefused",
+  counter_refused: "counterRefused",
+  transport_refused: "transportRefused",
+};
+const GAME_REFUSALS = new Set(["gameLimit", "requestRefused"]);
+const PROVIDER_RETRY_DELAYS_MS = [1_000, 4_000, 15_000, 45_000];
+const MAX_PROVIDER_WAIT_MS = 120_000;
+const MAX_INVALID_REPLIES = 3;
+const MAX_REISSUES = 8;
+
+function withoutPrintedDetails(view) {
+  const brief = (cards) => cards.map(({ types: _types, cost: _cost, pt: _pt, ...card }) => card);
+  return {
+    ...view,
+    players: view.players.map((player) => ({
+      ...player,
+      ...(Array.isArray(player.graveyard) ? { graveyard: brief(player.graveyard) } : {}),
+      ...(Array.isArray(player.exile) ? { exile: brief(player.exile) } : {}),
+    })),
+  };
+}
 
 // startPlayer supplies the already-authorized compact public board and the
 // seat's private hand separately. Accept that narrow boundary, never a raw
@@ -51,7 +82,10 @@ function requestBody(context, model, reasoningEffort) {
     !prompt.answer.length
   )
     throw new SeatError("invalidModelContext", "Expected one private seat context and public board");
-  const input = JSON.stringify({ game, seat, hand, view, prompt });
+  let input = JSON.stringify({ game, seat, hand, view, prompt });
+  // Public graveyard and exile cards keep their ID, name and state. Nothing else is shortened.
+  if (Buffer.byteLength(input) > MAX_INPUT_BYTES)
+    input = JSON.stringify({ game, seat, hand, view: withoutPrintedDetails(view), prompt });
   const inputBytes = Buffer.byteLength(input);
   if (inputBytes > MAX_INPUT_BYTES)
     throw new SeatError("inputTooLarge", "Seat context exceeds the Responses adapter limit");
@@ -155,9 +189,23 @@ function answerOf(reply, context) {
  *
  * maxRequests is only a local run bound, NOT proof of a dollar budget.
  * A new instance is required for a new qualified run after exhaustion or
- * an uncertain transport/admission failure. No automatic provider retries.
+ * an uncertain admission failure. No automatic provider retries.
+ *
+ * recoverTransient separates three causes for each prompt: the provider was
+ * temporarily unavailable (waits retryDelaysMs, or longer if it says so), the
+ * model answered badly, or the table replaced the prompt. Each has its own
+ * bound, and every attempt still counts against the run and game limits.
  */
-export function createResponsesDecider({ reserve, model, reasoningEffort, maxRequests = 100, maxRequestsPerGame = maxRequests, recoverTransient = false } = {}) {
+export function createResponsesDecider({
+  reserve,
+  model,
+  reasoningEffort,
+  maxRequests = 100,
+  maxRequestsPerGame = maxRequests,
+  recoverTransient = false,
+  retryDelaysMs = PROVIDER_RETRY_DELAYS_MS,
+  admittedUntil = Infinity,
+} = {}) {
   if (typeof reserve !== "function") throw unavailable();
   if (typeof model !== "string" || !model || model.trim() !== model)
     throw new SeatError("invalidModel", "An explicitly qualified Responses model is required");
@@ -167,7 +215,7 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
     throw new SeatError("invalidModelLimit", "maxRequests must be between 1 and 1000");
   if (!positiveInteger(maxRequestsPerGame) || maxRequestsPerGame > maxRequests)
     throw new SeatError("invalidModelLimit", "Per-game bound must fit the run bound");
-  let scoped, stopped, gameBlocked, lastError;
+  let scoped, stopped, gameBlocked, lastError, retryAt;
   let busy = false, gameAttempts = 0, unknownUsage = 0, nativeDenied = 0;
   let prompted = new Map();
   const priorGames = new Set();
@@ -187,37 +235,76 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
     gameBlocked = undefined;
     lastError = undefined;
   }
+
+  /** The operator lets the player try again. The run and game limits stay used up. */
+  function resume() {
+    if (gameBlocked === "gameLimit") return;
+    prompted = new Map();
+    gameBlocked = undefined;
+  }
+
+  function ended() {
+    if (stopped || !recoverTransient || busy) return stopped;
+    if (usage.attempts >= maxRequests) return "runLimit";
+    return Date.now() >= admittedUntil ? "admissionExpired" : undefined;
+  }
+
+  // Returns the error for the seat, which waits retryAfterMs before it asks the table again.
+  function interrupted(cause, tries, { retryAfterMs = 0, retry = true } = {}) {
+    lastError = { reissued: "reissued", invalid: "invalidReply", provider: "interrupted" }[cause];
+    const count = ++tries[cause];
+    if (cause === "invalid") {
+      if (count >= MAX_INVALID_REPLIES) gameBlocked = "promptRetryLimit";
+      return invalid();
+    }
+    if (cause === "reissued") {
+      if (count >= MAX_REISSUES) gameBlocked = "promptRetryLimit";
+      return transient();
+    }
+    if (count > retryDelaysMs.length) gameBlocked = "promptRetryLimit";
+    else if (!retry || retryAfterMs > MAX_PROVIDER_WAIT_MS) gameBlocked = "providerBusy";
+    else if (gameAttempts >= maxRequestsPerGame) gameBlocked = "gameLimit";
+    if (gameBlocked || ended()) return transient();
+    const wait = Math.max(retryDelaysMs[count - 1], retryAfterMs);
+    retryAt = Date.now() + wait;
+    return transient({ retryAfterMs: wait });
+  }
   const usage = { attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0 };
 
   async function decide(context, signal) {
+    stopped = ended();
     if (signal?.aborted || stopped) throw unavailable();
-    if (usage.attempts >= maxRequests) {
-      if (recoverTransient) stopped = "runLimit";
-      throw unavailable();
-    }
+    if (usage.attempts >= maxRequests) throw unavailable();
     if (busy) throw new SeatError("controllerBusy", "A Responses decision is already in flight");
-    const { body, inputBytes } = requestBody(context, model, reasoningEffort);
+    let request;
+    try {
+      request = requestBody(context, model, reasoningEffort);
+    } catch (error) {
+      if (recoverTransient) gameBlocked = lastError = error.code ?? "invalidModelContext";
+      throw error;
+    }
+    const { body, inputBytes } = request;
     const { game, seat, prompt } = context;
     if (scoped && (scoped.game !== game || scoped.seat !== seat))
       throw new SeatError("staleScope", "Responses player belongs to another game or seat");
     scoped ??= { game, seat };
+    let tries;
     if (recoverTransient) {
       if (gameBlocked) throw unavailable();
       if (gameAttempts >= maxRequestsPerGame) {
         gameBlocked = "gameLimit";
         throw unavailable();
       }
-      const attempts = prompted.get(prompt.id) ?? 0;
-      if (attempts >= 2) {
-        gameBlocked = "promptRetryLimit";
-        throw unavailable();
-      }
-      prompted.set(prompt.id, attempts + 1);
+      tries = prompted.get(prompt.id) ?? { provider: 0, invalid: 0, reissued: 0 };
+      prompted.set(prompt.id, tries);
+      retryAt = undefined;
     }
     busy = true;
     usage.attempts++;
     gameAttempts++;
-    let admission, expiry, failure, result, measured = false, requested = false, deniedBeforeProvider = false;
+    let admission, expiry, failure, result, cause, hint;
+    let measured = false, requested = false, deniedBeforeProvider = false;
+    const late = () => admission?.expiresAt !== undefined && Date.now() >= admission.expiresAt;
     try {
       admission = await reserve({
         game, seat, prompt: prompt.id, purpose: "manabrew-seat-decision",
@@ -253,35 +340,26 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
       if (Date.now() >= admission.expiresAt) throw unavailable();
       result = answerOf(reply, context);
     } catch (error) {
-      // Only a completed, measured but invalid model answer can be retried
-      // by the existing native resync on a new opening. Unknown usage,
-      // cancellation, billing/admission/transport errors stop this run.
+      // Unknown failures stop this run. Usage is unknown unless the helper
+      // itself refused the request before it contacted the provider.
       if (error?.code === "credit_balance_exhausted") {
         stopped = "grantExhausted";
         failure = unavailable();
-      } else if (recoverTransient && error?.code === "nativeRunLimit") {
+      } else if (recoverTransient && error?.code === "nativeRefused") {
         deniedBeforeProvider = true;
         nativeDenied++;
-        stopped = "runLimit";
+        lastError = error.reason;
+        if (GAME_REFUSALS.has(error.reason)) gameBlocked = error.reason;
+        else stopped = error.reason;
         failure = unavailable();
-      } else if (recoverTransient && error?.code === "nativeGameLimit") {
-        deniedBeforeProvider = true;
-        nativeDenied++;
-        gameBlocked = "gameLimit";
-        failure = unavailable();
-      } else if (recoverTransient && (error?.code === "providerTransient" || signal?.aborted ||
-                 (requested && admission?.expiresAt !== undefined && Date.now() >= admission.expiresAt))) {
-        lastError = "interrupted";
-        if ((prompted.get(prompt.id) ?? 0) >= 2) gameBlocked = "promptRetryLimit";
-        failure = transient();
-      } else if (error?.code === "invalidModelReply" && measured && !signal?.aborted && Date.now() < admission.expiresAt) {
-        if (recoverTransient) {
-          lastError = "invalidReply";
-          if ((prompted.get(prompt.id) ?? 0) >= 2) gameBlocked = "promptRetryLimit";
-        }
+      } else if (recoverTransient && (error?.code === "providerTransient" || signal?.aborted || (requested && late()))) {
+        cause = "provider";
+        hint = error;
+      } else if (error?.code === "invalidModelReply" && measured && !signal?.aborted && !late()) {
+        if (recoverTransient) cause = "invalid";
         failure = invalid();
       } else {
-        stopped = "providerStopped";
+        stopped = error?.code === "modelUnavailable" ? error.code : "providerStopped";
         failure = unavailable();
       }
     } finally {
@@ -293,19 +371,18 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
         failure = unavailable();
       } finally {
         // Count any attempted request without valid usage exactly once,
-        // including terminal failures and a lost subprocess response. A native
-        // durable cap refusal explicitly proves provider dispatch did not occur.
+        // including terminal failures and a lost subprocess response. Only a
+        // native refusal explicitly proves provider dispatch did not occur.
         // Unknown does not mean zero spend, nor does it assert tokens were used.
         if (recoverTransient && requested && !measured && !deniedBeforeProvider) unknownUsage++;
         busy = false;
       }
     }
-    if (signal?.aborted || (admission?.expiresAt !== undefined && Date.now() >= admission.expiresAt)) {
-      if (recoverTransient && !stopped) {
-        lastError = "interrupted";
-        if ((prompted.get(prompt.id) ?? 0) >= 2) gameBlocked = "promptRetryLimit";
-        throw transient();
-      }
+    if (recoverTransient && !stopped && !deniedBeforeProvider) {
+      if (signal?.aborted) cause = signal.reason?.code === "reissued" ? "reissued" : "provider";
+      else if (late()) cause = "provider";
+      if (cause) throw interrupted(cause, tries, hint);
+    } else if (!recoverTransient && (signal?.aborted || late())) {
       stopped ??= "providerStopped";
       throw unavailable();
     }
@@ -316,12 +393,13 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
 
   return {
     decide,
-    ...(recoverTransient ? { beginGame } : {}),
+    ...(recoverTransient ? { beginGame, resume } : {}),
     usage: () => ({ ...usage, maxRequests,
       ...(recoverTransient ? { maxRequestsPerGame, gameAttempts, unknownUsage,
         ...(lastError ? { lastError } : {}), ...(gameBlocked ? { gameBlocked } : {}),
-        ...(nativeDenied ? { nativeDenied } : {}) } : {}),
-      ...(stopped ? { stopped } : {}) }),
+        ...(nativeDenied ? { nativeDenied } : {}),
+        ...(retryAt > Date.now() ? { retryAt } : {}) } : {}),
+      ...(ended() ? { stopped: ended() } : {}) }),
   };
 }
 
@@ -330,9 +408,9 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
  * Private prompts travel on stdin, not argv, environment or logs. */
 export function invokeNativeSeat(command, body, signal, executable = join(homedir(), ".local", "bin", "heimgewebe-openai")) {
   if (!["seat-doctor", "seat-responses"].includes(command) || signal?.aborted)
-    return Promise.reject(unavailable());
+    return Promise.reject(refused("transportRefused"));
   const input = body === undefined ? "" : JSON.stringify(body);
-  if (Buffer.byteLength(input) > 131072) return Promise.reject(unavailable());
+  if (Buffer.byteLength(input) > 131072) return Promise.reject(refused("requestRefused"));
   return new Promise((resolve, reject) => {
     const child = spawn(executable, [command], { stdio: ["pipe", "pipe", "ignore"] });
     const chunks = [];
@@ -352,6 +430,8 @@ export function invokeNativeSeat(command, body, signal, executable = join(homedi
     });
     child.on("close", (code) => {
       signal?.removeEventListener("abort", stop);
+      // Without a process nothing was sent, whatever else happened meanwhile.
+      if (child.pid === undefined) return reject(refused("transportRefused"));
       if (signal?.aborted && command === "seat-responses") return reject(transient());
       if (failed || code !== 0 || signal?.aborted) return reject(unavailable());
       try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); }
@@ -365,7 +445,7 @@ export function invokeNativeSeat(command, body, signal, executable = join(homedi
  * manifest/transport verifier recheck each decision. Never use public advice
  * (which may fall back to a subscription). This is only a loopback pilot;
  * the independent real tabletop/Routing acceptance is still required. */
-export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, maxRequests, maxRequestsPerGame } = {}) {
+export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, maxRequests, maxRequestsPerGame, retryDelaysMs } = {}) {
   const doctor = await invoke("seat-doctor", undefined, AbortSignal.timeout(3000));
   if (
     doctor?.client_verified !== true ||
@@ -393,6 +473,8 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
     reasoningEffort: doctor.reasoning_effort,
     maxRequests: runLimit,
     maxRequestsPerGame: gameLimit,
+    retryDelaysMs,
+    admittedUntil: admitted.expires_at_unix * 1000,
     async reserve(scope, signal) {
       if (
         signal?.aborted ||
@@ -409,7 +491,7 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
         expiresAt,
         async request(body, requestSignal) {
           if (used || closed || requestSignal?.aborted || Date.now() >= expiresAt)
-            throw unavailable();
+            throw refused("admissionRefused");
           used = true;
           const data = JSON.parse(body.input);
           if (
@@ -418,16 +500,19 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
             Buffer.byteLength(body.input) !== scope.inputBytes ||
             data.game !== scope.game || data.seat !== scope.seat || data.prompt.id !== scope.prompt
           )
-            throw unavailable();
+            throw refused("requestRefused");
           const reply = await invoke("seat-responses", { admission_id: admitted.id, body }, requestSignal);
           if (reply?.error) {
             if (reply.error === "credit_balance_exhausted")
               throw new SeatError("credit_balance_exhausted", "Provider grant exhausted");
-            if (reply.error === "run_limit")
-              throw new SeatError("nativeRunLimit", "Native run attempt limit exhausted");
-            if (reply.error === "game_limit")
-              throw new SeatError("nativeGameLimit", "Native game attempt limit exhausted");
-            if (reply.error === "provider_transient") throw transient();
+            if (Object.hasOwn(REFUSALS, reply.error)) throw refused(REFUSALS[reply.error]);
+            if (reply.error === "model_unavailable")
+              throw new SeatError("modelUnavailable", "The account cannot use this model");
+            if (reply.error === "provider_transient")
+              throw transient({
+                ...(positiveInteger(reply.retry_after_ms) ? { retryAfterMs: reply.retry_after_ms } : {}),
+                ...(reply.retry === false ? { retry: false } : {}),
+              });
             throw unavailable();
           }
           return reply;
