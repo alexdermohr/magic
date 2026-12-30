@@ -174,7 +174,8 @@ public final class HarnessCostPlumbing {
         }
         return part instanceof CostTap || part instanceof CostUntap
                 || part instanceof CostTapType || part instanceof CostUntapType
-                || part instanceof CostPutCounter || part instanceof CostPayEnergy || part instanceof CostPayShards
+                || part instanceof CostPutCounter && part.convertAmount() != null
+                || part instanceof CostPayEnergy || part instanceof CostPayShards
                 || part instanceof CostChooseColor || part instanceof CostChooseCreatureType
                 || part instanceof CostReveal && !(part instanceof CostBeholdExile);
     }

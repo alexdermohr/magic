@@ -87,6 +87,7 @@ public final class ManaBrewInteractiveControllerTest {
         run("costIsFinalAfterAnIrrevocablePart", ManaBrewInteractiveControllerTest::costIsFinalAfterAnIrrevocablePart, failures);
         run("costIsFinalAfterDelve", ManaBrewInteractiveControllerTest::costIsFinalAfterDelve, failures);
         run("costIsFinalAfterImprovise", ManaBrewInteractiveControllerTest::costIsFinalAfterImprovise, failures);
+        run("costIsFinalAfterXCounters", ManaBrewInteractiveControllerTest::costIsFinalAfterXCounters, failures);
         run("cancelledCostUntapsConvokedCreatures", ManaBrewInteractiveControllerTest::cancelledCostUntapsConvokedCreatures, failures);
         run("mandatoryCostCannotBeCancelled", ManaBrewInteractiveControllerTest::mandatoryCostCannotBeCancelled, failures);
         run("glarbPlaysLandFromTopOfLibrary", ManaBrewInteractiveControllerTest::glarbPlaysLandFromTopOfLibrary, failures);
@@ -559,6 +560,24 @@ public final class ManaBrewInteractiveControllerTest {
         final List<JsonObject> choices = new ArrayList<>();
         payByTapping("Reverse Engineer", "Howling Mine", costAnswers(true, choices));
         assertEquals(1, choices.get(0).get("min").getAsInt(), "min of the discard after improvising");
+    }
+
+    private static void costIsFinalAfterXCounters() {
+        final Fixture f = new Fixture();
+        final Card altar = f.add("Bloodsoaked Altar", f.p, ZoneType.Battlefield);
+        final Card giant = f.add("Hill Giant", f.p, ZoneType.Battlefield);
+        f.add("Shock", f.p, ZoneType.Hand);
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = offered(f, altar, ApiType.Token);
+        sa.setPayCosts(new Cost("Blight<X> Discard<1/Card>", true));
+        sa.setSVar("X", "Number$2");
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(true, choices);
+
+        assertTrue(f.controller.playChosenSpellAbility(sa), "the cost was not paid");
+
+        assertEquals(2, giant.getCounters(CounterEnumType.M1M1), "counters");
+        assertEquals(1, choices.get(choices.size() - 1).get("min").getAsInt(), "min of the discard after X counters");
     }
 
     private static void cancelledCostUntapsConvokedCreatures() {
