@@ -2707,7 +2707,7 @@ function responsesReply(body, answer = { type: "act", actionId: "cast" }, change
         role: "assistant",
         content: [{
           type: "output_text",
-          text: JSON.stringify({ prompt: prompt.id, answer_json: JSON.stringify(answer) }),
+          text: JSON.stringify({ prompt: prompt.id, type: answer.type, answer_json: JSON.stringify(answer) }),
         }],
       },
     ],
@@ -2987,7 +2987,7 @@ function nativeFixture(t) {
       if (body.store !== false || body.tools.length || data.seat !== "player-0" || body.model !== "gpt-6-luna" || body.reasoning?.effort !== "none") process.exit(4);
       console.log(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant",
         content: [{ type: "output_text", text: JSON.stringify({ prompt: data.prompt.id,
-          answer_json: JSON.stringify({ type: "act", actionId: "cast" }) }) }] }],
+          type: "act", answer_json: JSON.stringify({ actionId: "cast" }) }) }] }],
         usage: { input_tokens: 120, output_tokens: 12, total_tokens: 132 } }));
     } else process.exit(3);
   `, { mode: 0o700 });
@@ -3061,6 +3061,74 @@ test("Native Responses: commentary ignored, one final answer required, multiple 
   assert.equal((await adapter.decide(responsesContext("game-31"))).answer.actionId, "cast");
   await assert.rejects(adapter.decide(responsesContext("game-32")), { code: "invalidModelReply" });
   assert.equal(adapter.usage().responses, 2);
+});
+
+test("Native Responses: the model learns why its answer was refused, nothing repairs it", async () => {
+  const replies = [
+    { type: "chooseCardsDecision", answer_json: '[{"chosenCardIds":["c1"]}]' },
+    { type: "chooseCardsDecision", answer_json: '{"chosenCardIds":["c9"]}' },
+    { type: "chooseCardsDecision", answer_json: '{"chosenCardIds":["c1"]}' },
+    { type: "act", answer_json: '{"type":"pass","actionId":"cast"}' },
+    { type: "act", answer_json: '{"actionId":"cast"}' },
+  ];
+  const seen = [];
+  const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
+    if (command === "seat-doctor") return approvedDoctor();
+    const { prompt, rejected, recent } = JSON.parse(body.input);
+    seen.push({ types: body.text.format.schema.properties.type.enum, rejected, recent });
+    const reply = responsesReply(body);
+    reply.output[1].content[0].text = JSON.stringify({ prompt: prompt.id, ...replies.shift() });
+    return reply;
+  } });
+  const context = responsesContext("game-60");
+  context.prompt.input = { type: "chooseCards", min: 1, max: 1, cards: [{ id: "c1" }, { id: "c2" }] };
+  context.prompt.answer = [{ type: "chooseCardsDecision", chosenCardIds: ["<1 to 1 card ids>"] }];
+  provider.beginGame(scope);
+  await assert.rejects(provider.decide(context), { code: "invalidModelReply" });
+  await assert.rejects(provider.decide(context), { code: "invalidModelReply" });
+  assert.deepEqual((await provider.decide(context)).answer, { type: "chooseCardsDecision", chosenCardIds: ["c1"] });
+  assert.deepEqual(seen[0], { types: ["chooseCardsDecision"], rejected: undefined, recent: undefined });
+  assert.deepEqual(seen[1].rejected, { type: "chooseCardsDecision", answer_json: '[{"chosenCardIds":["c1"]}]',
+    reason: "answer_json must hold exactly one JSON object, not a list" });
+  assert.match(seen[2].rejected.reason, /c9/);
+  await assert.rejects(provider.decide(responsesContext("game-61")), { code: "invalidModelReply" });
+  assert.equal((await provider.decide(responsesContext("game-61"))).answer.actionId, "cast");
+  assert.deepEqual(seen[3].types, ["act", "pass"]);
+  assert.equal(seen[3].rejected, undefined, "another prompt starts without the old refusal");
+  assert.match(seen[4].rejected.reason, /another type/);
+});
+
+test("Native Responses: own answers of this turn are shown again, bounded and never across turns or games", async () => {
+  const seen = [];
+  const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
+    if (command === "seat-doctor") return approvedDoctor(40, 30);
+    const { recent, prompt } = JSON.parse(body.input);
+    seen.push(recent);
+    return responsesReply(body, { type: "act", actionId: prompt.input.actions[0].id });
+  }, maxRequests: 40, maxRequestsPerGame: 30 });
+  const pay = (id, untap) => {
+    const context = responsesContext("game-" + id);
+    context.prompt.input = { type: "payManaCost", canConfirmFromPool: untap, actions: [untap
+      ? { id: "untap:f", type: "undoMana", cardId: "f" }
+      : { id: "tap:f:0", type: "activateAbility", cardId: "f", description: "{T}: Add {G}." }] };
+    context.prompt.names = { f: "Forest" };
+    return context;
+  };
+  provider.beginGame(scope);
+  for (let i = 0; i < 10; i++) await provider.decide(pay(70 + i, i % 2 === 1));
+  assert.equal(seen[0], undefined);
+  assert.deepEqual(seen[2], [
+    { prompt: "payManaCost", answer: { type: "act", actionId: "tap:f:0" }, action: "activateAbility: {T}: Add {G}.: Forest" },
+    { prompt: "payManaCost", answer: { type: "act", actionId: "untap:f" }, action: "undoMana: Forest" },
+  ]);
+  assert.equal(seen[9].length, 8);
+  const next = pay(80, false);
+  next.view.turn = 4;
+  await provider.decide(next);
+  assert.equal(seen[10], undefined);
+  provider.beginGame({ ...scope, game: "other" });
+  await provider.decide({ ...next, game: "other" });
+  assert.equal(seen[11], undefined);
 });
 
 test("Native Responses: reconnect aborts old request and a fresh opening runs, no double submit", async () => {

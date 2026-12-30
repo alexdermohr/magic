@@ -494,7 +494,8 @@ never via argv, environment, public advice or a subscription fallback. The nativ
 policy and pinned transport are rechecked for each call. The native route selects the
 current qualified model (GPT-6 Luna for this pilot, explicit reasoning effort none);
 no fallback or silent model change is permitted. OpenAI's model documentation says
-Free API tier does not support Luna; actual linked-account entitlement is not yet proven.
+Free API tier does not support Luna. The linked account can use it: one real isolated
+request succeeded on 30 December 2026, the next was refused by the cap of one.
 The historical free-credit balance is not evidence that the present account has no
 purchased credits, API payment method or auto recharge. The native doctor requires
 a current, factual run admission record; **no record is created from a mere free-quota
@@ -528,6 +529,12 @@ and game limits, and only one decision runs at a time:
 | The table replaced the prompt, for example a reconnect             | 8                                                                            |
 | Forge refused the submitted answer                                 | 2                                                                            |
 
+The model names the answer type in its own field, limited to the types in `prompt.answer`. If its
+answer is refused locally, the next attempt carries `rejected` with that answer and the reason; the
+adapter never repairs an answer. `recent` carries up to eight of this seat's own answers of the
+current turn, so that the model can see a loop such as tapping and untapping the same land. Both
+fields need the matching native helper, otherwise it refuses the request before sending it.
+
 `status.modelUsage` exposes attempts, measured tokens, `unknownUsage`, `lastError`, `retryAt`,
 `gameBlocked`, `stopped` and `nativeDenied`. An attempt without valid usage counts once in
 `unknownUsage`. The only exception is a refusal code which the native helper creates before it
@@ -554,10 +561,11 @@ hold up the next game. The same applies once the admission has expired.
 
 The CLI continues to reject `--player api` and non-loopback Responses players.
 Tests use a real subprocess with an isolated fake native executable, the actual
-seat-answer path, and the real CLI bootstrap. No real inference or production game
-has been performed; neither the external grant cutoff nor a live API game is proved.
-The next acceptance is one bounded synthetic decision through the admitted native
-route, followed by an isolated unranked real Forge game before production activation.
+seat-answer path, and the real CLI bootstrap. Two real isolated Forge games on
+30 December 2026 did not finish: Ada released the seat after three malformed answers
+to one prompt. The answer type, `rejected` and `recent` above address that cause. A
+complete isolated unranked real Forge game is still required before production
+activation. The external grant cutoff is not proved.
 
 ### Public table conversation
 
