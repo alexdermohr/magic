@@ -235,9 +235,9 @@ def run():
                 assert status == 401 and "Set-Cookie" not in headers
                 status, headers, _ = request(sock, "/auth/manabrew-access", {"Authorization": "Basic " + base64.b64encode(b"player:invalid-test-value").decode()})
                 assert status == 401 and "Set-Cookie" not in headers
-                assert "WWW-Authenticate" in headers
+                assert "Www-Authenticate" in headers
                 status, headers, _ = request(sock, "/auth/manabrew-access", {"X-Manabrew-Login": "form", "Authorization": "Basic " + base64.b64encode(b"player:invalid-test-value").decode()})
-                assert status == 401 and "Set-Cookie" not in headers and "WWW-Authenticate" not in headers
+                assert status == 401 and "Set-Cookie" not in headers and "Www-Authenticate" not in headers
                 authorization = "Basic " + base64.b64encode(("player:" + fixture_password).encode()).decode()
                 status, headers, _ = request(sock, "/auth/manabrew-access", {"Authorization": authorization})
                 assert status == 303 and headers.get("Location") == "/offline-setup.html", (status, list(headers), headers.get("Location"))
