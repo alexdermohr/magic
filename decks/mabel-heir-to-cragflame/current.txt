@@ -23,9 +23,9 @@
 1 Irregular Cohort
 1 Roaming Throne
 1 Metallic Mimic
-1 Valley Flamecaller
+1 Shared Animosity
 1 Puresteel Paladin
-1 Sram, Senior Edificer
+1 Open the Armory
 1 Esper Sentinel
 1 Welcoming Vampire
 1 Professional Face-Breaker
@@ -37,10 +37,10 @@
 1 Swiftfoot Boots
 1 Skullclamp
 1 Sunforger
-1 Kellan, the Fae-Blooded // Birthright Boon
+1 Steelshaper's Gift
 1 Might of the Meek
 1 Mabel's Mettle
-1 Shelter
+1 Sigarda's Aid
 1 Blacksmith's Skill
 1 Sol Ring
 1 Arcane Signet
@@ -51,7 +51,7 @@
 1 Tocasia's Welcome
 1 Trouble in Pairs
 1 Three Blind Mice
-1 Dawn of a New Age
+1 Dewdrop Cure
 1 Swords to Plowshares
 1 Path to Exile
 1 Wear // Tear
