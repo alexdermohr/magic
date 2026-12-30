@@ -19,7 +19,9 @@ The relay also requires the exact public WebSocket Origin. The existing service 
 Each start of the installed app while the cookie is valid renews it for 30 days.
 Users with a complete offline cache can still play offline after it expires.
 An installed app has its own cookies and no address bar, so the installer page
-shows the login itself when the manifest answers 401. For that, exactly three
+shows the login itself when the gate refuses the manifest. The gate marks its own
+401 with `X-Manabrew-Site-Access: required`, so neither an account error nor an
+outage asks for this password; deliver the gateway before the web release. For that, exactly three
 files of this public repository are served without a cookie, and never as a
 page navigation: `/offline-setup.html`, `/offline-sw.js` and
 `/deck-storage-codec.js`. An app that was installed before this login existed

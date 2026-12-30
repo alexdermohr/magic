@@ -411,11 +411,19 @@ import * as deckCodec from "/deck-storage-codec.js";
     $("detail").textContent = detail;
   }
 
+  // Only the site's own gate sends this header, so an account error or an outage asks for no password.
+  function noteSiteAccess(response) {
+    if (response.status !== 401 || response.headers.get("X-Manabrew-Site-Access") !== "required") return;
+    loginNeeded = true;
+    $("site-login").hidden = false;
+  }
+
   async function loadManifest() {
+    loginNeeded = false;
+    $("site-login").hidden = true;
     try {
       const fresh = await fetch("/offline-assets.json?__offline_fetch=" + Date.now(), { cache: "no-store" });
-      loginNeeded = fresh.status === 401;
-      $("site-login").hidden = !loginNeeded;
+      noteSiteAccess(fresh);
       if (!fresh.ok) throw new Error("Manifest HTTP " + fresh.status);
       return await fresh.json();
     } catch {
@@ -447,6 +455,7 @@ import * as deckCodec from "/deck-storage-codec.js";
 
   async function fetchIntoCache(cache, file, url) {
     const response = await fetch(url, { cache: "no-store" });
+    noteSiteAccess(response);
     if (!response.ok || response.type === "opaque") {
       throw new Error(file.url + ": HTTP " + response.status);
     }
@@ -455,6 +464,7 @@ import * as deckCodec from "/deck-storage-codec.js";
     } catch (error) {
       if (!(error instanceof TypeError) || !/body|disturb|lock|stream/i.test(error.message)) throw error;
       const retry = await fetch(url, { cache: "no-store" });
+      noteSiteAccess(retry);
       if (!retry.ok || retry.type === "opaque") throw new Error(file.url + ": HTTP " + retry.status);
       const blob = await retry.blob();
       if (blob.size !== file.bytes) throw new Error("Heruntergeladene Dateigröße falsch: " + file.url);
@@ -766,7 +776,7 @@ import * as deckCodec from "/deck-storage-codec.js";
       const upgradeAvailable = !!installedVersion && installedVersion !== manifest.version;
       currentReady = ready;
       $("progress").value = ready ? 100 : Math.round((100 * prepared.bytes) / total);
-      $("prepare").disabled = false;
+      $("prepare").disabled = loginNeeded;
       $("prepare").textContent = ready ? "Offline-Daten erneut prüfen" : upgradeAvailable ? "Update jetzt installieren" : "Offline-Daten herunterladen";
       if (ready) {
         const activateReady = async () => {
@@ -816,7 +826,7 @@ import * as deckCodec from "/deck-storage-codec.js";
         $("prepare").disabled = true;
         $("play").classList.add("disabled");
         report("Lokales Forge auf diesem Browser noch nicht möglich", "Der Browser meldet keine Cross-Origin-Isolation/SharedArrayBuffer. Ein Download allein würde keine spielbare Offline-App ergeben.");
-      } else if (!ready && !forceVerification && automaticSetup &&
+      } else if (!ready && !forceVerification && automaticSetup && !loginNeeded &&
                  (desktopLauncher || navigator.onLine)) {
         await prepare(upgradeAvailable);
       }
@@ -834,7 +844,7 @@ import * as deckCodec from "/deck-storage-codec.js";
   }
 
   async function prepare(keepPlayable = false, resumeNewGame = false) {
-    if (!manifest || busy) return;
+    if (!manifest || busy || loginNeeded) return;
     busy = true;
     $("prepare").disabled = true;
     if (!keepPlayable) $("play").classList.add("disabled");
@@ -955,7 +965,7 @@ import * as deckCodec from "/deck-storage-codec.js";
       if (keepPlayable) $("play").classList.remove("disabled");
     } finally {
       busy = false;
-      $("prepare").disabled = false;
+      $("prepare").disabled = loginNeeded;
       retryAfterReconnect();
     }
   }

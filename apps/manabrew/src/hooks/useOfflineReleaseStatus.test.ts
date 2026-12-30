@@ -46,12 +46,21 @@ describe("offline release status", () => {
   });
   it("only accepts a valid network release ID and fails open offline", async () => {
     const signal = new AbortController().signal;
-    expect(await readAvailableOfflineRelease(signal)).toBe(newRelease);
+    const unknown = {available:null,siteLoginExpired:false};
+    expect(await readAvailableOfflineRelease(signal)).toEqual({available:newRelease,siteLoginExpired:false});
     expect(fetchMock).toHaveBeenCalledWith("/offline-version.json?__offline_fetch=1", {cache:"no-store",signal});
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({version:"private data"})));
-    expect(await readAvailableOfflineRelease(signal)).toBeNull();
+    expect(await readAvailableOfflineRelease(signal)).toEqual(unknown);
     fetchMock.mockRejectedValueOnce(new Error("offline"));
-    expect(await readAvailableOfflineRelease(signal)).toBeNull();
+    expect(await readAvailableOfflineRelease(signal)).toEqual(unknown);
+  });
+  it("only calls the site login expired for the gate's own 401", async () => {
+    const signal = new AbortController().signal;
+    const gate = {"X-Manabrew-Site-Access":"required"};
+    for (const [status, headers, siteLoginExpired] of [[401,{},false],[503,gate,false],[401,gate,true]] as const) {
+      fetchMock.mockResolvedValueOnce(new Response(null, {status,headers}));
+      expect(await readAvailableOfflineRelease(signal)).toEqual({available:null,siteLoginExpired});
+    }
   });
   it("rechecks on foreground without changing caches or navigating", async () => {
     const element = document.createElement("div");
@@ -63,14 +72,20 @@ describe("offline release status", () => {
     }
     try {
       await act(async () => root.render(createElement(Test)));
-      expect(JSON.parse(element.textContent!)).toEqual({installed:oldRelease,available:newRelease});
+      expect(JSON.parse(element.textContent!)).toEqual({installed:oldRelease,available:newRelease,siteLoginExpired:false});
       const next = "3".repeat(20);
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({version:next})));
       const previousUrl = location.href;
       await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-      expect(JSON.parse(element.textContent!)).toEqual({installed:oldRelease,available:next});
+      expect(JSON.parse(element.textContent!)).toEqual({installed:oldRelease,available:next,siteLoginExpired:false});
+      fetchMock.mockResolvedValueOnce(new Response(null, {status:401,headers:{"X-Manabrew-Site-Access":"required"}}));
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      expect(JSON.parse(element.textContent!)).toEqual({installed:oldRelease,available:null,siteLoginExpired:true});
+      fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+      await act(async () => window.dispatchEvent(new Event("online")));
+      expect(JSON.parse(element.textContent!)).toEqual({installed:oldRelease,available:null,siteLoginExpired:false});
       expect(location.href).toBe(previousUrl);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
     } finally {
       await act(async () => root.unmount());
       element.remove();
