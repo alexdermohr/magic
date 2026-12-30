@@ -538,7 +538,8 @@ without the explicit nonpaying Personal no-fallback route and exact native-quali
 Each decision calls the native `seat-responses` command with the body on stdin,
 never via argv, environment, public advice or a subscription fallback. The native
 policy and pinned transport are rechecked for each call. The native route selects the
-current qualified model (GPT-6 Luna for this pilot, explicit reasoning effort none);
+current qualified model (GPT-6 Luna for this pilot, reasoning effort low for decisions and none
+for conversation; an older helper without contract 3 keeps effort none);
 no fallback or silent model change is permitted. OpenAI's model documentation says
 Free API tier does not support Luna. The linked account can use it: one real isolated
 request succeeded on 30 December 2026, the next was refused by the cap of one.

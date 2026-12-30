@@ -3502,6 +3502,24 @@ test("Native public chat: the table goes only to a helper which knows it", async
   }
 });
 
+test("Native Responses: a helper which knows contract 3 lets Ada reason a little, an older one does not", async () => {
+  for (const [contracts, effort, hash] of [
+    [[1, 2, 3], "low", "d37bfdfbdeaa1be0b5edb923dbbb9dcb5864186b00bb4cd6a3479baa091c5956"],
+    [undefined, "none", "05ce8a0d94323cb6eb97f2ec4de05565a838982540d5f46b773554ab2b57e74b"],
+  ]) {
+    const doctor = { ...approvedDoctor(20, 20), ...(contracts ? { seat_contracts: contracts } : {}) };
+    let sent;
+    const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
+      if (command === "seat-doctor") return doctor;
+      sent = body;
+      return responsesReply(body);
+    } });
+    await provider.decide(responsesContext("effort-game"));
+    assert.deepEqual(sent.reasoning, { effort });
+    assert.equal(createHash("sha256").update(sent.instructions).digest("hex"), hash);
+  }
+});
+
 test("Native public chat: quota refusal, unknown usage and no retry", async () => {
   const doctor = approvedDoctor(20, 20);
   doctor.admission.standing = true;

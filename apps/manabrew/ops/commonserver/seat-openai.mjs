@@ -33,8 +33,13 @@ const INSTRUCTIONS = [
   "Do not include commentary.",
 ].join(" ");
 
-// The native helper accepts only the instructions and fields of a contract it knows.
-const SEAT_CONTRACT = 2;
+const COUNTERATTACK = "think of the attack that comes back at you: on their own turns opponents untap everything and can attack you, while your attackers are still tapped, except with vigilance. Add up what all their creatures could deal, tapped ones too. If that reaches your life total, keep enough blockers back, unless your attack wins now.";
+
+// The native helper accepts only the instructions, fields and effort of a contract it knows.
+const CONTRACTS = {
+  2: { instructions: INSTRUCTIONS, effort: "none" },
+  3: { instructions: INSTRUCTIONS.replace("think of the attack that comes back at you.", COUNTERATTACK), effort: "low" },
+};
 // An older helper keeps the conversation without the table.
 const CHAT_CONTRACTS = [2, 1];
 const CHAT_MAX_ATTEMPTS = 24;
@@ -220,7 +225,7 @@ function withoutFutile({ id: current, input }, futile) {
 // lets this seat know. Accept that narrow boundary, never a raw Forge snapshot,
 // journal or room conversation, and fail closed on a board carrying hand or
 // library contents.
-function requestBody(context, model, reasoningEffort, { recent = [], rejected, futile } = {}) {
+function requestBody(context, model, reasoningEffort, { recent = [], rejected, futile, instructions } = {}) {
   const { game, seat, revision, cards, view, hand, known, prompt, log } = context ?? {};
   if (
     typeof game !== "string" ||
@@ -259,7 +264,7 @@ function requestBody(context, model, reasoningEffort, { recent = [], rejected, f
     body: {
       model,
       ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
-      instructions: INSTRUCTIONS,
+      instructions,
       input,
       store: false,
       max_output_tokens: MAX_OUTPUT_TOKENS,
@@ -389,12 +394,13 @@ export function createResponsesDecider({
   retryDelaysMs = PROVIDER_RETRY_DELAYS_MS,
   admittedUntil = Infinity,
   chatRequest,
+  contract = 3,
 } = {}) {
   if (typeof reserve !== "function") throw unavailable();
   if (typeof model !== "string" || !model || model.trim() !== model)
     throw new SeatError("invalidModel", "An explicitly qualified Responses model is required");
-  if (reasoningEffort !== undefined && reasoningEffort !== "none")
-    throw new SeatError("invalidModel", "Only the qualified no-reasoning pilot is supported");
+  if (reasoningEffort !== undefined && reasoningEffort !== CONTRACTS[contract].effort)
+    throw new SeatError("invalidModel", "Only the qualified reasoning effort is supported");
   if (!positiveInteger(maxRequests) || maxRequests > 1000)
     throw new SeatError("invalidModelLimit", "maxRequests must be between 1 and 1000");
   if (!positiveInteger(maxRequestsPerGame) || maxRequestsPerGame > maxRequests)
@@ -475,6 +481,7 @@ export function createResponsesDecider({
     try {
       request = requestBody(context, model, reasoningEffort, {
         recent: turn.recent,
+        instructions: CONTRACTS[contract].instructions,
         rejected: prompted.get(context?.prompt?.id)?.rejected,
         futile: turn.tried.get(state),
       });
@@ -694,9 +701,10 @@ export function invokeNativeSeat(command, body, signal, executable = join(homedi
  * the independent real tabletop/Routing acceptance is still required. */
 export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, maxRequests, maxRequestsPerGame, retryDelaysMs } = {}) {
   const doctor = await invoke("seat-doctor", undefined, AbortSignal.timeout(3000));
+  const contract = [3, 2].find((known) => doctor?.seat_contracts?.includes(known) ?? doctor?.seat_contract === known);
   if (
     doctor?.client_verified !== true ||
-    doctor.seat_contract !== SEAT_CONTRACT ||
+    !contract ||
     doctor.billing_probe !== false ||
     doctor.route !== "nonpaying_personal_no_fallback" ||
     doctor.cost_basis !== "current_nonpaying_personal_prerequisite" ||
@@ -721,7 +729,8 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
   return createResponsesDecider({
     recoverTransient: true,
     model: doctor.model,
-    reasoningEffort: doctor.reasoning_effort,
+    contract,
+    reasoningEffort: CONTRACTS[contract].effort,
     maxRequests: runLimit,
     maxRequestsPerGame: gameLimit,
     retryDelaysMs,
@@ -757,7 +766,7 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
           const data = JSON.parse(body.input);
           if (
             body.model !== scope.model ||
-            body.reasoning?.effort !== doctor.reasoning_effort ||
+            body.reasoning?.effort !== CONTRACTS[contract].effort ||
             Buffer.byteLength(body.input) !== scope.inputBytes ||
             data.game !== scope.game || data.seat !== scope.seat || data.prompt.id !== scope.prompt
           )
