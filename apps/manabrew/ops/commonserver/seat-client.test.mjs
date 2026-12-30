@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -1530,7 +1531,10 @@ test("context reads only the requested game and seat and keeps hidden cards out 
   assert.equal(result.hand[0].name, "Own card");
   assert.equal(result.view.players[1].handCount, 1);
   assert.doesNotMatch(JSON.stringify(result.view), /Own card|Other hand|Hidden card/);
-  assert.doesNotMatch(JSON.stringify(result), /Other hand|Hidden card/);
+  assert.doesNotMatch(JSON.stringify(result), /Hidden card/);
+  assert.deepEqual(result.known, [
+    { zone: "hand", id: "Other hand", name: "Other hand", ownerId: "player-1" },
+  ]);
   assert.equal((await wake).prompt, "game-11");
 });
 
@@ -1750,6 +1754,7 @@ test("a public spell does not name the concealed card it targets", () => {
       id: "hidden",
       controllerId: "player-0",
       name: "Murder",
+      sourceId: "hidden-card",
       text: "Destroy target creature.",
       targets: [{ kind: "card", id: facedown.id, intent: "hostile" }],
     },
@@ -1757,6 +1762,7 @@ test("a public spell does not name the concealed card it targets", () => {
       id: "open",
       controllerId: "player-0",
       name: "Murder",
+      sourceId: "open-card",
       text: open.text,
       targets: open.targets,
     },
@@ -2444,16 +2450,16 @@ test("Room chat, private context and stalled speech cannot cross or delay the se
       return "Hallo!";
     },
   });
-  const zone = (id, name) => ({
+  const zone = (id, name, visibility = "visible") => ({
     zone: "hand",
     ownerId: id,
     count: 1,
-    cards: [{ id, identity: { name }, visibility: "visible" }],
+    cards: [{ id, identity: { name }, visibility }],
   });
   engine({
     kind: "state",
     forPlayer: "player-0",
-    state: { gameView: { ...VIEW, zones: [zone("player-0", "OWN"), zone("player-1", "OTHER")] } },
+    state: { gameView: { ...VIEW, zones: [zone("player-0", "OWN"), zone("player-1", "OTHER", "hidden")] } },
   });
   const line = {
     type: "ChatMessage",
@@ -2766,6 +2772,7 @@ function responsesReply(body, answer = { type: "act", actionId: "cast" }, change
 function responsesContext(id = "game-1") {
   return {
     ...scope,
+    cards: [{ name: "OWN", types: "Creature" }],
     hand: [{ id: "own", name: "OWN" }],
     view: {
       turn: 3,
@@ -2801,14 +2808,14 @@ test("Responses adapter: native admission receives scope not private cards, send
     },
   });
   const { seat, wire, prompt, engine, accept } = api({ decide: adapter.decide });
-  const zone = (id, name) => ({
+  const zone = (id, name, visibility = "visible") => ({
     zone: "hand", ownerId: id, count: 1,
-    cards: [{ id, identity: { name }, visibility: "visible" }],
+    cards: [{ id, identity: { name }, visibility }],
   });
   engine({
     kind: "state",
     forPlayer: "player-0",
-    state: { gameView: { ...VIEW, zones: [zone("player-0", "OWN"), zone("player-1", "OTHER")] } },
+    state: { gameView: { ...VIEW, zones: [zone("player-0", "OWN"), zone("player-1", "OTHER", "hidden")] } },
   });
   prompt(20, play);
   await tick();
@@ -3021,7 +3028,7 @@ function nativeFixture(t) {
     if (process.argv.length !== 3) process.exit(2);
     const input = readFileSync(0, "utf8");
     if (command === "seat-doctor" && input === "") {
-      console.log(JSON.stringify({ client_verified: true, billing_probe: false,
+      console.log(JSON.stringify({ client_verified: true, seat_contract: 2, billing_probe: false,
         route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
         reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
         admission: { id: "a".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
@@ -3084,7 +3091,7 @@ test("Native Responses: real CLI starts only a separate isolated Ada seat via ca
 });
 
 function approvedDoctor(maxRequests = 8, maxPerGame = maxRequests) {
-  return { client_verified: true, billing_probe: false,
+  return { client_verified: true, seat_contract: 2, billing_probe: false,
     route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
     reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
     admission: { id: "b".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
@@ -3486,7 +3493,7 @@ test("Native Responses: actual child losing the terminal response counts unknown
     import { readFileSync } from "node:fs";
     const command = process.argv[2]; readFileSync(0, "utf8");
     if (command === "seat-doctor")
-      console.log(JSON.stringify({ client_verified: true, billing_probe: false,
+      console.log(JSON.stringify({ client_verified: true, seat_contract: 2, billing_probe: false,
         route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
         reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
         admission: { id: "c".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
@@ -3776,19 +3783,36 @@ test("Native Responses: an admission that runs out is visible before the next ga
   assert.equal(provider.usage().attempts, 0);
 });
 
-test("Native Responses: a large public board is shortened, an unavoidable one names its reason", async () => {
-  const card = (i, zone) => ({ id: `${zone}-${i}`, name: `Card ${i}`, types: "Legendary Creature - Merfolk Wizard Soldier", cost: "{2}{G}{U}", pt: "4/4", counters: { time: 1 } });
-  const cards = (zone, n) => Array.from({ length: n }, (_, i) => card(i, zone));
+test("Native Responses: a large public board loses rules text in a fixed order and says so", async () => {
   const context = responsesContext("game-95");
-  context.view.players[1].graveyard = cards("graveyard", 500);
-  context.view.players[1].battlefield = cards("battlefield", 3);
-  let sent;
-  const { provider } = await pilot([(body) => { sent = JSON.parse(body.input); return responsesReply(body); }]);
-  await provider.decide(context);
-  assert.deepEqual(sent.view.players[1].graveyard[7], { id: "graveyard-7", name: "Card 7", counters: { time: 1 } });
-  assert.equal(sent.view.players[1].graveyard.length, 500);
-  assert.deepEqual(sent.view.players[1].battlefield, context.view.players[1].battlefield);
-  assert.deepEqual([sent.hand, sent.prompt], [context.hand, context.prompt]);
+  const [me, other] = context.view.players;
+  const line = "A long rules text. ".repeat(8);
+  const pile = (zone, n) => Array.from({ length: n }, (_, i) => ({ id: `${zone}-${i}`, name: `${zone} ${i}`, pt: "4/4", tapped: true }));
+  Object.assign(me, { battlefield: pile("mine", 3), graveyard: pile("own grave", 40) });
+  Object.assign(other, { battlefield: pile("theirs", 60), graveyard: pile("their grave", 200) });
+  const faces = [me.battlefield, me.graveyard, other.battlefield, other.graveyard].flat();
+  context.cards.push(...faces.map(({ name }) => ({ name, types: "Creature", keywords: ["Reach"], text: line })));
+  context.log = [{ turn: 3, step: "main1", text: "x".repeat(300) }];
+  const shown = async (change = () => {}) => {
+    let sent;
+    const { provider } = await pilot([(body) => { sent = JSON.parse(body.input); return responsesReply(body); }]);
+    const larger = structuredClone(context);
+    change(larger);
+    await provider.decide(larger);
+    assert.deepEqual([sent.hand, sent.prompt, sent.view], [larger.hand, larger.prompt, larger.view]);
+    assert.deepEqual(sent.cards.map(({ name, keywords }) => [name, keywords]), larger.cards.map(({ name, keywords }) => [name, keywords]));
+    const without = new Set(sent.cards.filter(({ textOmitted }) => textOmitted).map(({ name }) => name.replace(/ \d+$/, "")));
+    assert.ok(sent.cards.every(({ name, text, textOmitted }) => name === "OWN" || Boolean(text) !== Boolean(textOmitted)));
+    return { log: sent.log, omitted: sent.omitted, without: [...without].sort() };
+  };
+  assert.deepEqual(await shown(), { log: undefined, omitted: ["log"], without: ["their grave"] });
+  const longer = (more) => (larger) => {
+    larger.cards.push({ name: "mine 0", face: "mine 0 #2", types: "Creature", text: "y".repeat(more) });
+    larger.hand.push({ id: "extra", name: "mine 0", face: "mine 0 #2" });
+  };
+  assert.deepEqual((await shown(longer(6_000))).without, ["own grave", "their grave"]);
+  assert.deepEqual((await shown(longer(14_000))).without, ["own grave", "their grave", "theirs"]);
+  assert.deepEqual(await shown((larger) => { larger.cards = larger.cards.slice(0, 9); }), { log: context.log, omitted: undefined, without: [] });
 
   const table = await pilot([]);
   table.prompt(96, { type: "chooseAction", actions: [{ ...CAST, label: "x".repeat(70 * 1024) }] });
@@ -3800,6 +3824,251 @@ test("Native Responses: a large public board is shortened, an unavoidable one na
   const answer = table.seat.answer({ prompt: "game-96", output: { type: "pass" }, waitMs: 0 });
   table.accept(4);
   assert.equal((await answer).answer.outcome, "accepted");
+});
+
+const MAMMOTH = {
+  id: "mammoth", identity: { name: "Thorn Mammoth" }, types: ["Creature"], subtypes: ["Elephant"], manaCost: "{5}{G}{G}", color: "G",
+  power: "6", toughness: "6", basePower: 6, baseToughness: 6, keywords: ["Trample"], summoningSick: true,
+  text: "Trample\nWhenever Thorn Mammoth or another creature you control enters, Thorn Mammoth fights up to one target creature you don't control.",
+};
+const GARGAROTH = {
+  id: "gargaroth", identity: { name: "Elder Gargaroth" }, types: ["Creature"], subtypes: ["Beast"], manaCost: "{3}{G}{G}", color: "G",
+  power: "6", toughness: "6", basePower: 6, baseToughness: 6, keywords: ["Vigilance", "Reach", "Trample"],
+  text: "Vigilance, reach, trample\nWhenever Elder Gargaroth attacks or blocks, choose one.",
+};
+const MABEL = {
+  id: "mabel", identity: { name: "Mabel, Heir to Cragflame" }, supertypes: ["Legendary"], types: ["Creature"], subtypes: ["Mouse"], manaCost: "{1}{R}{W}", color: "RW",
+  power: "4", toughness: "3", basePower: 3, baseToughness: 3, keywords: ["Trample"], grantedKeywords: ["Trample"], attachmentIds: ["cragflame"],
+  text: "Other Mice creatures you control get +1/+1.",
+};
+const CRAGFLAME = {
+  id: "cragflame", identity: { name: "Cragflame", isToken: true }, types: ["Artifact"], subtypes: ["Equipment"], attachedTo: "mabel",
+  keywords: ["Equip:2"], keywordLabels: { "Equip:2": "Equip {2}" }, text: "Equipped creature gets +1/+1 and has trample.",
+};
+const inZone = (zone, ownerId, ...cards) => ({
+  zone, ownerId, count: cards.length,
+  cards: cards.map((card) => ({ visibility: "visible", zone, ownerId, controllerId: ownerId, ...card })),
+});
+
+// What Ada's model and Dot's tool each get for one decision on this board.
+async function decisionViews(zones, input, other = {}) {
+  let sent;
+  const ada = await pilot([(body) => { sent = body; return responsesReply(body, { type: "pass" }); }]);
+  ada.engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, zones, ...other } } });
+  ada.prompt(200, input);
+  await eventually(() => sent);
+  const dot = contextTable();
+  dot.view([], { zones, ...other });
+  dot.prompt(200, input);
+  return { ada: JSON.parse(sent.input), body: sent, dot: dot.seat.snapshot(false) };
+}
+const faceOf = ({ cards }, name) => cards.find((card) => (card.face ?? card.name) === name);
+
+test("decision view: a summoning sick Thorn Mammoth shows up as a possible blocker before Mabel attacks", async () => {
+  const input = {
+    type: "chooseAttackers",
+    attackers: [{ attackerId: "mabel", validTargetIds: ["player-2"], mustAttack: false }],
+    attackTargets: [{ id: "player-2", kind: "player", label: "Alex" }],
+  };
+  const bear = { id: "bear", identity: { name: "Bear" }, types: ["Creature"], power: "2", toughness: "2", tapped: true };
+  const zones = [inZone("battlefield", "player-0", MABEL, CRAGFLAME), inZone("battlefield", "player-2", MAMMOTH, bear)];
+  const { ada, body, dot } = await decisionViews(zones, input);
+  for (const shown of [ada, dot]) {
+    assert.deepEqual(shown.prompt.input.attackTargets, [
+      { ...input.attackTargets[0], untappedCreatures: [{ id: "mammoth", name: "Thorn Mammoth", pt: "6/6", keywords: ["Trample"] }] },
+    ]);
+    assert.deepEqual(shown.prompt.input.attackers, input.attackers);
+    const [me, , alex] = shown.view.players;
+    assert.deepEqual(alex.battlefield[0], {
+      id: "mammoth", name: "Thorn Mammoth", pt: "6/6",
+      summoningSick: "no attack or {T} ability yet, blocking is not affected",
+    });
+    assert.deepEqual(me.battlefield, [
+      { id: "mabel", name: "Mabel, Heir to Cragflame", pt: "4/3", basePt: "3/3", attachmentIds: ["cragflame"], grantedKeywords: ["Trample"] },
+      { id: "cragflame", name: "Cragflame", attachedTo: "mabel", token: true },
+    ]);
+    assert.deepEqual(faceOf(shown, "Mabel, Heir to Cragflame").keywords, []);
+    assert.deepEqual(faceOf(shown, "Cragflame").keywords, ["Equip {2}"]);
+    assert.equal(faceOf(shown, "Thorn Mammoth").text, MAMMOTH.text);
+  }
+  // The native helper accepts only this text; its own test pins the same value.
+  assert.equal(createHash("sha256").update(body.instructions).digest("hex"), "05ce8a0d94323cb6eb97f2ec4de05565a838982540d5f46b773554ab2b57e74b");
+});
+
+test("decision view: both sides of the table read the same rules text and keywords of Elder Gargaroth", async () => {
+  const input = { type: "chooseAction", actions: [CAST] };
+  for (const owner of ["player-0", "player-2"]) {
+    const { ada, dot } = await decisionViews([inZone("battlefield", owner, GARGAROTH)], input);
+    for (const shown of [ada, dot])
+      assert.deepEqual(faceOf(shown, "Elder Gargaroth"), {
+        name: "Elder Gargaroth", cost: "{3}{G}{G}", types: "Creature - Beast",
+        keywords: ["Vigilance", "Reach", "Trample"], text: GARGAROTH.text,
+      });
+  }
+});
+
+test("decision view: a spell without a useful effect stays on offer, the facts against it are visible", async () => {
+  const ripples = { id: "ripples", identity: { name: "Ripples of Potential" }, types: ["Instant"], manaCost: "{1}{U}", color: "U", text: "Proliferate, then choose any number of permanents you control." };
+  const tidebinder = { id: "tidebinder", identity: { name: "Tishana's Tidebinder" }, types: ["Creature"], manaCost: "{2}{U}", color: "U", power: "3", toughness: "2", keywords: ["Flash"], text: "Flash\nWhen Tishana's Tidebinder enters, counter up to one target activated or triggered ability." };
+  const actions = ["ripples", "tidebinder"].map((cardId) => ({ ...CAST, id: `cast-${cardId}`, cardId }));
+  const counters = { P1P1: 2 };
+  for (const marked of [false, true]) {
+    const zones = [inZone("hand", "player-0", ripples, tidebinder), inZone("battlefield", "player-0", { ...GARGAROTH, ...(marked ? { counters } : {}) })];
+    const { ada, body, dot } = await decisionViews(zones, { type: "chooseAction", actions });
+    for (const shown of [ada, dot]) {
+      assert.deepEqual(shown.view.stack, []);
+      assert.deepEqual(shown.view.players[0].battlefield[0].counters, marked ? counters : undefined);
+      assert.deepEqual(shown.prompt.input.actions, actions);
+      assert.match(faceOf(shown, "Ripples of Potential").text, /^Proliferate/);
+      assert.match(faceOf(shown, "Tishana's Tidebinder").text, /counter up to one target/);
+    }
+    const [act] = body.text.format.schema.properties.answer.anyOf;
+    assert.deepEqual(act.properties.actionId.enum, ["cast-ripples", "cast-tidebinder"]);
+  }
+});
+
+test("decision view: copies, transformed and changed cards of one name keep apart, equal ones share an entry", () => {
+  const { seat, view } = contextTable();
+  const token = (id, more = {}) => ({ id, identity: { name: "Mouse", isToken: true }, types: ["Creature"], power: "1", toughness: "1", ...more });
+  const flying = { keywords: ["Flying"] };
+  const cards = [token("t1"), token("t2"), token("t3", { tapped: true }), token("t4", { ...flying, isCopy: true }), token("t5", { grantedKeywords: ["Flying"], ...flying })];
+  view([], { zones: [inZone("battlefield", "player-2", ...cards)] });
+  const board = () => seat.snapshot(false).view.players[2].battlefield;
+  const mouse = { name: "Mouse", pt: "1/1" };
+  assert.deepEqual(board(), [
+    { ids: ["t1", "t2"], ...mouse, token: true },
+    { id: "t3", ...mouse, tapped: true, token: true },
+    { id: "t4", name: "Mouse", face: "Mouse #2", pt: "1/1", isCopy: true, token: true },
+    { id: "t5", ...mouse, grantedKeywords: ["Flying"], token: true },
+  ]);
+  const { cards: faces } = seat.snapshot(false);
+  assert.deepEqual(faces, [
+    { name: "Mouse", types: "Creature", keywords: [] },
+    { name: "Mouse", face: "Mouse #2", types: "Creature", keywords: ["Flying"] },
+  ]);
+  view([], { zones: [inZone("battlefield", "player-2", cards[3], { ...MABEL, isTransformed: true })] });
+  assert.equal(board()[0].face, "Mouse #2", "a label never changes its meaning within a game");
+  assert.equal(board()[1].isTransformed, true);
+});
+
+test("decision view: the creatures before an attack keep their face, and a mutated pile counts once", () => {
+  const { seat, view, prompt } = contextTable();
+  const mouse = (id, more = {}) => ({ id, identity: { name: "Mouse" }, types: ["Creature"], power: "1", toughness: "1", ...more });
+  const still = { grantedKeywords: ["CARDNAME can't block.", "ETBReplacement:Copy"], keywords: ["CARDNAME can't block.", "ETBReplacement:Copy"], keywordLabels: { "CARDNAME can't block.": "", "ETBReplacement:Copy": "" } };
+  const pile = [mouse("top", { tapped: true, mergedCardIds: ["below"] }), mouse("below", { power: "6" })];
+  view([], { zones: [inZone("battlefield", "player-2", mouse("plain"), mouse("deadly", { text: "Whenever Mouse blocks, destroy the attacker." }), mouse("still", still), ...pile)] });
+  prompt(202, { type: "chooseAttackers", attackers: [], attackTargets: [{ id: "player-2", kind: "player", label: "Alex" }] });
+  assert.deepEqual(seat.snapshot(false).prompt.input.attackTargets[0].untappedCreatures, [
+    { id: "plain", name: "Mouse", pt: "1/1" },
+    { id: "deadly", name: "Mouse", face: "Mouse #2", pt: "1/1" },
+    { id: "still", name: "Mouse", pt: "1/1", keywords: ["Mouse can't block."] },
+  ]);
+});
+
+test("decision view: a longer known name stays whole beside a concealed shorter one", () => {
+  const { seat, view, prompt } = contextTable();
+  const murder = { id: "facedown", identity: { name: "Murder" }, isFaceDown: true, types: ["Creature"] };
+  const crows = { id: "crows", identity: { name: "Murder of Crows" }, types: ["Creature"], visibility: "visible", zone: "hand" };
+  view([], { zones: [inZone("battlefield", "player-2", murder), inZone("hand", "player-0", crows)] });
+  prompt(203, { type: "chooseAction", actions: [{ ...CAST, cardId: "crows", label: "Cast Murder of Crows, not Murder" }] });
+  const { prompt: shown, cards } = seat.context(SCOPE, false);
+  assert.equal(shown.names.crows, "Murder of Crows");
+  assert.equal(shown.input.actions[0].label, "Cast Murder of Crows, not a hidden card");
+  assert.deepEqual(cards.map(({ name }) => name), ["Murder of Crows"]);
+});
+
+test("decision view: an automatic acknowledgement keeps the rules text of the revealed cards", () => {
+  const { seat, prompt } = contextTable("auto");
+  prompt(204, { type: "revealCards", cards: [{ ...GARGAROTH, visibility: "visible" }] });
+  const [answer] = seat.snapshot(false).auto.answers;
+  assert.equal(answer.input.cards[0].name, "Elder Gargaroth");
+  assert.equal(faceOf(answer, "Elder Gargaroth").text, GARGAROTH.text);
+});
+
+test("decision view: a revealed hand card is known only as long as Forge shows it, and only outside the board", () => {
+  const { seat, view } = contextTable();
+  const bolt = { id: "bolt", identity: { name: "Known Bolt" }, types: ["Instant"], text: "Deal 3 damage." };
+  const show = (visibility) => {
+    view([], { zones: [inZone("hand", "player-2", { ...bolt, visibility }, { id: "other", identity: { name: "Unseen" }, visibility: "hidden" })] });
+    return seat.context(SCOPE, false);
+  };
+  const seen = show("visible");
+  assert.deepEqual(seen.known, [{ zone: "hand", id: "bolt", name: "Known Bolt", ownerId: "player-2" }]);
+  assert.equal(faceOf(seen, "Known Bolt").text, "Deal 3 damage.");
+  assert.deepEqual([seen.view.players[2].hand, seen.view.players[2].handCount], [undefined, 2]);
+  assert.doesNotMatch(JSON.stringify(seen), /Unseen/);
+  assert.doesNotMatch(JSON.stringify(show("hidden")), /Known Bolt|Deal 3 damage|"known"/);
+});
+
+test("decision view: the revision follows the state, and a resync after a lost line repeats the whole view", () => {
+  const { seat, view, prompt } = contextTable();
+  const zones = [inZone("battlefield", "player-2", MAMMOTH)];
+  view([], { zones });
+  prompt(201, { type: "chooseAction", actions: [CAST] });
+  const before = seat.context(SCOPE, false);
+  view([], { zones });
+  assert.deepEqual(seat.context(SCOPE, false), before, "the same state again is no new revision");
+  view([], { zones: [inZone("battlefield", "player-2", { ...MAMMOTH, tapped: true })] });
+  const after = seat.context(SCOPE, false);
+  assert.notEqual(after.revision, before.revision);
+  assert.equal(after.view.players[2].battlefield[0].tapped, true);
+  assert.deepEqual(after.cards, before.cards);
+});
+
+test("a finished game leaves its result and the model usage in the log", () => {
+  const lines = [];
+  const { seat, view } = contextTable();
+  seat.log = (line) => lines.push(line);
+  seat.player = { update: () => {}, usage: () => ({ attempts: 45, inputTokens: 92198 }) };
+  view([], { gameOver: true, winnerId: "player-2" });
+  const [line] = lines.filter((entry) => entry.startsWith("game over: "));
+  const result = JSON.parse(line.slice("game over: ".length));
+  assert.deepEqual([result.game, result.winner, result.over, result.turn, result.modelUsage.attempts], ["game", "Alex", "finished", 3, 45]);
+  assert.deepEqual(result.players[1], { name: "Bot", status: "lost" });
+});
+
+test("decision view: mana, land drops and unusual player states are shown, usual ones cost nothing", () => {
+  const { seat, view } = contextTable();
+  const [me, ...others] = VIEW.players;
+  const usual = { landsPlayedThisTurn: 0, maxLandPlaysPerTurn: 1, maxHandSize: 7, manaPool: { green: 0 }, ringLevel: 0 };
+  view([], { players: [
+    { ...me, ...usual, life: 31, manaPool: { green: 3 }, landsPlayedThisTurn: 1, unlimitedHandSize: true, playerKeywords: ["Hexproof"], controlledBy: "player-2", teamNumber: 0 },
+    ...others.map((player) => ({ ...player, ...usual, life: 40 })),
+  ] });
+  const [own, , alex] = seat.snapshot(false).view.players;
+  assert.deepEqual(own, { id: "player-0", name: "Dot", status: "playing", life: 31, landsPlayed: "1/1", maxHandSize: "none",
+    keywords: ["Hexproof"], manaPool: { green: 3 }, teamNumber: 0, controlledBy: "player-2", you: true });
+  assert.deepEqual(alex, { id: "player-2", name: "Alex", status: "playing", life: 40, landsPlayed: "0/1" });
+});
+
+test("decision view: a large four player board fits into one request without losing a card in play", async () => {
+  const players = ["player-0", "player-1", "player-2", "player-3"].map((id) => ({ id, name: id, status: "playing", life: 40 }));
+  const types = [["Land"], ["Creature"], ["Enchantment"]];
+  const permanent = (owner, i) => ({
+    id: `engine-card-${owner}${i}`, identity: { name: `Permanent ${owner}-${i}` }, types: types[i % 3], manaCost: "{2}{G}",
+    ...(i % 3 === 1 ? { power: "4", toughness: "5", keywords: ["Trample"], counters: { P1P1: i } } : {}),
+    text: `Whenever Permanent ${owner}-${i} does something, ${"something else happens. ".repeat(9)}`,
+  });
+  const saproling = (owner, i) => ({ id: `token-${owner}-${i}`, identity: { name: "Saproling", isToken: true }, types: ["Creature"], power: "1", toughness: "1" });
+  const zones = players.map(({ id }, owner) => inZone("battlefield", id,
+    ...Array.from({ length: 45 }, (_, i) => permanent(owner, i)), ...Array.from({ length: 60 }, (_, i) => saproling(owner, i))));
+  const { ada, body, dot } = await decisionViews(zones, { type: "chooseAction", actions: [CAST] }, { players });
+  assert.ok(Buffer.byteLength(body.input) <= 64 * 1024 && JSON.stringify(body).length < 128 * 1024);
+  for (const shown of [ada, dot])
+    for (const [seat, zone] of zones.entries()) {
+      const ids = shown.view.players[seat].battlefield.flatMap(({ id, ids: all }) => all ?? id);
+      assert.deepEqual(ids, zone.cards.map(({ id }) => id));
+    }
+  assert.deepEqual(ada.view, dot.view);
+  const shortened = ada.cards.filter(({ textOmitted }) => textOmitted);
+  assert.ok(shortened.length > 0 && shortened.every(({ name, text }) => !name.startsWith("Permanent 0-") && text === undefined));
+  assert.ok(ada.cards.every(({ name, text, textOmitted }) => name === "Saproling" || text || textOmitted));
+  assert.ok(dot.cards.every(({ name, text }) => name === "Saproling" || text));
+
+  const attack = { type: "chooseAttackers", attackers: [], attackTargets: players.slice(1).map(({ id }) => ({ id, kind: "player", label: id })) };
+  const before = await decisionViews(zones, attack, { players });
+  assert.ok(Buffer.byteLength(before.body.input) <= 64 * 1024);
+  assert.equal(before.ada.prompt.input.attackTargets[2].untappedCreatures.length, 16);
 });
 
 test("Native Responses: hidden hand and library cards never reach the model, legal ones stay", async () => {
@@ -3833,10 +4102,12 @@ test("Native Responses: hidden hand and library cards never reach the model, leg
       actions: [{ ...CAST, cardId: "hid-1", label: "Copy HIDDEN DRAGON" }, { ...CAST, id: "tutor", cardId: "lib-2", label: "Take Legal Tutor Target" }],
     } } });
   await eventually(() => sent);
-  const { hand, view, prompt } = JSON.parse(sent);
-  const outside = JSON.stringify({ view, prompt });
+  const { cards, hand, known, view, prompt } = JSON.parse(sent);
+  const outside = JSON.stringify({ known, view, prompt });
   assert.doesNotMatch(outside, /HIDDEN DRAGON|Secret Topdeck|Sealed Fate|Broken Vow|Masked Horror/);
-  assert.equal(hand[0].text, "Search for a HIDDEN DRAGON or Forest.", "a card this seat may read stays as printed");
+  const { text } = cards.find(({ name }) => name === hand[0].name);
+  assert.equal(text, "Search for a HIDDEN DRAGON or Forest.", "a card this seat may read stays as printed");
+  assert.doesNotMatch(JSON.stringify(cards.filter(({ name }) => name !== hand[0].name)), /HIDDEN DRAGON|Secret Topdeck|Sealed Fate|Broken Vow|Masked Horror/);
   assert.deepEqual(view.stack[0].targets, [{ kind: "card", id: "hid-1", intent: "discard" }]);
   assert.deepEqual(view.stack[2].targets, [target("bear", "Destroy Bear.")]);
   assert.equal(view.stack[2].text, "Destroy Bear, not a hidden card.");

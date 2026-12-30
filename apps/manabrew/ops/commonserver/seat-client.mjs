@@ -60,6 +60,7 @@ const MAX_AUTO_ANSWERS = 40;
 const DECIDING_MS = 60_000;
 const BETWEEN_CALLS_MS = 10_000;
 const NEWS_LIMIT = 60;
+const PLAYER_LOG_LIMIT = 20;
 const JOURNAL_LIMIT = 40;
 const JOURNAL_BYTES = 32 * 1024;
 const JOURNAL_FRAGMENT_BYTES = 24 * 1024;
@@ -515,42 +516,127 @@ export function promptAction(prompt, output, view, slot) {
   };
 }
 
-function compactCard(card, withText = false) {
+const FLAGS_ON_CARD = [
+  "tapped",
+  "isAttacking",
+  "isFaceDown",
+  "isTransformed",
+  "isCopy",
+  "phasedOut",
+  "isPlotted",
+  "isRingBearer",
+  "isCrewed",
+  "exerted",
+  "isBestowed",
+  "isSolved",
+  "isSuspended",
+  "isOnAdventure",
+  "isPrototyped",
+  "isMadnessExiled",
+  "isWarpExiled",
+];
+const VALUES_ON_CARD = [
+  "damage",
+  "attachedTo",
+  "attackTargetId",
+  "attackingPlayerId",
+  "effectiveManaCost",
+  "commanderTax",
+  "classLevel",
+  "finalChapter",
+  "unlockedDoors",
+];
+
+// Forge leaves the label empty for a keyword which is a whole sentence, such as "CARDNAME can't
+// block.", and for one which exists only in its script language. Only the first is a rule to show.
+const keywordNames = (card, keywords) =>
+  (keywords ?? [])
+    .map(
+      (keyword) =>
+        (card.keywordLabels?.[keyword] ?? keyword) ||
+        (keyword.endsWith(".") ? keyword.replaceAll("CARDNAME", card.identity?.name) : ""),
+    )
+    .filter(Boolean);
+
+function face(card) {
   const types = [...(card.supertypes ?? []), ...(card.types ?? [])].join(" ");
+  const granted = new Set(card.grantedKeywords);
+  const keywords = keywordNames(
+    card,
+    card.keywords?.filter((keyword) => !granted.has(keyword)),
+  );
+  const cost = card.manaCost && card.manaCost !== "no cost" ? card.manaCost : "";
+  const color = card.color ?? "";
+  return {
+    name: card.identity?.name || (card.isFaceDown ? "Face-down card" : ""),
+    ...(cost ? { cost } : {}),
+    ...([..."WUBRG"].some((symbol) => color.includes(symbol) !== cost.includes(symbol))
+      ? { color: color || "colorless" }
+      : {}),
+    types: card.subtypes?.length ? `${types} - ${card.subtypes.join(" ")}` : types,
+    ...(keywords.length || card.types?.includes("Creature") ? { keywords } : {}),
+    ...(card.text ? { text: card.text } : {}),
+    ...(card.stationLevels?.length ? { stationLevels: card.stationLevels } : {}),
+  };
+}
+
+/**
+ * Lists each visible face once, with its types, keywords and rules text. The cards in the reply
+ * refer to it by name, or by `face` where one name has several. `faces` belongs to the game, so
+ * that a face keeps its label and its place in the list.
+ */
+class CardSheet {
+  constructor(faces) {
+    this.faces = faces;
+    this.shown = new Set();
+  }
+
+  label(card) {
+    const data = face(card);
+    const key = JSON.stringify(data);
+    let known = this.faces.get(key);
+    if (!known) {
+      const earlier = [...this.faces.values()].filter(({ data: { name } }) => name === data.name);
+      const label = earlier.length ? `${data.name} #${earlier.length + 1}` : undefined;
+      known = { data, label };
+      this.faces.set(key, known);
+    }
+    this.shown.add(known);
+    return known.label;
+  }
+
+  list() {
+    return [...this.faces.values()]
+      .filter((known) => this.shown.has(known))
+      .map(({ data: { name, ...data }, label }) => ({
+        name,
+        ...(label ? { face: label } : {}),
+        ...data,
+      }));
+  }
+}
+
+function compactCard(card, sheet) {
+  const label = sheet.label(card);
   const result = {
     id: card.id,
     name: card.identity?.name || (card.isFaceDown ? "Face-down card" : ""),
-    ...(card.manaCost && card.manaCost !== "no cost" ? { cost: card.manaCost } : {}),
-    types: card.subtypes?.length ? `${types} - ${card.subtypes.join(" ")}` : types,
+    ...(label ? { face: label } : {}),
   };
-  if (card.power != null && card.toughness != null) result.pt = `${card.power}/${card.toughness}`;
-  if (withText) result.text = card.text;
-  for (const key of [
-    "tapped",
-    "isAttacking",
-    "isFaceDown",
-    "isTransformed",
-    "isCopy",
-    "phasedOut",
-    "isPlotted",
-    "isRingBearer",
-  ])
-    if (card[key]) result[key] = true;
+  if (card.power != null && card.toughness != null) {
+    result.pt = `${card.power}/${card.toughness}`;
+    const base = `${card.basePower}/${card.baseToughness}`;
+    if (card.basePower != null && base !== result.pt) result.basePt = base;
+  }
+  for (const key of FLAGS_ON_CARD) if (card[key]) result[key] = true;
   if (card.zone === "battlefield" && card.summoningSick && card.types?.includes("Creature"))
-    result.summoningSick = true;
-  for (const key of [
-    "damage",
-    "attachedTo",
-    "attackTargetId",
-    "attackingPlayerId",
-    "effectiveManaCost",
-    "commanderTax",
-    "classLevel",
-    "unlockedDoors",
-  ])
-    if (card[key]) result[key] = card[key];
+    result.summoningSick = "no attack or {T} ability yet, blocking is not affected";
+  for (const key of VALUES_ON_CARD) if (card[key]) result[key] = card[key];
+  for (const key of ["attachmentIds", "mergedCardIds"])
+    if (card[key]?.length) result[key] = card[key];
   if (Object.keys(card.counters ?? {}).length) result.counters = card.counters;
-  if (card.grantedKeywords?.length) result.grantedKeywords = card.grantedKeywords;
+  const granted = keywordNames(card, card.grantedKeywords);
+  if (granted.length) result.grantedKeywords = granted;
   if (card.choices?.length) result.choices = card.choices;
   if (card.identity?.isToken) result.token = true;
   if (card.ownerId !== card.controllerId) {
@@ -558,6 +644,19 @@ function compactCard(card, withText = false) {
     result.controllerId = card.controllerId;
   }
   return result;
+}
+
+/** Cards that differ in nothing but their id share one entry, which lists all their `ids`. */
+function grouped(cards) {
+  const groups = new Map();
+  for (const { id, ...state } of cards) {
+    const key = JSON.stringify(state);
+    if (!groups.has(key)) groups.set(key, { ids: [], state });
+    groups.get(key).ids.push(id);
+  }
+  return [...groups.values()].map(({ ids, state }) =>
+    ids.length > 1 ? { ids, ...state } : { id: ids[0], ...state },
+  );
 }
 
 /** Only its controller may look at a face-down card. */
@@ -619,19 +718,23 @@ function withoutConcealedNames(view, slot, prompt, concealedIds) {
   sort(prompt?.sourceCard);
   prompt?.input.cards?.forEach(sort);
   prompt?.input.items?.forEach(({ card }) => sort(card));
-  const names = [...secret]
+  const concealedNames = [...secret]
     .flatMap((name) => [name, ...name.split(" // ")])
-    .filter((name) => !known.has(name))
+    .filter((name) => !known.has(name));
+  // "Murder of Crows" stays whole although a concealed Murder is on the table.
+  const longer = [...known].filter((name) => concealedNames.some((part) => name.includes(part)));
+  const names = [...concealedNames, ...longer]
     .sort((a, b) => b.length - a.length)
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (!names.length) return (value) => value;
+  if (!concealedNames.length) return (value) => value;
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.join("|")})(?![\\p{L}\\p{N}])`, "gu");
   const clean = (value, key = "") => {
     if (typeof value === "string")
-      return /^(id|type|kind)$|Ids?$/.test(key) ? value : value.replace(pattern, "a hidden card");
+      return /^(id|type|kind)$|Ids?$/.test(key)
+        ? value
+        : value.replace(pattern, (name) => (known.has(name) ? name : "a hidden card"));
     if (Array.isArray(value)) return value.map((entry) => clean(entry, key));
-    // A compact card is one this seat may read, so its own rules text stays.
-    if (!isObject(value) || (value.id && typeof value.types === "string")) return value;
+    if (!isObject(value)) return value;
     return Object.fromEntries(Object.entries(value).map(([k, entry]) => [k, clean(entry, k)]));
   };
   return clean;
@@ -672,11 +775,49 @@ function visibleCards(view, prompt, ownSeat) {
   return cards;
 }
 
+const playerState = (player) => ({
+  id: player.id,
+  name: player.name,
+  status: player.status,
+  life: player.life,
+  landsPlayed: `${player.landsPlayedThisTurn}/${player.unlimitedLandPlays ? "any" : player.maxLandPlaysPerTurn}`,
+  ...(player.unlimitedHandSize
+    ? { maxHandSize: "none" }
+    : player.maxHandSize != null && player.maxHandSize !== 7
+      ? { maxHandSize: player.maxHandSize }
+      : {}),
+  ...(player.playerKeywords?.length ? { keywords: player.playerKeywords } : {}),
+  ...(Object.keys(player.counters ?? {}).length ? { counters: player.counters } : {}),
+  ...(Object.values(player.manaPool ?? {}).some(Boolean) ? { manaPool: player.manaPool } : {}),
+  ...(Object.keys(player.commanderDamage ?? {}).length
+    ? { commanderDamage: player.commanderDamage }
+    : {}),
+  ...(player.teamNumber != null ? { teamNumber: player.teamNumber } : {}),
+  ...Object.fromEntries(
+    [
+      "cardsDrawnThisTurn",
+      "damagePrevention",
+      "isExtraTurn",
+      "extraTurnCount",
+      "controlledBy",
+      "hasCityBlessing",
+      "ringLevel",
+      "speed",
+      "hasEnduringStory",
+      "dungeonState",
+      "activeSchemeNames",
+    ]
+      .filter((key) => player[key])
+      .map((key) => [key, player[key]]),
+  ),
+});
+
 export function compactView(
   view,
   slot,
   publicOnly = false,
   faceDown = publicOnly && faceDownIds(view, slot),
+  sheet = new CardSheet(new Map()),
 ) {
   const zonesOf = (id) => {
     const zones = {};
@@ -688,18 +829,19 @@ export function compactView(
             (PUBLIC_ZONES.has(zone.zone) &&
               (!isConcealed(card, faceDown, slot) || zone.zone === "battlefield"))),
       );
-      const withText = zone.zone === "hand" || zone.zone === "command";
-      const shown = cards.map((card) =>
-        publicOnly && isConcealed(card, faceDown, slot)
-          ? concealed(card)
-          : compactCard(card, withText),
+      const shown = grouped(
+        cards.map((card) =>
+          publicOnly && isConcealed(card, faceDown, slot)
+            ? concealed(card)
+            : compactCard(card, sheet),
+        ),
       );
       if (zone.zone === "hand" || zone.zone === "library") {
         zones[`${zone.zone}Count`] = zone.count;
         if (shown.length) zones[zone.zone] = shown;
       } else if (zone.count) {
         zones[zone.zone] = shown;
-        if (shown.length !== zone.count) zones[`${zone.zone}Count`] = zone.count;
+        if (cards.length !== zone.count) zones[`${zone.zone}Count`] = zone.count;
       }
     }
     return zones;
@@ -712,18 +854,22 @@ export function compactView(
     ...(view.monarchId ? { monarchId: view.monarchId } : {}),
     ...(view.initiativeHolderId ? { initiativeHolderId: view.initiativeHolderId } : {}),
     ...(view.dayTime && view.dayTime !== "neither" ? { dayTime: view.dayTime } : {}),
+    ...(view.activePlaneNames?.length ? { activePlaneNames: view.activePlaneNames } : {}),
     ...(view.combatAssignments?.length ? { blocks: view.combatAssignments } : {}),
     stack: view.stack.map((item) => {
       const source = item.sourceCard;
       const hidden = publicOnly && stackSourceHidden(item, faceDown, slot);
       // Forge writes the targets into this text, so it could name a concealed one.
       const guarded = publicOnly && item.targets?.some(({ id }) => faceDown.has(id));
+      const label = !hidden && source?.identity?.name ? sheet.label(source) : undefined;
       return {
         id: item.id,
         controllerId: item.controllerId,
         ...(!hidden
           ? {
               name: item.identity?.name ?? source?.identity?.name,
+              ...(label ? { face: label } : {}),
+              ...(item.sourceId ? { sourceId: item.sourceId } : {}),
               text: guarded ? source?.text : item.text,
               targets: guarded
                 ? item.targets.map(({ kind, id, intent }) => ({ kind, id, intent }))
@@ -734,17 +880,8 @@ export function compactView(
       };
     }),
     players: view.players.map((player) => ({
-      id: player.id,
-      name: player.name,
+      ...playerState(player),
       ...(player.id === slot ? { you: true } : {}),
-      status: player.status,
-      life: player.life,
-      landsPlayed: `${player.landsPlayedThisTurn}/${player.maxLandPlaysPerTurn}`,
-      ...(Object.keys(player.counters ?? {}).length ? { counters: player.counters } : {}),
-      ...(Object.values(player.manaPool ?? {}).some(Boolean) ? { manaPool: player.manaPool } : {}),
-      ...(Object.keys(player.commanderDamage ?? {}).length
-        ? { commanderDamage: player.commanderDamage }
-        : {}),
       ...zonesOf(player.id),
     })),
   };
@@ -875,7 +1012,38 @@ function journalPage(game, cursor = null, limit = 20) {
   };
 }
 
-function compactPrompt(game, faceDown) {
+/** The board state only. Whether a creature may block a given attacker is for Forge to say. */
+function untappedCreatures(view, { id, kind }, show) {
+  const battlefield = view.zones.filter((zone) => zone.zone === "battlefield");
+  // Forge lists the cards below a mutated creature as well.
+  const merged = new Set(
+    battlefield.flatMap(({ cards }) => cards.flatMap((card) => card.mergedCardIds ?? [])),
+  );
+  const creatures = (owner) =>
+    (battlefield.find((zone) => zone.ownerId === owner)?.cards ?? [])
+      .filter((card) => card.types?.includes("Creature") && !card.tapped && !card.phasedOut)
+      .filter((card) => !merged.has(card.id))
+      .map((card) => {
+        const { id: cardId, name, face: label, pt, grantedKeywords = [] } = show(card);
+        const keywords = [
+          ...(conceals(card) ? [] : (face(card).keywords ?? [])),
+          ...grantedKeywords,
+        ];
+        return {
+          id: cardId,
+          name,
+          ...(label ? { face: label } : {}),
+          pt,
+          ...(keywords.length ? { keywords } : {}),
+        };
+      });
+  if (kind === "player") return { untappedCreatures: grouped(creatures(id)) };
+  const card = view.zones.flatMap((zone) => zone.cards).find((entry) => entry.id === id);
+  // Forge does not send who protects a battle.
+  return card && !card.types?.includes("Battle") ? { defendingPlayerId: card.controllerId } : {};
+}
+
+function compactPrompt(game, sheet, faceDown) {
   const { prompt, view, slot } = game;
   const cards = visibleCards(view, prompt, faceDown ? slot : null);
   const hiddenStack = new Set();
@@ -907,7 +1075,7 @@ function compactPrompt(game, faceDown) {
       (value.identity && concealedId)
     )
       return { id: value.id, visibility: "hidden" };
-    if (value.identity && value.id) return compactCard(value, true);
+    if (value.identity && value.id) return compactCard(value, sheet);
     if (value.id && faceDown?.has(value.cardId))
       return { id: value.id, type: value.type, cardId: value.cardId };
     if (
@@ -922,6 +1090,13 @@ function compactPrompt(game, faceDown) {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, compact(entry)]));
   };
   const input = compact(prompt.input);
+  if (input.type === "chooseAttackers" && view)
+    input.attackTargets = input.attackTargets?.map((target) => ({
+      ...target,
+      ...untappedCreatures(view, target, (card) =>
+        faceDown && isConcealed(card, faceDown, slot) ? concealed(card) : compactCard(card, sheet),
+      ),
+    }));
   if (promptSourceHidden) {
     if (input.presentation)
       input.presentation = { title: "Face-down card", targets: input.presentation.targets };
@@ -940,7 +1115,9 @@ function compactPrompt(game, faceDown) {
   return {
     id: promptKey(game),
     type: prompt.input.type,
-    ...(prompt.sourceCard && !sourceHidden ? { source: compactCard(prompt.sourceCard, true) } : {}),
+    ...(prompt.sourceCard && !sourceHidden
+      ? { source: compactCard(prompt.sourceCard, sheet) }
+      : {}),
     ...(prompt.sourceAbilityText && !promptSourceHidden
       ? { sourceAbilityText: prompt.sourceAbilityText }
       : {}),
@@ -949,6 +1126,9 @@ function compactPrompt(game, faceDown) {
     answer: PROMPTS[prompt.input.type]?.forms(faceDown ? input : prompt.input) ?? [],
   };
 }
+
+// A new seat process starts a new epoch, so that nobody compares its counts with older ones.
+const revisionOf = (game) => `${game.epoch}-${game.revision}`;
 
 const promptKey = (game, promptId = game.prompt.promptId) => `${game.id.slice(0, 8)}-${promptId}`;
 
@@ -976,7 +1156,19 @@ const MAX_REPEATS = 16;
 
 // The installed OpenAI transport does not prove a grant-only cutoff. Never
 // substitute its subscription fallback, a key from the environment, or Realtime.
-export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMode = "simulation", providerUsage, beginGame, resume, shared = false } = {}) {
+export function startPlayer(
+  seat,
+  {
+    decide,
+    converse,
+    timeoutMs = 12000,
+    modelMode = "simulation",
+    providerUsage,
+    beginGame,
+    resume,
+    shared = false,
+  } = {},
+) {
   if (seat.player || seat.control || seat.name.toLowerCase() === "dot")
     throw new SeatError("controllerBusy", "Use a separate API identity");
   if (!decide || !(shared ? seat.base : /^ws:\/\/127\.0\.0\.1:\d+$/.test(seat.relay ?? "")))
@@ -1069,8 +1261,14 @@ export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMo
     // Keep ownership until even a slow cancellation settles. No concurrent retries.
     void (async () => {
       try {
-        const { hand, view, prompt: choice } = seat.context(scope(game), false);
-        const request = { ...scope(game), hand, view, prompt: choice };
+        const { phase: _phase, over: _over, ...context } = seat.context(scope(game), false);
+        const { prompt: choice } = context;
+        const log = gameLog(game.view, 0, PLAYER_LOG_LIMIT).entries.map(({ turn, step, text }) => ({
+          turn,
+          step,
+          text,
+        }));
+        const request = { ...context, log };
         sample.modelStart = Date.now();
         asked = true;
         const result = await decide(structuredClone(request), abort.signal);
@@ -1538,8 +1736,8 @@ export class Seat {
     game.remembered = {};
   }
 
-  presentPrompt(game, faceDown) {
-    const prompt = compactPrompt(game, faceDown);
+  presentPrompt(game, sheet, faceDown) {
+    const prompt = compactPrompt(game, sheet, faceDown);
     if (this.rememberKey(game)) prompt.canRemember = true;
     return prompt;
   }
@@ -1688,6 +1886,12 @@ export class Seat {
   endGame(over) {
     this.game.over = over;
     this.game.prompt = null;
+    const { id, view } = this.game;
+    const players = view?.players.map(({ name, status, life }) => ({ name, status, life }));
+    const winner = view?.players.find((player) => player.id === view.winnerId)?.name;
+    const modelUsage = this.player?.usage?.();
+    const result = { game: id, over, winner, turn: view?.turn, players, modelUsage };
+    this.log(`game over: ${JSON.stringify(result)}`);
     this.clearRemembered(this.game, "gameOver");
     this.releaseController(this.control?.id);
     if (this.game.sent && !this.game.sent.outcome) {
@@ -1716,6 +1920,9 @@ export class Seat {
       slot,
       view: null,
       viewText: null,
+      epoch: randomBytes(4).toString("hex"),
+      revision: 0,
+      faces: new Map(),
       prompt: null,
       sent: null,
       error: null,
@@ -1753,6 +1960,7 @@ export class Seat {
     const voteBefore = game.view?.restoreVote;
     game.view = view;
     game.viewText = text;
+    game.revision++;
     const vote = view.restoreVote;
     const restored =
       vote?.status.type === "approved" &&
@@ -1847,7 +2055,8 @@ export class Seat {
       ? trivial("answer remembered for this game", { type: "decision", value: remembered.value })
       : this.identity.mode === "auto" && trivialAnswer(game.prompt);
     if (!answer) return;
-    const prompt = compactPrompt(game);
+    const sheet = new CardSheet(game.faces);
+    const prompt = compactPrompt(game, sheet);
     const passing = prompt.type === "chooseAction";
     try {
       const auto = remembered ? "remembered" : passing ? "pass" : "answer";
@@ -1872,7 +2081,7 @@ export class Seat {
       reason: answer.reason,
       ...(source ? { source: source.name } : {}),
       ...(type === "revealCards" || type === "diceRolled"
-        ? { input, names }
+        ? { input, names, cards: sheet.list() }
         : { answer: answer.output, names }),
     });
     if (game.auto.answers.length > MAX_AUTO_ANSWERS) {
@@ -2012,11 +2221,19 @@ export class Seat {
     const { game } = this;
     const { room: _room, name: _name, ...status } = this.status();
     const auto = game?.auto;
+    const sheet = new CardSheet(game?.faces);
+    const prompt = showPrompt && game?.prompt ? this.presentPrompt(game, sheet) : null;
+    const view =
+      brief || !game?.view
+        ? {}
+        : { view: compactView(game.view, game.slot, false, undefined, sheet) };
     return {
       ...status,
       ...(auto?.passes || auto?.answers.length ? { auto } : {}),
-      prompt: showPrompt && game?.prompt ? this.presentPrompt(game) : null,
-      ...(brief || !game?.view ? {} : { view: compactView(game.view, game.slot) }),
+      ...(game?.view ? { revision: revisionOf(game) } : {}),
+      ...(game ? { cards: sheet.list() } : {}),
+      prompt,
+      ...view,
     };
   }
 
@@ -2070,25 +2287,35 @@ export class Seat {
     const live = this.phase === "online" && !game.over;
     const faceDown = faceDownIds(view, game.slot, live ? game.prompt : null);
     const clean = withoutConcealedNames(view, game.slot, live ? game.prompt : null, faceDown);
-    const board = view ? compactView(view, game.slot, true, faceDown) : null;
+    const sheet = new CardSheet(game.faces);
+    const board = view ? compactView(view, game.slot, true, faceDown, sheet) : null;
     if (board) board.stack = clean(board.stack);
-    const hand = (live ? (view?.zones ?? []) : [])
-      .filter((zone) => zone.ownerId === game.slot && zone.zone === "hand")
+    const readable = (zone) =>
+      zone.cards
+        .filter((card) => card.visibility === "visible" && !isConcealed(card, faceDown, game.slot))
+        .map((card) => compactCard(card, sheet));
+    const zones = live ? (view?.zones ?? []) : [];
+    const own = (zone) => zone.ownerId === game.slot && zone.zone === "hand";
+    const hand = zones.filter(own).flatMap(readable);
+    // Forge alone decides what this seat may still know of a hidden zone. It forgets a revealed
+    // hand card once the card could have changed places unseen.
+    const known = zones
+      .filter((zone) => ["hand", "library"].includes(zone.zone) && !own(zone))
       .flatMap((zone) =>
-        zone.cards
-          .filter(
-            (card) => card.visibility === "visible" && !isConcealed(card, faceDown, game.slot),
-          )
-          .map((card) => compactCard(card, true)),
+        readable(zone).map((card) => ({ zone: zone.zone, ...card, ownerId: zone.ownerId })),
       );
+    const prompt = live && game.prompt ? clean(this.presentPrompt(game, sheet, faceDown)) : null;
     return {
       game: game.id,
       seat: game.slot,
       phase: this.phase,
       over: game.over,
+      ...(view ? { revision: revisionOf(game) } : {}),
+      cards: sheet.list(),
       view: board,
       hand,
-      prompt: live && game.prompt ? clean(this.presentPrompt(game, faceDown)) : null,
+      ...(known.length ? { known } : {}),
+      prompt,
       ...(includeJournal ? { journal: journalPage(game, input.cursor, input.limit) } : {}),
     };
   }

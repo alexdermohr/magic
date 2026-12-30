@@ -263,6 +263,24 @@ does not log when a prompt opened or the clock time of an acceptance.
 - The 60 s pause after a call that returned a decision played no part in this wake.
 - A subscription lasts 24 h at most. Renewal by ChatGPT has not been observed yet.
 
+## The decision view
+
+`wait`, `answer`, `view` and `context` build on one projection of Forge's snapshot, and Ada's requests
+use the same one. It leaves out no visible card and no rules text:
+
+- `cards` describes each visible card face once: cost, types, printed keywords, rules text. Entries in
+  zones, hand, stack and prompt refer to it by `name`, or by `face` (`Mouse #2`) where one name has
+  several faces, such as a copy or a card with changed keywords. A label keeps its meaning for the game.
+- An entry holds the state of its card: `pt` now and `basePt` if it differs, `counters`, `damage`,
+  `tapped`, attachments in both directions, `grantedKeywords` and similar. Cards in the same state share
+  one entry with `ids`.
+- `summoningSick` says itself that it does not affect blocking.
+- For `chooseAttackers`, each attacked player has `untappedCreatures`. That is the state of the board, not
+  a forecast. Which attacks and blocks are legal comes only from Forge.
+- Player and card fields with their usual value are left out, for example a hand size of seven.
+- `revision` changes with every new state of the table. Its first part changes with each game and each
+  start of the seat process.
+
 ## Seat context and Chronicle replay
 
 `context` is a read-only CLI command and MCP tool. Use the full game ID and seat ID from
@@ -283,6 +301,11 @@ toughness, control, tapped status, combat and counters. Prompts keep the legal a
 and omit descriptions tied to the concealed face. A stack item that targets such a permanent carries
 the rules text of its source instead of Forge's description, which could name the target.
 `journal.entries` replays Forge's public Chronicle records with their original `turn` metadata.
+
+`known` lists cards in other hands and on top of libraries which Forge currently lets this seat know,
+each with its `zone` and `ownerId`. The client keeps no memory of its own: when Forge hides a card
+again, for example after a shuffle or once it could have changed places unseen, it is gone here too.
+
 The context call leaves the decision wait and answer channel available.
 
 - Omit the cursor to start at the oldest available entry. Apply one page at a time and save its
@@ -442,8 +465,10 @@ Never start a competing controller.
 conversion at the existing injected `decide` boundary. It accepts a qualified model name
 and a trusted host-side `reserve(scope, signal)` capability, analogous to the voice
 reservation above. It sends a separate, bounded request for each nontrivial decision,
-with the seat's own hand and already compacted public board, not the Chronicle, other
-hands, raw snapshots, Room chat, credentials or tools. It requests strict structured JSON,
+with the [decision view](#the-decision-view): `cards`, the seat's own hand, the public board, `known`
+and the text of the last 20 public Chronicle entries in `log`. Every request is complete in itself. It
+never carries unknown cards of other hands, raw snapshots, Room chat, credentials or tools. The adapter
+requests strict structured JSON,
 sets `store: false`, and validates the exact prompt plus the existing native answer forms.
 Forge still checks the current opening and the legal action before any submission.
 
@@ -537,15 +562,18 @@ An action or payment which led back to exactly the same hand, table and prompt t
 is not offered a third time, for example a payment without any mana source left. Passing and
 cancelling always stay. If nothing is left, the game is blocked with `noUsefulAnswer`.
 
-The schema, `rejected` and `recent` need the matching native helper, otherwise it refuses the
-request before sending it. The helper accepts only a schema whose choices occur in the same prompt.
+The native helper accepts only instructions and fields of a contract it knows, and only a schema whose
+choices occur in the same prompt. `seat-doctor` reports its `seat_contract`; the seat does not start with
+another one. The helper also accepts the previous contract, so update it first.
 
 `status.modelUsage` exposes attempts, measured tokens, `unknownUsage`, `lastError`, `retryAt`,
 `gameBlocked`, `stopped` and `nativeDenied`. An attempt without valid usage counts once in
 `unknownUsage`. The only exception is a refusal code which the native helper creates before it
 contacts the provider (limits, admission, counter, policy, request or transport); those count in
-`nativeDenied`. Public graveyard and exile cards lose their printed type, cost and size if the
-context would exceed 64 KiB. If it is still too large, the reason is `inputTooLarge`.
+`nativeDenied`. If the context would exceed 64 KiB, it first loses `log` and `recent`, listed in
+`omitted`. Then single faces lose their rules text and carry `textOmitted`, in this order: other
+graveyards and exile, the own ones, other players' lands, their other permanents. Everything else stays.
+If it is still too large, the reason is `inputTooLarge`.
 
 #### When Ada cannot continue
 
@@ -574,7 +602,10 @@ including the explicit run limits, the admission and the release of the seat.
 Ada joins only unranked games. `ready`, `start` and `rematch` return `rankedTable` until the table
 is set to `ranked off`. If a ranked game runs anyway, she releases the seat with `rankedGame`
 before the first request. The seat uses the public protocol of a guest: she sees her own hand and
-the public board, and nobody else's cards. This mode has not been accepted at the real table yet.
+the public board, and nobody else's cards. On
+30 December 2026 one unranked game with Alex, Ada, Dot and a bot ran to its end this way (49 minutes, 45
+model requests, no lost line at Ada's seat). A reconnect and an API stop have been tested only on an
+isolated relay.
 
 The CLI continues to reject `--player api`, and Responses players without a loopback relay or `--shared-table`.
 Tests use a real subprocess with an isolated fake native executable, the actual
