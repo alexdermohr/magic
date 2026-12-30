@@ -91,9 +91,15 @@ export function localTableVoice(
     active?.abort();
   }
 
+  function dropMic() {
+    if (!mic) return;
+    cancelMic();
+    status("Microphone off");
+  }
+
   function pause() {
     queue.length = 0;
-    cancelMic();
+    dropMic();
     speaking = undefined;
     output?.cancel();
   }
@@ -101,9 +107,7 @@ export function localTableVoice(
   return {
     pause,
     stopListening() {
-      if (!mic) return;
-      cancelMic();
-      status("Microphone off");
+      dropMic();
       play();
     },
     say(from: string, text: string) {
@@ -115,8 +119,7 @@ export function localTableVoice(
     listen(target: string) {
       if (!live()) return;
       if (mic) {
-        cancelMic();
-        status("Microphone off");
+        dropMic();
         play();
         return;
       }

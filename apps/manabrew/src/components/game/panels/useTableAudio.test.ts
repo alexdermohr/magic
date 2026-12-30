@@ -121,6 +121,15 @@ it("falls silent in the background and speaks again on return", async () => {
   expect(texts()).toEqual(["Tischstimmen an", "Ada sagt: Wieder da"]);
 });
 
+it("hiding the page ends a recording and says so", async () => {
+  await act(async () => audio.listen());
+  expect(audio.status).toMatch(/^Microphone on/);
+  await visible("hidden");
+  await visible("visible");
+  expect(abort).toHaveBeenCalledOnce();
+  expect(audio.status).toBe("Microphone off");
+});
+
 it("closing the panel stops the microphone, not the voices", async () => {
   await act(async () => audio.listen());
   line("Während der Aufnahme");
