@@ -2614,6 +2614,51 @@ test("A question which a decision interrupts is asked again, at most three times
   assert.deepEqual(wire.at(-1), { type: "SendChat", scope: "Room", text: "Ja." });
 });
 
+test("Ada talks about the public table as it is when she speaks, and about nothing hidden", async () => {
+  let info;
+  const { seat, engine, others } = api({
+    settleMs: 150,
+    converse: async (public_) => { info = public_; return null; },
+  });
+  const card = (id, name, ownerId, more = {}) => ({
+    id, identity: { name }, visibility: "visible", ownerId, controllerId: ownerId, types: ["Creature"],
+    power: "2", toughness: "2", text: `${name} rules.`, flavorText: "LORE", ...more,
+  });
+  const zone = (name, ownerId, cards, count = cards.length) => ({ zone: name, ownerId, count, cards });
+  const event = (id, text, cards) => ({ id: String(id), step: "main1", kind: "stack", playerId: "player-1", text, ...(cards ? { cards } : {}) });
+  const state = (events, ...onBoard) => engine({ kind: "state", forPlayer: "player-0", state: { gameView: {
+    ...VIEW, priorityPlayerId: "player-1",
+    chronicle: [{ id: "turn-4", turn: 4, activePlayerId: "player-1", entries: events }],
+    zones: [
+      zone("hand", "player-0", [card("own", "OWN HAND", "player-0")]),
+      zone("hand", "player-1", [{ id: "h1", identity: { name: "FOREIGN HAND" }, visibility: "hidden" }], 3),
+      zone("exile", "player-1", [card("e1", "EXILED FACE DOWN", "player-1", { isFaceDown: true })]),
+      zone("battlefield", "player-0", [card("m1", "OWN MORPH", "player-0", { isFaceDown: true })]),
+      zone("battlefield", "player-1", onBoard),
+    ],
+  } } });
+  const bear = card("bear", "Grizzly Bears", "player-1");
+  state([event(1, "Alex cast Grizzly Bears")], bear);
+  seat.game.decidedAt = Date.now();
+  seat.receive(addressed("@Ada Was war das?", 11));
+  await tick();
+  assert.equal(info, undefined);
+  state([event(1, "Alex cast Grizzly Bears"), event(2, "Alex cast Serra Angel")],
+    bear, card("bear2", "Grizzly Bears", "player-1"), card("angel", "Serra Angel", "player-1", { tapped: true, keywords: ["Flying"] }));
+  await new Promise((done) => setTimeout(done, 250));
+  assert.deepEqual(info.log.map(({ text }) => text), ["Alex cast Grizzly Bears", "Alex cast Serra Angel"]);
+  const alex = info.players[1];
+  assert.equal(alex.hand, 3);
+  assert.deepEqual(alex.battlefield, [
+    { name: "Grizzly Bears", pt: "2/2", count: 2 },
+    { name: "Serra Angel", pt: "2/2", tapped: true, count: 1 },
+  ]);
+  assert.deepEqual(info.cards.map(({ name }) => name).sort(), ["Grizzly Bears", "Serra Angel"]);
+  assert.equal(info.cards.find(({ name }) => name === "Serra Angel").text, "Serra Angel rules.");
+  assert.doesNotMatch(JSON.stringify(info), /OWN|FOREIGN|EXILED|LORE|bear2|player-\d/);
+  others(4);
+});
+
 test("A burst of decisions costs no chat request, the question is answered after it", async () => {
   const asked = [];
   const { seat, wire, prompt, others } = api({
@@ -3434,6 +3479,27 @@ test("Native public chat: a line which the helper refuses does not silence Ada",
   assert.equal(await provider.converse(info, new AbortController().signal, scope), "Ja.");
   assert.deepEqual(sent, [1, 0]);
   assert.equal(provider.usage().chat.attempts, 1);
+});
+
+test("Native public chat: the table goes only to a helper which knows it", async () => {
+  const table = { ...PUBLIC_CHAT, cards: [{ name: "Forest", types: "Land", text: "({T}: Add {G}.)" }],
+    log: [{ turn: 3, text: "Alex played Forest" }],
+    players: PUBLIC_CHAT.players.map((player) => ({ ...player, hand: 7, battlefield: [{ name: "Forest", count: 1 }] })) };
+  for (const [known, expected] of [
+    [{ chat_contract: 1, chat_contracts: [1, 2] }, table],
+    [{ chat_contract: 1 }, PUBLIC_CHAT],
+  ]) {
+    const doctor = { ...approvedDoctor(1000, 900), ...known };
+    doctor.admission.standing = true;
+    let sent;
+    const provider = await createNativeResponsesDecider({ invoke: async (command, body) => {
+      if (command === "seat-doctor") return doctor;
+      sent = body.public;
+      return { status: "completed", text: "Ja.", usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13 } };
+    } });
+    assert.equal(await provider.converse(table, new AbortController().signal, scope), "Ja.");
+    assert.deepEqual(sent, expected);
+  }
 });
 
 test("Native public chat: quota refusal, unknown usage and no retry", async () => {
