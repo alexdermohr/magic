@@ -575,7 +575,11 @@ function face(card) {
       : {}),
     types: card.subtypes?.length ? `${types} - ${card.subtypes.join(" ")}` : types,
     ...(keywords.length || card.types?.includes("Creature") ? { keywords } : {}),
-    ...(card.text ? { text: card.text } : {}),
+    ...(card.abilityText !== undefined
+      ? { text: card.abilityText || "no abilities", printedText: card.text }
+      : card.text
+        ? { text: card.text }
+        : {}),
     ...(card.stationLevels?.length ? { stationLevels: card.stationLevels } : {}),
   };
 }

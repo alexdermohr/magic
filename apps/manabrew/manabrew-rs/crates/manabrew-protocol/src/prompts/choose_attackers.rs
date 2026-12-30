@@ -15,12 +15,24 @@ pub struct AttackerOptionDto {
     pub suggested_target_id: Option<String>,
 }
 
+/// The attacked players' creatures which may block these attackers as the board is now.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "prompts/chooseAttackers.ts")]
+pub struct PossibleBlocksDto {
+    pub attacker_ids: Vec<String>,
+    pub possible_blocker_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "prompts/chooseAttackers.ts")]
 pub struct ChooseAttackersInput {
     pub attackers: Vec<AttackerOptionDto>,
     pub attack_targets: Vec<AttackTargetDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub possible_blocks: Option<Vec<PossibleBlocksDto>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
