@@ -2045,6 +2045,9 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         final Map<AbilityKey, Object> params = AbilityKey.newMap();
         AbilityKey.addCardZoneTableParams(params, table);
 
+        if (!manaInputCancelled && (!cardsToDelve.isEmpty() || ability.isOffering() || ability.isEmerge())) {
+            costPlumbing.markResourcesLost();
+        }
         if (!manaInputCancelled && !cardsToDelve.isEmpty()) {
             for (final Card c : cardsToDelve) {
                 hostCard.addDelved(c);
@@ -2377,6 +2380,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         }
         waterbentCards.add(card);
         sessionWaterbend.put(card.getId(), shard);
+        costPlumbing.markResourcesLost();
     }
 
     private void unwaterbend(
@@ -2408,6 +2412,8 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         }
         if (asConvoke) {
             sa.addTappedForConvoke(card);
+        } else {
+            costPlumbing.markResourcesLost();
         }
         if (card.tap(true, sa, player)) {
             final Map<AbilityKey, Object> runParams = AbilityKey.newMap();

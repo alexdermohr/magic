@@ -86,6 +86,8 @@ public final class ManaBrewInteractiveControllerTest {
         run("incompleteCostChoiceIsAskedAgain", ManaBrewInteractiveControllerTest::incompleteCostChoiceIsAskedAgain, failures);
         run("costIsFinalAfterAnIrrevocablePart", ManaBrewInteractiveControllerTest::costIsFinalAfterAnIrrevocablePart, failures);
         run("costIsFinalAfterDelve", ManaBrewInteractiveControllerTest::costIsFinalAfterDelve, failures);
+        run("costIsFinalAfterImprovise", ManaBrewInteractiveControllerTest::costIsFinalAfterImprovise, failures);
+        run("cancelledCostUntapsConvokedCreatures", ManaBrewInteractiveControllerTest::cancelledCostUntapsConvokedCreatures, failures);
         run("mandatoryCostCannotBeCancelled", ManaBrewInteractiveControllerTest::mandatoryCostCannotBeCancelled, failures);
         run("glarbPlaysLandFromTopOfLibrary", ManaBrewInteractiveControllerTest::glarbPlaysLandFromTopOfLibrary, failures);
         run("announcedXCountsImprovise", ManaBrewInteractiveControllerTest::announcedXCountsImprovise, failures);
@@ -551,6 +553,42 @@ public final class ManaBrewInteractiveControllerTest {
 
         assertEquals(7, f.p.getCardsIn(ZoneType.Exile).size(), "cards delved");
         assertEquals(1, choices.get(0).get("min").getAsInt(), "min of the discard after delving");
+    }
+
+    private static void costIsFinalAfterImprovise() {
+        final List<JsonObject> choices = new ArrayList<>();
+        payByTapping("Reverse Engineer", "Howling Mine", costAnswers(true, choices));
+        assertEquals(1, choices.get(0).get("min").getAsInt(), "min of the discard after improvising");
+    }
+
+    private static void cancelledCostUntapsConvokedCreatures() {
+        final List<JsonObject> choices = new ArrayList<>();
+        final Fixture f = payByTapping("Stoke the Flames", "Raging Goblin", costAnswers(false, choices));
+        assertEquals(1, choices.size(), "cost choices");
+        assertTrue(f.p.getCardsIn(ZoneType.Battlefield).stream().noneMatch(Card::isTapped), "taps left: " + state(f));
+        assertEquals(2, f.p.getCardsIn(ZoneType.Hand).size(), "cards in hand after the cancel");
+    }
+
+    private static Fixture payByTapping(
+            final String spellName, final String tappedName, final Function<JsonObject, String> costAnswer) {
+        final Fixture f = new Fixture();
+        final Card spell = f.add(spellName, f.p, ZoneType.Hand);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        final Card tapped = f.add(tappedName, f.p, ZoneType.Battlefield);
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = spell.getFirstSpellAbility();
+        sa.setActivatingPlayer(f.p);
+        sa.setPayCosts(new Cost("1 Discard<1/Card>", false));
+        f.bridge.always = input -> {
+            if (!input.get("type").getAsString().equals("payManaCost") || tapped.isTapped()) {
+                return costAnswer.apply(input);
+            }
+            final String id = input.getAsJsonArray("actions").get(0).getAsJsonObject().get("id").toString();
+            return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"act\",\"actionId\":" + id + "}}";
+        };
+        f.controller.playChosenSpellAbility(sa);
+        assertTrue(f.bridge.prompts.size() > 1, "prompts " + f.bridge.prompts);
+        return f;
     }
 
     private static void mandatoryCostCannotBeCancelled() {

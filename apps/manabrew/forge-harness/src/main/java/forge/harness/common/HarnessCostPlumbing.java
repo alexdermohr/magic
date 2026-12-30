@@ -40,7 +40,12 @@ public final class HarnessCostPlumbing {
     private final Player payer;
     private final boolean humanCostPayment;
     private final List<Set<Card>> reservedSacrificeStack = new ArrayList<>();
-    private final Deque<List<CostPart>> orderedParts = new ArrayDeque<>();
+    private final Deque<PaymentFrame> paymentFrames = new ArrayDeque<>();
+
+    private static final class PaymentFrame {
+        private List<CostPart> parts = List.of();
+        private boolean resourcesLost;
+    }
 
     public HarnessCostPlumbing(
             final PlayerController controller,
@@ -115,12 +120,12 @@ public final class HarnessCostPlumbing {
         final Set<Card> inheritedReserved = currentReservedSacrifices();
         final Set<Card> localReserved = new LinkedHashSet<>(inheritedReserved);
         reservedSacrificeStack.add(localReserved);
-        orderedParts.push(List.of());
+        paymentFrames.push(new PaymentFrame());
         try {
             final HarnessCostDecision decision = new HarnessCostDecision(payer, sa, effect);
             return humanCostPayment ? pay.payCost(decision) : pay.payComputerCosts(decision);
         } finally {
-            orderedParts.pop();
+            paymentFrames.pop();
             reservedSacrificeStack.remove(reservedSacrificeStack.size() - 1);
         }
     }
@@ -129,11 +134,17 @@ public final class HarnessCostPlumbing {
     public List<CostPart> orderCosts(final List<CostPart> costs) {
         final List<CostPart> ordered = new ArrayList<>(costs);
         ordered.sort(Comparator.comparing(CostPayLife.class::isInstance));
-        if (!orderedParts.isEmpty()) {
-            orderedParts.pop();
-            orderedParts.push(ordered);
+        if (!paymentFrames.isEmpty()) {
+            paymentFrames.peek().parts = ordered;
         }
         return ordered;
+    }
+
+    /** The mana of the running payment took something that Forge's rollback does not hand back. */
+    public void markResourcesLost() {
+        if (!paymentFrames.isEmpty()) {
+            paymentFrames.peek().resourcesLost = true;
+        }
     }
 
     /** Whether the cost being paid can still be cancelled without the player losing anything. */
@@ -149,18 +160,17 @@ public final class HarnessCostPlumbing {
     }
 
     private boolean nothingLostYet(final CostPaymentStack.Entry paying) {
-        if (orderedParts.isEmpty()) {
+        if (paymentFrames.isEmpty()) {
             return true;
         }
-        final List<CostPart> parts = orderedParts.peek();
-        return parts.subList(0, Math.max(0, parts.indexOf(paying.cost()))).stream()
+        final List<CostPart> parts = paymentFrames.peek().parts;
+        return !paymentFrames.peek().resourcesLost && parts.subList(0, Math.max(0, parts.indexOf(paying.cost()))).stream()
                 .allMatch(part -> isRefundable(part, paying.payment().getAbility()));
     }
 
     private static boolean isRefundable(final CostPart part, final SpellAbility ability) {
         if (part instanceof CostPartMana) {
-            return ability.getAmountLifePaid() == 0 && !ability.isOffering() && !ability.isEmerge()
-                    && ability.getHostCard().getDelved().isEmpty();
+            return ability.getAmountLifePaid() == 0;
         }
         return part instanceof CostTap || part instanceof CostUntap
                 || part instanceof CostTapType || part instanceof CostUntapType
