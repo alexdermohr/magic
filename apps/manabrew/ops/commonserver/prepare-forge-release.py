@@ -53,6 +53,7 @@ TOOL_FILES = {
     "ops/commonserver/manabrew-deck-reconcile.timer",
     "ops/commonserver/qualify-forge-release.mjs",
     "ops/commonserver/seat-client.mjs",
+    "ops/commonserver/seat-openai.mjs",
     "ops/commonserver/seat-client.test.mjs",
     "ops/commonserver/seat-events.mjs",
     "ops/commonserver/seat-events.test.mjs",

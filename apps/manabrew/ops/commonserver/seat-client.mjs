@@ -25,7 +25,7 @@ const { rememberedAnswerKey, makeRememberedAnswer } = await import(
 
 const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
 
-  serve --name NAME [--player simulation] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
+  serve --name NAME [--player simulation|responses] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
         [--relay ws://127.0.0.1:PORT --decks FILE]   hold the seat connection
   login FILE            read the access password (with --relay: the relay key) from FILE
   status | rooms | decks | view | stop | timings
@@ -934,11 +934,11 @@ function unsignedToken(handle) {
 
 // The installed OpenAI transport does not prove a grant-only cutoff. Never
 // substitute its subscription fallback, a key from the environment, or Realtime.
-export function startPlayer(seat, { decide, converse, timeoutMs = 12000 } = {}) {
+export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMode = "simulation", providerUsage } = {}) {
   if (seat.player || seat.control || seat.name.toLowerCase() === "dot")
     throw new SeatError("controllerBusy", "Use a separate API identity");
   if (!decide || !/^ws:\/\/127\.0\.0\.1:\d+$/.test(seat.relay ?? ""))
-    throw new SeatError("grantUnavailable", "Only an isolated simulated model is available");
+    throw new SeatError("grantUnavailable", "API players are only available on the isolated loopback relay");
   seat.setMode("auto");
   const live = (game) => seat.atTable(game) && seat.room.hosted && seat.room.engine === "Forge";
   const scope = (game) => ({ game: game.id, seat: game.slot });
@@ -968,7 +968,7 @@ export function startPlayer(seat, { decide, converse, timeoutMs = 12000 } = {}) 
       JSON.stringify(game.prompt) === original;
     active = { current, abort };
     game.attempted = opening;
-    sample.mode = "simulation";
+    sample.mode = modelMode;
     function readback() {
       if (!current()) return;
       sample.failed = true;
@@ -1045,6 +1045,8 @@ export function startPlayer(seat, { decide, converse, timeoutMs = 12000 } = {}) 
     });
   }
   const player = {
+    modelMode,
+    ...(providerUsage ? { usage: providerUsage } : {}),
     update,
     hear(game, line) {
       if (game.view && line.text.toLowerCase().startsWith("@" + seat.name.toLowerCase() + " "))
@@ -1885,7 +1887,8 @@ export class Seat {
       phase: this.phase,
       mode: this.identity.mode,
       ...(needsReadback ? { needsReadback: true } : {}),
-      ...(this.player ? { player: "API (simulation)" } : {}),
+      ...(this.player ? { player: "API (" + (this.player.modelMode ?? "simulation") + ")" } : {}),
+      ...(this.player?.usage ? { modelUsage: this.player.usage() } : {}),
       ...(this.reason ? { reason: this.reason } : {}),
       ...(this.misdelivered ? { misdelivered: this.misdelivered } : {}),
       room: room && roomSummary(room),
@@ -2645,6 +2648,11 @@ async function serve(paths, options) {
     saveIdentity: (value) => saveIdentity(paths.identity, value),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
   });
+  if (options.player === "responses") {
+    const { createNativeResponsesDecider } = await import("./seat-openai.mjs");
+    const provider = await createNativeResponsesDecider();
+    startPlayer(seat, { decide: provider.decide, modelMode: "responses", providerUsage: provider.usage });
+  }
   if (options.player === "simulation") {
     // Loopback fixture only. Do not invent actions for prompts without a fixture answer.
     startPlayer(seat, {
@@ -2829,7 +2837,7 @@ async function main() {
   if (
     command === "serve" &&
     options.player !== undefined &&
-    (options.player !== "simulation" ||
+    (!["simulation", "responses"].includes(options.player) ||
       !options.state ||
       options.name !== "Ada" ||
       !/^ws:\/\/127\.0\.0\.1:\d+$/.test(options.relay ?? ""))

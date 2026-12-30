@@ -422,8 +422,9 @@ transport has a subscription fallback and its doctor does not verify remaining f
 No reservation has been established which excludes charges in flight, shared consumption,
 paid credits and automatic top-ups. Even a provider spend limit can have enforcement lag.
 [Spend limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
-No real inference, audio provider, billing probe or fallback is wired into the player.
-Keep it blocked until the provider enforces this for every request.
+No real inference or production admission has been proved; the explicit native pilot below
+is restricted to loopback and no audio provider, billing probe or fallback is added.
+Keep production API play blocked until the qualified route is accepted in a real test.
 
 For the loopback test relay only, use
 `node seat-client.mjs --state "$ADA_STATE" serve --name Ada --player simulation --relay ws://127.0.0.1:PORT --decks FILE`.
@@ -479,12 +480,22 @@ distinguishes included grants from paid API usage. A separate narrow native admi
 for private-seat Responses without subscription or paid fallback is still required.
 Do not start a parallel billing watcher or copy the existing credential.
 
-The CLI continues to reject `--player api`. The test suite injects a fixture for the
-Responses wire contract, including native seat submission, privacy, invalid output,
-expired/absent reservation, abort, usage and quota exhaustion. It performs no real
-inference and proves neither the external grant cutoff nor a live API game. The next
-acceptance is one bounded synthetic decision through the admitted native route, followed
-by an isolated unranked real Forge game before any production rollout.
+The proposed separate owner route is [Heim-PC #682](https://github.com/heimgewebe/heim-pc/pull/682).
+After that exact native policy/client is reviewed and installed, `--player responses`
+is available **only** for a separate Ada state directory, Ada identity, and isolated
+loopback relay. It calls the canonical local `heimgewebe-openai seat-doctor` first;
+without the explicit grant-only route and exact qualified model it refuses startup.
+Each decision calls the native `seat-responses` command with the body on stdin,
+never via argv, environment, public advice or a subscription fallback. The native
+policy and pinned transport are rechecked for each call. The pilot has an eight-request
+cap and the normal 12-second decision timeout; it stops on unknown delivery or usage.
+
+The CLI continues to reject `--player api` and non-loopback Responses players.
+Tests use a real subprocess with an isolated fake native executable, the actual
+seat-answer path, and the real CLI bootstrap. No real inference or production game
+has been performed; neither the external grant cutoff nor a live API game is proved.
+The next acceptance is one bounded synthetic decision through the admitted native
+route, followed by an isolated unranked real Forge game before production activation.
 
 ### Public table conversation
 

@@ -5,6 +5,9 @@
 // including its in-flight cost and grant-only cutoff. No provider is installed
 // by this module and it has no network or credential access of its own.
 import { SeatError, promptAction } from "./seat-client.mjs";
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const INSTRUCTIONS = [
   "You are Ada, a Magic: The Gathering Commander guest player.",
@@ -217,11 +220,11 @@ export function createResponsesDecider({ reserve, model, maxRequests = 100 } = {
         busy = false;
       }
     }
-    if (failure) throw failure;
-    if (signal?.aborted || Date.now() >= admission.expiresAt) {
+    if (signal?.aborted || (admission?.expiresAt !== undefined && Date.now() >= admission.expiresAt)) {
       stopped = "providerStopped";
       throw unavailable();
     }
+    if (failure) throw failure;
     return result;
   }
 
@@ -229,4 +232,94 @@ export function createResponsesDecider({ reserve, model, maxRequests = 100 } = {
     decide,
     usage: () => ({ ...usage, maxRequests, ...(stopped ? { stopped } : {}) }),
   };
+}
+
+/** Bounded native subprocess. The CLI always selects the established
+ * canonical local launcher; executable injection is for isolated tests only.
+ * Private prompts travel on stdin, not argv, environment or logs. */
+export function invokeNativeSeat(command, body, signal, executable = join(homedir(), ".local", "bin", "heimgewebe-openai")) {
+  if (!["seat-doctor", "seat-responses"].includes(command) || signal?.aborted)
+    return Promise.reject(unavailable());
+  const input = body === undefined ? "" : JSON.stringify(body);
+  if (Buffer.byteLength(input) > 131072) return Promise.reject(unavailable());
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, [command], { stdio: ["pipe", "pipe", "ignore"] });
+    const chunks = [];
+    let bytes = 0, failed = false;
+    const stop = () => {
+      failed = true;
+      child.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
+    child.on("error", () => { failed = true; });
+    child.stdin.on("error", () => { failed = true; });
+    child.stdout.on("data", (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 262144) stop();
+      else if (!failed) chunks.push(chunk);
+    });
+    child.on("close", (code) => {
+      signal?.removeEventListener("abort", stop);
+      if (failed || code !== 0 || signal?.aborted) return reject(unavailable());
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); }
+      catch { reject(unavailable()); }
+    });
+    child.stdin.end(input);
+  });
+}
+
+/** Admit the explicit native route once at startup, then let its exact
+ * manifest/transport verifier recheck each decision. Never use public advice
+ * (which may fall back to a subscription). This is only a loopback pilot;
+ * the independent real tabletop/Routing acceptance is still required. */
+export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, maxRequests = 8 } = {}) {
+  const doctor = await invoke("seat-doctor", undefined, AbortSignal.timeout(3000));
+  if (
+    doctor?.client_verified !== true ||
+    doctor.billing_probe !== false ||
+    doctor.route !== "provider_grant_only_stop" ||
+    doctor.model !== "gpt-5.4-nano"
+  )
+    throw unavailable();
+  return createResponsesDecider({
+    model: doctor.model,
+    maxRequests,
+    async reserve(scope, signal) {
+      if (
+        signal?.aborted ||
+        scope.classification !== "private-seat" ||
+        scope.purpose !== "manabrew-seat-decision" ||
+        scope.model !== doctor.model ||
+        scope.inputBytes > MAX_INPUT_BYTES ||
+        scope.maxOutputTokens !== MAX_OUTPUT_TOKENS
+      )
+        throw unavailable();
+      const expiresAt = Date.now() + 12_000;
+      let used = false, closed = false;
+      return {
+        expiresAt,
+        async request(body, requestSignal) {
+          if (used || closed || requestSignal?.aborted || Date.now() >= expiresAt)
+            throw unavailable();
+          used = true;
+          const data = JSON.parse(body.input);
+          if (
+            body.model !== scope.model ||
+            Buffer.byteLength(body.input) !== scope.inputBytes ||
+            data.game !== scope.game || data.seat !== scope.seat || data.prompt.id !== scope.prompt
+          )
+            throw unavailable();
+          const reply = await invoke("seat-responses", body, requestSignal);
+          if (reply?.error) {
+            if (reply.error === "credit_balance_exhausted")
+              throw new SeatError("credit_balance_exhausted", "Provider grant exhausted");
+            throw unavailable();
+          }
+          return reply;
+        },
+        async close() { closed = true; },
+      };
+    },
+  });
 }

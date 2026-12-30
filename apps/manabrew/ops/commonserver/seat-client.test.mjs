@@ -5,6 +5,7 @@ import {
   chmodSync,
   lstatSync,
   mkdtempSync,
+  mkdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -16,9 +17,9 @@ import { createServer, get } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Seat, startPlayer, passTo, promptAction, relayKey } from "./seat-client.mjs";
+import { Seat, startPlayer, passTo, promptAction, relayKey, request } from "./seat-client.mjs";
 import { SeatVoice } from "./seat-voice.mjs";
-import { createResponsesDecider } from "./seat-openai.mjs";
+import { createResponsesDecider, createNativeResponsesDecider, invokeNativeSeat } from "./seat-openai.mjs";
 
 // The file as Commonserver serves it: the source comment, then one assignment per setting.
 const COMMONSERVER = `// Shape: { relay?: { host, port, password }, designSystem?: boolean }.
@@ -2939,4 +2940,93 @@ test("Responses adapter: wrong game, concurrent decision and reservation close f
   await assert.rejects(closeFails.decide(responsesContext()), { code: "grantUnavailable" });
   assert.equal(closeFails.usage().responses, 1);
   assert.equal(closeFails.usage().stopped, "providerStopped");
+});
+
+test("Responses adapter: cancellation during invalid-response cleanup stops further admission", async () => {
+  const closeGate = Promise.withResolvers();
+  let requests = 0;
+  const adapter = createResponsesDecider({
+    model: "qualified",
+    reserve: async () => responseReservation(async (body) => {
+      requests++;
+      return responsesReply(body, { type: "act", actionId: "fabricated" });
+    }, () => closeGate.promise),
+  });
+  const abort = new AbortController();
+  const decision = adapter.decide(responsesContext(), abort.signal);
+  await tick();
+  abort.abort();
+  closeGate.resolve();
+  await assert.rejects(decision, { code: "grantUnavailable" });
+  await assert.rejects(adapter.decide(responsesContext("game-2")), { code: "grantUnavailable" });
+  assert.equal(adapter.usage().stopped, "providerStopped");
+  assert.equal(requests, 1);
+});
+
+function nativeFixture(t) {
+  const home = mkdtempSync(join(tmpdir(), "ada-native-"));
+  const bin = join(home, ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  const native = join(bin, "heimgewebe-openai");
+  writeFileSync(native, "#!" + process.execPath + "\n" + `
+    import { readFileSync } from "node:fs";
+    const command = process.argv[2];
+    if (process.argv.length !== 3) process.exit(2);
+    const input = readFileSync(0, "utf8");
+    if (command === "seat-doctor" && input === "") {
+      console.log(JSON.stringify({ client_verified: true, billing_probe: false,
+        route: "provider_grant_only_stop", model: "gpt-5.4-nano" }));
+    } else if (command === "seat-responses") {
+      const body = JSON.parse(input);
+      const data = JSON.parse(body.input);
+      if (body.store !== false || body.tools.length || data.seat !== "player-0") process.exit(4);
+      console.log(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant",
+        content: [{ type: "output_text", text: JSON.stringify({ prompt: data.prompt.id,
+          answer_json: JSON.stringify({ type: "act", actionId: "cast" }) }) }] }],
+        usage: { input_tokens: 120, output_tokens: 12, total_tokens: 132 } }));
+    } else process.exit(3);
+  `, { mode: 0o700 });
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  return { home, native };
+}
+
+test("Native Responses: actual child stdin wire, usage and isolated native seat answer", async (t) => {
+  const { native } = nativeFixture(t);
+  const provider = await createNativeResponsesDecider({
+    invoke: (command, body, signal) => invokeNativeSeat(command, body, signal, native),
+    maxRequests: 1,
+  });
+  const { wire, prompt, accept } = api({ decide: provider.decide });
+  prompt(28, play);
+  for (let i = 0; i < 200 && wire.length === 0; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(wire[0].state.action.output.actionId, "cast");
+  accept(4);
+  await tick();
+  assert.equal(provider.usage().responses, 1);
+  assert.equal(provider.usage().outputTokens, 12);
+  await assert.rejects(provider.decide(responsesContext("game-2")), { code: "grantUnavailable" });
+  await assert.rejects(createNativeResponsesDecider({ invoke: async () =>
+    ({client_verified: true, billing_probe: false, route: "responses_then_subscription", model: "gpt-5.4-nano"}) }),
+    { code: "grantUnavailable" });
+});
+
+test("Native Responses: real CLI starts only a separate isolated Ada seat via canonical native doctor", async (t) => {
+  const { home } = nativeFixture(t);
+  const cli = new URL("./seat-client.mjs", import.meta.url);
+  const state = join(home, "state");
+  const child = spawn(process.execPath, [cli.pathname, "--state", state, "serve",
+    "--name", "Ada", "--player", "responses", "--relay", "ws://127.0.0.1:9", "--decks", join(home, "decks.json")],
+    { env: { ...process.env, HOME: home }, stdio: ["ignore", "ignore", "ignore"] });
+  const closed = once(child, "close");
+  t.after(async () => { child.kill("SIGKILL"); await closed; });
+  let status;
+  for (let i = 0; i < 200 && !status; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    status = await request(join(state, "seat.sock"), { command: "status" }).catch(() => undefined);
+  }
+  assert.equal(status?.ok, true);
+  assert.equal(status.result.player, "API (responses)");
+  assert.equal(status.result.name, "Ada");
+  assert.deepEqual(status.result.modelUsage, { attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0, maxRequests: 8 });
 });
