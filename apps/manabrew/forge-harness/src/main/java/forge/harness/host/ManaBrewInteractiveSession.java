@@ -15,7 +15,6 @@ import forge.harness.protocol.*;
 import forge.ai.AiCache;
 import forge.card.CardStateName;
 import forge.game.Game;
-import forge.game.zone.CostPaymentStack;
 import forge.game.GameLogEntry;
 import forge.game.GameLogEntryType;
 import forge.game.GameLogVerbosity;
@@ -1418,9 +1417,15 @@ public final class ManaBrewInteractiveSession {
         final List<Card> cards = ParityOrder.sortCardsByNameThenId(new ArrayList<Card>(validCards));
         final int clampedMin = Math.min(min, cards.size());
         final int clampedMax = Math.min(max, cards.size());
-        publishCardChoicePrompt(
-                kind, playerId, cards, clampedMin, clampedMax, sourceName, sourceCardId, description, optionalDecline, error);
-        return awaitCardsFromPublishedPrompt(cards, clampedMin, clampedMax, optionalDecline);
+        while (true) {
+            publishCardChoicePrompt(
+                    kind, playerId, cards, clampedMin, clampedMax, sourceName, sourceCardId, description, optionalDecline, error);
+            final CardCollection selected = awaitCardsFromPublishedPrompt(
+                    cards, optionalDecline ? 0 : clampedMin, clampedMax, optionalDecline);
+            if (selected.isEmpty() || selected.size() >= clampedMin) {
+                return selected;
+            }
+        }
     }
 
     void awaitRevealCards(
@@ -2085,14 +2090,14 @@ public final class ManaBrewInteractiveSession {
             final CardCollectionView valid,
             final int min,
             final int max,
-            final String message
+            final String message,
+            final boolean cancellable
     ) {
         requireAttached();
         final CardCollection chosen = new CardCollection();
         final CardCollection remaining = new CardCollection(valid);
         final int cappedMax = Math.min(max, valid.size());
         final int cappedMin = Math.min(min, cappedMax);
-        final boolean cancellable = payingOptionalCost();
         while (chosen.size() < cappedMax && !remaining.isEmpty() && !closed && !game.isGameOver()) {
             final List<Pair<GameEntity, forge.game.GameObject>> candidates = new ArrayList<>();
             for (final Card c : remaining) {
@@ -2140,15 +2145,6 @@ public final class ManaBrewInteractiveSession {
             remaining.remove(picked);
         }
         return chosen;
-    }
-
-    private boolean payingOptionalCost() {
-        final CostPaymentStack.Entry paying = game.costPaymentStack.peek();
-        if (paying == null) {
-            return false;
-        }
-        final Cost cost = paying.payment().getAbility().getPayCosts();
-        return cost != null && !cost.isMandatory();
     }
 
     private void publishSacrificePrompt(

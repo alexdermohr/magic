@@ -19,9 +19,11 @@ import forge.game.GameStage;
 import forge.game.GameType;
 import forge.game.Match;
 import forge.game.ability.AbilityFactory;
+import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.CardCollection;
 import forge.game.card.CounterEnumType;
+import forge.game.cost.Cost;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
@@ -73,6 +75,22 @@ public final class ManaBrewInteractiveControllerTest {
             }
         }
         run("blightCostOnLoneCreatureCanBeDeclined", ManaBrewInteractiveControllerTest::blightCostOnLoneCreatureCanBeDeclined, failures);
+        for (final CostCase cost : COST_CASES) {
+            run("cancelledCostTakesNothing/" + cost.host + "/" + cost.api, () -> cancelledCostTakesNothing(cost), failures);
+        }
+        run("cancelledForceOfWillTakesNothing", ManaBrewInteractiveControllerTest::cancelledForceOfWillTakesNothing, failures);
+        run("cancelledTriggerCostTakesNothing", ManaBrewInteractiveControllerTest::cancelledTriggerCostTakesNothing, failures);
+        run("cancelledUnlessCostTakesNothing", ManaBrewInteractiveControllerTest::cancelledUnlessCostTakesNothing, failures);
+        run("cancelledManaSourceCostTakesNothing", ManaBrewInteractiveControllerTest::cancelledManaSourceCostTakesNothing, failures);
+        run("refusedManaSourceIsNotOfferedAgain", ManaBrewInteractiveControllerTest::refusedManaSourceIsNotOfferedAgain, failures);
+        run("incompleteCostChoiceIsAskedAgain", ManaBrewInteractiveControllerTest::incompleteCostChoiceIsAskedAgain, failures);
+        run("costIsFinalAfterAnIrrevocablePart", ManaBrewInteractiveControllerTest::costIsFinalAfterAnIrrevocablePart, failures);
+        run("costIsFinalAfterDelve", ManaBrewInteractiveControllerTest::costIsFinalAfterDelve, failures);
+        run("costIsFinalAfterImprovise", ManaBrewInteractiveControllerTest::costIsFinalAfterImprovise, failures);
+        run("undoneImproviseKeepsTheCostCancellable", ManaBrewInteractiveControllerTest::undoneImproviseKeepsTheCostCancellable, failures);
+        run("costIsFinalAfterXCounters", ManaBrewInteractiveControllerTest::costIsFinalAfterXCounters, failures);
+        run("cancelledCostUntapsConvokedCreatures", ManaBrewInteractiveControllerTest::cancelledCostUntapsConvokedCreatures, failures);
+        run("mandatoryCostCannotBeCancelled", ManaBrewInteractiveControllerTest::mandatoryCostCannotBeCancelled, failures);
         run("glarbPlaysLandFromTopOfLibrary", ManaBrewInteractiveControllerTest::glarbPlaysLandFromTopOfLibrary, failures);
         run("announcedXCountsImprovise", ManaBrewInteractiveControllerTest::announcedXCountsImprovise, failures);
         run("flavorNamedCommanderIsFoundInTheDeck", ManaBrewInteractiveControllerTest::flavorNamedCommanderIsFoundInTheDeck, failures);
@@ -289,6 +307,349 @@ public final class ManaBrewInteractiveControllerTest {
         assertEquals(1, f.p.getCardsIn(ZoneType.Battlefield).size(), "permanents after declining blight");
     }
 
+    private record CostCase(String host, ZoneType zone, ApiType api, List<String> battlefield, List<String> hand) {}
+
+    private static final List<CostCase> COST_CASES = List.of(
+            new CostCase("Thrill of Possibility", ZoneType.Hand, ApiType.Draw,
+                    List.of("Mountain", "Mountain"), List.of("Grizzly Bears")),
+            new CostCase("Cathartic Reunion", ZoneType.Hand, ApiType.Draw,
+                    List.of("Mountain", "Mountain"), List.of("Grizzly Bears", "Hill Giant", "Shock")),
+            new CostCase("Yawgmoth, Thran Physician", ZoneType.Battlefield, ApiType.Proliferate,
+                    List.of("Swamp", "Swamp"), List.of("Grizzly Bears")),
+            new CostCase("Yawgmoth, Thran Physician", ZoneType.Battlefield, ApiType.PutCounter,
+                    List.of("Grizzly Bears", "Hill Giant"), List.of()),
+            new CostCase("Heirloom Mirror", ZoneType.Battlefield, ApiType.Draw,
+                    List.of("Swamp"), List.of("Grizzly Bears")),
+            new CostCase("Quirion Ranger", ZoneType.Battlefield, ApiType.Untap,
+                    List.of("Forest", "Forest"), List.of()),
+            new CostCase("Earthcraft", ZoneType.Battlefield, ApiType.Untap,
+                    List.of("Forest", "Grizzly Bears"), List.of()));
+
+    private static void cancelledCostTakesNothing(final CostCase cost) {
+        final Fixture f = new Fixture();
+        final Card host = f.add(cost.host, f.p, cost.zone);
+        cost.battlefield.forEach(name -> f.add(name, f.p, ZoneType.Battlefield));
+        cost.hand.forEach(name -> f.add(name, f.p, ZoneType.Hand));
+        cancelThenPay(f, host, cost.api);
+    }
+
+    private static void cancelledForceOfWillTakesNothing() {
+        final Fixture f = new Fixture();
+        final Card force = f.add("Force of Will", f.p, ZoneType.Hand);
+        f.add("Divination", f.p, ZoneType.Hand);
+        push(f, f.game.getPlayers().get(1), "Grizzly Bears", null);
+        cancelThenPay(f, force, ApiType.Counter);
+    }
+
+    private static void cancelThenPay(final Fixture f, final Card host, final ApiType api) {
+        f.game.getAction().checkStaticAbilities();
+        final int stackSize = f.game.getStack().size();
+        final String before = state(f);
+
+        final List<JsonObject> cancelled = new ArrayList<>();
+        f.bridge.always = costAnswers(false, cancelled);
+        assertTrue(!f.controller.playChosenSpellAbility(offered(f, host, api)), "a cancelled cost counted as paid");
+        assertEquals(1, cancelled.size(), "cost choices before the cancel");
+        assertEquals(before, state(f), "state after the cancel");
+
+        f.bridge.always = costAnswers(true, new ArrayList<>());
+        assertTrue(f.controller.playChosenSpellAbility(offered(f, host, api)), "second attempt failed");
+        assertEquals(stackSize + 1, f.game.getStack().size(), "stack after the second attempt");
+    }
+
+    private static SpellAbility offered(final Fixture f, final Card host, final ApiType api) {
+        return ActionSpace.getPossibleActions(f.p, false).stream()
+                .filter(sa -> sa.getHostCard() == host && sa.getApi() == api).findFirst()
+                .orElseThrow(() -> new AssertionError(host + " no longer offers " + api));
+    }
+
+    private static String state(final Fixture f) {
+        final StringBuilder out = new StringBuilder("stack " + f.game.getStack().size() + f.game.getStack().isFrozen());
+        for (final Player player : f.game.getPlayers()) {
+            out.append(" | life ").append(player.getLife()).append(" mana ").append(player.getManaPool().totalMana());
+            for (final ZoneType zone : List.of(ZoneType.Battlefield, ZoneType.Hand, ZoneType.Graveyard, ZoneType.Exile)) {
+                out.append(' ').append(zone).append(player.getCardsIn(zone).stream()
+                        .map(card -> card + (card.isTapped() ? " tapped" : "") + card.getCounters()).sorted().toList());
+            }
+        }
+        return out.toString();
+    }
+
+    /** Pays mana automatically and either pays or cancels the first choice of a cost. */
+    private static Function<JsonObject, String> costAnswers(final boolean pay, final List<JsonObject> choices) {
+        final boolean[] floated = new boolean[1];
+        return input -> {
+            switch (input.get("type").getAsString()) {
+                case "payManaCost":
+                    floated[0] = !floated[0];
+                    return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"pay\",\"auto\":" + floated[0] + "}}";
+                case "chooseCards":
+                    choices.add(input);
+                    return pickCards(input, pay ? input.get("max").getAsInt() : 0);
+                case "chooseBoardTargets":
+                    if ("sacrifice".equals(input.get("intent").getAsString())) {
+                        choices.add(input);
+                        if (!pay) {
+                            return "{\"type\":\"chooseBoardTargets\",\"output\":{\"type\":\"cancel\"}}";
+                        }
+                    }
+                    return "{\"type\":\"chooseBoardTargets\",\"output\":{\"type\":\"boardTargets\",\"chosen\":["
+                            + input.getAsJsonArray("candidates").get(0) + "]}}";
+                case "chooseBoolean":
+                    return "{\"type\":\"chooseBoolean\",\"output\":{\"type\":\"decision\",\"value\":true}}";
+                default:
+                    throw new AssertionError("unexpected prompt: " + input);
+            }
+        };
+    }
+
+    private static String pickCards(final JsonObject input, final int count) {
+        assertTrue(count >= input.get("min").getAsInt(), "the choice cannot be cancelled: " + input);
+        return "{\"type\":\"chooseCards\",\"output\":{\"type\":\"chooseCardsDecision\",\"chosenCardIds\":"
+                + input.getAsJsonArray("cards").asList().stream().limit(count)
+                        .map(card -> card.getAsJsonObject().get("id").toString()).toList() + "}}";
+    }
+
+    private static String payWith(final JsonObject input, final String type, final Card source) {
+        final JsonObject action = input.getAsJsonArray("actions").asList().stream().map(a -> a.getAsJsonObject())
+                .filter(a -> a.get("type").getAsString().equals(type)
+                        && a.get("cardId").getAsString().equals(SnapshotExtractor.javaCardId(source)))
+                .findFirst().orElseThrow(() -> new AssertionError("no " + type + " of " + source + ": " + input));
+        return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"act\",\"actionId\":" + action.get("id") + "}}";
+    }
+
+    private static void cancelledTriggerCostTakesNothing() {
+        final Fixture f = new Fixture();
+        final Card host = f.add("Conspiracy Theorist", f.p, ZoneType.Battlefield);
+        f.add("Mountain", f.p, ZoneType.Battlefield);
+        f.add("Grizzly Bears", f.p, ZoneType.Hand);
+        final SpellAbility ability = host.getTriggers().get(0).ensureAbility();
+        ability.setActivatingPlayer(f.p);
+        final String before = state(f);
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(false, choices);
+
+        f.controller.playSpellAbilityNoStack(ability, false);
+
+        assertEquals(1, choices.size(), "cost choices");
+        assertEquals(before, state(f), "state after the cancel");
+    }
+
+    private static void cancelledUnlessCostTakesNothing() {
+        final Fixture f = new Fixture();
+        final Player other = f.game.getPlayers().get(1);
+        final Card island = f.add("Island", other, ZoneType.Battlefield);
+        final SpellAbility leak = push(f, other, "Mana Leak", push(f, f.p, "Hill Giant", null));
+        final Mana castWith = new Mana(MagicColor.BLUE, island, null, other);
+        leak.getPayingMana().add(castWith);
+        f.add("Mountain", f.p, ZoneType.Battlefield);
+        f.add("Grizzly Bears", f.p, ZoneType.Hand);
+        final String before = state(f);
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(false, choices);
+
+        final boolean paid = f.controller.payCostToPreventEffect(
+                new Cost("1 Discard<1/Card>", false), leak, false, f.game.getPlayers());
+
+        assertTrue(!paid, "a cancelled cost counted as paid");
+        assertEquals(1, choices.size(), "cost choices");
+        assertEquals(before, state(f), "state after the cancel");
+        assertEquals(List.of(castWith), leak.getPayingMana(), "mana the spell itself was cast with");
+    }
+
+    private static void cancelledManaSourceCostTakesNothing() {
+        final Fixture f = new Fixture();
+        final Card drum = f.add("Springleaf Drum", f.p, ZoneType.Battlefield);
+        f.add("Grizzly Bears", f.p, ZoneType.Battlefield);
+        final Card ring = f.add("Sol Ring", f.p, ZoneType.Hand);
+        f.game.getAction().checkStaticAbilities();
+        final String before = state(f);
+        f.bridge.answers.add(input -> payWith(input, "activateManaAbility", drum));
+        f.bridge.answers.add(input -> pickCards(input, 0));
+        f.bridge.answers.add(input -> {
+            assertTrue(!drum.isTapped(), "the drum stayed tapped without giving mana");
+            return payWith(input, "activateManaAbility", drum);
+        });
+        f.bridge.answers.add(input -> pickCards(input, 0));
+        f.bridge.answers.add(input -> "{\"type\":\"payManaCost\",\"output\":{\"type\":\"cancel\"}}");
+
+        assertTrue(!f.controller.playChosenSpellAbility(offered(f, ring, ApiType.PermanentNoncreature)), "cast for free");
+
+        assertEquals(before, state(f), "state after the cancel");
+    }
+
+    private static void refusedManaSourceIsNotOfferedAgain() {
+        final Fixture f = new Fixture();
+        final Card signet = f.add("Dimir Signet", f.p, ZoneType.Battlefield);
+        f.add("Springleaf Drum", f.p, ZoneType.Battlefield);
+        f.add("Grizzly Bears", f.p, ZoneType.Battlefield);
+        final Card ring = f.add("Sol Ring", f.p, ZoneType.Hand);
+        f.game.getAction().checkStaticAbilities();
+        final String before = state(f);
+        f.bridge.answers.add(input -> payWith(input, "activateManaAbility", signet));
+        f.bridge.answers.add(input -> pickCards(input, 0));
+        f.bridge.answers.add(input -> {
+            assertEquals("payManaCost", input.get("type").getAsString(), "prompt after refusing the drum");
+            return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"cancel\"}}";
+        });
+
+        assertTrue(!f.controller.playChosenSpellAbility(offered(f, ring, ApiType.PermanentNoncreature)), "cast for free");
+
+        assertEquals(before, state(f), "state after the cancel");
+    }
+
+    private static void incompleteCostChoiceIsAskedAgain() {
+        final Fixture f = new Fixture();
+        final Card reunion = f.add("Cathartic Reunion", f.p, ZoneType.Hand);
+        f.add("Mountain", f.p, ZoneType.Battlefield);
+        f.add("Mountain", f.p, ZoneType.Battlefield);
+        f.add("Grizzly Bears", f.p, ZoneType.Hand);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        f.game.getAction().checkStaticAbilities();
+        final List<JsonObject> choices = new ArrayList<>();
+        final Function<JsonObject, String> pay = costAnswers(true, choices);
+        f.bridge.always = input ->
+                choices.isEmpty() && input.get("type").getAsString().equals("chooseCards") && choices.add(input)
+                        ? pickCards(input, 1) : pay.apply(input);
+
+        assertTrue(f.controller.playChosenSpellAbility(offered(f, reunion, ApiType.Draw)), "the cost was not paid");
+
+        assertEquals(2, choices.size(), "cost choices");
+        assertEquals(2, f.p.getCardsIn(ZoneType.Graveyard).size(), "cards discarded");
+    }
+
+    private static void costIsFinalAfterAnIrrevocablePart() {
+        final Fixture f = new Fixture();
+        final Card altar = f.add("Bloodsoaked Altar", f.p, ZoneType.Battlefield);
+        f.add("Grizzly Bears", f.p, ZoneType.Battlefield);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        f.game.getAction().checkStaticAbilities();
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(true, choices);
+
+        assertTrue(f.controller.playChosenSpellAbility(offered(f, altar, ApiType.Token)), "the cost was not paid");
+
+        assertEquals(2, choices.size(), "cost choices");
+        assertEquals(0, choices.get(0).get("min").getAsInt(), "min of the discard");
+        assertTrue(!choices.get(1).get("cancellable").getAsBoolean(), "the sacrifice could be cancelled after the discard");
+        assertEquals(2, f.bridge.prompts.size(), "prompts: life was asked for after the cost had become final");
+        assertEquals(18, f.p.getLife(), "life after paying");
+    }
+
+    private static void costIsFinalAfterDelve() {
+        final Fixture f = new Fixture();
+        final Card cruise = f.add("Treasure Cruise", f.p, ZoneType.Hand);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        f.add("Island", f.p, ZoneType.Battlefield);
+        for (int i = 0; i < 7; i++) {
+            f.add("Shock", f.p, ZoneType.Graveyard);
+        }
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = cruise.getFirstSpellAbility();
+        sa.setActivatingPlayer(f.p);
+        sa.setPayCosts(new Cost("7 U Discard<1/Card>", false));
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(true, choices);
+
+        assertTrue(f.controller.playChosenSpellAbility(sa), "the cost was not paid");
+
+        assertEquals(7, f.p.getCardsIn(ZoneType.Exile).size(), "cards delved");
+        assertEquals(1, choices.get(0).get("min").getAsInt(), "min of the discard after delving");
+    }
+
+    private static void costIsFinalAfterImprovise() {
+        final List<JsonObject> choices = new ArrayList<>();
+        payByTapping("Reverse Engineer", "Howling Mine", costAnswers(true, choices));
+        assertEquals(1, choices.get(0).get("min").getAsInt(), "min of the discard after improvising");
+    }
+
+    private static void undoneImproviseKeepsTheCostCancellable() {
+        final Fixture f = new Fixture();
+        final Card spell = f.add("Reverse Engineer", f.p, ZoneType.Hand);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        final Card mine = f.add("Howling Mine", f.p, ZoneType.Battlefield);
+        f.add("Island", f.p, ZoneType.Battlefield);
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = spell.getFirstSpellAbility();
+        sa.setActivatingPlayer(f.p);
+        sa.setPayCosts(new Cost("1 Discard<1/Card>", false));
+        final String before = state(f);
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(false, choices);
+        f.bridge.answers.add(input -> payWith(input, "activateManaAbility", mine));
+        f.bridge.answers.add(input -> payWith(input, "undoMana", mine));
+
+        assertTrue(!f.controller.playChosenSpellAbility(sa), "the spell was cast");
+
+        assertEquals(1, choices.size(), "cost choices");
+        assertEquals(before, state(f), "state after the cancel");
+    }
+
+    private static void costIsFinalAfterXCounters() {
+        final Fixture f = new Fixture();
+        final Card altar = f.add("Bloodsoaked Altar", f.p, ZoneType.Battlefield);
+        final Card giant = f.add("Hill Giant", f.p, ZoneType.Battlefield);
+        f.add("Shock", f.p, ZoneType.Hand);
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = offered(f, altar, ApiType.Token);
+        sa.setPayCosts(new Cost("Blight<X> Discard<1/Card>", true));
+        sa.setSVar("X", "Number$2");
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(true, choices);
+
+        assertTrue(f.controller.playChosenSpellAbility(sa), "the cost was not paid");
+
+        assertEquals(2, giant.getCounters(CounterEnumType.M1M1), "counters");
+        assertEquals(1, choices.get(choices.size() - 1).get("min").getAsInt(), "min of the discard after X counters");
+    }
+
+    private static void cancelledCostUntapsConvokedCreatures() {
+        final List<JsonObject> choices = new ArrayList<>();
+        final Fixture f = payByTapping("Stoke the Flames", "Raging Goblin", costAnswers(false, choices));
+        assertEquals(1, choices.size(), "cost choices");
+        assertTrue(f.p.getCardsIn(ZoneType.Battlefield).stream().noneMatch(Card::isTapped), "taps left: " + state(f));
+        assertEquals(2, f.p.getCardsIn(ZoneType.Hand).size(), "cards in hand after the cancel");
+    }
+
+    private static Fixture payByTapping(
+            final String spellName, final String tappedName, final Function<JsonObject, String> costAnswer) {
+        final Fixture f = new Fixture();
+        final Card spell = f.add(spellName, f.p, ZoneType.Hand);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        final Card tapped = f.add(tappedName, f.p, ZoneType.Battlefield);
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = spell.getFirstSpellAbility();
+        sa.setActivatingPlayer(f.p);
+        sa.setPayCosts(new Cost("1 Discard<1/Card>", false));
+        f.bridge.always = input -> {
+            if (!input.get("type").getAsString().equals("payManaCost") || tapped.isTapped()) {
+                return costAnswer.apply(input);
+            }
+            final String id = input.getAsJsonArray("actions").get(0).getAsJsonObject().get("id").toString();
+            return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"act\",\"actionId\":" + id + "}}";
+        };
+        f.controller.playChosenSpellAbility(sa);
+        assertTrue(f.bridge.prompts.size() > 1, "prompts " + f.bridge.prompts);
+        return f;
+    }
+
+    private static void mandatoryCostCannotBeCancelled() {
+        final Fixture f = new Fixture();
+        final Card host = f.add("Grizzly Bears", f.p, ZoneType.Battlefield);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        f.add("Shock", f.p, ZoneType.Hand);
+        final SpellAbility sa = AbilityFactory.getAbility(
+                "AB$ Pump | Cost$ Mandatory Discard<1/Card> | Defined$ Self | NumAtt$ +1", host);
+        sa.setActivatingPlayer(f.p);
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(true, choices);
+
+        f.controller.playSpellAbilityNoStack(sa, false);
+
+        assertEquals(1, choices.size(), "cost choices");
+        assertEquals(1, choices.get(0).get("min").getAsInt(), "min of a mandatory discard");
+    }
+
     private static void glarbPlaysLandFromTopOfLibrary() {
         final Fixture f = new Fixture();
         f.add("Glarb, Calamity's Augur", f.p, ZoneType.Battlefield);
@@ -391,12 +752,13 @@ public final class ManaBrewInteractiveControllerTest {
     private static final class ScriptedBridge implements InteractiveBridge {
         final List<JsonObject> prompts = new ArrayList<>();
         final Deque<Function<JsonObject, String>> answers = new ArrayDeque<>();
+        Function<JsonObject, String> always;
 
         @Override
         public String exchange(final String promptJson) {
             final JsonObject input = JsonParser.parseString(promptJson).getAsJsonObject().getAsJsonObject("input");
             prompts.add(input);
-            final Function<JsonObject, String> answer = answers.poll();
+            final Function<JsonObject, String> answer = answers.isEmpty() ? always : answers.poll();
             if (answer == null) {
                 throw new AssertionError("unexpected prompt: " + input);
             }

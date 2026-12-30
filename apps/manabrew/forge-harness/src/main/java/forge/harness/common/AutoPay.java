@@ -30,6 +30,7 @@ import forge.game.zone.ZoneType;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -63,9 +64,11 @@ public final class AutoPay {
             return new PayManaCostResult(true, steps);
         }
 
+        final Set<Card> refused = new HashSet<>();
         int guard = 0;
         while (!unpaid.isPaid() && guard++ < 128) {
             final List<ManaAbilityCandidate> candidates = collectPlayableManaAbilities(saBeingPaid);
+            candidates.removeIf(candidate -> refused.contains(candidate.spellAbility.getHostCard()));
             if (candidates.isEmpty()) {
                 break;
             }
@@ -76,7 +79,7 @@ public final class AutoPay {
             }
 
             if (!payAbilityActivationCosts(chosen.spellAbility, effect)) {
-                candidates.remove(chosen);
+                refused.add(chosen.spellAbility.getHostCard());
                 continue;
             }
 

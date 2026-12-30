@@ -963,7 +963,8 @@ public final class ManaBrewInteractiveController extends PlayerController implem
             CardLists.sortByCmcDesc(sorted);
             return new CardCollection(sorted.subList(0, Math.max(min, Math.min(cappedMax, 1))));
         }
-        return session.awaitSacrificeChoice(me(), sa, validTargets, min, cappedMax, message);
+        return session.awaitSacrificeChoice(
+                me(), sa, validTargets, min, cappedMax, message, costPlumbing.isCancellable());
     }
 
     @Override
@@ -1851,7 +1852,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
 
     @Override
     public List<CostPart> orderCosts(final List<CostPart> costs) {
-        return costs;
+        return costPlumbing.orderCosts(costs);
     }
 
     private static String describePayCost(final Cost cost, final SpellAbility sa) {
@@ -2044,6 +2045,9 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         final Map<AbilityKey, Object> params = AbilityKey.newMap();
         AbilityKey.addCardZoneTableParams(params, table);
 
+        if (!manaInputCancelled && (!cardsToDelve.isEmpty() || ability.isOffering() || ability.isEmerge())) {
+            costPlumbing.addLostResources(1);
+        }
         if (!manaInputCancelled && !cardsToDelve.isEmpty()) {
             for (final Card c : cardsToDelve) {
                 hostCard.addDelved(c);
@@ -2144,7 +2148,9 @@ public final class ManaBrewInteractiveController extends PlayerController implem
                     final Card untap = choice.untapCard();
                     if (untap != null && sessionConvoke.containsKey(untap.getId())) {
                         unpaid.increaseShard(sessionConvoke.remove(untap.getId()), 1);
-                        sa.getTappedForConvoke().remove(untap);
+                        if (!sa.getTappedForConvoke().remove(untap)) {
+                            costPlumbing.addLostResources(-1);
+                        }
                         untap.untap();
                         sessionTapped.remove(untap.getId());
                     } else {
@@ -2376,6 +2382,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         }
         waterbentCards.add(card);
         sessionWaterbend.put(card.getId(), shard);
+        costPlumbing.addLostResources(1);
     }
 
     private void unwaterbend(
@@ -2390,6 +2397,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         unpaid.increaseShard(sessionWaterbend.remove(card.getId()), 1);
         waterbentCards.remove(card);
         card.untap();
+        costPlumbing.addLostResources(-1);
     }
 
     private void payConvoke(
@@ -2407,6 +2415,8 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         }
         if (asConvoke) {
             sa.addTappedForConvoke(card);
+        } else {
+            costPlumbing.addLostResources(1);
         }
         if (card.tap(true, sa, player)) {
             final Map<AbilityKey, Object> runParams = AbilityKey.newMap();
