@@ -3251,6 +3251,9 @@ test("Native Responses: a move that keeps leading back to the same state is no l
   await assert.rejects(ask(trapped, 4), { code: "noUsefulAnswer" });
   assert.equal(provider.usage().gameBlocked, "noUsefulAnswer");
   assert.equal(offers.length, 9, "nothing is sent for a prompt without a way out");
+  provider.resume();
+  assert.equal((await ask(trapped, 4)).type, "pay", "the operator's resume starts afresh");
+  assert.equal(provider.usage().attempts, 10, "used attempts stay used");
 });
 
 test("Native Responses: own answers of this turn are shown again, bounded and never across turns or games", async () => {

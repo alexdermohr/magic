@@ -379,6 +379,7 @@ export function createResponsesDecider({
   function resume() {
     if (gameBlocked === "gameLimit") return;
     prompted = new Map();
+    turn.tried = new Map();
     gameBlocked = undefined;
   }
 
