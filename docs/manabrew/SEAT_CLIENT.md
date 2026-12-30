@@ -502,11 +502,15 @@ confirmation**. Its approved local path is `~/.config/heimgewebe/openai-personal
 a private regular file (mode 0600, no symlink) containing schema_version=1, source
 (owner_confirmation or native_billing_evidence), evidence_ref, confirmed_at_unix, expires_at_unix
 (maximum 12 hours from confirmation), no_purchased_credits=true, no_api_payment_method=true,
-auto_recharge_off=true, max_requests and max_requests_per_game (1..1000, per-game <= total).
+either auto_recharge_off=true (directly confirmed) or no_active_billing_plan=true (observed plan absence, not a separately visible recharge switch), max_requests and max_requests_per_game (1..1000, per-game <= total).
 Only an authorized operator records this after the relevant factual confirmation/evidence;
 it is an owner-side assertion, not a financial guarantee, native billing probe, or automatic
-renewal. The native process compares the record hash on every request. Neither client
-creates the record or checks billing periodically. The default pilot has an eight-request run cap.
+renewal. The native process compares a canonical record hash on every request and
+durably reserves the total and hashed game attempt before the provider call. Thus
+a process restart or concurrent consumer cannot reuse the same admission cap;
+unknown delivery still uses the reservation. No prompt, private card, or raw game
+ID is stored in this compact local counter. Neither client creates the factual record
+or checks billing periodically. The default pilot has an eight-request run cap.
 For a separately admitted longer isolated test, pass explicit `--model-requests N`
 and `--model-requests-per-game N` within the current admission. Total attempts persist
 over games; only a genuinely new native game and seat scope resets the per-game count.
@@ -517,7 +521,7 @@ never sends a second action for the obsolete opening. Transient/unknown provider
 is counted explicitly, not assumed zero. Exhaustion, changed admission, unknown
 non-transient failure or run limit stop the run; repeated prompt or per-game limit
 blocks that game. `status.modelUsage` exposes attempts, measured tokens, unknownUsage,
-lastError, gameBlocked and stopped; terminal blocks keep the actual prompt and
+lastError, gameBlocked, stopped and nativeDenied (attempts refused by a previously consumed persistent native cap); terminal blocks keep the actual prompt and
 needsReadback visible rather than inventing a move or resyncing indefinitely.
 
 The CLI continues to reject `--player api` and non-loopback Responses players.

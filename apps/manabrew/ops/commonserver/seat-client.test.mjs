@@ -3166,3 +3166,24 @@ test("Native Responses: 411 distinct legal prompts plus a second game, total and
   assert.throws(() => provider.beginGame({ game: scope.game, seat: scope.seat }), { code: "staleScope" });
   assert.equal(provider.usage().responses, 600);
 });
+
+test("Native Responses: previously consumed persistent caps reported as run or game limits", async () => {
+  let calls = 0;
+  const provider = await createNativeResponsesDecider({ invoke: async (command) => {
+    if (command === "seat-doctor") return approvedDoctor();
+    return { error: ++calls === 1 ? "game_limit" : "run_limit" };
+  } });
+  provider.beginGame({ game: scope.game, seat: scope.seat });
+  await assert.rejects(provider.decide(responsesContext("game-51")), { code: "grantUnavailable" });
+  assert.equal(provider.usage().gameBlocked, "gameLimit");
+  assert.equal(provider.usage().nativeDenied, 1);
+  await assert.rejects(provider.decide(responsesContext("game-52")), { code: "grantUnavailable" });
+  assert.equal(calls, 1);
+  provider.beginGame({ game: "second", seat: scope.seat });
+  await assert.rejects(provider.decide({ ...responsesContext("second-1"), game: "second" }), { code: "grantUnavailable" });
+  assert.equal(provider.usage().stopped, "runLimit");
+  assert.equal(provider.usage().nativeDenied, 2);
+  assert.equal(provider.usage().unknownUsage, 0);
+  await assert.rejects(provider.decide({ ...responsesContext("second-2"), game: "second" }), { code: "grantUnavailable" });
+  assert.equal(calls, 2);
+});

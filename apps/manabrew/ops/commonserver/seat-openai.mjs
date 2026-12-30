@@ -168,7 +168,7 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
   if (!positiveInteger(maxRequestsPerGame) || maxRequestsPerGame > maxRequests)
     throw new SeatError("invalidModelLimit", "Per-game bound must fit the run bound");
   let scoped, stopped, gameBlocked, lastError;
-  let busy = false, gameAttempts = 0, unknownUsage = 0;
+  let busy = false, gameAttempts = 0, unknownUsage = 0, nativeDenied = 0;
   let prompted = new Map();
   const priorGames = new Set();
 
@@ -259,6 +259,14 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
       if (error?.code === "credit_balance_exhausted") {
         stopped = "grantExhausted";
         failure = unavailable();
+      } else if (recoverTransient && error?.code === "nativeRunLimit") {
+        nativeDenied++;
+        stopped = "runLimit";
+        failure = unavailable();
+      } else if (recoverTransient && error?.code === "nativeGameLimit") {
+        nativeDenied++;
+        gameBlocked = "gameLimit";
+        failure = unavailable();
       } else if (recoverTransient && (error?.code === "providerTransient" || signal?.aborted ||
                  (requested && admission?.expiresAt !== undefined && Date.now() >= admission.expiresAt))) {
         if (requested && !measured) unknownUsage++;
@@ -306,7 +314,8 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
     ...(recoverTransient ? { beginGame } : {}),
     usage: () => ({ ...usage, maxRequests,
       ...(recoverTransient ? { maxRequestsPerGame, gameAttempts, unknownUsage,
-        ...(lastError ? { lastError } : {}), ...(gameBlocked ? { gameBlocked } : {}) } : {}),
+        ...(lastError ? { lastError } : {}), ...(gameBlocked ? { gameBlocked } : {}),
+        ...(nativeDenied ? { nativeDenied } : {}) } : {}),
       ...(stopped ? { stopped } : {}) }),
   };
 }
@@ -409,6 +418,10 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
           if (reply?.error) {
             if (reply.error === "credit_balance_exhausted")
               throw new SeatError("credit_balance_exhausted", "Provider grant exhausted");
+            if (reply.error === "run_limit")
+              throw new SeatError("nativeRunLimit", "Native run attempt limit exhausted");
+            if (reply.error === "game_limit")
+              throw new SeatError("nativeGameLimit", "Native game attempt limit exhausted");
             if (reply.error === "provider_transient") throw transient();
             throw unavailable();
           }
