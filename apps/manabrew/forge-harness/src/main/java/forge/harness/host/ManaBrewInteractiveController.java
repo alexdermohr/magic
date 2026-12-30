@@ -963,7 +963,8 @@ public final class ManaBrewInteractiveController extends PlayerController implem
             CardLists.sortByCmcDesc(sorted);
             return new CardCollection(sorted.subList(0, Math.max(min, Math.min(cappedMax, 1))));
         }
-        return session.awaitSacrificeChoice(me(), sa, validTargets, min, cappedMax, message);
+        return session.awaitSacrificeChoice(
+                me(), sa, validTargets, min, cappedMax, message, costPlumbing.isCancellable());
     }
 
     @Override
@@ -1851,7 +1852,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
 
     @Override
     public List<CostPart> orderCosts(final List<CostPart> costs) {
-        return costs;
+        return costPlumbing.orderCosts(costs);
     }
 
     private static String describePayCost(final Cost cost, final SpellAbility sa) {

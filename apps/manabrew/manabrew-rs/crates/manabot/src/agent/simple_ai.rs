@@ -3528,7 +3528,10 @@ impl BotAgent for SimpleAi {
                     };
                     if prefer_low { value } else { -value }
                 });
-                let count = if (discard || hand_reorder) && min == 0 {
+                let paying_cost = presentation.description.as_deref().is_some_and(|text| {
+                    text.contains("for cost") || text.contains("to discard")
+                });
+                let count = if (discard || hand_reorder || paying_cost) && min == 0 {
                     max
                 } else if prefer_low {
                     min
@@ -4805,6 +4808,46 @@ mod fetchland_activation_tests {
             "Land",
             ZoneKind::Graveyard
         ));
+    }
+}
+
+#[cfg(test)]
+mod cancellable_cost_tests {
+    use super::*;
+    use manabrew_protocol::prompts::choose_cards::ChooseCardsInput;
+    use manabrew_protocol::prompts::common::PromptPresentation;
+
+    #[test]
+    fn pays_a_cost_it_could_cancel() {
+        let input = PromptInput::ChooseCards(ChooseCardsInput {
+            presentation: PromptPresentation {
+                title: "Glint Hawk".into(),
+                description: Some("Return cards for cost".into()),
+                text: None,
+                targets: vec![],
+            },
+            cards: vec![CardDto {
+                id: "ornithopter".into(),
+                ..Default::default()
+            }],
+            min: 0,
+            max: 1,
+        });
+        let output = SimpleAi::new().decide(AgentPrompt {
+            prompt_id: 1,
+            deciding_player_id: "player-0".into(),
+            source_card: None,
+            source_ability_text: None,
+            last_taken_prompt_id: None,
+            input,
+        });
+        let Some(PromptOutput::ChooseCards(ChooseCardsOutput::ChooseCardsDecision {
+            chosen_card_ids,
+        })) = output
+        else {
+            panic!("expected cards")
+        };
+        assert_eq!(chosen_card_ids, vec!["ornithopter"]);
     }
 }
 

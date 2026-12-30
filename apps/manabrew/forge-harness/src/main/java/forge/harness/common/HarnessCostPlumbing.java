@@ -14,17 +14,22 @@ import forge.game.card.CardLists;
 import forge.game.card.CardPredicates;
 import forge.game.card.CounterType;
 import forge.game.cost.*;
+import forge.game.mana.Mana;
 import forge.game.player.Player;
 import forge.game.player.PlayerCollection;
 import forge.game.player.PlayerController;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
+import forge.game.zone.CostPaymentStack;
 import forge.game.zone.ZoneType;
 import forge.util.Aggregates;
 import forge.util.Expressions;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,6 +40,7 @@ public final class HarnessCostPlumbing {
     private final Player payer;
     private final boolean humanCostPayment;
     private final List<Set<Card>> reservedSacrificeStack = new ArrayList<>();
+    private final Deque<List<CostPart>> orderedParts = new ArrayDeque<>();
 
     public HarnessCostPlumbing(
             final PlayerController controller,
@@ -78,7 +84,30 @@ public final class HarnessCostPlumbing {
     }
 
     public boolean payWithControllerDecision(final Cost cost, final SpellAbility sa, final boolean effect) {
-        return payWithControllerDecision(cost, sa, effect, new CostPayment(cost, sa));
+        return payOrRefund(cost, sa, effect, new CostPayment(cost, sa));
+    }
+
+    /**
+     * For payments that no {@code GameActionUtil.rollbackAbility} follows. The ability can still list the mana it was
+     * cast with, possibly by another player, so only what this payment spends may be refunded.
+     */
+    boolean payOrRefund(final Cost cost, final SpellAbility sa, final boolean effect, final CostPayment pay) {
+        if (!humanCostPayment) {
+            return payWithControllerDecision(cost, sa, effect, pay);
+        }
+        final List<Mana> manaBefore = new ArrayList<>(sa.getPayingMana());
+        final List<SpellAbility> abilitiesBefore = new ArrayList<>(sa.getPayingManaAbilities());
+        sa.getPayingMana().clear();
+        sa.getPayingManaAbilities().clear();
+        final boolean paid = payWithControllerDecision(cost, sa, effect, pay);
+        if (!paid) {
+            pay.refundPayment();
+        }
+        if (sa.getPayingMana().isEmpty()) {
+            sa.getPayingMana().addAll(manaBefore);
+        }
+        sa.getPayingManaAbilities().addAll(0, abilitiesBefore);
+        return paid;
     }
 
     public boolean payWithControllerDecision(
@@ -86,12 +115,57 @@ public final class HarnessCostPlumbing {
         final Set<Card> inheritedReserved = currentReservedSacrifices();
         final Set<Card> localReserved = new LinkedHashSet<>(inheritedReserved);
         reservedSacrificeStack.add(localReserved);
+        orderedParts.push(List.of());
         try {
             final HarnessCostDecision decision = new HarnessCostDecision(payer, sa, effect);
             return humanCostPayment ? pay.payCost(decision) : pay.payComputerCosts(decision);
         } finally {
+            orderedParts.pop();
             reservedSacrificeStack.remove(reservedSacrificeStack.size() - 1);
         }
+    }
+
+    /** Life cannot be refunded, so it is paid last: a cost choice before it can still be cancelled. */
+    public List<CostPart> orderCosts(final List<CostPart> costs) {
+        final List<CostPart> ordered = new ArrayList<>(costs);
+        ordered.sort(Comparator.comparing(CostPayLife.class::isInstance));
+        if (!orderedParts.isEmpty()) {
+            orderedParts.pop();
+            orderedParts.push(ordered);
+        }
+        return ordered;
+    }
+
+    /** Whether the cost being paid can still be cancelled without the player losing anything. */
+    public boolean isCancellable() {
+        final CostPaymentStack.Entry paying = payer.getGame().costPaymentStack.peek();
+        if (paying == null || !nothingLostYet(paying)) {
+            return false;
+        }
+        final SpellAbility ability = paying.payment().getAbility();
+        final Cost abilityCost = ability.getPayCosts();
+        return ability.isOptionalTrigger()
+                || !paying.payment().getCost().isMandatory() && (abilityCost == null || !abilityCost.isMandatory());
+    }
+
+    private boolean nothingLostYet(final CostPaymentStack.Entry paying) {
+        if (orderedParts.isEmpty()) {
+            return true;
+        }
+        final List<CostPart> parts = orderedParts.peek();
+        return parts.subList(0, Math.max(0, parts.indexOf(paying.cost()))).stream()
+                .allMatch(part -> isRefundable(part, paying.payment().getAbility()));
+    }
+
+    private static boolean isRefundable(final CostPart part, final SpellAbility ability) {
+        if (part instanceof CostPartMana) {
+            return ability.getAmountLifePaid() == 0;
+        }
+        return part instanceof CostTap || part instanceof CostUntap
+                || part instanceof CostTapType || part instanceof CostUntapType
+                || part instanceof CostPutCounter || part instanceof CostPayEnergy || part instanceof CostPayShards
+                || part instanceof CostChooseColor || part instanceof CostChooseCreatureType
+                || part instanceof CostReveal && !(part instanceof CostBeholdExile);
     }
 
     public Set<Card> currentReservedSacrifices() {
@@ -131,6 +205,9 @@ public final class HarnessCostPlumbing {
             if (!shouldAsk || ability == null || isSpellPaymentContext(ability)) {
                 return true;
             }
+            if (humanCostPayment && !nothingLostYet(player.getGame().costPaymentStack.peek())) {
+                return true;
+            }
             return controller.confirmPayment(part, describeCostPart(part, ability), ability);
         }
 
@@ -140,8 +217,10 @@ public final class HarnessCostPlumbing {
 
         private CardCollectionView chooseCards(
                 final CardCollectionView pool, final int min, final int max, final String title) {
+            final boolean cancellable = humanCostPayment ? isCancellable() : ability.isOptionalTrigger();
+            final String needed = cancellable && min > 1 ? (min == max ? " (exactly " : " (at least ") + min + ")" : "";
             return controller.chooseCardsForEffect(
-                    pool, ability, title, min, max, ability.isOptionalTrigger(), null);
+                    pool, ability, title + needed, min, max, cancellable, null);
         }
 
         @Override
@@ -807,7 +886,7 @@ public final class HarnessCostPlumbing {
                     list,
                     ability,
                     "Choose permanent to put counter on",
-                    !isMandatory(),
+                    humanCostPayment ? isCancellable() : !isMandatory(),
                     null);
             return chosen == null ? null : PaymentDecision.card(chosen);
         }

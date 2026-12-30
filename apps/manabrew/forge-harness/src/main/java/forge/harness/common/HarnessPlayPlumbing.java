@@ -89,7 +89,7 @@ public final class HarnessPlayPlumbing {
 
         needX = true;
         final boolean paid = announceType(sa) && announceValuesLikeX(sa)
-                && costPlumbing.payWithControllerDecision(cost, sa, effect, pay);
+                && costPlumbing.payOrRefund(cost, sa, effect, pay);
         if (manaColorConversion) {
             ai.getManaPool().restoreColorReplacements();
         }
