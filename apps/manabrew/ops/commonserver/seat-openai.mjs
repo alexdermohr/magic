@@ -400,6 +400,8 @@ export function createResponsesDecider({
     throw new SeatError("invalidModelLimit", "Per-game bound must fit the run bound");
   let scoped, stopped, gameBlocked, lastError, retryAt;
   let busy = false, gameAttempts = 0, unknownUsage = 0, nativeDenied = 0;
+  // Comments may use the first third only, so that questions still get answers late in a game.
+  const chatLimit = Math.min(CHAT_MAX_ATTEMPTS, Math.floor(maxRequestsPerGame / 10));
   let chatBusy = false, gameChatAttempts = 0;
   const chatUsage = { attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0, unknownUsage: 0, nativeDenied: 0 };
   let prompted = new Map();
@@ -600,7 +602,7 @@ export function createResponsesDecider({
     if (typeof chatRequest !== "function" || !recoverTransient || busy || chatBusy || signal?.aborted || ended()) return null;
     try { beginGame(scope); } catch { return null; }
     if (gameBlocked || Date.now() < (retryAt ?? 0) ||
-        gameChatAttempts >= Math.min(CHAT_MAX_ATTEMPTS, Math.floor(maxRequestsPerGame / 10)) ||
+        gameChatAttempts >= (info.line ? chatLimit : Math.floor(chatLimit / 3)) ||
         gameAttempts + 5 >= maxRequestsPerGame || usage.attempts + 5 >= maxRequests) return null;
     chatBusy = true;
     // Reserve before the native subprocess; uncertain delivery consumes the attempt.
@@ -705,9 +707,8 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
       !positiveInteger(admitted.max_requests_per_game) || admitted.max_requests_per_game > admitted.max_requests)
     throw unavailable();
   const chatCapable = admitted.standing === true && doctor.chat_contract === SEAT_CHAT_CONTRACT;
-  // Preserve the old eight-request pilot on older helpers. Explicit standing
-  // conversation needs enough room for its own cap and the game reserve.
-  const runLimit = maxRequests ?? Math.min(chatCapable ? 20 : 8, admitted.max_requests);
+  // A standing admission already states its own limits, a short-lived one keeps the small pilot.
+  const runLimit = maxRequests ?? (admitted.standing === true ? admitted.max_requests : Math.min(8, admitted.max_requests));
   const gameLimit = maxRequestsPerGame ?? Math.min(runLimit, admitted.max_requests_per_game);
   if (!positiveInteger(runLimit) || runLimit > admitted.max_requests ||
       !positiveInteger(gameLimit) || gameLimit > runLimit || gameLimit > admitted.max_requests_per_game)

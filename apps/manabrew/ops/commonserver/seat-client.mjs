@@ -1214,6 +1214,7 @@ function unsignedToken(handle) {
 }
 
 const MAX_REPEATS = 16;
+const MAX_ASKS = 3;
 
 // The installed OpenAI transport does not prove a grant-only cutoff. Never
 // substitute its subscription fallback, a key from the environment, or Realtime.
@@ -1240,7 +1241,7 @@ export function startPlayer(
   seat.setMode("auto");
   const live = (game) => seat.atTable(game) && seat.room.hosted && seat.room.engine === "Forge";
   const scope = (game) => ({ game: game.id, seat: game.slot });
-  let active, speaking, pendingTalk, talkTimer;
+  let active, speaking, question;
   const blocked = () => {
     const usage = providerUsage?.();
     return usage?.stopped ?? usage?.gameBlocked;
@@ -1256,13 +1257,10 @@ export function startPlayer(
   }
   function update() {
     const game = seat.game;
-    // A game prompt always takes priority. Cancel optional speech immediately;
-    // do not wait for its provider to settle before answering the prompt.
-    if (speaking && (!live(speaking.game) || seat.ws !== speaking.ws || game?.prompt)) speaking.abort.abort();
-    if (pendingTalk && (!live(pendingTalk.game) || seat.ws !== pendingTalk.ws || player.released)) {
-      pendingTalk = undefined;
-      clearTimeout(talkTimer);
-      talkTimer = undefined;
+    // A decision never waits for speech.
+    if (speaking && (!live(speaking.game) || seat.ws !== speaking.ws || game?.prompt)) {
+      speaking.interrupted = true;
+      speaking.abort.abort();
     }
     if (active) {
       if (!active.current())
@@ -1273,10 +1271,8 @@ export function startPlayer(
       if (!game || game.id === player.released.game) return;
       player.released = null;
     }
-    if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) {
-      if (live(game) && !game.prompt && game.view) flushTalk(game);
-      return;
-    }
+    if (game && !game.prompt && game.view?.priorityPlayerId !== game.slot) answerQuestion(game);
+    if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) return;
     if (shared && !seat.unrankedHostedGame(game)) return release(game, "rankedGame");
     if (beginGame) {
       try {
@@ -1368,41 +1364,30 @@ export function startPlayer(
       }
     })();
   }
-  function chatReady(game) {
-    return converse && live(game) && game.view && !player.released && !blocked() &&
-      (!shared || seat.unrankedHostedGame(game));
+  const quiet = (game) =>
+    converse &&
+    live(game) &&
+    game.view &&
+    !game.prompt &&
+    !active &&
+    !speaking &&
+    !player.released &&
+    !blocked() &&
+    (!shared || seat.unrankedHostedGame(game));
+  function answerQuestion(game) {
+    if (question?.game === game && quiet(game)) speak(game, question);
   }
-  function flushTalk(game) {
-    if (!pendingTalk || pendingTalk.game !== game || !chatReady(game) || active || game.prompt || speaking) return;
-    const delay = Math.max(0, 4000 - (Date.now() - (game.commentAt ?? 0)));
-    if (delay) {
-      if (!talkTimer) talkTimer = setTimeout(() => { talkTimer = undefined; update(); }, delay);
-      return;
-    }
-    clearTimeout(talkTimer);
-    talkTimer = undefined;
-    const line = pendingTalk.line;
-    pendingTalk = undefined;
-    speak(game, line);
-  }
-  function speak(game, line) {
-    if (!chatReady(game)) return;
-    // One latest directed line can wait locally while the game is busy; never
-    // queue unsolicited commentary, replay an aborted issued request or block play.
-    if (active || game.prompt || speaking || Date.now() - (game.commentAt ?? 0) < 4000) {
-      if (line) { pendingTalk = { game, ws: seat.ws, line }; flushTalk(game); }
-      return;
-    }
-    game.commentAt = Date.now();
+  function speak(game, asked) {
     const ws = seat.ws;
     const abort = new AbortController();
-    speaking = { game, ws, abort };
+    const talk = { game, ws, abort };
+    speaking = talk;
     const timer = setTimeout(() => abort.abort(), 5000);
     // No cards, prompt, journal, callbacks, or credentials cross this boundary.
     const { turn, step, players } = game.view;
     const publicInfo = {
       name: seat.name,
-      line,
+      line: asked?.line ?? null,
       turn,
       step,
       players: players.map(({ name, life }) => ({ name, life })),
@@ -1411,14 +1396,18 @@ export function startPlayer(
     setImmediate(async () => {
       try {
         if (abort.signal.aborted) return;
+        if (asked) asked.asks++;
         const text = await converse(structuredClone(publicInfo), abort.signal, scope(game));
-        if (text && !abort.signal.aborted && chatReady(game) && !active && !game.prompt && ws === seat.ws)
+        if (text && !abort.signal.aborted && live(game) && ws === seat.ws)
           seat.talk({ ...scope(game), text });
       } catch {
         /* optional conversation */
       } finally {
         clearTimeout(timer);
         speaking = null;
+        // An interrupted question stays open, a newer one replaces it.
+        if (asked === question && !(talk.interrupted && asked?.asks < MAX_ASKS))
+          question = undefined;
         queueMicrotask(update);
       }
     });
@@ -1437,14 +1426,18 @@ export function startPlayer(
       update();
     },
     hear(game, line) {
-      if (game.view && line.text.toLowerCase().startsWith("@" + seat.name.toLowerCase() + " "))
-        speak(game, line);
+      if (!converse || !line.text.toLowerCase().startsWith("@" + seat.name.toLowerCase() + " "))
+        return;
+      question = { game, line, asks: 0 };
+      answerQuestion(game);
     },
     turn(game) {
       const turn = game.view?.turn;
       if (turn > 0 && turn % 5 === 0 && game.commentTurn !== turn && live(game)) {
         game.commentTurn = turn;
-        speak(game, null);
+        // On its own turn the next decision would only interrupt the comment.
+        if (question?.game !== game && game.view.activePlayerId !== game.slot && quiet(game))
+          speak(game);
       }
     },
   };
@@ -1863,7 +1856,8 @@ export class Seat {
       !Number.isSafeInteger(message.sent_at_ms)
     )
       return;
-    const line = { from: message.from, text: message.text, at: message.sent_at_ms };
+    const text = message.text.replace(/\p{Cc}+/gu, " ");
+    const line = { from: message.from, text, at: message.sent_at_ms };
     const lines = (game.chat ??= []);
     if (lines.some((x) => x.from === line.from && x.at === line.at)) return;
     lines.push(line);
