@@ -4035,7 +4035,7 @@ function apply(before, changes) {
     const result = { ...old };
     for (const key of ended) delete result[key];
     for (const [key, value] of Object.entries(fields)) {
-      if (!value?.changed && !value?.removed) result[key] = value;
+      if (!value?.changed && !value?.removed) result[key] = key === "graveyard" ? single(value) : value;
       else {
         result[key] = { ...old[key], ...single(value.changed) };
         for (const id of value.removed ?? []) delete result[key][id];
@@ -4078,6 +4078,30 @@ test("changes since a revision rebuild the whole view, and an unknown revision g
   assert.deepEqual(last.cards, []);
   assert.deepEqual(last.changes.players[0].battlefield.removed.sort(), lands.map(({ id }) => id));
   assert.ok(seat.snapshot(false, true, "gone-1").view);
+});
+
+test("changes keep the order of a graveyard", () => {
+  const { seat, view } = contextTable();
+  const [a, b, c] = ["Bolt", "Shock", "Opt"].map((name) => ({ id: name, identity: { name }, visibility: "visible", types: ["Instant"], text: name }));
+  const graveyard = (...cards) => {
+    const { revision } = seat.game.view ? seat.snapshot(false) : {};
+    view([], { zones: [inZone("graveyard", "player-2", ...cards)] });
+    return seat.snapshot(false, true, revision).changes?.players?.at(-1).graveyard;
+  };
+  graveyard(a, b);
+  assert.deepEqual(graveyard(b, c), { changed: [{ id: "Opt", name: "Opt" }], removed: ["Bolt"] });
+  assert.deepEqual(graveyard(c, b).map(({ id }) => id), ["Opt", "Shock"]);
+  assert.deepEqual(graveyard(a, c, b).map(({ id }) => id), ["Bolt", "Opt", "Shock"]);
+});
+
+test("a face which only another reply with the same revision had is sent again", () => {
+  const { seat, view, prompt } = contextTable();
+  view([], { zones: [inZone("battlefield", "player-2", MAMMOTH)] });
+  const { revision } = seat.snapshot(false);
+  prompt(201, { type: "revealCards", cards: [{ ...GARGAROTH, visibility: "visible" }] });
+  assert.equal(seat.snapshot(false).revision, revision);
+  const reply = seat.snapshot(false, true, revision);
+  assert.deepEqual(reply.cards.map(({ name }) => name), ["Elder Gargaroth"]);
 });
 
 test("after a reconnect the reply has the whole view, whatever revision was given", () => {

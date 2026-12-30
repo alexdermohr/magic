@@ -908,6 +908,18 @@ function cardChanges(before, now) {
 const listsCards = (value) =>
   Array.isArray(value) && value.every((entry) => isObject(entry) && (entry.id || entry.ids));
 
+const idsOf = (entries = []) => entries.flatMap(({ id, ids = [id] }) => ids);
+
+/** Whether a reader who drops `removed` and puts the new cards last has the cards in their order. */
+function keepsOrder(before, now) {
+  const [old, present] = [idsOf(before), idsOf(now)];
+  const expected = [
+    ...old.filter((id) => present.includes(id)),
+    ...present.filter((id) => !old.includes(id)),
+  ];
+  return expected.join() === present.join();
+}
+
 /** What differs between two results of compactView. Zones change card by card, the rest as a whole. */
 export function viewChanges(before, now) {
   const result = {};
@@ -922,6 +934,7 @@ export function viewChanges(before, now) {
           ...viewChanges(old.find(({ id }) => id === player.id) ?? {}, player),
         }))
         .filter((player) => Object.keys(player).length > 1);
+    else if (key === "graveyard" && !keepsOrder(old, value)) result[key] = value;
     else if (key !== "stack" && listsCards(old ?? []) && listsCards(value ?? [])) {
       const changes = cardChanges(old, value);
       if (Object.keys(changes).length) result[key] = changes;
@@ -2289,10 +2302,12 @@ export class Seat {
 
   rememberReply({ replies, ...game }, view, cards, base) {
     const revision = revisionOf(game);
-    replies.delete(revision);
+    const earlier = replies.get(revision);
+    const faces = [...(base?.faces ?? []), ...cards.map(faceName)];
+    // Prompts bring faces of their own, so of several replies with one revision only common faces count.
     replies.set(revision, {
       view,
-      faces: new Set([...(base?.faces ?? []), ...cards.map(faceName)]),
+      faces: new Set(earlier ? faces.filter((name) => earlier.faces.has(name)) : faces),
     });
     if (replies.size > REPLIES_KEPT) replies.delete(replies.keys().next().value);
   }
