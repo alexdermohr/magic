@@ -11,6 +11,7 @@ import { isSemanticLayout, semanticCardAssetUrls } from "@/lib/cardSemanticLayou
 import { semanticFrame, VANGUARD_FONT_ASSET } from "@/lib/cardSemanticFrames";
 import type { ScryfallImageUris } from "@/types/scryfall";
 import { MANA_CODES } from "@/types/scryfall";
+import { currentScryfallImageUrl } from "@/lib/scryfallImageUris";
 import { manaSymbolUrl } from "@/api/scryfall";
 import { CARD_BACK_IMAGE_URL } from "@/components/game/game.constants";
 import type { Deck, DeckCard } from "@/protocol/deck";
@@ -267,7 +268,7 @@ async function install(deck: Deck, signal: AbortSignal, index: Inventory): Promi
   const unique = new Map(deckCards(snapshot).map((card) => [JSON.stringify(card), card]));
   let scanOnly = 0;
   if (reusable) {
-    previous.urls.forEach((url) => urls.add(url));
+    previous.urls.forEach((url) => urls.add(index.assets.has(absolute(url)) ? url : currentScryfallImageUrl(url)));
     previous.records.forEach((url) => records.add(url));
     scanOnly = previous.scanOnly;
   } else {
@@ -285,7 +286,7 @@ async function install(deck: Deck, signal: AbortSignal, index: Inventory): Promi
         const records = new Set<string>();
         let scanOnly = 0;
         const addUrl = (url: string | undefined) => {
-          if (url) urls.add(url);
+          if (url) urls.add(currentScryfallImageUrl(url));
         };
         const addImages = (uris: ScryfallImageUris | undefined) => {
           if (uris) for (const url of Object.values(uris)) addUrl(url);
@@ -369,7 +370,7 @@ async function install(deck: Deck, signal: AbortSignal, index: Inventory): Promi
         plan = { urls: [...urls], records: [...records], scanOnly };
         await manifests.put(cacheKey, Response.json(plan));
       }
-      for (const url of plan.urls) urls.add(url);
+      for (const url of plan.urls) urls.add(index.assets.has(absolute(url)) ? url : currentScryfallImageUrl(url));
       for (const url of plan.records) {
         records.add(url);
         index.records.add(url);
