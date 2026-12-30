@@ -35,7 +35,8 @@ const INSTRUCTIONS = [
 
 // The native helper accepts only the instructions and fields of a contract it knows.
 const SEAT_CONTRACT = 2;
-const SEAT_CHAT_CONTRACT = 1;
+// An older helper keeps the conversation without the table.
+const CHAT_CONTRACTS = [2, 1];
 const CHAT_MAX_ATTEMPTS = 24;
 const CHAT_MAX_OUTPUT_TOKENS = 192;
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -610,9 +611,9 @@ export function createResponsesDecider({
     let measured = false, denied = false;
     try {
       let reply = await chatRequest(info, scope, signal);
-      // Refused before it was sent, so another player's line may be the reason, such as "Token: 3 Goblins".
-      if (reply?.error === "request_refused" && info.messages.length)
-        reply = await chatRequest({ ...info, messages: [] }, scope, signal);
+      // Refused before it was sent, so another player's line or name may be the reason, such as "Token: 3 Goblins".
+      if (reply?.error === "request_refused" && (info.messages.length || info.log))
+        reply = await chatRequest({ ...info, messages: [], log: undefined }, scope, signal);
       if (reply?.error === "credit_balance_exhausted") stopped = "grantExhausted";
       if (reply?.error === "chat_limit" || Object.hasOwn(REFUSALS, reply?.error)) {
         denied = true; nativeDenied++; chatUsage.nativeDenied++; return null;
@@ -709,7 +710,8 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
       !positiveInteger(admitted.max_requests) || admitted.max_requests > 1000 ||
       !positiveInteger(admitted.max_requests_per_game) || admitted.max_requests_per_game > admitted.max_requests)
     throw unavailable();
-  const chatCapable = admitted.standing === true && doctor.chat_contract === SEAT_CHAT_CONTRACT;
+  const chatContract = admitted.standing === true &&
+    CHAT_CONTRACTS.find((known) => doctor.chat_contracts?.includes(known) ?? doctor.chat_contract === known);
   // A standing admission already states its own limits, a short-lived one keeps the small pilot.
   const runLimit = maxRequests ?? (admitted.standing === true ? admitted.max_requests : Math.min(8, admitted.max_requests));
   const gameLimit = maxRequestsPerGame ?? Math.min(runLimit, admitted.max_requests_per_game);
@@ -724,11 +726,14 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
     maxRequestsPerGame: gameLimit,
     retryDelaysMs,
     admittedUntil: admitted.expires_at_unix * 1000,
-    ...(chatCapable && runLimit >= 10 && gameLimit >= 10 ? {
-      chatRequest(info, scope, signal) {
+    ...(chatContract && runLimit >= 10 && gameLimit >= 10 ? {
+      chatRequest({ cards, log, ...info }, scope, signal) {
         // Only this explicit native capability is used for table conversation.
         // Game identity is a local budget key, not part of the model context.
-        return invoke("seat-chat", { admission_id: admitted.id, game: scope.game, public: info }, signal);
+        const table = chatContract > 1 && log
+          ? { ...info, cards, log }
+          : { ...info, players: info.players.map(({ name, life }) => ({ name, life })) };
+        return invoke("seat-chat", { admission_id: admitted.id, game: scope.game, public: table }, signal);
       },
     } : {}),
     async reserve(scope, signal) {

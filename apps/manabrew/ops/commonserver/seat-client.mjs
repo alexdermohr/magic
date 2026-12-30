@@ -969,6 +969,67 @@ export function gameLog(view, since = 0, limit = Infinity) {
   return { ...(omitted ? { omitted } : {}), entries: entries.slice(omitted) };
 }
 
+const TALK_ZONES = new Set(["battlefield", "command", "graveyard"]);
+const TALK_LOG_LIMIT = 20;
+const TALK_CARDS_LIMIT = 80;
+const MAX_TALK_BYTES = 11_000;
+const oneLine = (text) => text.replace(/\p{Cc}+/gu, " ");
+
+/**
+ * What everybody at the table can see: the latest events, each battlefield, and the rules of the
+ * cards involved. No seat owns this view, so its hand and its own face-down cards are not in it.
+ * Rules of cards which the talk and the events do not name go first when `info` gets too large.
+ */
+function publicTable(view, info) {
+  const sheet = new CardSheet(new Map());
+  const zones = view.zones.filter(({ zone }) => TALK_ZONES.has(zone));
+  const board = compactView({ ...view, zones }, null, true, faceDownIds(view, null), sheet);
+  const log = gameLog(view, 0, TALK_LOG_LIMIT).entries.map(({ turn, step, text }) => ({
+    turn,
+    ...(step ? { step } : {}),
+    // Forge tells some cards apart by their number, "Mutavault (315)".
+    text: oneLine(text).replace(/ \(\d+\)/g, ""),
+  }));
+  const players = info.players.map((player, index) => {
+    const { id } = view.players[index];
+    const permanents = new Map();
+    for (const { ids = [0], ...card } of board.players[index].battlefield ?? []) {
+      const shown = {
+        name: card.name,
+        ...(/^-?\d+\/-?\d+$/.test(card.pt) ? { pt: card.pt } : {}),
+        ...(card.tapped ? { tapped: true } : {}),
+        ...(card.isAttacking ? { attacking: true } : {}),
+        ...(card.counters ? { counters: card.counters } : {}),
+      };
+      const key = JSON.stringify(shown);
+      permanents.set(key, { ...shown, count: (permanents.get(key)?.count ?? 0) + ids.length });
+    }
+    const hand = view.zones.find(({ zone, ownerId }) => zone === "hand" && ownerId === id);
+    return { ...player, hand: hand?.count ?? 0, battlefield: [...permanents.values()] };
+  });
+  const said = [info.line?.text ?? "", ...log.map(({ text }) => text)].join("\n").toLowerCase();
+  const permanents = new Set(
+    players.flatMap(({ battlefield }) => battlefield.map(({ name }) => name)),
+  );
+  const rank = ({ name }) =>
+    said.includes(name.split(/,| \/\/ /)[0].toLowerCase()) ? 2 : permanents.has(name) ? 1 : 0;
+  const cards = sheet
+    .list()
+    .filter(({ name, text }) => name && text)
+    .map(({ name, cost, types, keywords, text }) => ({
+      name,
+      ...(cost ? { cost } : {}),
+      types,
+      ...(keywords?.length ? { keywords } : {}),
+      text: oneLine(text),
+    }))
+    .sort((a, b) => rank(b) - rank(a))
+    .slice(0, TALK_CARDS_LIMIT);
+  const table = { ...info, players, cards, log };
+  while (cards.length && Buffer.byteLength(JSON.stringify(table)) > MAX_TALK_BYTES) cards.pop();
+  return Buffer.byteLength(JSON.stringify(table)) > MAX_TALK_BYTES ? info : table;
+}
+
 function canonicalJson(value) {
   return JSON.stringify(value, (_key, item) =>
     isObject(item)
@@ -1403,16 +1464,6 @@ export function startPlayer(
     const abort = new AbortController();
     const talk = { game, ws, abort };
     speaking = talk;
-    // No cards, prompt, journal, callbacks, or credentials cross this boundary.
-    const { turn, step, players } = game.view;
-    const publicInfo = {
-      name: seat.name,
-      line: asked?.line ?? null,
-      turn,
-      step,
-      players: players.map(({ name, life }) => ({ name, life })),
-      messages: game.chat?.slice(-6) ?? [],
-    };
     setImmediate(async () => {
       let timer;
       try {
@@ -1424,6 +1475,17 @@ export function startPlayer(
         if (asked !== question) return;
         if (asked) asked.asks++;
         timer = setTimeout(() => abort.abort(), 5000);
+        // No hand, prompt, callbacks, or credentials cross this boundary. Read only now,
+        // so that she speaks about the table as it is after the pause.
+        const { turn, step, players } = game.view;
+        const publicInfo = publicTable(game.view, {
+          name: seat.name,
+          line: asked?.line ?? null,
+          turn,
+          step,
+          players: players.map(({ name, life }) => ({ name, life })),
+          messages: game.chat?.slice(-6) ?? [],
+        });
         const text = await converse(structuredClone(publicInfo), abort.signal, scope(game));
         if (text && !abort.signal.aborted && live(game) && ws === seat.ws) {
           seat.talk({ ...scope(game), text });
