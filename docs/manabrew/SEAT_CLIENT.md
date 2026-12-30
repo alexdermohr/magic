@@ -477,17 +477,22 @@ assumes a non-paying Personal organization; it does not exclude subsequent owner
 billing changes. OpenAI's own
 [API credit benefit documentation](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
 distinguishes included grants from paid API usage. A separate narrow native admission
-for private-seat Responses without subscription or paid fallback is still required.
+for private-seat Responses without subscription fallback is required. The provider
+spends included credits before purchased credits; therefore the separate confirmed
+nonpaying organization condition (no purchased balance, no API payment method, and
+no auto recharge) is essential. The helper does not establish that condition itself.
 Do not start a parallel billing watcher or copy the existing credential.
 
 The proposed separate owner route is [Heim-PC #682](https://github.com/heimgewebe/heim-pc/pull/682).
 After that exact native policy/client is reviewed and installed, `--player responses`
 is available **only** for a separate Ada state directory, Ada identity, and isolated
 loopback relay. It calls the canonical local `heimgewebe-openai seat-doctor` first;
-without the explicit grant-only route and exact qualified model it refuses startup.
+without the explicit nonpaying Personal no-fallback route and exact native-qualified model it refuses startup.
 Each decision calls the native `seat-responses` command with the body on stdin,
 never via argv, environment, public advice or a subscription fallback. The native
-policy and pinned transport are rechecked for each call. The pilot has an eight-request
+policy and pinned transport are rechecked for each call. The native route selects the
+current qualified model (GPT-6 Luna for this pilot, explicit reasoning effort none);
+no fallback or silent model change is permitted. The pilot has an eight-request
 cap and the normal 12-second decision timeout; it stops on unknown delivery or usage.
 
 The CLI continues to reject `--player api` and non-loopback Responses players.

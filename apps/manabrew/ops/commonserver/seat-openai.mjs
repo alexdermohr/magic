@@ -1,9 +1,10 @@
 // Responses wire adapter for Ada's existing decision injection point.
 // Like SeatVoice, reserve is a trusted host-side admission capability, not a
 // user-supplied flag, a balance estimate, a raw API key, or a fallback route.
-// It must grant exactly one Responses request in the authorized seat scope,
-// including its in-flight cost and grant-only cutoff. No provider is installed
-// by this module and it has no network or credential access of its own.
+// It must admit exactly one Responses request in the authorized seat scope
+// under a verified native cost policy. The loopback native pilot relies on the
+// owner's nonpaying Personal organization premise, not a balance reservation.
+// This module contains no direct network or credential access.
 import { SeatError, promptAction } from "./seat-client.mjs";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
@@ -23,14 +24,14 @@ const MAX_OUTPUT_TOKENS = 1024;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
 const tokenCount = (value) => Number.isSafeInteger(value) && value >= 0;
-const unavailable = () => new SeatError("grantUnavailable", "No authorized grant-only Responses request");
+const unavailable = () => new SeatError("grantUnavailable", "No authorized admitted Personal Responses request");
 const invalid = () => new SeatError("invalidModelReply", "Invalid Responses player output");
 
 // startPlayer supplies the already-authorized compact public board and the
 // seat's private hand separately. Accept that narrow boundary, never a raw
 // Forge snapshot, journal or room conversation, and fail closed on a board
 // carrying hand or library contents.
-function requestBody(context, model) {
+function requestBody(context, model, reasoningEffort) {
   const { game, seat, hand, view, prompt } = context ?? {};
   if (
     typeof game !== "string" ||
@@ -57,6 +58,7 @@ function requestBody(context, model) {
     inputBytes,
     body: {
       model,
+      ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
       instructions: INSTRUCTIONS,
       input,
       store: false,
@@ -138,17 +140,21 @@ function answerOf(reply, context) {
  * implementation using an ambient key. reserve receives only scope/size,
  * returns expiresAt (epoch ms), request(body, signal) -> raw Responses JSON,
  * and close(). The provider must authenticate and admit the exact body,
- * protect the private-seat data class, refuse billable/fallback execution
- * and enforce the reservation for the entire call, even on cancellation.
+ * protect the private-seat data class and enforce the admitted cost policy.
+ * The native pilot explicitly has no provider grant-only reservation; its
+ * safety relies on the owner-confirmed nonpaying Personal organization,
+ * and it never falls back to another provider or subscription.
  *
  * maxRequests is only a local run bound, NOT proof of a dollar budget.
  * A new instance is required for a new qualified run after exhaustion or
  * an uncertain transport/admission failure. No automatic provider retries.
  */
-export function createResponsesDecider({ reserve, model, maxRequests = 100 } = {}) {
+export function createResponsesDecider({ reserve, model, reasoningEffort, maxRequests = 100 } = {}) {
   if (typeof reserve !== "function") throw unavailable();
   if (typeof model !== "string" || !model || model.trim() !== model)
     throw new SeatError("invalidModel", "An explicitly qualified Responses model is required");
+  if (reasoningEffort !== undefined && reasoningEffort !== "none")
+    throw new SeatError("invalidModel", "Only the qualified no-reasoning pilot is supported");
   if (!positiveInteger(maxRequests) || maxRequests > 1000)
     throw new SeatError("invalidModelLimit", "maxRequests must be between 1 and 1000");
   let scoped, stopped;
@@ -158,7 +164,7 @@ export function createResponsesDecider({ reserve, model, maxRequests = 100 } = {
   async function decide(context, signal) {
     if (signal?.aborted || stopped || usage.attempts >= maxRequests) throw unavailable();
     if (busy) throw new SeatError("controllerBusy", "A Responses decision is already in flight");
-    const { body, inputBytes } = requestBody(context, model);
+    const { body, inputBytes } = requestBody(context, model, reasoningEffort);
     const { game, seat, prompt } = context;
     if (scoped && (scoped.game !== game || scoped.seat !== seat))
       throw new SeatError("staleScope", "Responses player belongs to another game or seat");
@@ -278,12 +284,15 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
   if (
     doctor?.client_verified !== true ||
     doctor.billing_probe !== false ||
-    doctor.route !== "provider_grant_only_stop" ||
-    doctor.model !== "gpt-5.4-nano"
+    doctor.route !== "nonpaying_personal_no_fallback" ||
+    doctor.cost_basis !== "owner_confirmed_nonpaying_personal" ||
+    doctor.reasoning_effort !== "none" ||
+    typeof doctor.model !== "string" || !/^gpt-[a-zA-Z0-9._-]{1,60}$/.test(doctor.model)
   )
     throw unavailable();
   return createResponsesDecider({
     model: doctor.model,
+    reasoningEffort: doctor.reasoning_effort,
     maxRequests,
     async reserve(scope, signal) {
       if (
@@ -306,6 +315,7 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
           const data = JSON.parse(body.input);
           if (
             body.model !== scope.model ||
+            body.reasoning?.effort !== doctor.reasoning_effort ||
             Buffer.byteLength(body.input) !== scope.inputBytes ||
             data.game !== scope.game || data.seat !== scope.seat || data.prompt.id !== scope.prompt
           )

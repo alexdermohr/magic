@@ -2975,11 +2975,12 @@ function nativeFixture(t) {
     const input = readFileSync(0, "utf8");
     if (command === "seat-doctor" && input === "") {
       console.log(JSON.stringify({ client_verified: true, billing_probe: false,
-        route: "provider_grant_only_stop", model: "gpt-5.4-nano" }));
+        route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
+        reasoning_effort: "none", cost_basis: "owner_confirmed_nonpaying_personal" }));
     } else if (command === "seat-responses") {
       const body = JSON.parse(input);
       const data = JSON.parse(body.input);
-      if (body.store !== false || body.tools.length || data.seat !== "player-0") process.exit(4);
+      if (body.store !== false || body.tools.length || data.seat !== "player-0" || body.model !== "gpt-6-luna" || body.reasoning?.effort !== "none") process.exit(4);
       console.log(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant",
         content: [{ type: "output_text", text: JSON.stringify({ prompt: data.prompt.id,
           answer_json: JSON.stringify({ type: "act", actionId: "cast" }) }) }] }],
