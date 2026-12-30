@@ -67,12 +67,29 @@
 				}
 			}
 			handle {
+				@renew path /offline-setup.html /offline-assets.json /offline-version.json
+				header @renew +Set-Cookie "__Host-manabrew_access={$MANABREW_ACCESS_COOKIE}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000"
 				reverse_proxy {$MANABREW_WEB_UPSTREAM:127.0.0.1:18087} {
 					header_up Cookie "(^|;[ ]*)__Host-manabrew_access=[^;]*" ""
 					header_up Authorization "(?i)^Basic[ ]+.*$" ""
 					header_up X-Forwarded-Proto https
 					header_down Cache-Control "private, no-store"
 				}
+			}
+		}
+
+		# An installed app whose cookie expired can only offer the login if it gets the current installer.
+		@installer {
+			method GET HEAD
+			path /offline-setup.html /offline-sw.js /deck-storage-codec.js
+			not header Accept *text/html*
+		}
+		handle @installer {
+			reverse_proxy {$MANABREW_WEB_UPSTREAM:127.0.0.1:18087} {
+				header_up -Cookie
+				header_up -Authorization
+				header_up X-Forwarded-Proto https
+				header_down Cache-Control "private, no-store"
 			}
 		}
 
@@ -85,5 +102,13 @@
 			redir @navigation /auth/manabrew-access 303
 			respond 401
 		}
+	}
+
+	# Without this header the browser covers the installer's own login form with its dialog.
+	handle_errors 401 {
+		@form header X-Manabrew-Login *
+		header @form -WWW-Authenticate
+		header Cache-Control "private, no-store"
+		respond "" {err.status_code}
 	}
 }

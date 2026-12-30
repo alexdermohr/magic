@@ -57,7 +57,7 @@ export function SignInFlow({ prefill, deferHandleStep = false, onComplete }: Sig
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [providersError, setProvidersError] = useState(false);
+  const [providersError, setProvidersError] = useState<"failed" | "siteLogin" | null>(null);
   const [methodsHoldElapsed, setMethodsHoldElapsed] = useState(false);
 
   useEffect(() => {
@@ -71,10 +71,16 @@ export function SignInFlow({ prefill, deferHandleStep = false, onComplete }: Sig
 
   function loadProviders() {
     setProviders(null);
-    setProvidersError(false);
+    setProvidersError(null);
     void fetchAuthProviders()
       .then(setProviders)
-      .catch(() => setProvidersError(true));
+      .catch((err) =>
+        setProvidersError(
+          selfHostedWeb && err instanceof AuthRequestError && err.status === 401
+            ? "siteLogin"
+            : "failed",
+        ),
+      );
   }
 
   useEffect(() => {
@@ -193,9 +199,22 @@ export function SignInFlow({ prefill, deferHandleStep = false, onComplete }: Sig
         <div className="space-y-4">
           {providersError ? (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-ui-label">
-              <p>Sign-in methods could not be loaded.</p>
-              <Button variant="outline" size="sm" className="mt-2" onClick={loadProviders}>
-                Try again
+              <p>
+                {providersError === "siteLogin"
+                  ? "The site login of this app has expired. Your decks stay on this device."
+                  : "Sign-in methods could not be loaded."}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={
+                  providersError === "siteLogin"
+                    ? () => window.location.assign("/offline-setup.html?setup=1")
+                    : loadProviders
+                }
+              >
+                {providersError === "siteLogin" ? "Renew site login" : "Try again"}
               </Button>
             </div>
           ) : !methodsReady ? (

@@ -223,12 +223,21 @@ def run():
                 assert sock.stat().st_mode & 0o777 == 0o660
                 for path in ("/offline-assets.json", "/personal-decks.json", "/config.js", "/api/auth/providers", "/__relay"):
                     assert request(sock, path)[0] == 401, path
+                for path in ("/offline-setup.html", "/offline-sw.js", "/deck-storage-codec.js"):
+                    status, headers, body = request(sock, path, {"Cookie": "app_cookie=private", "Authorization": "Bearer private"})
+                    assert status == 200 and headers["Cache-Control"] == "private, no-store" and "Set-Cookie" not in headers, path
+                    assert not json.loads(body)["cookie"] and not json.loads(body)["authorization"]
+                    assert request(sock, path, {"Accept": "text/html"})[0] == 303, path
+                    assert request(sock, path + "/../config.js")[0] == 401, path
                 status, headers, _ = request(sock, "/", {"Accept": "text/html"})
                 assert status == 303 and headers["Location"] == "/auth/manabrew-access"
                 status, headers, _ = request(sock, "/auth/manabrew-access")
                 assert status == 401 and "Set-Cookie" not in headers
                 status, headers, _ = request(sock, "/auth/manabrew-access", {"Authorization": "Basic " + base64.b64encode(b"player:invalid-test-value").decode()})
                 assert status == 401 and "Set-Cookie" not in headers
+                assert "Www-Authenticate" in headers
+                status, headers, _ = request(sock, "/auth/manabrew-access", {"X-Manabrew-Login": "form", "Authorization": "Basic " + base64.b64encode(b"player:invalid-test-value").decode()})
+                assert status == 401 and "Set-Cookie" not in headers and "Www-Authenticate" not in headers
                 authorization = "Basic " + base64.b64encode(("player:" + fixture_password).encode()).decode()
                 status, headers, _ = request(sock, "/auth/manabrew-access", {"Authorization": authorization})
                 assert status == 303 and headers.get("Location") == "/offline-setup.html", (status, list(headers), headers.get("Location"))
@@ -242,6 +251,8 @@ def run():
                 status, headers, body = request(sock, "/offline-setup.html", {
                     "Cookie": session + "; app_cookie=keep", "Authorization": authorization})
                 assert status == 200 and headers["Cache-Control"] == "private, no-store"
+                assert headers["Set-Cookie"] == cookie
+                assert "Set-Cookie" not in request(sock, "/config.js", {"Cookie": session})[1]
                 assert headers["Cross-Origin-Opener-Policy"] == "same-origin"
                 assert headers["Cross-Origin-Embedder-Policy"] == "require-corp"
                 data = json.loads(body)

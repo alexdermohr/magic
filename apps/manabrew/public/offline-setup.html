@@ -19,6 +19,7 @@
     .muted { color: #c2b5bd; font-size: .92rem; }
     .status { font-weight: 650; margin: 10px 0; overflow-wrap: anywhere; }
     button, a.action { display: inline-block; border: 1px solid #a99ca6; background: #4b374b; color: #fff; padding: 12px 18px; border-radius: 9px; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+    input { width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 12px; border: 1px solid #a99ca6; border-radius: 9px; background: #1c191d; color: #fff; font: inherit; }
     button:disabled, .disabled { opacity: .45; pointer-events: none; }
     progress { display: block; width: 100%; height: 16px; margin: 12px 0; }
     code { overflow-wrap: anywhere; }
@@ -29,6 +30,14 @@
 <main>
   <h1>Manabrew offline einrichten</h1>
   <p id="device-intro">Commander gegen KI, ohne Heim-PC-Verbindung beim Spielen. Der vollständige Download muss <strong>in der zum Home-Bildschirm hinzugefügten App</strong> erfolgen. Ein Download nur in Safari reicht dafür nicht zuverlässig aus.</p>
+  <form class="box" id="site-login" hidden>
+    <h2>Zugang erneuern</h2>
+    <p>Die Anmeldung dieser App bei magic.commonthing.net ist abgelaufen. Mehrspieler, Konto und Updates gehen erst danach wieder. Decks und Offline-Dateien bleiben erhalten.</p>
+    <input type="text" name="username" autocomplete="username" value="player" readonly hidden>
+    <input type="password" id="site-password" autocomplete="current-password" aria-label="Zugangspasswort" placeholder="Zugangspasswort" required>
+    <button id="site-login-send">Anmelden</button>
+    <p class="muted" id="site-login-result" aria-live="polite"></p>
+  </form>
   <section class="box">
     <p class="status" id="state">Prüfe die Offline-Dateien …</p>
     <p id="runtime" class="muted"></p>
@@ -86,6 +95,7 @@ import * as deckCodec from "/deck-storage-codec.js";
   const SELECTED_CACHE = "manabrew-ipad-selected-release-v1";
   const SELECTED_PATH = "/selected-release";
   let rescueMeta = null;
+  let loginNeeded = false;
   const linuxDesktop = /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
   const startParams = new URLSearchParams(location.search);
   const desktopLauncher = linuxDesktop && startParams.get("desktop") === "1";
@@ -404,6 +414,8 @@ import * as deckCodec from "/deck-storage-codec.js";
   async function loadManifest() {
     try {
       const fresh = await fetch("/offline-assets.json?__offline_fetch=" + Date.now(), { cache: "no-store" });
+      loginNeeded = fresh.status === 401;
+      $("site-login").hidden = !loginNeeded;
       if (!fresh.ok) throw new Error("Manifest HTTP " + fresh.status);
       return await fresh.json();
     } catch {
@@ -785,7 +797,7 @@ import * as deckCodec from "/deck-storage-codec.js";
         $("engine-result").textContent = localStorage.getItem("manabrew-ipad-forge-verdict") === manifest.version
           ? "Forge-KI wurde in dieser Version auf diesem Gerät erfolgreich ausgeführt."
           : "Forge-KI wurde auf diesem Gerät noch nicht getestet.";
-        if (automaticSetup && personalReady) {
+        if (automaticSetup && personalReady && !loginNeeded) {
           location.replace(readyRoute);
           return;
         }
@@ -975,6 +987,31 @@ import * as deckCodec from "/deck-storage-codec.js";
   $("prepare").addEventListener("click", () => {
     if (manifest && !currentReady) void prepare(!$("play").classList.contains("disabled"));
     else void status(!!manifest);
+  });
+  $("site-login").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const result = $("site-login-result");
+    $("site-login-send").disabled = true;
+    result.textContent = "Anmeldung läuft …";
+    try {
+      const login = new TextEncoder().encode("player:" + $("site-password").value);
+      const response = await fetch("/auth/manabrew-access", {
+        cache: "no-store",
+        headers: { Authorization: "Basic " + btoa(String.fromCharCode(...login)), "X-Manabrew-Login": "form" },
+      });
+      if (response.status === 401) result.textContent = "Das Passwort stimmt nicht.";
+      else if (!response.ok) result.textContent = "Anmeldung nicht möglich: HTTP " + response.status;
+      else {
+        $("site-password").value = "";
+        result.textContent = "";
+        await status();
+        if (loginNeeded) result.textContent = "Der Browser hat die Anmeldung nicht gespeichert.";
+      }
+    } catch {
+      result.textContent = "Keine Verbindung. Offline spielen geht weiterhin.";
+    } finally {
+      $("site-login-send").disabled = false;
+    }
   });
   window.addEventListener("online", () => {
     if (automaticSetup && !currentReady && !rescueMeta) {

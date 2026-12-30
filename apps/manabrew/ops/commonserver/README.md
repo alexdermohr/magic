@@ -16,8 +16,14 @@ The small shared-player access gate uses Caddy's built-in bcrypt Basic
 authentication on `/auth/manabrew-access` only. It issues a random bearer
 cookie with a 30-day browser lifetime (Secure, HttpOnly, SameSite=Lax).
 The relay also requires the exact public WebSocket Origin. The existing service worker already excludes `/auth/` from cache routing.
-Users with a complete offline cache can still play offline after the browser
-cookie expires; online access can be renewed through the direct login URL.
+Each start of the installed app while the cookie is valid renews it for 30 days.
+Users with a complete offline cache can still play offline after it expires.
+An installed app has its own cookies and no address bar, so the installer page
+shows the login itself when the manifest answers 401. For that, exactly three
+files of this public repository are served without a cookie, and never as a
+page navigation: `/offline-setup.html`, `/offline-sw.js` and
+`/deck-storage-codec.js`. An app that was installed before this login existed
+gets it the same way and keeps its decks and offline files.
 This is an app-scoped group credential, not an individual account or an
 identity provider. Rotation of the cookie invalidates all existing online
 sessions. Offline copies already installed on a device cannot be revoked
