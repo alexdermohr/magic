@@ -436,6 +436,56 @@ resync. Only a fresh opening can lead to another attempt. Repeated failure is vi
 `status` and `timings`. If a model ignores cancellation the seat waits for it to settle.
 Never start a competing controller.
 
+### Responses decision adapter (no live provider yet)
+
+`ops/commonserver/seat-openai.mjs` implements the OpenAI Responses request and response
+conversion at the existing injected `decide` boundary. It accepts a qualified model name
+and a trusted host-side `reserve(scope, signal)` capability, analogous to the voice
+reservation above. It sends a separate, bounded request for each nontrivial decision,
+with the seat's own hand and already compacted public board, not the Chronicle, other
+hands, raw snapshots, Room chat, credentials or tools. It requests strict structured JSON,
+sets `store: false`, and validates the exact prompt plus the existing native answer forms.
+Forge still checks the current opening and the legal action before any submission.
+
+The reservation receives game, seat, prompt, the private-seat data class, model and input
+size, not the actual hand. It must return `expiresAt`, `request(body, signal)` and
+`close()` for a single authorized Responses request. The **native** provider authority
+must bind the credential/account, the approved model, the actual body and permitted
+private-seat data, prohibit any paid/fallback route, and enforce the grant-only cutoff
+including in-flight requests. It must return raw Responses JSON including actual usage;
+`credit_balance_exhausted` is terminal, not a reason to switch providers. The adapter has
+no credential, network implementation or environment-key path. A Boolean supplied by
+a player or a local estimated balance is not a provider reservation.
+
+The per-instance request limit (default 100, maximum 1000), 64 KiB compact input bound,
+and 1024 output-token cap are local resource limits, not financial admission. The adapter
+counts attempted requests, confirmations with valid usage, and actual input/output tokens.
+It closes every obtained reservation, stops on absent/expired admission, unknown usage,
+cancellation, exhausted grants, transport or cleanup failure, and never retries a provider
+request itself. The existing native loop owns stale prompts and readback after invalid
+answers. Its model latency fields still measure the whole adapter call. Public conversation
+continues on its separate existing injection boundary; it is not passed to this adapter
+and remains simulated until separately admitted.
+
+The installed Personal helper currently offers `responses_then_subscription`, not this
+one-request contract, and its public-data-only entry point must not receive the private
+seat. The native cost-policy owner is Heim-PC (`manifest/operator-entry.v1.json`,
+`scripts/heimgewebe_openai.py`, pinned Personal transport; see
+[Heim-PC #657](https://github.com/heimgewebe/heim-pc/pull/657)). That existing exception
+assumes a non-paying Personal organization; it does not exclude subsequent owner-side
+billing changes. OpenAI's own
+[API credit benefit documentation](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
+distinguishes included grants from paid API usage. A separate narrow native admission
+for private-seat Responses without subscription or paid fallback is still required.
+Do not start a parallel billing watcher or copy the existing credential.
+
+The CLI continues to reject `--player api`. The test suite injects a fixture for the
+Responses wire contract, including native seat submission, privacy, invalid output,
+expired/absent reservation, abort, usage and quota exhaustion. It performs no real
+inference and proves neither the external grant cutoff nor a live API game. The next
+acceptance is one bounded synthetic decision through the admitted native route, followed
+by an isolated unranked real Forge game before any production rollout.
+
 ### Public table conversation
 
 The existing Room relay supplies sender names, moderation, history and rate limiting.

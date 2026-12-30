@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Seat, startPlayer, passTo, promptAction, relayKey } from "./seat-client.mjs";
 import { SeatVoice } from "./seat-voice.mjs";
+import { createResponsesDecider } from "./seat-openai.mjs";
 
 // The file as Commonserver serves it: the source comment, then one assignment per setting.
 const COMMONSERVER = `// Shape: { relay?: { host, port, password }, designSystem?: boolean }.
@@ -2692,4 +2693,250 @@ test("API seat defaults to Hakbal in the lobby and preserves an explicit selecti
   };
   await assert.rejects(seat.setReady(true), { code: "staleScope" });
   assert.equal(sent.length, 4);
+});
+
+function responsesReply(body, answer = { type: "act", actionId: "cast" }, change = {}) {
+  const { prompt } = JSON.parse(body.input);
+  return {
+    status: "completed",
+    output: [
+      { type: "reasoning", summary: [] },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{
+          type: "output_text",
+          text: JSON.stringify({ prompt: prompt.id, answer_json: JSON.stringify(answer) }),
+        }],
+      },
+    ],
+    usage: { input_tokens: 120, output_tokens: 12, total_tokens: 132 },
+    ...change,
+  };
+}
+
+function responsesContext(id = "game-1") {
+  return {
+    ...scope,
+    hand: [{ id: "own", name: "OWN" }],
+    view: {
+      turn: 3,
+      stack: [],
+      players: [{ id: "player-0", you: true }, { id: "player-1", handCount: 1 }],
+    },
+    prompt: {
+      id,
+      input: play,
+      answer: [{ type: "act", actionId: "<id from actions>" }, { type: "pass" }],
+    },
+  };
+}
+
+function responseReservation(request, close = async () => {}) {
+  return { expiresAt: Date.now() + 10000, request, close };
+}
+
+test("Responses adapter: native admission receives scope not private cards, sends one legal seat answer", async () => {
+  const reservations = [], bodies = [];
+  let closed = 0;
+  const adapter = createResponsesDecider({
+    model: "qualified-test-model",
+    maxRequests: 2,
+    reserve: async (request, signal) => {
+      reservations.push(request);
+      assert.equal(signal.aborted, false);
+      return responseReservation(async (body, signal) => {
+        bodies.push(body);
+        assert.equal(signal.aborted, false);
+        return responsesReply(body);
+      }, async () => { closed++; });
+    },
+  });
+  const { seat, wire, prompt, engine, accept } = api({ decide: adapter.decide });
+  const zone = (id, name) => ({
+    zone: "hand", ownerId: id, count: 1,
+    cards: [{ id, identity: { name }, visibility: "visible" }],
+  });
+  engine({
+    kind: "state",
+    forPlayer: "player-0",
+    state: { gameView: { ...VIEW, zones: [zone("player-0", "OWN"), zone("player-1", "OTHER")] } },
+  });
+  prompt(20, play);
+  await tick();
+  assert.equal(wire.length, 1);
+  assert.equal(wire[0].state.promptId, 20);
+  assert.equal(wire[0].state.action.output.actionId, "cast");
+  accept(4);
+  await tick();
+  assert.equal(closed, 1);
+  assert.equal(reservations.length, 1);
+  assert.deepEqual(reservations[0], {
+    game: "game", seat: "player-0", prompt: "game-20",
+    purpose: "manabrew-seat-decision", classification: "private-seat",
+    model: "qualified-test-model", inputBytes: Buffer.byteLength(bodies[0].input),
+    maxOutputTokens: 1024,
+  });
+  const body = bodies[0];
+  assert.equal(body.model, "qualified-test-model");
+  assert.equal(body.store, false);
+  assert.deepEqual(body.tools, []);
+  assert.equal(body.max_output_tokens, 1024);
+  assert.equal(body.text.format.strict, true);
+  assert.deepEqual(body.text.format.schema.properties.prompt.enum, ["game-20"]);
+  assert.match(body.input, /OWN/);
+  assert.doesNotMatch(body.input, /OTHER|journal|credential|messages/);
+  assert.deepEqual(adapter.usage(), {
+    attempts: 1, responses: 1, inputTokens: 120, outputTokens: 12, maxRequests: 2,
+  });
+  assert.equal(seat.timings().summary["simulation+quiet"].n, 1);
+});
+
+test("Responses adapter: measured fabricated choice is rejected before submit, native reissue may recover", async () => {
+  let n = 0;
+  const adapter = createResponsesDecider({
+    model: "qualified-test-model",
+    reserve: async () => responseReservation(async (body) =>
+      responsesReply(body, { type: "act", actionId: ++n === 1 ? "fabricated" : "cast" })),
+  });
+  const { seat, wire, prompt, accept } = api({ decide: adapter.decide });
+  prompt(21, play);
+  await tick();
+  assert.deepEqual(wire, [{ type: "RequestResync" }]);
+  assert.equal(adapter.usage().responses, 1);
+  seat.changed();
+  assert.equal(n, 1);
+  prompt(21, play);
+  await tick();
+  assert.equal(wire[1].state.action.output.actionId, "cast");
+  accept(4);
+  await tick();
+  assert.equal(n, 2);
+});
+
+test("Responses adapter: missing/expired admission, quota exhaustion and unsafe board fail closed", async () => {
+  assert.throws(() => createResponsesDecider({ model: "qualified" }), { code: "grantUnavailable" });
+  let calls = 0, closed = 0, admissions = 0;
+  const adapter = createResponsesDecider({
+    model: "qualified",
+    reserve: async () => {
+      admissions++;
+      return {
+        expiresAt: Date.now() - 1,
+        request: async () => { calls++; },
+        close: async () => { closed++; },
+      };
+    },
+  });
+  const unsafe = responsesContext();
+  unsafe.view.players[1].hand = ["PRIVATE_OTHER"];
+  await assert.rejects(adapter.decide(unsafe), { code: "invalidModelContext" });
+  assert.equal(admissions, 0);
+  await assert.rejects(adapter.decide(responsesContext()), { code: "grantUnavailable" });
+  await assert.rejects(adapter.decide(responsesContext()), { code: "grantUnavailable" });
+  assert.equal(admissions, 1);
+  assert.equal(calls, 0);
+  assert.equal(closed, 1);
+
+  let n = 0;
+  const exhausted = createResponsesDecider({
+    model: "qualified",
+    reserve: async () => responseReservation(async () => {
+      n++;
+      throw Object.assign(new Error("provider quota"), { code: "credit_balance_exhausted" });
+    }),
+  });
+  const { seat, wire, prompt } = api({ decide: exhausted.decide });
+  prompt(22, play);
+  await tick();
+  assert.deepEqual(wire, [{ type: "RequestResync" }]);
+  assert.equal(seat.status().needsReadback, true);
+  prompt(22, play);
+  await tick();
+  assert.equal(n, 1);
+  assert.equal(exhausted.usage().stopped, "grantExhausted");
+  assert.ok(wire.every((entry) => entry.type === "RequestResync"));
+});
+
+test("Responses adapter: abort and missing usage stop the run; local cap and scope never admit again", async () => {
+  const gate = Promise.withResolvers();
+  let requests = 0, closed = 0;
+  const pending = createResponsesDecider({
+    model: "qualified",
+    reserve: async () => responseReservation(async (body) => {
+      requests++;
+      await gate.promise;
+      return responsesReply(body);
+    }, async () => { closed++; }),
+  });
+  const stop = new AbortController();
+  const decision = pending.decide(responsesContext(), stop.signal);
+  await tick();
+  stop.abort();
+  gate.resolve();
+  await assert.rejects(decision, { code: "grantUnavailable" });
+  await assert.rejects(pending.decide(responsesContext()), { code: "grantUnavailable" });
+  assert.equal(requests, 1);
+  assert.equal(closed, 1);
+  assert.equal(pending.usage().responses, 1);
+  assert.equal(pending.usage().stopped, "providerStopped");
+
+  let missingCalls = 0;
+  const missing = createResponsesDecider({
+    model: "qualified",
+    reserve: async () => responseReservation(async (body) => {
+      missingCalls++;
+      return responsesReply(body, undefined, { usage: undefined });
+    }),
+  });
+  await assert.rejects(missing.decide(responsesContext()), { code: "grantUnavailable" });
+  await assert.rejects(missing.decide(responsesContext()), { code: "grantUnavailable" });
+  assert.equal(missingCalls, 1);
+  assert.equal(missing.usage().responses, 0);
+
+  let capCalls = 0;
+  const capped = createResponsesDecider({
+    model: "qualified",
+    maxRequests: 1,
+    reserve: async () => responseReservation(async (body) => {
+      capCalls++;
+      return responsesReply(body);
+    }),
+  });
+  await capped.decide(responsesContext());
+  await assert.rejects(capped.decide(responsesContext("game-2")), { code: "grantUnavailable" });
+  assert.equal(capCalls, 1);
+});
+
+test("Responses adapter: wrong game, concurrent decision and reservation close failure cannot submit", async () => {
+  const gate = Promise.withResolvers();
+  let requests = 0, closed = 0;
+  const adapter = createResponsesDecider({
+    model: "qualified",
+    reserve: async () => responseReservation(async (body) => {
+      requests++;
+      await gate.promise;
+      return responsesReply(body);
+    }, async () => { closed++; }),
+  });
+  const first = adapter.decide(responsesContext());
+  await tick();
+  await assert.rejects(adapter.decide(responsesContext("game-2")), { code: "controllerBusy" });
+  gate.resolve();
+  await first;
+  await assert.rejects(adapter.decide({ ...responsesContext("other-1"), game: "other" }), {
+    code: "staleScope",
+  });
+  assert.equal(requests, 1);
+  assert.equal(closed, 1);
+
+  const closeFails = createResponsesDecider({
+    model: "qualified",
+    reserve: async () => responseReservation(async (body) => responsesReply(body), async () => {
+      throw new Error("reservation cleanup failed");
+    }),
+  });
+  await assert.rejects(closeFails.decide(responsesContext()), { code: "grantUnavailable" });
+  assert.equal(closeFails.usage().responses, 1);
+  assert.equal(closeFails.usage().stopped, "providerStopped");
 });
