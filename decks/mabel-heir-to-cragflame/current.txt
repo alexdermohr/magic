@@ -60,7 +60,7 @@
 1 Teferi's Protection
 1 Flawless Maneuver
 1 Akroma's Will
-1 Maskwood Nexus
+1 Recruiter of the Guard
 1 Deflecting Swat
 1 Command Tower
 1 Sacred Foundry
