@@ -102,6 +102,7 @@ QUALIFICATION_ONLY_FILES = {
     "scripts/test-ipad-deck-storage-quota.mjs",
     "scripts/test-ipad-preserve-local-art.mjs",
     "scripts/test-ipad-recovery-upgrade.mjs",
+    "scripts/test-ipad-site-login.mjs",
     "forge-harness/src/test/java/forge/harness/common/HarnessPlayPlumbingTest.java",
     "scripts/forge-tests/controlled-large-recovery.mjs",
     "tests/e2e-ui/forge-wasm-autopass.mjs",
