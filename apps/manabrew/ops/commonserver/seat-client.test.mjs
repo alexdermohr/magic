@@ -2438,14 +2438,15 @@ test("API seat: model timeout causes visible readback, not a late answer", async
 
 test("Room chat, private context and stalled speech cannot cross or delay the seat", async () => {
   const hold = Promise.withResolvers();
-  let dialog, decision;
+  let dialog, decision, chatSignal;
   const { seat, wire, prompt, engine, accept } = api({
     decide: (ctx) => {
       decision = ctx;
       return choose(ctx);
     },
-    converse: async (ctx) => {
+    converse: async (ctx, signal) => {
       dialog = ctx;
+      chatSignal = signal;
       await hold.promise;
       return "Hallo!";
     },
@@ -2483,9 +2484,12 @@ test("Room chat, private context and stalled speech cannot cross or delay the se
   seat.receive(line);
   seat.receive(line);
   seat.receive({ ...line, from: "Dot", text: "Guten Tag" });
+  await tick(); // establish a real in-flight chat before the game prompt
+  assert.ok(dialog);
   prompt(8, play);
   await tick();
   assert.equal(wire[0].state.promptId, 8);
+  assert.equal(chatSignal.aborted, true);
   assert.match(JSON.stringify(decision), /OWN/);
   assert.doesNotMatch(JSON.stringify(decision), /OTHER|Hallo/);
   assert.doesNotMatch(JSON.stringify(dialog), /OWN|OTHER|cast/);
@@ -2501,6 +2505,29 @@ test("Room chat, private context and stalled speech cannot cross or delay the se
   await tick();
   assert.equal(wire.length, 1);
   assert.throws(() => seat.talk({ ...scope, text: "no" }), { code: "staleScope" });
+});
+
+test("A directed line waits behind an active game decision then answers without blocking", async () => {
+  const hold = Promise.withResolvers();
+  let heard = false;
+  const { wire, seat, prompt, accept } = api({
+    decide: async ctx => { await hold.promise; return choose(ctx); },
+    converse: async () => { heard = true; return "Jetzt bin ich da."; },
+  });
+  prompt(8, play);
+  await tick();
+  seat.receive({ type: "ChatMessage", scope: "Room", from: "Alex", room_id: "room",
+    text: "@Ada Hallo", sent_at_ms: 11 });
+  await tick();
+  assert.equal(heard, false);
+  hold.resolve();
+  await tick();
+  assert.equal(wire[0].state.promptId, 8);
+  accept(4);
+  await tick();
+  await tick();
+  assert.equal(heard, true);
+  assert.deepEqual(wire[1], { type: "SendChat", scope: "Room", text: "Jetzt bin ich da." });
 });
 
 test("Public chat distinguishes a queued send from delivery and keeps play errors separate", async () => {
@@ -3017,7 +3044,7 @@ test("Responses adapter: cancellation during invalid-response cleanup stops furt
   assert.equal(requests, 1);
 });
 
-function nativeFixture(t) {
+function nativeFixture(t, standing = false) {
   const home = mkdtempSync(join(tmpdir(), "ada-native-"));
   const bin = join(home, ".local", "bin");
   mkdirSync(bin, { recursive: true });
@@ -3025,14 +3052,17 @@ function nativeFixture(t) {
   writeFileSync(native, "#!" + process.execPath + "\n" + `
     import { readFileSync } from "node:fs";
     const command = process.argv[2];
+    const standing = ${JSON.stringify(standing)};
     if (process.argv.length !== 3) process.exit(2);
     const input = readFileSync(0, "utf8");
     if (command === "seat-doctor" && input === "") {
       console.log(JSON.stringify({ client_verified: true, seat_contract: 2, billing_probe: false,
         route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
         reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
+        ...(standing ? { chat_contract: 1 } : {}),
         admission: { id: "a".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
-                     max_requests: 8, max_requests_per_game: 8 } }));
+                     ...(standing ? { standing: true } : {}),
+                     max_requests: standing ? 20 : 8, max_requests_per_game: standing ? 20 : 8 } }));
     } else if (command === "seat-responses") {
       const envelope = JSON.parse(input);
       if (envelope.admission_id !== "a".repeat(64)) process.exit(5);
@@ -3043,6 +3073,13 @@ function nativeFixture(t) {
         content: [{ type: "output_text", text: JSON.stringify({ prompt: data.prompt.id,
           answer: { type: "act", actionId: "cast" } }) }] }],
         usage: { input_tokens: 120, output_tokens: 12, total_tokens: 132 } }));
+    } else if (command === "seat-chat" && standing) {
+      const envelope = JSON.parse(input);
+      if (envelope.admission_id !== "a".repeat(64) || typeof envelope.game !== "string" ||
+          Object.keys(envelope).sort().join() !== "admission_id,game,public" ||
+          envelope.public.name !== "Ada" || "hand" in envelope.public) process.exit(6);
+      console.log(JSON.stringify({ status: "completed", text: "Hallo, Alex!",
+        usage: { input_tokens: 80, output_tokens: 8, total_tokens: 88 } }));
     } else process.exit(3);
   `, { mode: 0o700 });
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -3068,6 +3105,49 @@ test("Native Responses: actual child stdin wire, usage and isolated native seat 
   await assert.rejects(createNativeResponsesDecider({ invoke: async () =>
     ({client_verified: true, billing_probe: false, route: "responses_then_subscription", model: "gpt-5.4-nano"}) }),
     { code: "grantUnavailable" });
+});
+
+const PUBLIC_CHAT = {
+  name: "Ada", line: { from: "Alex", text: "@Ada Hallo", at: 42 },
+  turn: 3, step: "main1", players: [{ name: "Ada", life: 40 }, { name: "Alex", life: 38 }], messages: [],
+};
+
+test("Native public chat: actual child stdin, existing helper compatibility, shared usage", async (t) => {
+  const { native } = nativeFixture(t, true);
+  const provider = await createNativeResponsesDecider({
+    invoke: (command, body, signal) => invokeNativeSeat(command, body, signal, native),
+    maxRequests: 20, maxRequestsPerGame: 20,
+  });
+  provider.beginGame(scope);
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo, Alex!");
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo, Alex!");
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), null);
+  assert.equal((await provider.decide(responsesContext("game-chat"))).answer.actionId, "cast");
+  assert.equal(provider.usage().attempts, 3);
+  assert.equal(provider.usage().responses, 3);
+  assert.equal(provider.usage().chat.attempts, 2);
+  assert.equal(provider.usage().chat.outputTokens, 16);
+  assert.equal(provider.usage().outputTokens, 28);
+  const old = await createNativeResponsesDecider({ invoke: async () => approvedDoctor() });
+  assert.equal(old.converse, undefined);
+});
+
+test("Native public chat: quota refusal, unknown usage and no retry", async () => {
+  const doctor = approvedDoctor(20, 20);
+  doctor.admission.standing = true;
+  doctor.chat_contract = 1;
+  let calls = 0;
+  const provider = await createNativeResponsesDecider({ maxRequests: 20, maxRequestsPerGame: 20,
+    invoke: async (command) => {
+      if (command === "seat-doctor") return doctor;
+      calls++;
+      return { error: "credit_balance_exhausted" };
+    } });
+  assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), null);
+  assert.equal(provider.usage().stopped, "grantExhausted");
+  await assert.rejects(provider.decide(responsesContext()), { code: "grantUnavailable" });
+  assert.equal(calls, 1);
+  assert.equal(provider.usage().chat.unknownUsage, 1);
 });
 
 test("Native Responses: real CLI starts only a separate isolated Ada seat via canonical native doctor", async (t) => {

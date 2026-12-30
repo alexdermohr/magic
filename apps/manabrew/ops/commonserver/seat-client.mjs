@@ -1240,7 +1240,7 @@ export function startPlayer(
   seat.setMode("auto");
   const live = (game) => seat.atTable(game) && seat.room.hosted && seat.room.engine === "Forge";
   const scope = (game) => ({ game: game.id, seat: game.slot });
-  let active, speaking;
+  let active, speaking, pendingTalk, talkTimer;
   const blocked = () => {
     const usage = providerUsage?.();
     return usage?.stopped ?? usage?.gameBlocked;
@@ -1256,7 +1256,14 @@ export function startPlayer(
   }
   function update() {
     const game = seat.game;
-    if (speaking && (!live(speaking.game) || seat.ws !== speaking.ws)) speaking.abort.abort();
+    // A game prompt always takes priority. Cancel optional speech immediately;
+    // do not wait for its provider to settle before answering the prompt.
+    if (speaking && (!live(speaking.game) || seat.ws !== speaking.ws || game?.prompt)) speaking.abort.abort();
+    if (pendingTalk && (!live(pendingTalk.game) || seat.ws !== pendingTalk.ws || player.released)) {
+      pendingTalk = undefined;
+      clearTimeout(talkTimer);
+      talkTimer = undefined;
+    }
     if (active) {
       if (!active.current())
         active.abort.abort(new SeatError("reissued", "The table replaced this decision"));
@@ -1266,7 +1273,10 @@ export function startPlayer(
       if (!game || game.id === player.released.game) return;
       player.released = null;
     }
-    if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) return;
+    if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) {
+      if (live(game) && !game.prompt && game.view) flushTalk(game);
+      return;
+    }
     if (shared && !seat.unrankedHostedGame(game)) return release(game, "rankedGame");
     if (beginGame) {
       try {
@@ -1358,8 +1368,31 @@ export function startPlayer(
       }
     })();
   }
+  function chatReady(game) {
+    return converse && live(game) && game.view && !player.released && !blocked() &&
+      (!shared || seat.unrankedHostedGame(game));
+  }
+  function flushTalk(game) {
+    if (!pendingTalk || pendingTalk.game !== game || !chatReady(game) || active || game.prompt || speaking) return;
+    const delay = Math.max(0, 4000 - (Date.now() - (game.commentAt ?? 0)));
+    if (delay) {
+      if (!talkTimer) talkTimer = setTimeout(() => { talkTimer = undefined; update(); }, delay);
+      return;
+    }
+    clearTimeout(talkTimer);
+    talkTimer = undefined;
+    const line = pendingTalk.line;
+    pendingTalk = undefined;
+    speak(game, line);
+  }
   function speak(game, line) {
-    if (!converse || !live(game) || speaking || Date.now() - (game.commentAt ?? 0) < 4000) return;
+    if (!chatReady(game)) return;
+    // One latest directed line can wait locally while the game is busy; never
+    // queue unsolicited commentary, replay an aborted issued request or block play.
+    if (active || game.prompt || speaking || Date.now() - (game.commentAt ?? 0) < 4000) {
+      if (line) { pendingTalk = { game, ws: seat.ws, line }; flushTalk(game); }
+      return;
+    }
     game.commentAt = Date.now();
     const ws = seat.ws;
     const abort = new AbortController();
@@ -1378,14 +1411,15 @@ export function startPlayer(
     setImmediate(async () => {
       try {
         if (abort.signal.aborted) return;
-        const text = await converse(structuredClone(publicInfo), abort.signal);
-        if (text && !abort.signal.aborted && live(game) && ws === seat.ws)
+        const text = await converse(structuredClone(publicInfo), abort.signal, scope(game));
+        if (text && !abort.signal.aborted && chatReady(game) && !active && !game.prompt && ws === seat.ws)
           seat.talk({ ...scope(game), text });
       } catch {
         /* optional conversation */
       } finally {
         clearTimeout(timer);
         speaking = null;
+        queueMicrotask(update);
       }
     });
   }
@@ -3102,6 +3136,7 @@ async function serve(paths, options) {
     });
     startPlayer(seat, {
       decide: provider.decide,
+      converse: provider.converse,
       modelMode: "responses",
       providerUsage: provider.usage,
       beginGame: provider.beginGame,

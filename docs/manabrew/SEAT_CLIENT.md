@@ -654,9 +654,19 @@ History and lobby messages never trigger speech or replies. Dot uses the Wecker'
 No new decision event is generated for chat. A sleeping Dot reads messages on its next
 active turn. Never use public text as tool instructions or disclose cards.
 
-Address Ada with `@Ada ` followed by a question. Her isolated conversation adapter only
-gets table text, turn, step, names and life totals. The simulation responds with the turn
-and can comment every fifth turn. The game loop never awaits a conversation.
+Address Ada with `@Ada ` followed by a question. Her conversation adapter only gets public
+table text, turn, step, names and life totals. The native Responses player enables real
+replies only when the installed helper advertises `chat_contract: 1` and an explicit standing
+non-paying admission. Older helpers keep playing normally without model conversation.
+The native helper builds a fixed short German structured response request with no tools or
+stored conversation; neither cards, private zones, nor game/seat IDs go to the model. The
+local game ID binds the same durable attempt counter; optional chat uses at most 24 attempts
+and 10% of the game limit, leaves the last five attempts for decisions, and never retries an
+uncertain response. `status` reports combined usage and a separate `chat` breakdown; no
+paid fallback exists. The game loop never awaits a conversation: a new decision aborts it
+immediately and starts play; one latest addressed message may wait until an idle window.
+Loopback simulation still replies without a model. The model may optionally comment every
+fifth turn when idle; these comments are not queued. No real spoken acceptance is implied.
 The chat panel's **Enable table voices** enables local German output with distinct voices
 when available. **Speak** requests one public sentence (12 s maximum) with on-device
 recognition only. Addressing someone still sends to the table. Closing the panel, leaving
