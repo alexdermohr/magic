@@ -549,6 +549,8 @@ const VALUES_ON_CARD = [
   "unlockedDoors",
 ];
 
+const addresses = (line, name) => line.text.toLowerCase().startsWith(`@${name.toLowerCase()} `);
+
 // Forge leaves the label empty for a keyword which is a whole sentence, such as "CARDNAME can't
 // block.", and for one which exists only in its script language. Only the first is a rule to show.
 const keywordNames = (card, keywords) =>
@@ -1415,10 +1417,7 @@ export function startPlayer(
       let timer;
       try {
         // Her decisions come in bursts, and each one that cuts her off costs a chat request.
-        const from = Math.max(
-          (game.talkedAt ?? 0) + TALK_GAP_MS,
-          (game.decidedAt ?? 0) + settleMs,
-        );
+        const from = Math.max((game.talkedAt ?? 0) + TALK_GAP_MS, (game.decidedAt ?? 0) + settleMs);
         const gap = from - Date.now();
         if (gap > 0) await sleep(gap, null, { signal: abort.signal });
         abort.signal.throwIfAborted();
@@ -1456,8 +1455,7 @@ export function startPlayer(
       update();
     },
     hear(game, line) {
-      if (!converse || !line.text.toLowerCase().startsWith("@" + seat.name.toLowerCase() + " "))
-        return;
+      if (!converse || !addresses(line, seat.name)) return;
       question = { game, line, asks: 0 };
       answerQuestion(game);
     },
@@ -1886,6 +1884,7 @@ export class Seat {
     game.lastTalk = Date.now();
     if (line.from !== this.name) this.player?.hear(game, line);
     else game.chatError = undefined;
+    if (this.mention(game) === line) this.changed();
   }
 
   talk(input) {
@@ -1896,6 +1895,7 @@ export class Seat {
       if (!text || [...text].length > 500 || /[\x00-\x1f\x7f]/u.test(text))
         throw new SeatError("invalidChat", "Expected one line of 1–500 characters");
       this.send({ type: "SendChat", scope: "Room", text });
+      if (!this.apiOwned) game.chatRead = game.chat?.at(-1);
       return { queued: true }; // only a received echo establishes delivery
     }
     return { game: game.id, seat: game.slot, messages: game.chat ?? [], error: game.chatError };
@@ -2334,6 +2334,7 @@ export class Seat {
     const auto = game?.auto;
     const sheet = new CardSheet(game?.faces);
     const prompt = showPrompt && game?.prompt ? this.presentPrompt(game, sheet) : null;
+    if (prompt) game.sample.seen ??= Date.now();
     const view =
       brief || !game?.view ? null : compactView(game.view, game.slot, false, undefined, sheet);
     const base = view && game.replies.get(since);
@@ -2589,7 +2590,10 @@ export class Seat {
         `The API player stopped: ${stopped}. Leave the table, or serve this seat again`,
       );
     if (this.player?.shared && this.room?.ranked?.enabled !== false)
-      throw new SeatError("rankedTable", "The API player joins only unranked games; use ranked off");
+      throw new SeatError(
+        "rankedTable",
+        "The API player joins only unranked games; use ranked off",
+      );
   }
 
   resumePlayer(input) {
@@ -2784,8 +2788,26 @@ export class Seat {
     }
   }
 
+  // What the other players said since the last wait or answer reply.
+  unreadTalk(game = this.game) {
+    const lines = game?.chat ?? [];
+    return lines.slice(lines.indexOf(game?.chatRead) + 1).filter(({ from }) => from !== this.name);
+  }
+
+  mention(game = this.game) {
+    if (!this.atTable(game) || this.apiOwned) return null;
+    return this.unreadTalk(game).findLast((line) => addresses(line, this.name)) ?? null;
+  }
+
   // What happened since the last wait or answer reply that carried a log.
   news(brief) {
+    const { game } = this;
+    const chat = this.unreadTalk();
+    if (chat.length) game.chatRead = game.chat.at(-1);
+    return { ...(chat.length ? { chat } : {}), ...this.newLog(brief) };
+  }
+
+  newLog(brief) {
     const { game } = this;
     if (brief || !game?.view) return {};
     const total = Number(game.view.chronicle?.at(-1)?.entries.at(-1)?.id ?? 0);
@@ -2799,6 +2821,7 @@ export class Seat {
     const before = change && JSON.stringify([this.status(), this.game?.viewText]);
     const ready = () =>
       (this.game?.prompt && !this.control) ||
+      this.mention() ||
       this.phase === "failed" ||
       this.phase === "loggedOut" ||
       this.game?.over ||
@@ -2819,13 +2842,17 @@ export class Seat {
   }
 
   // The open decision that nobody attends to: no wait or answer call is pending or has just ended.
+  // Without one, a player's line to this seat counts instead.
   // The decision `after` was reported before; it counts again only if it is still open in againInMs.
   async unattended({ after, afterScope, againInMs }, caller) {
     const againAt = againInMs === undefined ? Infinity : Date.now() + againInMs;
     while (!caller.gone) {
       const { game, stranded } = this;
       const open = game?.prompt ? promptKey(game) : null;
-      const prompt = stranded ? promptKey(game, "offline") : open;
+      const mention = open ? null : this.mention(game);
+      const prompt = stranded
+        ? promptKey(game, "offline")
+        : (open ?? (mention && promptKey(game, `chat-${mention.at}`)));
       const handoff =
         stranded ??
         (open && game.handoff?.promptId === game.prompt.promptId ? game.handoff.id : null);
@@ -2847,8 +2874,10 @@ export class Seat {
         !this.callers.size
       ) {
         left = Math.max(this.attendedUntil, from) - Date.now();
-        if (left <= 0)
+        if (left <= 0) {
+          if (open) game.sample[repeat ? "rescued" : "woken"] ??= Date.now();
           return { game: game.id, seat: game.slot, prompt, ...(handoff ? { handoff } : {}) };
+        }
       }
       await this.nextChange(left);
     }
@@ -3145,8 +3174,12 @@ async function serve(paths, options) {
   if (options.player === "responses") {
     const { createNativeResponsesDecider } = await import("./seat-openai.mjs");
     const provider = await createNativeResponsesDecider({
-      maxRequests: options["model-requests"] === undefined ? undefined : Number(options["model-requests"]),
-      maxRequestsPerGame: options["model-requests-per-game"] === undefined ? undefined : Number(options["model-requests-per-game"]),
+      maxRequests:
+        options["model-requests"] === undefined ? undefined : Number(options["model-requests"]),
+      maxRequestsPerGame:
+        options["model-requests-per-game"] === undefined
+          ? undefined
+          : Number(options["model-requests-per-game"]),
     });
     startPlayer(seat, {
       decide: provider.decide,

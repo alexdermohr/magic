@@ -157,14 +157,14 @@ test("repeats a lost wake exactly once, under its own id and after the delay", a
   first.reply(decision("game-1"));
   const open = await eventually(() => table.blocked.shift());
   assert.equal(open.after, "game-1");
-  assert.ok(open.againInMs > 80_000 && open.againInMs <= 90_000);
+  assert.ok(open.againInMs > 30_000 && open.againInMs <= 40_000);
   open.reply(decision("game-1"));
   const spent = await eventually(() => table.blocked.shift());
   assert.deepEqual([spent.after, spent.againInMs], ["game-1", undefined]);
   assert.deepEqual(ids(table), [FIRST, RESCUE]);
   assert.deepEqual(table.deliveries()[1].payload.data, decision("game-1"));
   spent.reply(decision("game-2"));
-  assert.ok((await eventually(() => table.blocked.shift())).againInMs > 80_000);
+  assert.ok((await eventually(() => table.blocked.shift())).againInMs > 30_000);
   assert.deepEqual(ids(table), [FIRST, RESCUE, "manabrew-game-player-0-game-2"]);
 });
 

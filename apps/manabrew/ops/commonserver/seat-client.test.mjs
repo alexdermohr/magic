@@ -396,6 +396,48 @@ test("reports the same decision again only when asked to and still unattended", 
   assert.equal((await late).prompt, "game-2");
 });
 
+test("table talk reaches the operator with the replies and wakes it only between decisions", async () => {
+  const { seat, prompt } = table("auto");
+  const people = ["Dot", "Alex"].map((username) => ({ username }));
+  seat.room = { room_id: "room", status: "InGame", players: people };
+  const say = (text, at, from = "Alex") =>
+    seat.receive({ type: "ChatMessage", scope: "Room", room_id: "room", from, text, sent_at_ms: at });
+  const within = (promise) =>
+    Promise.race([promise, new Promise((done) => setTimeout(done, 20, "pending"))]);
+  const next = (after) => seat.unattended({ after }, { gone: false });
+  const choice = { type: "chooseAction", actions: [CAST] };
+
+  const wake = next(null);
+  say("Schöner Zug", 1);
+  say("@Dot Selbstgespräch", 2, "Dot");
+  assert.equal(await within(wake), "pending");
+  say("@dot Wie geht es dir?", 3);
+  assert.deepEqual(await wake, { game: "game", seat: "player-0", prompt: "game-chat-3" });
+  assert.equal(await within(next("game-chat-3")), "pending");
+  const heard = await seat.wait({ timeoutMs: 1000, brief: true });
+  assert.equal(heard.timedOut, false);
+  assert.equal(heard.prompt, null);
+  assert.deepEqual(
+    heard.chat.map(({ at }) => at),
+    [1, 3],
+  );
+  assert.equal((await seat.wait({ timeoutMs: 1 })).chat, undefined);
+
+  prompt(1, choice);
+  say("@Dot Noch da?", 4);
+  assert.equal((await next(null)).prompt, "game-1");
+  assert.equal(await within(next("game-1")), "pending");
+  seat.talk({ game: "game", seat: "player-0" });
+  assert.deepEqual((await seat.wait({ timeoutMs: 1 })).chat[0].at, 4);
+  const [sample] = seat.timings().samples;
+  assert.ok(sample.received <= sample.woken && sample.woken <= sample.seen);
+
+  seat.receive({ type: "GameStarted", game_id: "next", room_id: "room", player_order: ["Dot"] });
+  say("@Dot Hallo", 5);
+  seat.talk({ game: "next", seat: "player-0", text: "Hallo!" });
+  assert.equal(await within(next(null)), "pending");
+});
+
 test("a session ends after idle time, never during a game", async () => {
   const { seat } = table("auto");
   const within = (promise) =>
