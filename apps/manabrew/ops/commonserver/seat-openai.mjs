@@ -158,12 +158,13 @@ const pairs = (offered, properties) => some(shape(properties), 0, offered.length
 const moveOf = ({ type, actionId }) => (type === "act" ? `act ${actionId}` : type);
 const stateOf = ({ hand, view, prompt }) => JSON.stringify([hand, view, prompt.source, prompt.input]);
 
-// The game came back to this exact state MAX_FUTILE times in this turn after the
-// same action or payment, so it changes nothing here and is no longer offered.
+// The game asked again in this exact state after MAX_FUTILE prompts of this turn
+// were answered with the same action or payment, so it changes nothing here and is
+// no longer offered. A prompt which is only delivered again does not count twice.
 // Passing and cancelling always stay. A payment with neither has no way out.
-function withoutFutile(input, futile) {
+function withoutFutile({ id: current, input }, futile) {
   if (!futile?.size || !["chooseAction", "payManaCost"].includes(input.type)) return input;
-  const spent = (answer) => (futile.get(moveOf(answer)) ?? 0) >= MAX_FUTILE;
+  const spent = (answer) => [...(futile.get(moveOf(answer)) ?? [])].filter((id) => id !== current).length >= MAX_FUTILE;
   const actions = input.actions.filter(({ id }) => !spent({ type: "act", actionId: id }));
   if (input.type === "chooseAction") return { ...input, actions };
   return { ...input, actions, pay: !spent({ type: "pay" }) };
@@ -194,7 +195,7 @@ function requestBody(context, model, reasoningEffort, { recent = [], rejected, f
   )
     throw new SeatError("invalidModelContext", "Expected one private seat context and public board");
   const refusal = rejected ? { rejected } : {};
-  const answers = ANSWERS[prompt.input.type](withoutFutile(prompt.input, futile), context);
+  const answers = ANSWERS[prompt.input.type](withoutFutile(prompt, futile), context);
   if (!answers.length) throw new SeatError("noUsefulAnswer", "Every offered answer led back to this prompt");
   const shown = prompt.input.type === "chooseFromSelection"
     ? { ...prompt, input: { ...prompt.input, options: prompt.input.options.map((option, index) => ({ index, ...option })) } }
@@ -540,7 +541,7 @@ export function createResponsesDecider({
     turn.recent = [...turn.recent, remembered(context, result.answer)].slice(-MAX_RECENT);
     const given = moveOf(result.answer);
     const tried = turn.tried.get(state) ?? new Map();
-    turn.tried.set(state, tried.set(given, (tried.get(given) ?? 0) + 1));
+    turn.tried.set(state, tried.set(given, (tried.get(given) ?? new Set()).add(prompt.id)));
     return result;
   }
 

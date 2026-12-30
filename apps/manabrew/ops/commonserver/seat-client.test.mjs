@@ -3277,8 +3277,8 @@ test("Native Responses: a move that keeps leading back to the same state is no l
   }, maxRequests: 40 });
   provider.beginGame(scope);
   let id = 100;
-  const ask = async (input, turn = 3) => {
-    const context = responsesContext("game-" + id++);
+  const ask = async (input, turn = 3, again = false) => {
+    const context = responsesContext("game-" + (again ? id - 1 : id++));
     context.view.turn = turn;
     context.prompt.input = input;
     context.prompt.answer = ["pay", "act", "cancel", "pass"].map((type) => ({ type }));
@@ -3287,6 +3287,8 @@ test("Native Responses: a move that keeps leading back to the same state is no l
   const unpayable = { type: "payManaCost", canConfirmFromPool: false, cancellable: true, actions: [] };
   assert.equal((await ask(unpayable)).type, "pay");
   assert.equal((await ask(unpayable)).type, "pay");
+  assert.equal((await ask(unpayable, 3, true)).type, "pay", "an undelivered answer is given again");
+  assert.equal((await ask(unpayable, 3, true)).type, "pay");
   assert.equal((await ask(unpayable)).type, "cancel");
   assert.equal((await ask(play)).actionId, "cast");
   assert.equal((await ask(play)).actionId, "cast");
@@ -3297,10 +3299,10 @@ test("Native Responses: a move that keeps leading back to the same state is no l
   await ask(trapped, 4);
   await assert.rejects(ask(trapped, 4), { code: "noUsefulAnswer" });
   assert.equal(provider.usage().gameBlocked, "noUsefulAnswer");
-  assert.equal(offers.length, 9, "nothing is sent for a prompt without a way out");
+  assert.equal(offers.length, 11, "nothing is sent for a prompt without a way out");
   provider.resume();
   assert.equal((await ask(trapped, 4)).type, "pay", "the operator's resume starts afresh");
-  assert.equal(provider.usage().attempts, 10, "used attempts stay used");
+  assert.equal(provider.usage().attempts, 12, "used attempts stay used");
 });
 
 test("Native Responses: own answers of this turn are shown again, bounded and never across turns or games", async () => {
