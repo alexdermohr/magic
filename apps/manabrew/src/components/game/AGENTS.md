@@ -29,7 +29,7 @@ Auto-arrange places visible same-name card groups next to one another within the
 - All React game modals use the `Modal` compound (`Modal.Header`, `Modal.Instructions`, `Modal.Body`, `Modal.Footer`, `Modal.Close`, `Modal.CloseShortcut`). `Modal` owns nesting, focus trap, Escape handling, backdrop dismissal, exit transitions, and button click sounds (never add per-button click sounds).
 - Register global Escape dismissal in `lib/escapeKey.ts` per `docs/STYLE_GUIDELINES.md`; never add independent `window` Escape listeners.
 - `GameSettingsModal` owns board/prompt preferences; `SoundSettingsModal` owns mute/volume controls.
-- `GameChat` mounts inside `RightActionPanel` only while expanded with chat selected so hidden chat does not clear unread state.
+- `GameChat` mounts inside `RightActionPanel` only while expanded with chat selected so hidden chat does not clear unread state. The table voices live in `RightActionPanel` (`useTableAudio`) and outlast it.
 - Card browsers use `DialogCardBrowser` and `DialogCardPickerScene` with shared grid geometry (`cardBrowser.ts`). Keep every card at full opacity; activate legal direct actions without an extra confirmation tray.
 
 ## Mana text and card sizing

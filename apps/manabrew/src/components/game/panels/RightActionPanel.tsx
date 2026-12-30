@@ -10,6 +10,7 @@ import { CheckpointsPanel } from "./CheckpointsPanel";
 import { ChroniclePanel } from "./ChroniclePanel";
 import { chronicleLength } from "./chroniclePanel.utils";
 import { GameChat, GameChatButton } from "./GameChat";
+import { useTableAudio } from "./useTableAudio";
 import { MatchmakingStatus } from "@/components/lobby/MatchmakingStatus";
 import { useServerStore } from "@/stores/useServerStore";
 import { RELAY_FEATURE } from "@/types/server";
@@ -30,6 +31,7 @@ export function RightActionPanel({
   onLeftEdgeChange,
 }: RightActionPanelProps) {
   const mobile = useIsMobileGame();
+  const audio = useTableAudio();
   const chatAvailable = useServerStore(
     (s) => !!s.currentRoom && s.hasRelayFeature(RELAY_FEATURE.Chat),
   );
@@ -179,7 +181,7 @@ export function RightActionPanel({
             resolvePlayerColor={resolvePlayerColor}
           />
         ) : activeTab === "chat" ? (
-          <GameChat />
+          <GameChat audio={audio} />
         ) : (
           <GameDevPanel />
         )}

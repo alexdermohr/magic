@@ -678,9 +678,10 @@ Loopback simulation still replies without a model. No real spoken acceptance is 
 The chat panel's **Enable table voices** enables local German output with distinct voices
 when available. The tap also says "Tischstimmen an": iPadOS plays nothing until one utterance
 started inside a tap. **Speak** requests one public sentence (12 s maximum) with on-device
-recognition only. Addressing someone still sends to the table. Closing the panel, leaving
-the table, disconnecting, hiding the page or ending the game stops the channel. The relay
-receives text only. If local speech support is missing use text. This is the case for **Speak** in
+recognition only. Addressing someone still sends to the table. The voices go on while the chat panel is
+closed; only the microphone stops with it. Hiding the page or losing the connection silences them
+until the player is back, lines missed meanwhile stay unspoken. Leaving the table or ending the game
+turns them off, the next game needs a new tap. The relay receives text only. If local speech support is missing use text. This is the case for **Speak** in
 Safari: WebKit has no `processLocally`, so the iPad plays the voices, but its questions are typed or
 dictated with the system keyboard. There is no attachment to a ChatGPT voice session or to a
 continuously listening microphone.
