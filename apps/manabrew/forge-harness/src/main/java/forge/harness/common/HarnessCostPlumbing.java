@@ -159,7 +159,8 @@ public final class HarnessCostPlumbing {
 
     private static boolean isRefundable(final CostPart part, final SpellAbility ability) {
         if (part instanceof CostPartMana) {
-            return ability.getAmountLifePaid() == 0;
+            return ability.getAmountLifePaid() == 0 && !ability.isOffering() && !ability.isEmerge()
+                    && ability.getHostCard().getDelved().isEmpty();
         }
         return part instanceof CostTap || part instanceof CostUntap
                 || part instanceof CostTapType || part instanceof CostUntapType

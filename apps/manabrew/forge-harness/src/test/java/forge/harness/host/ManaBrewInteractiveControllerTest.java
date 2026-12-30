@@ -85,6 +85,7 @@ public final class ManaBrewInteractiveControllerTest {
         run("refusedManaSourceIsNotOfferedAgain", ManaBrewInteractiveControllerTest::refusedManaSourceIsNotOfferedAgain, failures);
         run("incompleteCostChoiceIsAskedAgain", ManaBrewInteractiveControllerTest::incompleteCostChoiceIsAskedAgain, failures);
         run("costIsFinalAfterAnIrrevocablePart", ManaBrewInteractiveControllerTest::costIsFinalAfterAnIrrevocablePart, failures);
+        run("costIsFinalAfterDelve", ManaBrewInteractiveControllerTest::costIsFinalAfterDelve, failures);
         run("mandatoryCostCannotBeCancelled", ManaBrewInteractiveControllerTest::mandatoryCostCannotBeCancelled, failures);
         run("glarbPlaysLandFromTopOfLibrary", ManaBrewInteractiveControllerTest::glarbPlaysLandFromTopOfLibrary, failures);
         run("announcedXCountsImprovise", ManaBrewInteractiveControllerTest::announcedXCountsImprovise, failures);
@@ -529,6 +530,27 @@ public final class ManaBrewInteractiveControllerTest {
         assertTrue(!choices.get(1).get("cancellable").getAsBoolean(), "the sacrifice could be cancelled after the discard");
         assertEquals(2, f.bridge.prompts.size(), "prompts: life was asked for after the cost had become final");
         assertEquals(18, f.p.getLife(), "life after paying");
+    }
+
+    private static void costIsFinalAfterDelve() {
+        final Fixture f = new Fixture();
+        final Card cruise = f.add("Treasure Cruise", f.p, ZoneType.Hand);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        f.add("Island", f.p, ZoneType.Battlefield);
+        for (int i = 0; i < 7; i++) {
+            f.add("Shock", f.p, ZoneType.Graveyard);
+        }
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = cruise.getFirstSpellAbility();
+        sa.setActivatingPlayer(f.p);
+        sa.setPayCosts(new Cost("7 U Discard<1/Card>", false));
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(true, choices);
+
+        assertTrue(f.controller.playChosenSpellAbility(sa), "the cost was not paid");
+
+        assertEquals(7, f.p.getCardsIn(ZoneType.Exile).size(), "cards delved");
+        assertEquals(1, choices.get(0).get("min").getAsInt(), "min of the discard after delving");
     }
 
     private static void mandatoryCostCannotBeCancelled() {
