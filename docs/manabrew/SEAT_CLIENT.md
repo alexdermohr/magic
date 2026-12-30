@@ -151,7 +151,7 @@ the operator, the opt-in stays pending, and the opposite answer discards it. `an
 `answer.remembered` is true only for `saved`. Discarding an opt-in does not change an accepted answer.
 A relay error discards an opt-in only while its answer has no acknowledgment. During an open vote to
 restore an earlier position, no choice is saved or applied; once it is declined, a prompt that opened
-meanwhile counts as proof.
+meanwhile counts as proof, and a saved choice answers the prompt that is still open.
 `remembered` lists saved and pending choices with their `status`, and `forget` removes either.
 
 The running seat keeps choices through a reconnect while the relay holds its place in the same game.

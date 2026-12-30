@@ -1251,6 +1251,29 @@ test("an unconfirmed automatic answer requests native readback once and never su
   assert.equal(commands.length, 3);
 });
 
+test("a saved choice answers the held prompt once a restore vote ends without a restore", async () => {
+  for (const [end, answered] of [
+    ["declined", [1, 3]],
+    ["unavailable", [1, 3]],
+    ["approved", [1]],
+  ]) {
+    const fixture = contextTable();
+    const { seat, sent, view } = fixture;
+    offer(fixture, 1);
+    const answer = remember(seat);
+    offer(fixture, 2, OTHER);
+    await answer;
+    view([], vote("pending"));
+    offer(fixture, 3);
+    assert.equal(seat.snapshot(true).prompt.id, "game-3");
+    view([], vote(end));
+    assert.deepEqual(ids(sent), answered);
+    if (end !== "approved") assert.equal(seat.game.sent.outcome, null);
+    view([], { turn: 5, ...vote(end) });
+    assert.deepEqual(ids(sent), answered);
+  }
+});
+
 const ACK = { type: "diceRolledAcknowledged" };
 const ids = (sent) => sent.map(({ promptId }) => promptId);
 

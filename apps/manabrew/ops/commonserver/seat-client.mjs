@@ -1660,6 +1660,9 @@ export class Seat {
     if (!view.gameOver) this.player?.turn(game);
     this.confirm(game, "state");
     if (view.gameOver && !game.over) this.endGame("finished");
+    // Forge keeps the open prompt when a vote ends without a restore, so no new one follows.
+    if (voteBefore?.status.type === "pending" && vote?.status.type !== "pending" && !restored)
+      this.answerTrivial();
   }
 
   promptArrived(game, prompt, received = Date.now()) {
