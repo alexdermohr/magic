@@ -44,7 +44,7 @@ public final class HarnessCostPlumbing {
 
     private static final class PaymentFrame {
         private List<CostPart> parts = List.of();
-        private boolean resourcesLost;
+        private int lostResources;
     }
 
     public HarnessCostPlumbing(
@@ -140,10 +140,10 @@ public final class HarnessCostPlumbing {
         return ordered;
     }
 
-    /** The mana of the running payment took something that Forge's rollback does not hand back. */
-    public void markResourcesLost() {
+    /** Counts what the mana of the running payment used up and Forge's rollback does not hand back. */
+    public void addLostResources(final int change) {
         if (!paymentFrames.isEmpty()) {
-            paymentFrames.peek().resourcesLost = true;
+            paymentFrames.peek().lostResources += change;
         }
     }
 
@@ -163,9 +163,10 @@ public final class HarnessCostPlumbing {
         if (paymentFrames.isEmpty()) {
             return true;
         }
-        final List<CostPart> parts = paymentFrames.peek().parts;
-        return !paymentFrames.peek().resourcesLost && parts.subList(0, Math.max(0, parts.indexOf(paying.cost()))).stream()
-                .allMatch(part -> isRefundable(part, paying.payment().getAbility()));
+        final PaymentFrame frame = paymentFrames.peek();
+        return frame.lostResources == 0
+                && frame.parts.subList(0, Math.max(0, frame.parts.indexOf(paying.cost()))).stream()
+                        .allMatch(part -> isRefundable(part, paying.payment().getAbility()));
     }
 
     private static boolean isRefundable(final CostPart part, final SpellAbility ability) {

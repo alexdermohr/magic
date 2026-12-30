@@ -87,6 +87,7 @@ public final class ManaBrewInteractiveControllerTest {
         run("costIsFinalAfterAnIrrevocablePart", ManaBrewInteractiveControllerTest::costIsFinalAfterAnIrrevocablePart, failures);
         run("costIsFinalAfterDelve", ManaBrewInteractiveControllerTest::costIsFinalAfterDelve, failures);
         run("costIsFinalAfterImprovise", ManaBrewInteractiveControllerTest::costIsFinalAfterImprovise, failures);
+        run("undoneImproviseKeepsTheCostCancellable", ManaBrewInteractiveControllerTest::undoneImproviseKeepsTheCostCancellable, failures);
         run("costIsFinalAfterXCounters", ManaBrewInteractiveControllerTest::costIsFinalAfterXCounters, failures);
         run("cancelledCostUntapsConvokedCreatures", ManaBrewInteractiveControllerTest::cancelledCostUntapsConvokedCreatures, failures);
         run("mandatoryCostCannotBeCancelled", ManaBrewInteractiveControllerTest::mandatoryCostCannotBeCancelled, failures);
@@ -409,11 +410,11 @@ public final class ManaBrewInteractiveControllerTest {
                         .map(card -> card.getAsJsonObject().get("id").toString()).toList() + "}}";
     }
 
-    private static String activateManaOf(final JsonObject input, final Card source) {
+    private static String payWith(final JsonObject input, final String type, final Card source) {
         final JsonObject action = input.getAsJsonArray("actions").asList().stream().map(a -> a.getAsJsonObject())
-                .filter(a -> a.get("type").getAsString().equals("activateManaAbility")
+                .filter(a -> a.get("type").getAsString().equals(type)
                         && a.get("cardId").getAsString().equals(SnapshotExtractor.javaCardId(source)))
-                .findFirst().orElseThrow(() -> new AssertionError(source + " cannot be used for mana: " + input));
+                .findFirst().orElseThrow(() -> new AssertionError("no " + type + " of " + source + ": " + input));
         return "{\"type\":\"payManaCost\",\"output\":{\"type\":\"act\",\"actionId\":" + action.get("id") + "}}";
     }
 
@@ -463,11 +464,11 @@ public final class ManaBrewInteractiveControllerTest {
         final Card ring = f.add("Sol Ring", f.p, ZoneType.Hand);
         f.game.getAction().checkStaticAbilities();
         final String before = state(f);
-        f.bridge.answers.add(input -> activateManaOf(input, drum));
+        f.bridge.answers.add(input -> payWith(input, "activateManaAbility", drum));
         f.bridge.answers.add(input -> pickCards(input, 0));
         f.bridge.answers.add(input -> {
             assertTrue(!drum.isTapped(), "the drum stayed tapped without giving mana");
-            return activateManaOf(input, drum);
+            return payWith(input, "activateManaAbility", drum);
         });
         f.bridge.answers.add(input -> pickCards(input, 0));
         f.bridge.answers.add(input -> "{\"type\":\"payManaCost\",\"output\":{\"type\":\"cancel\"}}");
@@ -485,7 +486,7 @@ public final class ManaBrewInteractiveControllerTest {
         final Card ring = f.add("Sol Ring", f.p, ZoneType.Hand);
         f.game.getAction().checkStaticAbilities();
         final String before = state(f);
-        f.bridge.answers.add(input -> activateManaOf(input, signet));
+        f.bridge.answers.add(input -> payWith(input, "activateManaAbility", signet));
         f.bridge.answers.add(input -> pickCards(input, 0));
         f.bridge.answers.add(input -> {
             assertEquals("payManaCost", input.get("type").getAsString(), "prompt after refusing the drum");
@@ -560,6 +561,28 @@ public final class ManaBrewInteractiveControllerTest {
         final List<JsonObject> choices = new ArrayList<>();
         payByTapping("Reverse Engineer", "Howling Mine", costAnswers(true, choices));
         assertEquals(1, choices.get(0).get("min").getAsInt(), "min of the discard after improvising");
+    }
+
+    private static void undoneImproviseKeepsTheCostCancellable() {
+        final Fixture f = new Fixture();
+        final Card spell = f.add("Reverse Engineer", f.p, ZoneType.Hand);
+        f.add("Hill Giant", f.p, ZoneType.Hand);
+        final Card mine = f.add("Howling Mine", f.p, ZoneType.Battlefield);
+        f.add("Island", f.p, ZoneType.Battlefield);
+        f.game.getAction().checkStaticAbilities();
+        final SpellAbility sa = spell.getFirstSpellAbility();
+        sa.setActivatingPlayer(f.p);
+        sa.setPayCosts(new Cost("1 Discard<1/Card>", false));
+        final String before = state(f);
+        final List<JsonObject> choices = new ArrayList<>();
+        f.bridge.always = costAnswers(false, choices);
+        f.bridge.answers.add(input -> payWith(input, "activateManaAbility", mine));
+        f.bridge.answers.add(input -> payWith(input, "undoMana", mine));
+
+        assertTrue(!f.controller.playChosenSpellAbility(sa), "the spell was cast");
+
+        assertEquals(1, choices.size(), "cost choices");
+        assertEquals(before, state(f), "state after the cancel");
     }
 
     private static void costIsFinalAfterXCounters() {

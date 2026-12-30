@@ -2046,7 +2046,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         AbilityKey.addCardZoneTableParams(params, table);
 
         if (!manaInputCancelled && (!cardsToDelve.isEmpty() || ability.isOffering() || ability.isEmerge())) {
-            costPlumbing.markResourcesLost();
+            costPlumbing.addLostResources(1);
         }
         if (!manaInputCancelled && !cardsToDelve.isEmpty()) {
             for (final Card c : cardsToDelve) {
@@ -2148,7 +2148,9 @@ public final class ManaBrewInteractiveController extends PlayerController implem
                     final Card untap = choice.untapCard();
                     if (untap != null && sessionConvoke.containsKey(untap.getId())) {
                         unpaid.increaseShard(sessionConvoke.remove(untap.getId()), 1);
-                        sa.getTappedForConvoke().remove(untap);
+                        if (!sa.getTappedForConvoke().remove(untap)) {
+                            costPlumbing.addLostResources(-1);
+                        }
                         untap.untap();
                         sessionTapped.remove(untap.getId());
                     } else {
@@ -2380,7 +2382,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         }
         waterbentCards.add(card);
         sessionWaterbend.put(card.getId(), shard);
-        costPlumbing.markResourcesLost();
+        costPlumbing.addLostResources(1);
     }
 
     private void unwaterbend(
@@ -2395,6 +2397,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         unpaid.increaseShard(sessionWaterbend.remove(card.getId()), 1);
         waterbentCards.remove(card);
         card.untap();
+        costPlumbing.addLostResources(-1);
     }
 
     private void payConvoke(
@@ -2413,7 +2416,7 @@ public final class ManaBrewInteractiveController extends PlayerController implem
         if (asConvoke) {
             sa.addTappedForConvoke(card);
         } else {
-            costPlumbing.markResourcesLost();
+            costPlumbing.addLostResources(1);
         }
         if (card.tap(true, sa, player)) {
             final Map<AbilityKey, Object> runParams = AbilityKey.newMap();
