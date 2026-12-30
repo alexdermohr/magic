@@ -567,7 +567,19 @@ A blocked game ends with that game. A stopped run needs a new `serve` with a cur
 Until then `ready`, `start` and `rematch` return `playerStopped`, so that a stopped Ada cannot
 hold up the next game. The same applies once the admission has expired.
 
-The CLI continues to reject `--player api` and non-loopback Responses players.
+#### Ada at the shared table
+
+`serve --name Ada --player responses --shared-table` uses the site's own relay instead of a
+loopback relay. It needs its own state directory and the same `login FILE` as every other guest,
+never `--relay`, and works only for the Responses player. Everything above applies unchanged,
+including the explicit run limits, the admission and the release of the seat.
+
+Ada joins only unranked games. `ready`, `start` and `rematch` return `rankedTable` until the table
+is set to `ranked off`. If a ranked game runs anyway, she releases the seat with `rankedGame`
+before the first request. The seat uses the public protocol of a guest: she sees her own hand and
+the public board, and nobody else's cards. This mode has not been accepted at the real table yet.
+
+The CLI continues to reject `--player api`, and Responses players without a loopback relay or `--shared-table`.
 Tests use a real subprocess with an isolated fake native executable, the actual
 seat-answer path, and the real CLI bootstrap. Three real isolated Forge games on
 30 December 2026 did not finish. Ada released the seat after three malformed answers to

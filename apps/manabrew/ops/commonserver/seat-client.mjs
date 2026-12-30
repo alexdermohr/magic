@@ -28,6 +28,7 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   serve --name NAME [--player simulation|responses] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
         [--relay ws://127.0.0.1:PORT --decks FILE]   hold the seat connection
         [--model-requests N --model-requests-per-game N]  explicit admitted Responses run bounds
+        [--shared-table]                             Ada at the site's own table, unranked games only
   login FILE            read the access password (with --relay: the relay key) from FILE
   status | rooms | decks | view | stop | timings
   talk GAME SEAT [TEXT]                             read or send public room chat
@@ -975,11 +976,14 @@ const MAX_REPEATS = 16;
 
 // The installed OpenAI transport does not prove a grant-only cutoff. Never
 // substitute its subscription fallback, a key from the environment, or Realtime.
-export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMode = "simulation", providerUsage, beginGame, resume } = {}) {
+export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMode = "simulation", providerUsage, beginGame, resume, shared = false } = {}) {
   if (seat.player || seat.control || seat.name.toLowerCase() === "dot")
     throw new SeatError("controllerBusy", "Use a separate API identity");
-  if (!decide || !/^ws:\/\/127\.0\.0\.1:\d+$/.test(seat.relay ?? ""))
-    throw new SeatError("grantUnavailable", "API players are only available on the isolated loopback relay");
+  if (!decide || !(shared ? seat.base : /^ws:\/\/127\.0\.0\.1:\d+$/.test(seat.relay ?? "")))
+    throw new SeatError(
+      "grantUnavailable",
+      "API players need the isolated loopback relay or an explicit shared table",
+    );
   seat.setMode("auto");
   const live = (game) => seat.atTable(game) && seat.room.hosted && seat.room.engine === "Forge";
   const scope = (game) => ({ game: game.id, seat: game.slot });
@@ -1010,6 +1014,7 @@ export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMo
       player.released = null;
     }
     if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) return;
+    if (shared && !seat.unrankedHostedGame(game)) return release(game, "rankedGame");
     if (beginGame) {
       try {
         beginGame(scope(game));
@@ -1127,6 +1132,7 @@ export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMo
   }
   const player = {
     modelMode,
+    shared,
     released: null,
     ...(providerUsage ? { usage: providerUsage } : {}),
     update,
@@ -2228,6 +2234,8 @@ export class Seat {
         "playerStopped",
         `The API player stopped: ${stopped}. Leave the table, or serve this seat again`,
       );
+    if (this.player?.shared && this.room?.ranked?.enabled !== false)
+      throw new SeatError("rankedTable", "The API player joins only unranked games; use ranked off");
   }
 
   resumePlayer(input) {
@@ -2788,6 +2796,7 @@ async function serve(paths, options) {
       beginGame: provider.beginGame,
       resume: provider.resume,
       timeoutMs: 50_000,
+      shared: options["shared-table"] === true,
     });
   }
   if (options.player === "simulation") {
@@ -2871,7 +2880,7 @@ async function serve(paths, options) {
   process.kill(process.pid, "SIGTERM");
 }
 
-const FLAGS = { change: false, brief: false, remember: false };
+const FLAGS = { change: false, brief: false, remember: false, "shared-table": false };
 
 function parseArguments(argv) {
   const options = {};
@@ -2979,9 +2988,13 @@ async function main() {
     (!["simulation", "responses"].includes(options.player) ||
       !options.state ||
       options.name !== "Ada" ||
-      !/^ws:\/\/127\.0\.0\.1:\d+$/.test(options.relay ?? ""))
+      !(options["shared-table"]
+        ? options.player === "responses" && options.relay === undefined
+        : /^ws:\/\/127\.0\.0\.1:\d+$/.test(options.relay ?? "")))
   )
     throw new SeatError("grantUnavailable", "No proven grant-only API route");
+  if (options["shared-table"] && (command !== "serve" || !options.player))
+    throw new SeatError("usage", "--shared-table belongs to serve --player responses");
   const paths = stateDirectory(
     resolve(options.state ?? join(homedir(), ".local", "state", "manabrew-seat")),
   );
