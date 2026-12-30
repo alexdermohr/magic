@@ -13,12 +13,13 @@ export function useTableAudio() {
   const room = useServerStore((s) => s.currentRoom?.room_id);
   const game = useServerStore((s) => s.gameId);
   const name = useServerStore((s) => s.username);
+  const over = useGameStore((s) => s.gameView?.gameOver);
   const session = JSON.stringify([room, game, name]);
   const [enabledFor, setEnabledFor] = useState("");
   const [status, setStatus] = useState("");
   const [target, setTarget] = useState("");
   const voice = useRef<ReturnType<typeof localTableVoice> | null>(null);
-  const enabled = enabledFor === session;
+  const enabled = enabledFor === session && !over;
 
   useEffect(() => {
     if (!enabled) return;
@@ -29,8 +30,7 @@ export function useTableAudio() {
         s.gameId === game &&
         s.currentRoom?.room_id === room &&
         s.currentRoom?.status === "InGame" &&
-        s.currentRoom.players.some((p) => p.username === name) &&
-        !useGameStore.getState().gameView?.gameOver
+        s.currentRoom.players.some((p) => p.username === name)
       );
     };
     const current = () => {

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useGameStore } from "@/stores/useGameStore";
 import { useServerStore } from "@/stores/useServerStore";
 import { useTableAudio, type TableAudio } from "./useTableAudio";
 
@@ -70,6 +71,7 @@ beforeEach(async () => {
       abort = abort;
     },
   );
+  useGameStore.setState({ gameView: null });
   useServerStore.setState({
     connected: true,
     username: "Alex",
@@ -138,4 +140,12 @@ it.each([
   expect(chat.handlers.size).toBe(0);
   line("Zu spät");
   expect(texts()).toEqual(["Tischstimmen an"]);
+});
+
+it("ends a running line when the game is over, before the table changes", async () => {
+  line("Letzte Worte");
+  await act(async () => useGameStore.setState({ gameView: { gameOver: true } } as never));
+  expect(cancel).toHaveBeenCalled();
+  expect(audio.enabled).toBe(false);
+  expect(chat.handlers.size).toBe(0);
 });
