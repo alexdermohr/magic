@@ -1888,8 +1888,10 @@ export class Seat {
     this.game.prompt = null;
     const { id, view } = this.game;
     const players = view?.players.map(({ name, status, life }) => ({ name, status, life }));
+    const winner = view?.players.find((player) => player.id === view.winnerId)?.name;
     const modelUsage = this.player?.usage?.();
-    this.log(`game over: ${JSON.stringify({ game: id, over, turn: view?.turn, players, modelUsage })}`);
+    const result = { game: id, over, winner, turn: view?.turn, players, modelUsage };
+    this.log(`game over: ${JSON.stringify(result)}`);
     this.clearRemembered(this.game, "gameOver");
     this.releaseController(this.control?.id);
     if (this.game.sent && !this.game.sent.outcome) {

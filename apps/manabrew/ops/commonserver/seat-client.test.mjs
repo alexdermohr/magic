@@ -4019,11 +4019,11 @@ test("a finished game leaves its result and the model usage in the log", () => {
   const lines = [];
   const { seat, view } = contextTable();
   seat.log = (line) => lines.push(line);
-  seat.player = { usage: () => ({ attempts: 45, inputTokens: 92198 }) };
-  view([], { gameOver: true });
+  seat.player = { update: () => {}, usage: () => ({ attempts: 45, inputTokens: 92198 }) };
+  view([], { gameOver: true, winnerId: "player-2" });
   const [line] = lines.filter((entry) => entry.startsWith("game over: "));
   const result = JSON.parse(line.slice("game over: ".length));
-  assert.deepEqual([result.game, result.over, result.turn, result.modelUsage.attempts], ["game", "finished", 3, 45]);
+  assert.deepEqual([result.game, result.winner, result.over, result.turn, result.modelUsage.attempts], ["game", "Alex", "finished", 3, 45]);
   assert.deepEqual(result.players[1], { name: "Bot", status: "lost" });
 });
 
