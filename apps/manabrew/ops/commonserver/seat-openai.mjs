@@ -217,7 +217,7 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
     busy = true;
     usage.attempts++;
     gameAttempts++;
-    let admission, expiry, failure, result, measured = false, requested = false;
+    let admission, expiry, failure, result, measured = false, requested = false, deniedBeforeProvider = false;
     try {
       admission = await reserve({
         game, seat, prompt: prompt.id, purpose: "manabrew-seat-decision",
@@ -260,16 +260,17 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
         stopped = "grantExhausted";
         failure = unavailable();
       } else if (recoverTransient && error?.code === "nativeRunLimit") {
+        deniedBeforeProvider = true;
         nativeDenied++;
         stopped = "runLimit";
         failure = unavailable();
       } else if (recoverTransient && error?.code === "nativeGameLimit") {
+        deniedBeforeProvider = true;
         nativeDenied++;
         gameBlocked = "gameLimit";
         failure = unavailable();
       } else if (recoverTransient && (error?.code === "providerTransient" || signal?.aborted ||
                  (requested && admission?.expiresAt !== undefined && Date.now() >= admission.expiresAt))) {
-        if (requested && !measured) unknownUsage++;
         lastError = "interrupted";
         if ((prompted.get(prompt.id) ?? 0) >= 2) gameBlocked = "promptRetryLimit";
         failure = transient();
@@ -291,12 +292,16 @@ export function createResponsesDecider({ reserve, model, reasoningEffort, maxReq
         stopped = "providerStopped";
         failure = unavailable();
       } finally {
+        // Count any attempted request without valid usage exactly once,
+        // including terminal failures and a lost subprocess response. A native
+        // durable cap refusal explicitly proves provider dispatch did not occur.
+        // Unknown does not mean zero spend, nor does it assert tokens were used.
+        if (recoverTransient && requested && !measured && !deniedBeforeProvider) unknownUsage++;
         busy = false;
       }
     }
     if (signal?.aborted || (admission?.expiresAt !== undefined && Date.now() >= admission.expiresAt)) {
       if (recoverTransient && !stopped) {
-        if (requested && !measured && failure?.code !== "providerTransient") unknownUsage++;
         lastError = "interrupted";
         if ((prompted.get(prompt.id) ?? 0) >= 2) gameBlocked = "promptRetryLimit";
         throw transient();

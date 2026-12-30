@@ -3187,3 +3187,43 @@ test("Native Responses: previously consumed persistent caps reported as run or g
   await assert.rejects(provider.decide({ ...responsesContext("second-2"), game: "second" }), { code: "grantUnavailable" });
   assert.equal(calls, 2);
 });
+
+test("Native Responses: terminal missing/invalid usage is counted exactly once", async () => {
+  for (const change of [{ usage: undefined }, { usage: { input_tokens: -1, output_tokens: 4, total_tokens: 3 } }]) {
+    let calls = 0;
+    const provider = await createNativeResponsesDecider({ invoke: async (command, envelope) => {
+      if (command === "seat-doctor") return approvedDoctor();
+      calls++;
+      return responsesReply(envelope.body, undefined, change);
+    } });
+    await assert.rejects(provider.decide(responsesContext("game-61")), { code: "grantUnavailable" });
+    await assert.rejects(provider.decide(responsesContext("game-62")), { code: "grantUnavailable" });
+    assert.equal(provider.usage().attempts, 1);
+    assert.equal(provider.usage().responses, 0);
+    assert.equal(provider.usage().unknownUsage, 1);
+    assert.equal(calls, 1);
+  }
+});
+
+test("Native Responses: actual child losing the terminal response counts unknown usage", async (t) => {
+  const { native } = nativeFixture(t);
+  writeFileSync(native, "#!" + process.execPath + "\n" + `
+    import { readFileSync } from "node:fs";
+    const command = process.argv[2]; readFileSync(0, "utf8");
+    if (command === "seat-doctor")
+      console.log(JSON.stringify({ client_verified: true, billing_probe: false,
+        route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
+        reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
+        admission: { id: "c".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
+                     max_requests: 8, max_requests_per_game: 8 } }));
+    // seat-responses exits successfully but loses the response (unknown usage).
+  `, { mode: 0o700 });
+  const provider = await createNativeResponsesDecider({
+    invoke: (command, body, signal) => invokeNativeSeat(command, body, signal, native),
+  });
+  await assert.rejects(provider.decide(responsesContext("game-63")), { code: "grantUnavailable" });
+  assert.equal(provider.usage().attempts, 1);
+  assert.equal(provider.usage().responses, 0);
+  assert.equal(provider.usage().unknownUsage, 1);
+  assert.equal(provider.usage().stopped, "providerStopped");
+});
