@@ -658,6 +658,8 @@ Address Ada with `@Ada ` followed by a question. Her conversation adapter only g
 table text, turn, step, names and life totals. The native Responses player enables real
 replies only when the installed helper advertises `chat_contract: 1` and an explicit standing
 non-paying admission. Older helpers keep playing normally without model conversation.
+A chat-capable helper defaults to 20 admitted attempts instead of the older eight-request pilot;
+explicit smaller limits are preserved, and chat is disabled if either run or game cap is below ten.
 The native helper builds a fixed short German structured response request with no tools or
 stored conversation; neither cards, private zones, nor game/seat IDs go to the model. The
 local game ID binds the same durable attempt counter; optional chat uses at most 24 attempts

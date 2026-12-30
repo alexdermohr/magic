@@ -704,7 +704,10 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
       !positiveInteger(admitted.max_requests) || admitted.max_requests > 1000 ||
       !positiveInteger(admitted.max_requests_per_game) || admitted.max_requests_per_game > admitted.max_requests)
     throw unavailable();
-  const runLimit = maxRequests ?? Math.min(8, admitted.max_requests);
+  const chatCapable = admitted.standing === true && doctor.chat_contract === SEAT_CHAT_CONTRACT;
+  // Preserve the old eight-request pilot on older helpers. Explicit standing
+  // conversation needs enough room for its own cap and the game reserve.
+  const runLimit = maxRequests ?? Math.min(chatCapable ? 20 : 8, admitted.max_requests);
   const gameLimit = maxRequestsPerGame ?? Math.min(runLimit, admitted.max_requests_per_game);
   if (!positiveInteger(runLimit) || runLimit > admitted.max_requests ||
       !positiveInteger(gameLimit) || gameLimit > runLimit || gameLimit > admitted.max_requests_per_game)
@@ -717,7 +720,7 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
     maxRequestsPerGame: gameLimit,
     retryDelaysMs,
     admittedUntil: admitted.expires_at_unix * 1000,
-    ...(admitted.standing === true && doctor.chat_contract === SEAT_CHAT_CONTRACT ? {
+    ...(chatCapable && runLimit >= 10 && gameLimit >= 10 ? {
       chatRequest(info, scope, signal) {
         // Only this explicit native capability is used for table conversation.
         // Game identity is a local budget key, not part of the model context.

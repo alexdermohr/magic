@@ -3116,8 +3116,9 @@ test("Native public chat: actual child stdin, existing helper compatibility, sha
   const { native } = nativeFixture(t, true);
   const provider = await createNativeResponsesDecider({
     invoke: (command, body, signal) => invokeNativeSeat(command, body, signal, native),
-    maxRequests: 20, maxRequestsPerGame: 20,
   });
+  assert.equal(provider.usage().maxRequests, 20);
+  assert.equal(provider.usage().maxRequestsPerGame, 20);
   provider.beginGame(scope);
   assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo, Alex!");
   assert.equal(await provider.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo, Alex!");
@@ -3130,6 +3131,27 @@ test("Native public chat: actual child stdin, existing helper compatibility, sha
   assert.equal(provider.usage().outputTokens, 28);
   const old = await createNativeResponsesDecider({ invoke: async () => approvedDoctor() });
   assert.equal(old.converse, undefined);
+});
+
+test("Standing native chat defaults work on ample admission and explicit tiny limits stay disabled", async () => {
+  const doctor = approvedDoctor(200, 100);
+  doctor.admission.standing = true;
+  doctor.chat_contract = 1;
+  let calls = 0;
+  const invoke = async command => {
+    if (command === "seat-doctor") return doctor;
+    calls++;
+    return { status: "completed", text: "Hallo!", usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13 } };
+  };
+  const defaults = await createNativeResponsesDecider({ invoke });
+  assert.equal(defaults.usage().maxRequests, 20);
+  assert.equal(await defaults.converse(PUBLIC_CHAT, new AbortController().signal, scope), "Hallo!");
+  const tiny = await createNativeResponsesDecider({ invoke, maxRequests: 8 });
+  assert.equal(tiny.usage().maxRequests, 8);
+  assert.equal(tiny.converse, undefined);
+  const tightGame = await createNativeResponsesDecider({ invoke, maxRequests: 20, maxRequestsPerGame: 9 });
+  assert.equal(tightGame.converse, undefined);
+  assert.equal(calls, 1);
 });
 
 test("Native public chat: quota refusal, unknown usage and no retry", async () => {
