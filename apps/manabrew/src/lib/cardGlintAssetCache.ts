@@ -1,6 +1,6 @@
 import type { ScryfallCard, ScryfallImageUris } from "@/types/scryfall";
 import type { ScryfallCardLookup } from "@/stores/useScryfallStore";
-import { currentScryfallImageUrl, legacyScryfallImageUrl } from "@/lib/scryfallImageUris";
+import { currentScryfallImageUrl, legacyScryfallImageUrl, legacyScryfallPngUrl } from "@/lib/scryfallImageUris";
 
 export const CARD_GLINT_CACHE = "manabrew-card-glint-0.7.13-offline-v1";
 export const CARD_GLINT_MANIFEST_CACHE = `${CARD_GLINT_CACHE}-manifests`;
@@ -25,7 +25,15 @@ export async function cachedCardGlintAsset(url: string): Promise<Response | unde
   if (!offlineCacheAvailable()) return undefined;
   const cache = await caches.open(CARD_GLINT_CACHE);
   const current = currentScryfallImageUrl(url);
-  return (await cache.match(current)) ?? cache.match(legacyScryfallImageUrl(current));
+  const cached = await cache.match(current);
+  if (cached) return cached;
+  const legacy = legacyScryfallImageUrl(current);
+  if (legacy !== current) {
+    const jpeg = await cache.match(legacy);
+    if (jpeg) return jpeg;
+  }
+  const png = legacyScryfallPngUrl(current);
+  return png ? cache.match(png) : undefined;
 }
 
 function recordKey(lookup: ScryfallCardLookup, locale: string): string {

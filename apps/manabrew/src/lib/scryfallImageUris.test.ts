@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cachedCardGlintAsset } from "@/lib/cardGlintAssetCache";
 import { currentScryfallImageUrl, legacyScryfallImageUrl, withImageUris } from "@/lib/scryfallImageUris";
 
 const cdn = "https://cards.scryfall.io/";
@@ -22,6 +23,22 @@ describe("Scryfall WebP migration", () => {
       expect(currentScryfallImageUrl(url)).toBe(url);
       expect(legacyScryfallImageUrl(url)).toBe(url);
     }
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses old PNG-only offline art for the normalized display URL", async () => {
+    const png = cdn + "png/front/1/2/card.png?v=1";
+    const display = cdn + "display/front/1/2/card.webp?v=1";
+    const asset = new Response("old PNG", { headers: { "Content-Type": "image/png" } });
+    const match = vi.fn(async (key: string) => key === png ? asset : undefined);
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("caches", { open: async () => ({ match }) });
+    expect(await cachedCardGlintAsset(display)).toBe(asset);
+    expect(match.mock.calls.map(([key]) => key)).toEqual([
+      display, cdn + "large/front/1/2/card.jpg?v=1", png,
+    ]);
+    expect(await cachedCardGlintAsset(png)).toBe(asset);
   });
 
   it("maps new API image keys for cards, faces, and list responses", () => {

@@ -43,6 +43,12 @@ export function legacyScryfallImageUrl(url: string): string {
   return swapVariant(url, JPEG_VARIANTS, /\.webp(?=$|[?#])/, ".jpg");
 }
 
+/** Display combines the old large JPEG and PNG; either may already be cached. */
+export function legacyScryfallPngUrl(url: string): string | undefined {
+  if (!url.startsWith(CDN + "display/") || !/\.webp(?=$|[?#])/.test(url)) return undefined;
+  return swapVariant(url, { display: "png" }, /\.webp(?=$|[?#])/, ".png");
+}
+
 type ApiImageUris = Partial<
   ScryfallImageUris & Record<"thumb" | "grid" | "display" | "art" | "crop", string>
 >;
