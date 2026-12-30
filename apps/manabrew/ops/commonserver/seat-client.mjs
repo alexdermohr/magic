@@ -27,6 +27,7 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
 
   serve --name NAME [--player simulation|responses] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
         [--relay ws://127.0.0.1:PORT --decks FILE]   hold the seat connection
+        [--model-requests N --model-requests-per-game N]  explicit admitted Responses run bounds
   login FILE            read the access password (with --relay: the relay key) from FILE
   status | rooms | decks | view | stop | timings
   talk GAME SEAT [TEXT]                             read or send public room chat
@@ -934,7 +935,7 @@ function unsignedToken(handle) {
 
 // The installed OpenAI transport does not prove a grant-only cutoff. Never
 // substitute its subscription fallback, a key from the environment, or Realtime.
-export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMode = "simulation", providerUsage } = {}) {
+export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMode = "simulation", providerUsage, beginGame } = {}) {
   if (seat.player || seat.control || seat.name.toLowerCase() === "dot")
     throw new SeatError("controllerBusy", "Use a separate API identity");
   if (!decide || !/^ws:\/\/127\.0\.0\.1:\d+$/.test(seat.relay ?? ""))
@@ -951,6 +952,15 @@ export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMo
       return;
     }
     if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) return;
+    if (beginGame) {
+      try { beginGame(scope(game)); }
+      catch { game.sample.failed = true; return; }
+      const usage = providerUsage?.();
+      if (usage?.stopped || usage?.gameBlocked) {
+        game.sample.failed = true;
+        return;
+      }
+    }
     if (game.sent?.promptId === game.prompt.promptId && game.retryFor === game.prompt.promptId) {
       game.sample.failed = true;
       return;
@@ -972,6 +982,10 @@ export function startPlayer(seat, { decide, converse, timeoutMs = 12000, modelMo
     function readback() {
       if (!current()) return;
       sample.failed = true;
+      const usage = providerUsage?.();
+      // Terminal admission/budget failure leaves the actual prompt visible,
+      // rather than causing unbounded resync traffic or inventing a move.
+      if (usage?.stopped || usage?.gameBlocked) return;
       if (game.resyncFor === prompt.promptId) return;
       game.resyncFor = prompt.promptId;
       game.prompt = null;
@@ -2650,8 +2664,11 @@ async function serve(paths, options) {
   });
   if (options.player === "responses") {
     const { createNativeResponsesDecider } = await import("./seat-openai.mjs");
-    const provider = await createNativeResponsesDecider();
-    startPlayer(seat, { decide: provider.decide, modelMode: "responses", providerUsage: provider.usage });
+    const provider = await createNativeResponsesDecider({
+      maxRequests: options["model-requests"] === undefined ? undefined : Number(options["model-requests"]),
+      maxRequestsPerGame: options["model-requests-per-game"] === undefined ? undefined : Number(options["model-requests-per-game"]),
+    });
+    startPlayer(seat, { decide: provider.decide, modelMode: "responses", providerUsage: provider.usage, beginGame: provider.beginGame, timeoutMs: 50_000 });
   }
   if (options.player === "simulation") {
     // Loopback fixture only. Do not invent actions for prompts without a fixture answer.

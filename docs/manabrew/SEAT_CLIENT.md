@@ -461,9 +461,10 @@ a player or a local estimated balance is not a provider reservation.
 The per-instance request limit (default 100, maximum 1000), 64 KiB compact input bound,
 and 1024 output-token cap are local resource limits, not financial admission. The adapter
 counts attempted requests, confirmations with valid usage, and actual input/output tokens.
-It closes every obtained reservation, stops on absent/expired admission, unknown usage,
-cancellation, exhausted grants, transport or cleanup failure, and never retries a provider
-request itself. The existing native loop owns stale prompts and readback after invalid
+It closes every obtained reservation, stops on absent/expired admission, exhausted grants
+or terminal failure and never retries a provider request itself. The generic adapter is
+conservative on cancellation/unknown usage; the explicitly admitted native pilot permits
+only bounded authoritative reissue recovery, counting unknown usage separately. The existing native loop owns stale prompts and readback after invalid
 answers. Its model latency fields still measure the whole adapter call. Public conversation
 continues on its separate existing injection boundary; it is not passed to this adapter
 and remains simulated until separately admitted.
@@ -492,8 +493,32 @@ Each decision calls the native `seat-responses` command with the body on stdin,
 never via argv, environment, public advice or a subscription fallback. The native
 policy and pinned transport are rechecked for each call. The native route selects the
 current qualified model (GPT-6 Luna for this pilot, explicit reasoning effort none);
-no fallback or silent model change is permitted. The pilot has an eight-request
-cap and the normal 12-second decision timeout; it stops on unknown delivery or usage.
+no fallback or silent model change is permitted. OpenAI's model documentation says
+Free API tier does not support Luna; actual linked-account entitlement is not yet proven.
+The historical free-credit balance is not evidence that the present account has no
+purchased credits, API payment method or auto recharge. The native doctor requires
+a current, factual run admission record; **no record is created from a mere free-quota
+confirmation**. Its approved local path is `~/.config/heimgewebe/openai-personal-seat-admission.v1.json`,
+a private regular file (mode 0600, no symlink) containing schema_version=1, source
+(owner_confirmation or native_billing_evidence), evidence_ref, confirmed_at_unix, expires_at_unix
+(maximum 12 hours from confirmation), no_purchased_credits=true, no_api_payment_method=true,
+auto_recharge_off=true, max_requests and max_requests_per_game (1..1000, per-game <= total).
+Only an authorized operator records this after the relevant factual confirmation/evidence;
+it is an owner-side assertion, not a financial guarantee, native billing probe, or automatic
+renewal. The native process compares the record hash on every request. Neither client
+creates the record or checks billing periodically. The default pilot has an eight-request run cap.
+For a separately admitted longer isolated test, pass explicit `--model-requests N`
+and `--model-requests-per-game N` within the current admission. Total attempts persist
+over games; only a genuinely new native game and seat scope resets the per-game count.
+Each native request has up to 50 seconds (the existing transport's HTTP timeout is 45).
+Reconnection/timeout discards the obsolete answer and waits for an authoritative
+native opening; at most two attempts for that prompt in that game. The controller
+never sends a second action for the obsolete opening. Transient/unknown provider usage
+is counted explicitly, not assumed zero. Exhaustion, changed admission, unknown
+non-transient failure or run limit stop the run; repeated prompt or per-game limit
+blocks that game. `status.modelUsage` exposes attempts, measured tokens, unknownUsage,
+lastError, gameBlocked and stopped; terminal blocks keep the actual prompt and
+needsReadback visible rather than inventing a move or resyncing indefinitely.
 
 The CLI continues to reject `--player api` and non-loopback Responses players.
 Tests use a real subprocess with an isolated fake native executable, the actual

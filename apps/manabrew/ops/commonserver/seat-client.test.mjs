@@ -2976,9 +2976,13 @@ function nativeFixture(t) {
     if (command === "seat-doctor" && input === "") {
       console.log(JSON.stringify({ client_verified: true, billing_probe: false,
         route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
-        reasoning_effort: "none", cost_basis: "owner_confirmed_nonpaying_personal" }));
+        reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
+        admission: { id: "a".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
+                     max_requests: 8, max_requests_per_game: 8 } }));
     } else if (command === "seat-responses") {
-      const body = JSON.parse(input);
+      const envelope = JSON.parse(input);
+      if (envelope.admission_id !== "a".repeat(64)) process.exit(5);
+      const body = envelope.body;
       const data = JSON.parse(body.input);
       if (body.store !== false || body.tools.length || data.seat !== "player-0" || body.model !== "gpt-6-luna" || body.reasoning?.effort !== "none") process.exit(4);
       console.log(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant",
@@ -3029,5 +3033,136 @@ test("Native Responses: real CLI starts only a separate isolated Ada seat via ca
   assert.equal(status?.ok, true);
   assert.equal(status.result.player, "API (responses)");
   assert.equal(status.result.name, "Ada");
-  assert.deepEqual(status.result.modelUsage, { attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0, maxRequests: 8 });
+  assert.deepEqual(status.result.modelUsage, { attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0, maxRequests: 8, maxRequestsPerGame: 8, gameAttempts: 0, unknownUsage: 0 });
+});
+
+function approvedDoctor(maxRequests = 8, maxPerGame = maxRequests) {
+  return { client_verified: true, billing_probe: false,
+    route: "nonpaying_personal_no_fallback", model: "gpt-6-luna",
+    reasoning_effort: "none", cost_basis: "current_nonpaying_personal_prerequisite",
+    admission: { id: "b".repeat(64), expires_at_unix: Math.floor(Date.now()/1000)+600,
+      max_requests: maxRequests, max_requests_per_game: maxPerGame } };
+}
+
+test("Native Responses: commentary ignored, one final answer required, multiple answers rejected", async () => {
+  const commentary = { type: "message", phase: "commentary", role: "assistant", content: [{
+    type: "output_text", text: "thinking; not a legal action"
+  }] };
+  let variant = 0;
+  const adapter = createResponsesDecider({
+    model: "qualified", reserve: async () => responseReservation(async (body) => {
+      const reply = responsesReply(body);
+      reply.output[1].phase = "final_answer";
+      reply.output.splice(1, 0, commentary);
+      if (++variant === 2) reply.output.push(reply.output.at(-1));
+      return reply;
+    }),
+  });
+  assert.equal((await adapter.decide(responsesContext("game-31"))).answer.actionId, "cast");
+  await assert.rejects(adapter.decide(responsesContext("game-32")), { code: "invalidModelReply" });
+  assert.equal(adapter.usage().responses, 2);
+});
+
+test("Native Responses: reconnect aborts old request and a fresh opening runs, no double submit", async () => {
+  const first = Promise.withResolvers();
+  let requests = 0;
+  const provider = await createNativeResponsesDecider({ invoke: async (command, envelope, signal) => {
+    if (command === "seat-doctor") return approvedDoctor();
+    requests++;
+    if (requests === 1) {
+      await first.promise;
+      assert.equal(signal.aborted, true);
+    }
+    return responsesReply(envelope.body);
+  } });
+  const { seat, wire, prompt, accept } = api({ decide: provider.decide,
+    beginGame: provider.beginGame, providerUsage: provider.usage, timeoutMs: 50_000 });
+  prompt(40, play);
+  await tick();
+  seat.setPhase("reconnecting");
+  seat.game.prompt = null;
+  seat.ws = { ...seat.ws };
+  seat.setPhase("online");
+  prompt(40, play);
+  assert.equal(requests, 1);
+  first.resolve();
+  await tick();
+  assert.equal(requests, 2);
+  assert.equal(wire.length, 1);
+  assert.equal(wire[0].state.action.output.actionId, "cast");
+  accept(4);
+  await tick();
+  assert.equal(provider.usage().responses, 2);
+  assert.equal(provider.usage().stopped, undefined);
+});
+
+test("Native Responses: transient unknown usage is bounded and needs a fresh legal prompt", async () => {
+  let calls = 0;
+  const provider = await createNativeResponsesDecider({ invoke: async (command, envelope) => {
+    if (command === "seat-doctor") return approvedDoctor();
+    calls++;
+    return { error: "provider_transient" };
+  } });
+  const { seat, wire, prompt } = api({ decide: provider.decide,
+    beginGame: provider.beginGame, providerUsage: provider.usage, timeoutMs: 50_000 });
+  prompt(41, play);
+  await tick();
+  assert.deepEqual(wire, [{ type: "RequestResync" }]);
+  assert.equal(seat.status().modelUsage.lastError, "interrupted");
+  seat.changed();
+  assert.equal(calls, 1);
+  prompt(41, play);
+  await tick();
+  assert.equal(calls, 2);
+  prompt(41, play);
+  await tick();
+  assert.equal(calls, 2);
+  assert.equal(seat.status().modelUsage.gameBlocked, "promptRetryLimit");
+  assert.equal(seat.status().modelUsage.unknownUsage, 2);
+  assert.ok(wire.every((entry) => entry.type === "RequestResync"));
+});
+
+test("Native Responses: >12-second answer still reaches the authoritative opening", async () => {
+  const provider = await createNativeResponsesDecider({ invoke: async (command, envelope, signal) => {
+    if (command === "seat-doctor") return approvedDoctor();
+    await new Promise((resolve) => setTimeout(resolve, 12_100));
+    assert.equal(signal.aborted, false);
+    return responsesReply(envelope.body);
+  } });
+  const { wire, prompt, accept } = api({ decide: provider.decide,
+    beginGame: provider.beginGame, providerUsage: provider.usage, timeoutMs: 50_000 });
+  prompt(42, play);
+  await new Promise((resolve) => setTimeout(resolve, 12_250));
+  assert.equal(wire[0]?.state?.action?.output?.actionId, "cast");
+  accept(4);
+  await tick();
+  assert.equal(provider.usage().responses, 1);
+});
+
+test("Native Responses: 411 distinct legal prompts plus a second game, total and per-game admission bounds", async () => {
+  let calls = 0;
+  const invoke = async (command, envelope) => {
+    if (command === "seat-doctor") return approvedDoctor(600, 411);
+    calls++;
+    return responsesReply(envelope.body);
+  };
+  const pilot = await createNativeResponsesDecider({ invoke });
+  assert.equal(pilot.usage().maxRequests, 8);
+  await assert.rejects(createNativeResponsesDecider({ invoke, maxRequests: 601 }), { code: "grantUnavailable" });
+  await assert.rejects(createNativeResponsesDecider({ invoke, maxRequests: 600, maxRequestsPerGame: 412 }), { code: "grantUnavailable" });
+  await assert.rejects(createNativeResponsesDecider({ invoke: async () => ({ ...approvedDoctor(), admission: null }) }),
+    { code: "grantUnavailable" });
+  const provider = await createNativeResponsesDecider({ invoke, maxRequests: 600, maxRequestsPerGame: 411 });
+  provider.beginGame({ game: scope.game, seat: scope.seat });
+  for (let i = 1; i <= 411; i++) await provider.decide(responsesContext("game-" + i));
+  assert.equal(calls, 411);
+  await assert.rejects(provider.decide(responsesContext("game-412")), { code: "grantUnavailable" });
+  assert.equal(provider.usage().gameBlocked, "gameLimit");
+  provider.beginGame({ game: "second", seat: scope.seat });
+  for (let i = 1; i <= 189; i++) await provider.decide({ ...responsesContext("second-" + i), game: "second" });
+  assert.equal(calls, 600);
+  await assert.rejects(provider.decide({ ...responsesContext("second-190"), game: "second" }), { code: "grantUnavailable" });
+  assert.equal(provider.usage().stopped, "runLimit");
+  assert.throws(() => provider.beginGame({ game: scope.game, seat: scope.seat }), { code: "staleScope" });
+  assert.equal(provider.usage().responses, 600);
 });
