@@ -1051,10 +1051,8 @@ test("an opt-in outlasts any opponent's pause and shows that it is pending until
 
 test("every loss of proof discards a long-pending opt-in with its reason", async () => {
   const cases = {
-    replayed: [
-      (fixture) => offer(fixture, 1),
-      (fixture) => offer(fixture, 6, OTHER, SCOPE.seat, {}, { engineRestoredAt: 5 }),
-    ],
+    replayed: [(fixture) => offer(fixture, 1)],
+    notTaken: [(fixture) => offer(fixture, 6, OTHER, SCOPE.seat, {}, { lastTakenPromptId: 0 })],
     rejected: [({ refuse }) => refuse(1)],
     rewound: [
       ({ view }) => view([], { decisionHistory: { rewinding: true } }),
@@ -1335,12 +1333,11 @@ test("a prompt that opened during a restore vote settles the opt-in once the vot
   assert.equal(seat.remembered(SCOPE).filter(({ status }) => status === "saved").length, 2);
 });
 
-test("the engine record on the prompt separates a new identical question from a reissued one", async () => {
-  for (const [engineRestoredAt, answered] of [
-    [0, [1, 6]],
-    [1, [1, 6]],
-    [6, [1]],
-    [undefined, [1]],
+test("the last taken answer separates a new identical question from a reissued one", async () => {
+  for (const [lastTakenPromptId, answered, status] of [
+    [1, [1, 6], "saved"],
+    [0, [1], "discarded"],
+    [undefined, [1], "pending"],
   ]) {
     const fixture = contextTable();
     const { seat, sent, view } = fixture;
@@ -1348,14 +1345,15 @@ test("the engine record on the prompt separates a new identical question from a 
     const answer = remember(seat);
     view([], { turn: 4 });
     await answer;
-    const extra = engineRestoredAt === undefined ? {} : { engineRestoredAt };
+    const extra = lastTakenPromptId === undefined ? {} : { lastTakenPromptId };
     offer(fixture, 6, MAULER, SCOPE.seat, {}, extra);
     assert.deepEqual(ids(sent), answered);
+    assert.equal(seat.status().game.remembering.status, status);
     assert.equal(seat.snapshot(true).prompt?.id ?? null, answered.length === 1 ? "game-6" : null);
   }
 });
 
-test("the same question under a new id from a host without an engine record is no proof", async () => {
+test("the same question under a new id from a host that names no taken answer is no proof", async () => {
   for (const value of [true, false]) {
     const fixture = contextTable();
     const { seat, sent, view } = fixture;

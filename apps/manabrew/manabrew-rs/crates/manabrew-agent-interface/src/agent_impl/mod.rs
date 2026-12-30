@@ -133,7 +133,7 @@ impl<R: Responder> PromptAgent<R> {
             deciding_player_id: player_id_str(self.player_id),
             source_card,
             source_ability_text,
-            engine_restored_at: None,
+            last_taken_prompt_id: None,
             input: inner,
         }
     }

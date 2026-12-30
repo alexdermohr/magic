@@ -136,16 +136,17 @@ spell targets require a new decision.
 
 The ordinary answer acknowledgment does not wait for the opt-in. The seat saves the choice only when
 a later native prompt for the same game, seat and connection proves that Forge took the answer. There
-is no deadline: an opponent may think for minutes first. A restored or rewound Forge engine reissues
-an undone decision under a new id, so every hosted prompt carries `engineRestoredAt`: the id of the
-first prompt after the last restore, or 0. A restore after the answer discards the opt-in. A host that
-does not send the field yet gives no such proof: there, the same question under a new id goes back to
-the operator, the opt-in stays pending, and the opposite answer discards it. `answer.rememberStatus` and
+is no deadline: an opponent may think for minutes first. A higher prompt id alone is no proof: a
+restored or rewound Forge engine, or another player's concession, reissues an open decision under a
+new id. Every hosted prompt therefore carries `lastTakenPromptId`, the latest prompt of this seat whose
+answer Forge took and kept. A successor that does not name the opt-in's prompt discards the opt-in. A
+host that does not send the field yet gives no such proof: there, the same question under a new id goes
+back to the operator, the opt-in stays pending, and the opposite answer discards it. `answer.rememberStatus` and
 `game.remembering` in `wait` and `status` show the state of the latest opt-in:
 
 - `pending`: no later prompt for this seat yet. The choice is not applied.
 - `saved`: the choice applies to every later identical prompt.
-- `discarded`: with `reason` `replayed` (also a restored Forge worker), `rejected`, `rewound`,
+- `discarded`: with `reason` `replayed`, `notTaken`, `rejected`, `rewound`,
   `seatLost`, `disconnected`, `relayError`, `gameOver`, `superseded` or `forgotten`.
 
 `answer.remembered` is true only for `saved`. Discarding an opt-in does not change an accepted answer.

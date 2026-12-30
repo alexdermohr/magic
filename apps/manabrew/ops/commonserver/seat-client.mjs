@@ -1403,28 +1403,24 @@ export class Seat {
       Object.assign(game.remembering, { status: "discarded", reason });
   }
 
-  // Only a later prompt for this seat proves that Forge took the answer. It has no deadline, because
-  // an opponent may think for minutes before this seat is asked again. A restored engine reissues an
-  // undone decision under a new id. The prompt itself says so; from a host that does not, the same
-  // question again proves nothing.
+  // Only a later prompt for this seat can prove that Forge took the answer. It has no deadline,
+  // because an opponent may think for minutes first. The host names the answer it took last: a
+  // restore or a concession reissues an open decision under a new id. From a host that names none,
+  // the same question again proves nothing.
   settleRemembering(game, prompt, shared) {
     const { remembering } = game;
     if (remembering?.status !== "pending") return;
-    const { engineRestoredAt } = prompt;
-    if (prompt.promptId <= remembering.promptId || engineRestoredAt > remembering.promptId)
-      this.discardRemembering(game, "replayed");
-    else if (remembering.ws !== this.ws || !this.holdsSeat(game))
-      this.discardRemembering(game, "seatLost");
-    else if (
-      !shared &&
-      prompt.decidingPlayerId === game.slot &&
-      Number.isSafeInteger(prompt.promptId) &&
-      (engineRestoredAt !== undefined || rememberedAnswerKey(prompt) !== remembering.key) &&
-      this.canRemember(game)
-    ) {
-      game.remembered[remembering.key] = remembering.answer;
-      remembering.status = "saved";
-    }
+    const { promptId, key, answer, ws } = remembering;
+    if (prompt.promptId <= promptId) return this.discardRemembering(game, "replayed");
+    if (ws !== this.ws || !this.holdsSeat(game)) return this.discardRemembering(game, "seatLost");
+    if (shared || prompt.decidingPlayerId !== game.slot || !Number.isSafeInteger(prompt.promptId))
+      return;
+    const taken = prompt.lastTakenPromptId;
+    if (taken < promptId) return this.discardRemembering(game, "notTaken");
+    if (!this.canRemember(game)) return;
+    if (taken === undefined && rememberedAnswerKey(prompt) === key) return;
+    game.remembered[key] = answer;
+    remembering.status = "saved";
   }
 
   clearRemembered(game, reason) {

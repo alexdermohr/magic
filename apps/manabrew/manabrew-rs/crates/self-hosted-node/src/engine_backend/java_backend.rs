@@ -1692,7 +1692,7 @@ fn run_hosted_engine_game_inner(
         request["journalRewind"] = json!(true);
         request["snapshotRecording"] = json!(false);
     }
-    let mut engine_record = EngineRecord { restored: retained_journal.is_some(), at: 0 };
+    let mut taken_answers = TakenAnswers::default();
     let (session_id, resumed, initial_offset) = if let Some(journal) = retained_journal {
         if recovery_root.is_none() {
             return Err("retained recovery directory is not configured".into());
@@ -1873,6 +1873,9 @@ fn run_hosted_engine_game_inner(
                         debug!(player_index, %action_json, "submitting remote response to java");
                         let fence = submit_hosted_action(&engine, &session_id, &action_json, &mut recovery)?;
                         audit.submitted(*player_index, prompt_id, fence);
+                        if prompt_id != 0 {
+                            taken_answers.0.insert(*player_index, prompt_id);
+                        }
                         decision_submitted = Some(Instant::now());
                         last_activity = Instant::now();
                         if fence {
@@ -1943,7 +1946,7 @@ fn run_hosted_engine_game_inner(
             decision_received = None;
             decision_submitted = None;
             state_revision = u64::MAX;
-            engine_record.restored = true;
+            taken_answers.0.clear();
             return Ok(true);
         }
 
@@ -1957,7 +1960,7 @@ fn run_hosted_engine_game_inner(
                 .checked_add(prompt_offset)
                 .ok_or("prompt id overflow")?;
             if last_prompt.as_ref().map(|p| p.prompt_id) != Some(prompt.prompt_id) {
-                engine_record.stamp(&mut prompt);
+                taken_answers.stamp(&mut prompt);
                 audit.prompt(&prompt);
                 if let Some(active) = recovery.as_mut() {
                     active.reserve_prompt(prompt.prompt_id)?;
@@ -2150,7 +2153,6 @@ fn run_hosted_engine_game_inner(
                 }
                 advance_recovery_prompt(&mut prompt_offset, &mut last_prompt, &mut pending_roll_acks, &mut roll_acknowledged)?;
                 state_revision = u64::MAX;
-                engine_record.restored = true;
                 decision_received = None;
                 decision_submitted = None;
                 last_activity = Instant::now();
@@ -2161,21 +2163,19 @@ fn run_hosted_engine_game_inner(
     }
 }
 
-/// Every prompt names the first one after the last restore, so a client can tell a reissued
-/// decision from a new one without another ordered message.
+/// The latest prompt of each seat whose answer the engine took. A higher prompt id alone proves
+/// nothing: a restore or another seat's concession reissues an open decision under a new id.
 #[cfg(forge_backend)]
-struct EngineRecord {
-    restored: bool,
-    at: u32,
-}
+#[derive(Default)]
+struct TakenAnswers(HashMap<usize, u32>);
 
 #[cfg(forge_backend)]
-impl EngineRecord {
-    fn stamp(&mut self, prompt: &mut AgentPrompt) {
-        if std::mem::take(&mut self.restored) {
-            self.at = prompt.prompt_id;
+impl TakenAnswers {
+    fn stamp(&self, prompt: &mut AgentPrompt) {
+        if !matches!(prompt.input, PromptInput::DiceRolled(_)) {
+            let seat = player_index(&prompt.deciding_player_id);
+            prompt.last_taken_prompt_id = Some(self.0.get(&seat).copied().unwrap_or(0));
         }
-        prompt.engine_restored_at = Some(self.at);
     }
 }
 
@@ -2296,7 +2296,7 @@ fn game_over_prompt() -> AgentPrompt {
         deciding_player_id: "player-0".to_string(),
         source_card: None,
         source_ability_text: None,
-        engine_restored_at: None,
+        last_taken_prompt_id: None,
         input: PromptInput::GameOver(GameOverInput {}),
     }
 }
@@ -3753,27 +3753,26 @@ mod gc_log_tests {
 }
 
 #[cfg(all(test, forge_backend))]
-mod engine_record_tests {
+mod taken_answers_tests {
     use super::*;
 
     #[test]
-    fn every_prompt_names_the_first_one_after_the_last_restore() {
-        let mut record = EngineRecord { restored: false, at: 0 };
-        let mut stamped = |restored: bool, id: u32| {
-            record.restored |= restored;
-            let mut prompt = AgentPrompt { prompt_id: id, ..game_over_prompt() };
-            record.stamp(&mut prompt);
-            serde_json::to_value(prompt).unwrap()["engineRestoredAt"].clone()
+    fn a_prompt_names_only_its_own_seats_last_taken_answer() {
+        let mut taken = TakenAnswers::default();
+        let stamped = |taken: &TakenAnswers, seat: usize, id: u32| {
+            let mut prompt = AgentPrompt {
+                prompt_id: id,
+                deciding_player_id: format!("player-{seat}"),
+                ..game_over_prompt()
+            };
+            taken.stamp(&mut prompt);
+            serde_json::to_value(prompt).unwrap()["lastTakenPromptId"].clone()
         };
-        assert_eq!(stamped(false, 4), json!(0));
-        assert_eq!(stamped(true, 6), json!(6));
-        assert_eq!(stamped(false, 7), json!(6));
-        assert_eq!(stamped(true, 9), json!(9));
-
-        let mut cold = EngineRecord { restored: true, at: 0 };
-        let mut first = AgentPrompt { prompt_id: 40, ..game_over_prompt() };
-        cold.stamp(&mut first);
-        assert_eq!(first.engine_restored_at, Some(40));
+        assert_eq!(stamped(&taken, 0, 4), json!(0));
+        assert_eq!(stamped(&taken, 0, 5), json!(0), "a reissued decision names no answer");
+        taken.0.insert(0, 5);
+        assert_eq!(stamped(&taken, 0, 9), json!(5));
+        assert_eq!(stamped(&taken, 1, 10), json!(0));
     }
 }
 

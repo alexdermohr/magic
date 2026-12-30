@@ -3545,7 +3545,7 @@ mod local_bot_tests {
             deciding_player_id: player_slot(seat),
             source_card: None,
             source_ability_text: None,
-            engine_restored_at: None,
+            last_taken_prompt_id: None,
             input: PromptInput::ChooseAction(ChooseActionInput {
                 actions: Vec::new(),
             }),
