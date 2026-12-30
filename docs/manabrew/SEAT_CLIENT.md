@@ -176,24 +176,24 @@ node seat-events.mjs --port 18190          # MCP on http://127.0.0.1:18190/mcp, 
 ```
 
 For a flat seat installation, the two seat programs and their local dependencies form a single
-five-file release. Node 24 loads the shared browser matcher directly; omitting it leaves the flat
-seat unable to start. Stage all five files from the same exact, approved Git revision outside the
+six-file release. Node 24 loads the shared browser matcher directly; omitting it leaves the flat
+seat unable to start. Stage all six files from the same exact, approved Git revision outside the
 live seat directory, then check their imports without starting a seat or opening a socket:
 
 ```sh
 # Run from the repository root, pinned to the approved revision.
 REV=$(git rev-parse --verify HEAD)
 STAGE=$(mktemp -d)
-for file in seat-client.mjs seat-events.mjs seat-voice.mjs seat-voice-browser.mjs; do
+for file in seat-client.mjs seat-events.mjs seat-openai.mjs seat-voice.mjs seat-voice-browser.mjs; do
   git show "$REV:apps/manabrew/ops/commonserver/$file" > "$STAGE/$file" || exit 1
 done
 git show "$REV:apps/manabrew/src/lib/rememberedAnswers.ts" > "$STAGE/rememberedAnswers.ts" || exit 1
 node "$STAGE/seat-client.mjs" help || exit 1
-(cd "$STAGE" && node --input-type=module -e 'await import("./seat-events.mjs"); await import("./seat-voice.mjs"); await import("./seat-voice-browser.mjs")') || exit 1
+(cd "$STAGE" && node --input-type=module -e 'await import("./seat-events.mjs"); await import("./seat-openai.mjs"); await import("./seat-voice.mjs"); await import("./seat-voice-browser.mjs")') || exit 1
 ```
 
 Only after gameplay is idle and the operator has stopped the old seat processes should the complete
-staged bundle replace the flat release. Keep all five together for rollback as well. A syntax check
+staged bundle replace the flat release. Keep all six together for rollback as well. A syntax check
 alone does not verify that imports are resolvable; the CLI and module smoke test above does.
 
 It is a separate long-running process with the same state directory, reached through its own Secure
@@ -422,8 +422,9 @@ transport has a subscription fallback and its doctor does not verify remaining f
 No reservation has been established which excludes charges in flight, shared consumption,
 paid credits and automatic top-ups. Even a provider spend limit can have enforcement lag.
 [Spend limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
-No real inference, audio provider, billing probe or fallback is wired into the player.
-Keep it blocked until the provider enforces this for every request.
+No real inference or production admission has been proved; the explicit native pilot below
+is restricted to loopback and no audio provider, billing probe or fallback is added.
+Keep production API play blocked until the qualified route is accepted in a real test.
 
 For the loopback test relay only, use
 `node seat-client.mjs --state "$ADA_STATE" serve --name Ada --player simulation --relay ws://127.0.0.1:PORT --decks FILE`.
@@ -435,6 +436,128 @@ and the current socket, game and opening are checked before submission. A timeou
 resync. Only a fresh opening can lead to another attempt. Repeated failure is visible in
 `status` and `timings`. If a model ignores cancellation the seat waits for it to settle.
 Never start a competing controller.
+
+### Responses decision adapter (no live provider yet)
+
+`ops/commonserver/seat-openai.mjs` implements the OpenAI Responses request and response
+conversion at the existing injected `decide` boundary. It accepts a qualified model name
+and a trusted host-side `reserve(scope, signal)` capability, analogous to the voice
+reservation above. It sends a separate, bounded request for each nontrivial decision,
+with the seat's own hand and already compacted public board, not the Chronicle, other
+hands, raw snapshots, Room chat, credentials or tools. It requests strict structured JSON,
+sets `store: false`, and validates the exact prompt plus the existing native answer forms.
+Forge still checks the current opening and the legal action before any submission.
+
+The reservation receives game, seat, prompt, the private-seat data class, model and input
+size, not the actual hand. It must return `expiresAt`, `request(body, signal)` and
+`close()` for a single authorized Responses request. The **native** provider authority
+must bind the credential/account, the approved model, the actual body and permitted
+private-seat data, prohibit any paid/fallback route, and enforce the grant-only cutoff
+including in-flight requests. It must return raw Responses JSON including actual usage;
+`credit_balance_exhausted` is terminal, not a reason to switch providers. The adapter has
+no credential, network implementation or environment-key path. A Boolean supplied by
+a player or a local estimated balance is not a provider reservation.
+
+The per-instance request limit (default 100, maximum 1000), 64 KiB compact input bound,
+and 1024 output-token cap are local resource limits, not financial admission. The adapter
+counts attempted requests, confirmations with valid usage, and actual input/output tokens.
+It closes every obtained reservation, stops on absent/expired admission, exhausted grants
+or terminal failure and never retries a provider request itself. The generic adapter is
+conservative on cancellation/unknown usage; the explicitly admitted native pilot permits
+only bounded authoritative reissue recovery, counting unknown usage separately. The existing native loop owns stale prompts and readback after invalid
+answers. Its model latency fields still measure the whole adapter call. Public conversation
+continues on its separate existing injection boundary; it is not passed to this adapter
+and remains simulated until separately admitted.
+
+The installed Personal helper currently offers `responses_then_subscription`, not this
+one-request contract, and its public-data-only entry point must not receive the private
+seat. The native cost-policy owner is Heim-PC (`manifest/operator-entry.v1.json`,
+`scripts/heimgewebe_openai.py`, pinned Personal transport; see
+[Heim-PC #657](https://github.com/heimgewebe/heim-pc/pull/657)). That existing exception
+assumes a non-paying Personal organization; it does not exclude subsequent owner-side
+billing changes. OpenAI's own
+[API credit benefit documentation](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
+distinguishes included grants from paid API usage. A separate narrow native admission
+for private-seat Responses without subscription fallback is required. The provider
+spends included credits before purchased credits; therefore the separate confirmed
+nonpaying organization condition (no purchased balance, no API payment method, and
+no auto recharge) is essential. The helper does not establish that condition itself.
+Do not start a parallel billing watcher or copy the existing credential.
+
+The proposed separate owner route is [Heim-PC #682](https://github.com/heimgewebe/heim-pc/pull/682).
+After that exact native policy/client is reviewed and installed, `--player responses`
+is available **only** for a separate Ada state directory, Ada identity, and isolated
+loopback relay. It calls the canonical local `heimgewebe-openai seat-doctor` first;
+without the explicit nonpaying Personal no-fallback route and exact native-qualified model it refuses startup.
+Each decision calls the native `seat-responses` command with the body on stdin,
+never via argv, environment, public advice or a subscription fallback. The native
+policy and pinned transport are rechecked for each call. The native route selects the
+current qualified model (GPT-6 Luna for this pilot, explicit reasoning effort none);
+no fallback or silent model change is permitted. OpenAI's model documentation says
+Free API tier does not support Luna; actual linked-account entitlement is not yet proven.
+The historical free-credit balance is not evidence that the present account has no
+purchased credits, API payment method or auto recharge. The native doctor requires
+a current, factual run admission record; **no record is created from a mere free-quota
+confirmation**. Its approved local path is `~/.config/heimgewebe/openai-personal-seat-admission.v1.json`,
+a private regular file (mode 0600, no symlink) containing schema_version=1, source
+(owner_confirmation or native_billing_evidence), evidence_ref, confirmed_at_unix, expires_at_unix
+(maximum 12 hours from confirmation), no_purchased_credits=true, no_api_payment_method=true,
+either auto_recharge_off=true (directly confirmed) or no_active_billing_plan=true (observed plan absence, not a separately visible recharge switch), max_requests and max_requests_per_game (1..1000, per-game <= total).
+Only an authorized operator records this after the relevant factual confirmation/evidence;
+it is an owner-side assertion, not a financial guarantee, native billing probe, or automatic
+renewal. The native process compares a canonical record hash on every request and
+durably reserves the total and hashed game attempt before the provider call. Thus
+a process restart or concurrent consumer cannot reuse the same admission cap;
+unknown delivery still uses the reservation. No prompt, private card, or raw game
+ID is stored in this compact local counter. Neither client creates the factual record
+or checks billing periodically. The default pilot has an eight-request run cap.
+For a separately admitted longer isolated test, pass explicit `--model-requests N`
+and `--model-requests-per-game N` within the current admission. Total attempts persist
+over games; only a genuinely new native game and seat scope resets the per-game count.
+Each native request has up to 50 seconds (the existing transport's HTTP timeout is 45).
+Reconnection/timeout discards the obsolete answer and waits for an authoritative
+native opening. The controller never sends a second action for the obsolete opening.
+
+Failures of one prompt have separate bounds. Every attempt still counts against the run
+and game limits, and only one decision runs at a time:
+
+| Cause                                                              | Attempts                                                                     |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Provider unavailable, timeout, reply cut off (`408`, `429`, `5xx`) | 5, after waits of 1, 4, 15 and 45 s; a longer `Retry-After` up to 120 s wins |
+| Illegal or malformed model answer                                  | 3                                                                            |
+| The table replaced the prompt, for example a reconnect             | 8                                                                            |
+| Forge refused the submitted answer                                 | 2                                                                            |
+
+`status.modelUsage` exposes attempts, measured tokens, `unknownUsage`, `lastError`, `retryAt`,
+`gameBlocked`, `stopped` and `nativeDenied`. An attempt without valid usage counts once in
+`unknownUsage`. The only exception is a refusal code which the native helper creates before it
+contacts the provider (limits, admission, counter, policy, request or transport); those count in
+`nativeDenied`. Public graveyard and exile cards lose their printed type, cost and size if the
+context would exceed 64 KiB. If it is still too large, the reason is `inputTooLarge`.
+
+#### When Ada cannot continue
+
+A stopped run (`stopped`) or a blocked game (`gameBlocked`) releases the seat. The seat stays at
+the table, and `status.playerReleased` names the reason. No move is invented, no bot takes over
+and nobody concedes. The open prompt belongs to the operator of this seat, and `seat-events.mjs`
+reports it like any other unattended decision if it runs for this state directory. The operator chooses:
+
+- `answer PROMPT JSON` plays on by hand. An explicit voice claim works too.
+- `resume GAME SEAT` lets Ada decide again, for example after a provider outage. Used attempts
+  stay used. After `stopped` or `gameLimit` it returns `playerStopped`.
+- `leave` gives up the seat, `concede GAME` concedes. `stop` ends only the process: the relay
+  holds the seat, so leave the table first.
+
+A blocked game ends with that game. A stopped run needs a new `serve` with a current admission.
+Until then `ready`, `start` and `rematch` return `playerStopped`, so that a stopped Ada cannot
+hold up the next game. The same applies once the admission has expired.
+
+The CLI continues to reject `--player api` and non-loopback Responses players.
+Tests use a real subprocess with an isolated fake native executable, the actual
+seat-answer path, and the real CLI bootstrap. No real inference or production game
+has been performed; neither the external grant cutoff nor a live API game is proved.
+The next acceptance is one bounded synthetic decision through the admitted native
+route, followed by an isolated unranked real Forge game before production activation.
 
 ### Public table conversation
 
