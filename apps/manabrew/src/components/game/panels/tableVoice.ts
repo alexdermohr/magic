@@ -91,7 +91,21 @@ export function localTableVoice(
     active?.abort();
   }
 
+  function pause() {
+    queue.length = 0;
+    cancelMic();
+    speaking = undefined;
+    output?.cancel();
+  }
+
   return {
+    pause,
+    stopListening() {
+      if (!mic) return;
+      cancelMic();
+      status("Microphone off");
+      play();
+    },
     say(from: string, text: string) {
       if (!live()) return;
       if (queue.length === 4) queue.shift();
@@ -146,9 +160,7 @@ export function localTableVoice(
     close() {
       closed = true;
       output?.removeEventListener?.("voiceschanged", play);
-      queue.length = 0;
-      cancelMic();
-      output?.cancel();
+      pause();
     },
   };
 }
