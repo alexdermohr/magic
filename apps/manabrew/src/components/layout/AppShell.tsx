@@ -54,7 +54,7 @@ import {
 
 const DECK_SYNC_RETRY_MS = 30_000;
 
-/** Nothing which a page change would interrupt: no table, queue, open dialog or typed text. */
+/** Nothing which a page change would interrupt: no table, queue, open dialog, launch or typed text. */
 function lobbyIsIdle() {
   const server = useServerStore.getState();
   const visible = (element: Element) => element.getClientRects().length > 0;
@@ -71,9 +71,11 @@ function lobbyIsIdle() {
     !hasUnsavedDeckChanges() &&
     !hasPendingEditorPublication() &&
     !["preparing", "downloading", "clearing"].includes(getCardGlintInstallState().phase) &&
-    ![...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].some(
-      visible,
-    ) &&
+    ![
+      ...document.querySelectorAll(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-busy="true"]',
+      ),
+    ].some(visible) &&
     ![
       ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
         "textarea, input:not([type=checkbox], [type=radio], [type=range], [type=file])",
