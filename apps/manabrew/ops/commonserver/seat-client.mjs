@@ -1004,6 +1004,8 @@ export function gameLog(view, since = 0, limit = Infinity) {
 const TALK_ZONES = new Set(["battlefield", "command", "graveyard"]);
 const TALK_LOG_LIMIT = 20;
 const TALK_CARDS_LIMIT = 80;
+// The native helper refuses a longer battlefield, however small it is.
+const TALK_BATTLEFIELD_LIMIT = 200;
 const TALK_KEPT_LOG = 8;
 const TALK_KEPT_MESSAGES = 2;
 const MAX_TALK_BYTES = 11_000;
@@ -1099,7 +1101,7 @@ function publicTable(view, info) {
       .filter(({ card }) => chosen(card))
       .sort((a, b) => lighter(a.card, b.card));
     for (const { battlefield, card } of singles) {
-      if (!full()) return;
+      if (battlefield.length <= TALK_BATTLEFIELD_LIMIT && !full()) continue;
       battlefield.splice(battlefield.indexOf(card), 1);
       const { tapped, attacking, count = 1 } = card;
       const kind = isLand(card) ? "lands" : is("Creature", card) ? "creatures" : "permanents";

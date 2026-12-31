@@ -2805,6 +2805,22 @@ test("Ada still sees the table when it is too large for one request", async () =
   assert.equal(info.log.length, 8);
 });
 
+test("Ada's table never lists more permanents of one player than the native helper accepts", async () => {
+  let info;
+  const { seat, engine } = api({ settleMs: 0, converse: async (public_) => { info = public_; return null; } });
+  const [me, owner] = VIEW.players.map(({ id }) => id);
+  const cards = Array.from({ length: 260 }, (_, i) => ({ id: `c${i}`, identity: { name: `T${i}` }, visibility: "visible", ownerId: owner, controllerId: owner, types: ["Artifact"], tapped: i < 100 }));
+  engine({ kind: "state", forPlayer: me, state: { gameView: { ...VIEW, priorityPlayerId: owner, zones: [{ zone: "battlefield", ownerId: owner, count: 260, cards }] } } });
+  seat.receive(addressed("@Ada Was macht T7?", 11));
+  await eventually(() => info);
+  const { battlefield } = info.players[1];
+  assert.equal(battlefield.length, 200);
+  assert.ok(battlefield.some(({ name }) => name === "T7"));
+  const count = (entries) => entries.reduce((sum, { count = 1 }) => sum + count, 0);
+  assert.deepEqual([count(battlefield), count(battlefield.filter(({ tapped }) => tapped))], [260, 100]);
+  assert.ok(Buffer.byteLength(JSON.stringify(info)) <= 11_000);
+});
+
 test("A burst of decisions costs no chat request, the question is answered after it", async () => {
   const asked = [];
   const { seat, wire, prompt, others } = api({
