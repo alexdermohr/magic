@@ -703,7 +703,7 @@ fn send_chat(
             &chat_seal_aad(username, text, sent_at_ms, room_id.as_deref()),
         )
     });
-    let message = ChatMessage {
+    let mut message = ChatMessage {
         scope,
         room_id: room_id.clone(),
         from: username.to_string(),
@@ -711,6 +711,7 @@ fn send_chat(
         qualification,
         text: text.to_string(),
         sent_at_ms,
+        session: None,
         seal,
     };
     match room_id {
@@ -718,6 +719,7 @@ fn send_chat(
             let Some(mut room) = state.rooms.get_mut(&room_id) else {
                 return Err(ServerError::RoomNotFound(room_id));
             };
+            message.session = Some(room.chat_session.clone());
             room.chat.push(message.clone());
             drop(room);
             broadcast_chat_to_room(state, &room_id, &ServerMessage::ChatMessage(message));
@@ -1633,6 +1635,9 @@ fn reclaim_session(
         let info = state.rooms.get(rid).map(|room| room.to_room_info());
         if let Some(room) = info {
             broadcast_to_room(state, rid, &ServerMessage::RoomUpdate { room });
+        }
+        if !is_service {
+            send_room_chat_history(state, existing_pid, rid);
         }
         resume_ready_rematch(state, rid);
 

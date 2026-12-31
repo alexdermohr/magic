@@ -104,6 +104,8 @@ struct Record {
     matchmade_bracket: Option<u8>,
     matchmade_bot_fill: bool,
     pool_max_players: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat_session: Option<String>,
     game_id: String,
     starting_life: i32,
     seats: Vec<Seat>,
@@ -156,6 +158,7 @@ impl Record {
             reconnect_timeout_s: room.reconnect_timeout_s, table_style: room.table_style.clone(),
             auto_start: room.auto_start, matchmade_bracket: room.matchmade_bracket,
             matchmade_bot_fill: room.matchmade_bot_fill, pool_max_players: room.pool_max_players,
+            chat_session: Some(room.chat_session.clone()),
             game_id: replay.game_id.clone(),
             starting_life: replay.starting_life, seats, decks: replay.player_decks.clone(),
             expires_at: now() + i64::from(room.reconnect_timeout_s) + HEARTBEAT_MARGIN };
@@ -243,6 +246,9 @@ impl Record {
         room.matchmade_bracket = self.matchmade_bracket;
         room.matchmade_bot_fill = self.matchmade_bot_fill;
         room.pool_max_players = self.pool_max_players;
+        if let Some(session) = self.chat_session {
+            room.chat_session = session;
+        }
         room.set_connected(&self.host.player_id, false);
         room.status = RoomStatus::InGame;
         room.game_started = true;
@@ -583,7 +589,7 @@ mod tests {
             resume_token: id(), host, max_players: 4, format: GameFormat::Commander, official: true,
             password: None, allow_spectators: true, reconnect_timeout_s: 120, table_style: None,
             auto_start: false, matchmade_bracket: Some(3), matchmade_bot_fill: true,
-            pool_max_players: Some(4), game_id: id(), starting_life: 40, seats, decks,
+            pool_max_players: Some(4), chat_session: None, game_id: id(), starting_life: 40, seats, decks,
             expires_at: now() + 120 }
     }
     fn state() -> ServerState {

@@ -3090,6 +3090,7 @@ class WebServerApi implements IServerApi {
           qualification: msg.qualification,
           text: msg.text,
           sent_at_ms: msg.sent_at_ms,
+          session: msg.session,
           seal: msg.seal,
         },
       ],

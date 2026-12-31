@@ -277,6 +277,7 @@ async fn a_result_counts_once_across_repeats_a_rematch_and_a_relay_restart() {
     let relay = Relay::open(&directory.0).await;
     let mut table = self::table(&relay).await;
     let second = table.start().await;
+    let started = table.dot.update(|room| room["status"] == "InGame").await;
     relay.crash().await;
 
     let relay = Relay::open(&directory.0).await;
@@ -291,6 +292,7 @@ async fn a_result_counts_once_across_repeats_a_rematch_and_a_relay_restart() {
         .expect("the running game is restored")
         .to_room_info();
     assert!(info.ranked.unwrap().enabled);
+    assert_eq!(started["chat_session"], info.chat_session.unwrap());
     host.send(json!({"type": "ReportGameOutcome", "game_id": second, "outcome": won(DOT)}))
         .await;
     host.record().await;
@@ -497,4 +499,62 @@ async fn a_player_missing_since_the_game_keeps_five_minutes_and_the_bot_stays() 
     assert_eq!(finished["rematch"]["cancelled"], false);
     assert!(seat(&finished, "dot").is_some(), "absence before the end does not spend the post-finish hold");
     assert!(seat(&finished, "bot").is_some(), "an absent bot is not forfeited at the finish");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_game_has_its_own_table_conversation() {
+    let directory = Directory::new();
+    let relay = Relay::open(&directory.0).await;
+    let mut table = table(&relay).await;
+    let say = |text: &str| json!({"type": "SendChat", "scope": "Room", "text": text});
+    let session = |value: &Value, key: &str| value[key].as_str().unwrap().to_string();
+
+    table.alex.send(say("before the start")).await;
+    let lobby = session(&table.dot.receive("ChatMessage").await, "session");
+    let first = table.start().await;
+    let running = table.dot.update(|room| room["status"] == "InGame").await;
+    assert_eq!(session(&running, "chat_session"), lobby, "table talk before a game belongs to it");
+    table.dot.send(say("in the first game")).await;
+    assert_eq!(session(&table.alex.receive("ChatMessage").await, "session"), lobby);
+    assert_eq!(session(&table.alex.receive("ChatMessage").await, "session"), lobby);
+
+    let mut again = relay.client("dot", false).await;
+    let back = again.update(|room| room["status"] == "InGame").await;
+    assert_eq!(session(&back, "chat_session"), lobby, "a reconnect stays in the conversation");
+    let history = loop {
+        let history = again.receive("ChatHistory").await;
+        if history["scope"] == "Room" {
+            break history;
+        }
+    };
+    let lines = history["messages"].as_array().unwrap();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().all(|line| line["session"] == lobby.as_str()));
+
+    table.dot = again;
+    table.report(&first, won(ALEX)).await;
+    table.host.send(json!({"type": "FinishGame", "game_id": first})).await;
+    let finished = table.dot.update(|room| room["status"] == "Finished").await;
+    assert_eq!(session(&finished, "chat_session"), lobby, "the talk after a game belongs to it");
+    for client in [&mut table.alex, &mut table.dot] {
+        client
+            .send(json!({"type": "SetRematchIntent", "game_id": first, "intent": "Ready"}))
+            .await;
+    }
+    table.game_started().await;
+    let rematch = table.dot.update(|room| room["status"] == "InGame").await;
+    let second = session(&rematch, "chat_session");
+    assert_ne!(second, lobby);
+    tokio::time::sleep(Duration::from_millis(500)).await; // the relay's own chat limit
+    table.alex.send(say("in the rematch")).await;
+    assert_eq!(session(&table.dot.receive("ChatMessage").await, "session"), second);
+
+    for client in [&mut table.alex, &mut table.dot] {
+        client.send(json!({"type": "LeaveRoom"})).await;
+    }
+    let free = table
+        .host
+        .update(|room| room["players"].as_array().unwrap().iter().all(|p| p["is_bot"] == true))
+        .await;
+    assert_ne!(session(&free, "chat_session"), second, "new players start a new conversation");
 }
