@@ -232,6 +232,50 @@ test("does not repeat an automatic answer without effect", () => {
   assert.ok(seat.snapshot(true).prompt);
 });
 
+test("automatic mode confirms only the payment which the operator let the engine make", () => {
+  const cost = (cardId, canConfirmFromPool) => ({
+    type: "payManaCost",
+    cardId,
+    manaCost: "{1}",
+    cancellable: true,
+    canConfirmFromPool,
+    actions: [{ type: "undoMana", id: "untap:land", cardId: "land" }],
+  });
+  const pay = (seat, output) =>
+    seat.answer({ prompt: seat.snapshot(true).prompt.id, output, waitMs: 0, brief: true });
+  const outputs = (sent) => sent.map(({ action }) => action.output);
+  const auto = { type: "pay", auto: true };
+  const confirmed = [auto, { type: "pay", auto: false }];
+
+  const chosen = table("auto");
+  chosen.prompt(1, cost("spell", false));
+  pay(chosen.seat, auto);
+  chosen.prompt(2, cost("spell", true));
+  assert.deepEqual(outputs(chosen.sent), confirmed);
+  chosen.prompt(3, { type: "chooseAction", actions: [CAST] });
+  assert.equal(chosen.seat.snapshot(true).auto.answers[0].reason, "payment already chosen");
+
+  for (const [mode, first, second] of [
+    ["full", auto, cost("spell", true)],
+    ["auto", auto, cost("other", true)],
+    ["auto", auto, cost("spell", false)],
+    ["auto", { type: "act", actionId: "untap:land" }, cost("spell", true)],
+  ]) {
+    const { seat, sent, prompt } = table(mode);
+    prompt(1, cost("spell", false));
+    pay(seat, first);
+    prompt(2, second);
+    assert.equal(sent.length, 1);
+    assert.equal(seat.snapshot(true).prompt.type, "payManaCost");
+  }
+
+  const lost = table("auto");
+  lost.prompt(1, cost("spell", true));
+  pay(lost.seat, auto);
+  lost.prompt(1, cost("spell", true));
+  assert.equal(lost.sent.length, 1, "the engine never took the first answer");
+});
+
 test("switching the mode is remembered and resolves an open trivial prompt", () => {
   const { seat, sent, saved, prompt } = table("full");
   prompt(1, { type: "chooseAction", actions: [] });
@@ -257,6 +301,32 @@ test("passes to the next stop and to the end of the turn like the web buttons", 
   const responding = { ...VIEW, stack: [{ id: "spell" }] };
   assert.deepEqual(passTo("nextStop", responding, "player-0"), {});
   assert.deepEqual(passTo("endTurn", responding, "player-0"), { exhaustStack: true });
+});
+
+test("one pass lets the known stack resolve and goes on to the next stop", () => {
+  const answer = (view, output) =>
+    promptAction({ input: { type: "chooseAction", actions: [] } }, output, view, "player-0").output;
+  const pass = { type: "pass", to: "nextStop", exhaustStack: true };
+  const stack = [{ id: "spell" }];
+  const until = (playerId, phase) => ({ playerId, phase, throughCombat: false });
+  const theirs = { ...VIEW, activePlayerId: "player-2", stack };
+  assert.deepEqual(answer(theirs, pass), {
+    type: "pass",
+    until: until("player-2", "endOfTurn"),
+    exhaustStack: true,
+  });
+  // The own main phase and their end step are stops: their window after the stack stays open.
+  assert.deepEqual(answer({ ...VIEW, stack }, pass).until, until("player-0", "main1"));
+  assert.deepEqual(
+    answer({ ...theirs, step: "endOfTurn" }, pass).until,
+    until("player-2", "endOfTurn"),
+  );
+  assert.deepEqual(answer({ ...theirs, stack: [] }, pass), {
+    type: "pass",
+    until: until("player-2", "endOfTurn"),
+  });
+  assert.deepEqual(answer(theirs, { type: "pass", to: "nextStop" }), { type: "pass" });
+  assert.throws(() => answer(theirs, { ...pass, exhaustStack: "yes" }), { code: "invalidAnswer" });
 });
 
 test("accepts every remaining card when fewer are left than required", () => {

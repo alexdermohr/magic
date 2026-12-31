@@ -137,11 +137,14 @@ function integer(value, min, max, label) {
 }
 
 // The two pass buttons of the web client: usePromptEffects and usePhaseStopStore.
-export function passTo(target, view, slot) {
+// With exhaustStack, nextStop also lets the known stack resolve first. The current step then counts
+// as a stop too, because its own window with an empty stack is still to come.
+export function passTo(target, view, slot, exhaustStack = false) {
   if (!["nextStop", "endTurn"].includes(target)) throw invalid("to must be nextStop or endTurn");
   if (!view) throw invalid("no game state to pass from yet");
   const endTurn = target === "endTurn";
-  if (view.stack.length) return endTurn ? { exhaustStack: true } : {};
+  const resolving = view.stack.length > 0;
+  if (resolving && (endTurn || !exhaustStack)) return endTurn ? { exhaustStack: true } : {};
   const order = view.players.filter((player) => player.status === "playing").map(({ id }) => id);
   const start = order.indexOf(view.activePlayerId);
   if (start < 0) return {};
@@ -149,9 +152,13 @@ export function passTo(target, view, slot) {
   for (let turn = endTurn ? 1 : 0; turn <= order.length; turn++) {
     const playerId = order[(start + turn) % order.length];
     const stops = playerId === slot ? SELF_STOPS : OPPONENT_STOPS;
-    const from = turn > 0 ? 0 : current < 0 ? STOP_STEPS.length : current + 1;
+    const from = turn > 0 ? 0 : current < 0 ? STOP_STEPS.length : current + (resolving ? 0 : 1);
     const phase = STOP_STEPS.slice(from).find((step) => stops.includes(step));
-    if (phase) return { until: { playerId, phase, throughCombat: endTurn } };
+    if (phase)
+      return {
+        until: { playerId, phase, throughCombat: endTurn },
+        ...(resolving ? { exhaustStack } : {}),
+      };
   }
   return {};
 }
@@ -220,6 +227,19 @@ function trivial(reason, output) {
   return { reason, output };
 }
 
+// Forge asks again once the mana which an operator told it to tap is in the pool.
+function poolPayment({ prompt: { promptId, input }, sent }) {
+  return (
+    sent?.payingFor !== undefined &&
+    sent.promptId !== promptId &&
+    !sent.noEffect &&
+    input.type === "payManaCost" &&
+    input.cardId === sent.payingFor &&
+    input.canConfirmFromPool &&
+    trivial("payment already chosen", { type: "pay", auto: false })
+  );
+}
+
 export function trivialAnswer(prompt) {
   return TRIVIAL[prompt.input.type]?.(prompt.input) || null;
 }
@@ -253,10 +273,10 @@ const PROMPTS = {
     ],
     act: action,
     pass: (out, _input, view, slot) => {
-      if (out.to !== undefined) return passTo(out.to, view, slot);
       const result = {};
       if (out.exhaustStack !== undefined)
         result.exhaustStack = boolean(out.exhaustStack, "exhaustStack");
+      if (out.to !== undefined) return passTo(out.to, view, slot, result.exhaustStack);
       if (out.until !== undefined) {
         const until = out.until;
         if (!isObject(until)) throw invalid("until must be an object");
@@ -2226,7 +2246,7 @@ export class Seat {
         : null;
     const answer = remembered
       ? trivial("answer remembered for this game", { type: "decision", value: remembered.value })
-      : this.identity.mode === "auto" && trivialAnswer(game.prompt);
+      : this.identity.mode === "auto" && (trivialAnswer(game.prompt) || poolPayment(game));
     if (!answer) return;
     const sheet = new CardSheet(game.faces);
     const prompt = compactPrompt(game, sheet);
@@ -2300,6 +2320,7 @@ export class Seat {
     if (remember)
       game.remembering = { ...remember, promptId, sent, ws: this.ws, status: "pending" };
     if (auto) sent.auto = auto;
+    else if (action.output.type === "pay" && action.output.auto) sent.payingFor = input.cardId;
     if (game.sample) {
       sent.sample = game.sample;
       sent.sample.sent = sent.at;
