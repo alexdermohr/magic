@@ -1277,15 +1277,21 @@ function untappedCreatures(view, { id, kind }, show) {
 /** What the untapped sources can still give: together, and how many of them can give each color. */
 function openMana(actions) {
   const sources = new Map();
-  for (const { type, isManaAbility, cardId, cost, producedMana = [] } of actions) {
+  let unknown = false;
+  for (const { type, isManaAbility, cardId, cost, producedMana } of actions) {
     if (type !== "activateAbility" || !isManaAbility || cost !== "{T}") continue;
-    const source = sources.get(cardId) ?? { most: 0, colors: new Set() };
-    const amount = producedMana.reduce((sum, mana) => sum + mana.amount, 0);
-    source.most = Math.max(source.most, amount || 1);
-    for (const { color } of producedMana) source.colors.add(color);
+    const source = sources.get(cardId) ?? { most: 1, colors: new Set() };
     sources.set(cardId, source);
+    // Forge leaves it out when one tap gives several mana in any combination.
+    if (!producedMana?.length) {
+      unknown = true;
+      continue;
+    }
+    const amount = producedMana.reduce((sum, mana) => sum + mana.amount, 0);
+    source.most = Math.max(source.most, amount);
+    for (const { color } of producedMana) source.colors.add(color);
   }
-  const result = { total: 0 };
+  const result = { total: 0, ...(unknown ? { atLeast: true } : {}) };
   for (const { most, colors } of sources.values()) {
     result.total += most;
     for (const color of colors) result[color] = (result[color] ?? 0) + 1;

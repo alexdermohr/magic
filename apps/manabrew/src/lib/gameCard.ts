@@ -16,6 +16,7 @@ export const GAME_CARD_DEFAULTS: ClientCardDto = {
   classLevels: [],
   sagaChapters: [],
   text: "",
+  pendingEffects: [],
   choices: [],
   controllerId: "",
   ownerId: "",

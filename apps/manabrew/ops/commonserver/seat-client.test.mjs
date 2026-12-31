@@ -4905,11 +4905,12 @@ test("decision view: the present cost, the open mana and what will happen to a p
     { type: "cast", id: "hakbal", cardId: "hakbal", mode: { type: "normal" }, label: "Cast Hakbal", cost: "{1}{G}{U}" },
     tap("forest", "forest", ["G"]), tap("pool-g", "pool", ["G"]), tap("pool-u", "pool", ["U"]),
     tap("ring", "ring", ["C", "C"]), tap("treasure", "treasure", ["R"], "{T}, Sacrifice Treasure"),
+    { ...tap("grove", "grove", []), producedMana: undefined },
   ] };
   const { ada, dot } = await decisionViews([inZone("battlefield", "player-2", warchief)], input);
   for (const { prompt, view } of [ada, dot]) {
     assert.equal(prompt.input.actions.find(({ id }) => id === "hakbal").cost, "{1}{G}{U}");
-    assert.deepEqual(prompt.input.openMana, { total: 4, G: 2, U: 1, C: 1 });
+    assert.deepEqual(prompt.input.openMana, { total: 5, atLeast: true, G: 2, U: 1, C: 1 });
     assert.deepEqual(view.players.find(({ id }) => id === "player-2").battlefield[0].pendingEffects,
       ["Sacrifice Workshop Warchief at the beginning of the next end step."]);
   }

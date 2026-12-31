@@ -304,6 +304,7 @@ use the same one. It leaves out no visible card and no rules text:
   creature for emerge, is not deducted.
 - `openMana` in `chooseAction` counts the mana from sources which only have to be tapped: `total`, and for each
   color the number of sources which can give it. One source counts under each of its colors.
+  `atLeast` says that a source gives an amount or colors which Forge does not name here.
 - Player and card fields with their usual value are left out, for example a hand size of seven.
 - `revision` changes with every new state of the table. Its first part changes with each game and each
   start of the seat process.
