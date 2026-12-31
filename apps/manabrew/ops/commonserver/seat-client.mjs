@@ -655,6 +655,9 @@ class CardSheet {
   }
 }
 
+// Forge tells some cards apart by their number, "Mutavault (315)".
+const withoutCardNumbers = (text) => text.replace(/ \(\d+\)/g, "");
+
 const faceName = ({ name, face: label = name }) => label;
 
 function compactCard(card, sheet) {
@@ -679,6 +682,8 @@ function compactCard(card, sheet) {
   const granted = keywordNames(card, card.grantedKeywords);
   if (granted.length) result.grantedKeywords = granted;
   if (card.choices?.length) result.choices = card.choices;
+  if (card.pendingEffects?.length)
+    result.pendingEffects = card.pendingEffects.map(withoutCardNumbers);
   if (card.identity?.isToken) result.token = true;
   if (card.commanderTax != null) result.commander = true;
   if (card.ownerId !== card.controllerId) {
@@ -1028,8 +1033,7 @@ function publicTable(view, info) {
   const log = gameLog(view, 0, TALK_LOG_LIMIT).entries.map(({ turn, step, text }) => ({
     turn,
     ...(step ? { step } : {}),
-    // Forge tells some cards apart by their number, "Mutavault (315)".
-    text: oneLine(text).replace(/ \(\d+\)/g, ""),
+    text: withoutCardNumbers(oneLine(text)),
   }));
   const players = info.players.map((player, index) => {
     const { id } = view.players[index];
@@ -1270,6 +1274,25 @@ function untappedCreatures(view, { id, kind }, show) {
   return card && !card.types?.includes("Battle") ? { defendingPlayerId: card.controllerId } : {};
 }
 
+/** What the untapped sources can still give: together, and how many of them can give each color. */
+function openMana(actions) {
+  const sources = new Map();
+  for (const { type, isManaAbility, cardId, cost, producedMana = [] } of actions) {
+    if (type !== "activateAbility" || !isManaAbility || cost !== "{T}") continue;
+    const source = sources.get(cardId) ?? { most: 0, colors: new Set() };
+    const amount = producedMana.reduce((sum, mana) => sum + mana.amount, 0);
+    source.most = Math.max(source.most, amount || 1);
+    for (const { color } of producedMana) source.colors.add(color);
+    sources.set(cardId, source);
+  }
+  const result = { total: 0 };
+  for (const { most, colors } of sources.values()) {
+    result.total += most;
+    for (const color of colors) result[color] = (result[color] ?? 0) + 1;
+  }
+  return result;
+}
+
 function compactPrompt(game, sheet, faceDown) {
   const { prompt, view, slot } = game;
   const cards = visibleCards(view, prompt, faceDown ? slot : null);
@@ -1324,6 +1347,7 @@ function compactPrompt(game, sheet, faceDown) {
         faceDown && isConcealed(card, faceDown, slot) ? concealed(card) : compactCard(card, sheet),
       ),
     }));
+  if (input.type === "chooseAction") input.openMana = openMana(prompt.input.actions);
   if (promptSourceHidden) {
     if (input.presentation)
       input.presentation = { title: "Face-down card", targets: input.presentation.targets };

@@ -119,6 +119,9 @@ pub enum AvailableActionKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         face_index: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cost: Option<String>,
     },
     ActivateAbility(ActivatableAbilityInfo),
     UndoMana {

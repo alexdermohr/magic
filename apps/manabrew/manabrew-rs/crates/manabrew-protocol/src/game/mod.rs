@@ -461,6 +461,9 @@ pub struct CardDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ability_text: Option<String>,
+    // Delayed effects already set up for this permanent, such as a sacrifice at the next end step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_effects: Vec<String>,
     #[serde(default)]
     pub choices: Vec<CardChoiceDto>,
     pub controller_id: String,

@@ -629,6 +629,7 @@ impl<R: Responder> PlayerAgent for PromptAgent<R> {
                         ) => Some(0),
                         _ => None,
                     },
+                    cost: None,
                 },
             });
         }

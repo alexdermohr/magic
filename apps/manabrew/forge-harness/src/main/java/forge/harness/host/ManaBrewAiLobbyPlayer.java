@@ -151,7 +151,7 @@ public final class ManaBrewAiLobbyPlayer extends LobbyPlayerAi {
                 actions.add(new AvailableAction_cast(
                         "forge-cast:" + cardId, cardId, mode,
                         (sa.isLandAbility() ? "Play " : "Cast ") + host.getName(),
-                        ManaBrewInteractiveSession.actionFaceIndex(sa, mode)));
+                        ManaBrewInteractiveSession.actionFaceIndex(sa, mode), null));
             }
             if (actions.size() < 2 || actions.size() > 200) {
                 return null;

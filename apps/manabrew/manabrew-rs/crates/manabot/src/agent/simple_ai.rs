@@ -3970,6 +3970,7 @@ mod learned_cast_attempt_tests {
                 mode: PlayCardMode::Normal,
                 label: format!("Cast {card}"),
                 face_index: None,
+                cost: None,
             },
         }
     }
@@ -5651,7 +5652,7 @@ mod heist_305_tests {
 
     fn cast(ai:&SimpleAi, mode: PlayCardMode) -> bool {
         ai.sane(&AvailableAction { id:"cast".into(), kind:AvailableActionKind::Cast {
-            card_id:"heist".into(), mode, label:"Cast Great Train Heist".into(), face_index:None
+            card_id:"heist".into(), mode, label:"Cast Great Train Heist".into(), face_index:None, cost:None
         }},"me")
     }
 

@@ -51,6 +51,8 @@ public final class InteractiveSnapshotExtractorTest {
             return null;
         });
         manaPreviewDoesNotChangeSpellAbility();
+        castCostsAreWhatForgeCharges();
+        pendingEffectsAreShown();
         combatPreviewDoesNotUseAiCache();
         legacyRestoreClearsAiCache();
         for (boolean restorePriority : List.of(false, true)) {
@@ -67,6 +69,7 @@ public final class InteractiveSnapshotExtractorTest {
         System.out.println("PASS: 12 stack identity/target rollbacks and successive control rollback");
         System.out.println("PASS: public chronicle hides face-down, drawn and private cards and follows a rollback");
         System.out.println("PASS: possible blockers before an attack and changed abilities of permanents");
+        System.out.println("PASS: cast costs with reductions and taxes, and pending effects of permanents");
         System.out.println("PASS: mana preview, Fog preview cache isolation, and legacy restore");
     }
 
@@ -158,6 +161,62 @@ public final class InteractiveSnapshotExtractorTest {
         assertEquals("{6}{U}{U}", InteractiveSnapshotExtractor.cardDto(game, spirit, true, player).effectiveManaCost);
         assertEquals(null, ability.getMaxWaterbend());
         assertEquals(player, ability.getActivatingPlayer());
+    }
+
+    private static void castCostsAreWhatForgeCharges() {
+        final Game game = newGame();
+        final Player player = game.getPlayers().get(0);
+        final Card hakbal = addCard("Hakbal of the Surging Soul", player, ZoneType.Command);
+        hakbal.setCommander(true);
+        player.addCommander(hakbal);
+        final Card farseek = addCard("Farseek", player, ZoneType.Hand);
+        final Card surge = addCard("Overwhelming Stampede", player, ZoneType.Hand);
+        final Card evoked = addCard("Mulldrifter", player, ZoneType.Hand);
+        final Card village = addCard("Deadly Dispute", player, ZoneType.Hand);
+        assertEquals("{2}{G}{U}", castCost(hakbal));
+        addCard("Stonybrook Banneret", player, ZoneType.Battlefield);
+        assertEquals("{1}{G}{U}", castCost(hakbal).replace("{U}{G}", "{G}{U}"));
+        assertEquals("{1}{G}", castCost(farseek));
+        assertEquals("{3}{G}{G}", castCost(surge));
+        assertEquals("{4}{U}", castCost(evoked));
+        assertEquals("{1}{B}, Sacrifice an artifact or creature", castCost(village));
+        assertEquals("{4}{U}", InteractiveSnapshotExtractor.cardDto(game, evoked, true, player).manaCost);
+        addCard("Thalia, Guardian of Thraben", player, ZoneType.Battlefield);
+        assertEquals("{2}{G}", castCost(farseek));
+        player.incCommanderCast(hakbal);
+        assertEquals("{3}{G}{U}", castCost(hakbal).replace("{U}{G}", "{G}{U}"));
+        assertEquals(null, hakbal.getCastFrom());
+    }
+
+    private static String castCost(final Card card) {
+        final SpellAbility ability = card.getFirstSpellAbility();
+        ability.setActivatingPlayer(card.getOwner());
+        return InteractiveSnapshotExtractor.castCost(ability);
+    }
+
+    private static void pendingEffectsAreShown() {
+        final Game game = newGame();
+        final Player player = game.getPlayers().get(0);
+        final Card warchief = addCard("Workshop Warchief", player, ZoneType.Hand);
+        final Card bears = addCard("Grizzly Bears", player, ZoneType.Battlefield);
+        final SpellAbility blitz = warchief.getSpellAbilities()
+                .stream().filter(SpellAbility::isBlitz).findFirst().orElseThrow();
+        blitz.setActivatingPlayer(player);
+        blitz.resolve();
+        final Card cast = game.getCardsIn(ZoneType.Battlefield).stream()
+                .filter(card -> card.getName().equals("Workshop Warchief")).findFirst().orElseThrow();
+        assertEquals(
+                List.of("Sacrifice " + cast + " at the beginning of the next end step."),
+                InteractiveSnapshotExtractor.cardDto(game, cast, false, player).pendingEffects);
+        assertEquals(List.of(), InteractiveSnapshotExtractor.cardDto(game, bears, false, player).pendingEffects);
+        final Card winds = addCard("Winds of Abandon", player, ZoneType.Hand);
+        final String each = winds.getSpells().stream().filter(ability -> ability.getDescription().startsWith("Overload"))
+                .map(InteractiveSnapshotExtractor::sourceAbilityText).findFirst().orElseThrow();
+        assertEquals("Exile each creature you don't control. For each creature exiled this way, its controller"
+                + " searches their library for a basic land card. Those players put those cards onto the battlefield"
+                + " tapped, then shuffle.", each);
+        assertEquals(each.replace("Exile each", "Exile target"),
+                InteractiveSnapshotExtractor.sourceAbilityText(winds.getFirstSpellAbility()));
     }
 
     private static void combatPreviewDoesNotUseAiCache() {

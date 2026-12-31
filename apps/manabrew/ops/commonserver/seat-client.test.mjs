@@ -1766,6 +1766,7 @@ test("scoped context keeps a concealed card targetable without disclosing its fa
     isPlotted: true,
     zone: "battlefield",
     summoningSick: true,
+    pendingEffects: ["Synthetic concealed return"],
   };
   const stolen = { ...facedown, id: "opaque-stolen-id", controllerId: "player-2" };
   const hiddenStack = {
@@ -4889,6 +4890,29 @@ test("decision view: mana, land drops and unusual player states are shown, usual
   assert.deepEqual(own, { id: "player-0", name: "Dot", status: "playing", life: 31, landsPlayed: "1/1", maxHandSize: "none",
     keywords: ["Hexproof"], manaPool: { green: 3 }, teamNumber: 0, controlledBy: "player-2", you: true });
   assert.deepEqual(alex, { id: "player-2", name: "Alex", status: "playing", life: 40, landsPlayed: "0/1" });
+});
+
+test("decision view: the present cost, the open mana and what will happen to a permanent are shown", async () => {
+  const warchief = {
+    id: "warchief", identity: { name: "Workshop Warchief" }, types: ["Creature"], power: "5", toughness: "3",
+    pendingEffects: ["Sacrifice Workshop Warchief (1) at the beginning of the next end step."],
+  };
+  const tap = (id, cardId, colors, cost = "{T}") => ({
+    type: "activateAbility", isManaAbility: true, id, cardId, cost, description: "Add mana",
+    producedMana: colors.map((color) => ({ color, amount: 1 })),
+  });
+  const input = { type: "chooseAction", actions: [
+    { type: "cast", id: "hakbal", cardId: "hakbal", mode: { type: "normal" }, label: "Cast Hakbal", cost: "{1}{G}{U}" },
+    tap("forest", "forest", ["G"]), tap("pool-g", "pool", ["G"]), tap("pool-u", "pool", ["U"]),
+    tap("ring", "ring", ["C", "C"]), tap("treasure", "treasure", ["R"], "{T}, Sacrifice Treasure"),
+  ] };
+  const { ada, dot } = await decisionViews([inZone("battlefield", "player-2", warchief)], input);
+  for (const { prompt, view } of [ada, dot]) {
+    assert.equal(prompt.input.actions.find(({ id }) => id === "hakbal").cost, "{1}{G}{U}");
+    assert.deepEqual(prompt.input.openMana, { total: 4, G: 2, U: 1, C: 1 });
+    assert.deepEqual(view.players.find(({ id }) => id === "player-2").battlefield[0].pendingEffects,
+      ["Sacrifice Workshop Warchief at the beginning of the next end step."]);
+  }
 });
 
 test("decision view: a large four player board fits into one request without losing a card in play", async () => {
