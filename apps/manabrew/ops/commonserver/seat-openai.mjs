@@ -5,7 +5,7 @@
 // under a verified native cost policy. The loopback native pilot relies on the
 // owner's nonpaying Personal organization premise, not a balance reservation.
 // This module contains no direct network or credential access.
-import { STEPS, SeatError, promptAction } from "./seat-client.mjs";
+import { STEPS, SeatError, promptAction, shortName } from "./seat-client.mjs";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -85,6 +85,9 @@ const MAX_RECENT = 8;
 const MAX_FUTILE = 2;
 const MAX_CHOICES = 400;
 
+const KEPT_LOG = 8;
+const KEPT_RECENT = 3;
+
 const PILES = ["graveyard", "exile"];
 
 function facesIn(value, faces = new Set()) {
@@ -97,34 +100,56 @@ function facesIn(value, faces = new Set()) {
 }
 
 /**
- * Shortens a request which is too large and says what it left out: first the log and the own
- * recent answers, then rules text, one face at a time, starting with what matters least: other
- * graveyards and exile, the own ones, other players' lands, their other permanents. IDs, names,
- * states, keywords, hand, stack and prompt always stay.
+ * Shortens a request which is too large and says what it left out, starting with what matters least:
+ * the printed rules of changed cards, then rules text, one face at a time (other graveyards and exile,
+ * the own ones, other players' lands), older log entries and own answers, rules text of their other
+ * permanents (tapped ones first, possible blockers and what the newest events name last), and only
+ * then the rest of the log and answers. IDs, names, states, keywords, hand, stack and prompt always stay.
  */
-function shortened({ log, recent, ...request }) {
-  const omitted = [...(log?.length ? ["log"] : []), ...(recent?.length ? ["recent"] : [])];
+function shortened(request) {
   const { hand, known, view: { stack, players }, prompt } = request;
   const zones = (own, names) => facesIn(players.filter((player) => Boolean(player.you) === own)
     .map((player) => names.map((name) => player[name])));
   // Before an attack the prompt repeats creatures of the board, which keep their rank there.
-  const { attackTargets: _targets, ...input } = prompt.input;
+  const { attackTargets, ...input } = prompt.input;
   const kept = facesIn([hand, known, stack, { ...prompt, input }]).union(zones(true, ["battlefield", "command"])).union(zones(false, ["command"]));
-  const board = zones(false, ["battlefield"]), ownPiles = zones(true, PILES);
-  const rank = ({ name, face = name, types }) =>
-    board.has(face) ? (/\bLand\b/.test(types) ? 2 : 3) : ownPiles.has(face) ? 1 : 0;
+  const board = zones(false, ["battlefield"]), ownPiles = zones(true, PILES), blockers = facesIn(attackTargets);
+  const ready = facesIn(players.map(({ battlefield }) => battlefield?.filter(({ tapped, isAttacking }) => !tapped || isAttacking)));
+  const events = (request.log ?? []).slice(-KEPT_LOG).map(({ text }) => text).join("\n").toLowerCase();
+  const rank = ({ name, face = name, types }) => {
+    if (!board.has(face)) return ownPiles.has(face) ? 1 : 0;
+    if (blockers.has(face) || events.includes(shortName(name))) return 5;
+    return /\bLand\b/.test(types) ? 2 : ready.has(face) ? 4 : 3;
+  };
   const cards = [...request.cards];
-  const result = { ...request, cards, omitted };
-  let excess = Buffer.byteLength(JSON.stringify(result)) - MAX_INPUT_BYTES;
-  const order = cards.filter(({ name, face = name, text }) => text && !kept.has(face))
-    .sort((a, b) => rank(a) - rank(b) || b.text.length - a.text.length);
-  for (const card of order) {
-    if (excess <= 0) break;
-    const { text: _text, printedText: _printed, ...rest } = card;
-    const brief = { ...rest, textOmitted: true };
-    cards[cards.indexOf(card)] = brief;
-    excess -= Buffer.byteLength(JSON.stringify(card)) - Buffer.byteLength(JSON.stringify(brief));
-  }
+  const result = { ...request, cards };
+  const excess = () => Buffer.byteLength(JSON.stringify(result)) - MAX_INPUT_BYTES;
+  const order = cards.map((card, index) => ({ card, index, rank: rank(card) }))
+    .filter(({ card: { name, face = name, text } }) => text && !kept.has(face))
+    .sort((a, b) => a.rank - b.rank || b.card.text.length - a.card.text.length);
+  const cut = (entries, brief) => {
+    let left = excess();
+    for (const { index } of entries) {
+      if (left <= 0) break;
+      const card = cards[index];
+      cards[index] = brief(card);
+      left -= Buffer.byteLength(JSON.stringify(card)) - Buffer.byteLength(JSON.stringify(cards[index]));
+    }
+  };
+  const withoutText = ({ text: _text, printedText: _printed, ...card }) => ({ ...card, textOmitted: true });
+  const trim = (key, least) => {
+    while (result[key]?.length > least && excess() > 0) {
+      result[key] = result[key].slice(1);
+      result.omitted = [...new Set([...(result.omitted ?? []), key])];
+    }
+  };
+  cut(order.filter(({ card }) => card.printedText), ({ printedText: _printed, ...card }) => card);
+  cut(order.filter((entry) => entry.rank < 3), withoutText);
+  trim("log", KEPT_LOG);
+  trim("recent", KEPT_RECENT);
+  cut(order.filter((entry) => entry.rank >= 3), withoutText);
+  trim("log", 0);
+  trim("recent", 0);
   return JSON.stringify(result);
 }
 

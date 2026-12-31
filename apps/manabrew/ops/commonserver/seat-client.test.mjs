@@ -2757,12 +2757,52 @@ test("Ada talks about the public table as it is when she speaks, and about nothi
   assert.equal(alex.hand, 3);
   assert.deepEqual(alex.battlefield, [
     { name: "Grizzly Bears", pt: "2/2", count: 2 },
-    { name: "Serra Angel", pt: "2/2", tapped: true, count: 1 },
+    { name: "Serra Angel", pt: "2/2", tapped: true },
   ]);
   assert.deepEqual(info.cards.map(({ name }) => name).sort(), ["Grizzly Bears", "Serra Angel"]);
   assert.equal(info.cards.find(({ name }) => name === "Serra Angel").text, "Serra Angel rules.");
   assert.doesNotMatch(JSON.stringify(info), /OWN|FOREIGN|EXILED|LORE|bear2|player-\d/);
   others(4);
+});
+
+test("Ada still sees the table when it is too large for one request", async () => {
+  let info;
+  const { seat, engine } = api({ settleMs: 0, converse: async (public_) => { info = public_; return null; } });
+  const seats = VIEW.players.map(({ id }) => id);
+  const card = (owner, i, name, more = {}) => ({
+    id: `${owner}-${i}`, identity: { name }, visibility: "visible", ownerId: owner, controllerId: owner, types: ["Creature"],
+    power: "1", toughness: "1", text: `${name} has a rather long rules text. `.repeat(4), ...more,
+  });
+  const board = (owner, seat) => [
+    ...Array.from({ length: 80 }, (_, i) => card(owner, i, `Bear from the far mountains ${seat}-${i}`, { tapped: i % 2 === 0 })),
+    ...Array.from({ length: 30 }, (_, i) => card(owner, `l${i}`, `Field of the old kingdom ${seat}-${i}`, { types: ["Land"], power: undefined, toughness: undefined })),
+    ...Array.from({ length: 10 }, (_, i) => card(owner, `e${i}`, `Aura of the quiet order ${seat}-${i}`, { types: ["Enchantment"], power: undefined, toughness: undefined })),
+  ];
+  const zones = seats.flatMap((id, seat) => {
+    const cards = board(id, seat);
+    if (seat === 1) cards.push(card(id, "x", "Serra Angel", { power: "4", isAttacking: true, tapped: true }), card(id, "y", "Old Giant", { power: "9" }));
+    if (seat === 1) cards.push(card(id, "q", "Secret Field", { types: ["Land"], power: undefined, toughness: undefined }));
+    return [{ zone: "battlefield", ownerId: id, count: cards.length, cards }, { zone: "hand", ownerId: id, count: 4, cards: [] }];
+  });
+  const events = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), step: "main1", kind: "stack", playerId: seats[1], text: `Alex did thing ${i}` }));
+  engine({ kind: "state", forPlayer: seats[0], state: { gameView: { ...VIEW, priorityPlayerId: seats[1], zones,
+    chronicle: [{ id: "turn-4", turn: 4, activePlayerId: seats[1], entries: events }] } } });
+  seat.receive(addressed("@Ada Was macht Secret Field?", 11));
+  await eventually(() => info);
+  assert.ok(Buffer.byteLength(JSON.stringify(info)) <= 11_000);
+  for (const [seat, { battlefield, hand }] of info.players.entries()) {
+    const cards = zones[seat * 2].cards;
+    assert.equal(hand, 4);
+    const count = (entries) => entries.reduce((sum, { count = 1 }) => sum + count, 0);
+    assert.equal(count(battlefield), cards.length);
+    assert.equal(count(battlefield.filter(({ tapped }) => tapped)), cards.filter(({ tapped }) => tapped).length);
+    assert.equal(battlefield.find(({ name }) => name === "other lands").count, 30);
+  }
+  const names = info.players[1].battlefield.map(({ name }) => name);
+  assert.ok(["Serra Angel", "Old Giant", "Secret Field", "other creatures"].every((name) => names.includes(name)));
+  assert.deepEqual(info.cards.map(({ name }) => name), ["Secret Field"]);
+  assert.equal(info.log.at(-1).text, "Alex did thing 29");
+  assert.equal(info.log.length, 8);
 });
 
 test("A burst of decisions costs no chat request, the question is answered after it", async () => {
@@ -4358,16 +4398,17 @@ test("Native Responses: an admission that runs out is visible before the next ga
   assert.equal(provider.usage().attempts, 0);
 });
 
-test("Native Responses: a large public board loses rules text in a fixed order and says so", async () => {
+test("Native Responses: a large public board loses the least relevant facts first and says so", async () => {
   const context = responsesContext("game-95");
   const [me, other] = context.view.players;
   const line = "A long rules text. ".repeat(8);
   const pile = (zone, n) => Array.from({ length: n }, (_, i) => ({ id: `${zone}-${i}`, name: `${zone} ${i}`, pt: "4/4", tapped: true }));
   Object.assign(me, { battlefield: pile("mine", 3), graveyard: pile("own grave", 40) });
   Object.assign(other, { battlefield: pile("theirs", 60), graveyard: pile("their grave", 200) });
+  delete other.battlefield[9].tapped;
   const faces = [me.battlefield, me.graveyard, other.battlefield, other.graveyard].flat();
   context.cards.push(...faces.map(({ name }) => ({ name, types: "Creature", keywords: ["Reach"], text: line })));
-  context.log = [{ turn: 3, step: "main1", text: "x".repeat(300) }];
+  context.log = Array.from({ length: 20 }, (_, i) => ({ turn: 3, step: "main1", text: `event ${i}: theirs 7 ${"x".repeat(100)}` }));
   const shown = async (change = () => {}) => {
     let sent;
     const { provider } = await pilot([(body) => { sent = JSON.parse(body.input); return responsesReply(body); }]);
@@ -4378,16 +4419,28 @@ test("Native Responses: a large public board loses rules text in a fixed order a
     assert.deepEqual(sent.cards.map(({ name, keywords }) => [name, keywords]), larger.cards.map(({ name, keywords }) => [name, keywords]));
     const without = new Set(sent.cards.filter(({ textOmitted }) => textOmitted).map(({ name }) => name.replace(/ \d+$/, "")));
     assert.ok(sent.cards.every(({ name, text, textOmitted }) => name === "OWN" || Boolean(text) !== Boolean(textOmitted)));
-    return { log: sent.log, omitted: sent.omitted, without: [...without].sort() };
+    assert.deepEqual(sent.log, larger.log.slice(larger.log.length - sent.log.length));
+    assert.equal(sent.omitted?.includes("log") ?? false, sent.log.length < larger.log.length);
+    const rules = Object.fromEntries(sent.cards.map(({ name, text }) => [name, Boolean(text)]));
+    return { log: sent.log.length, omitted: sent.omitted, without: [...without].sort(), named: rules["theirs 7"], ready: rules["theirs 9"] };
   };
-  assert.deepEqual(await shown(), { log: undefined, omitted: ["log"], without: ["their grave"] });
+  assert.deepEqual(await shown(), { log: 20, omitted: undefined, without: ["their grave"], named: true, ready: true });
   const longer = (more) => (larger) => {
     larger.cards.push({ name: "mine 0", face: "mine 0 #2", types: "Creature", text: "y".repeat(more) });
     larger.hand.push({ id: "extra", name: "mine 0", face: "mine 0 #2" });
   };
-  assert.deepEqual((await shown(longer(6_000))).without, ["own grave", "their grave"]);
-  assert.deepEqual((await shown(longer(14_000))).without, ["own grave", "their grave", "theirs"]);
-  assert.deepEqual(await shown((larger) => { larger.cards = larger.cards.slice(0, 9); }), { log: context.log, omitted: undefined, without: [] });
+  assert.deepEqual(await shown(longer(2_000)), { log: 20, omitted: undefined, without: ["own grave", "their grave"], named: true, ready: true });
+  assert.deepEqual(await shown(longer(9_000)), { log: 8, omitted: ["log"], without: ["own grave", "their grave", "theirs"], named: true, ready: true });
+  assert.deepEqual(await shown(longer(17_500)), { log: 0, omitted: ["log"], without: ["own grave", "their grave", "theirs"], named: false, ready: false });
+  assert.deepEqual(await shown((larger) => { larger.cards = larger.cards.slice(0, 9); }), { log: 20, omitted: undefined, without: [], named: undefined, ready: undefined });
+
+  let last;
+  const turn = await pilot(Array.from({ length: 6 }, () => (body) => { last = JSON.parse(body.input); return responsesReply(body); }));
+  for (let i = 0; i < 5; i++) await turn.provider.decide({ ...responsesContext("game-95"), revision: `r${i}` });
+  const later = structuredClone(context);
+  longer(9_000)(later);
+  await turn.provider.decide(later);
+  assert.deepEqual([last.recent.length, last.log.length, last.omitted], [3, 8, ["log", "recent"]]);
 
   const table = await pilot([]);
   table.prompt(96, { type: "chooseAction", actions: [{ ...CAST, label: "x".repeat(70 * 1024) }] });

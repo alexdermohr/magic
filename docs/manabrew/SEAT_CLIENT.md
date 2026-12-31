@@ -606,9 +606,18 @@ another one. The helper also accepts the previous contract, so update it first.
 `gameBlocked`, `stopped` and `nativeDenied`. An attempt without valid usage counts once in
 `unknownUsage`. The only exception is a refusal code which the native helper creates before it
 contacts the provider (limits, admission, counter, policy, request or transport); those count in
-`nativeDenied`. If the context would exceed 64 KiB, it first loses `log` and `recent`, listed in
-`omitted`. Then single faces lose their rules text and carry `textOmitted`, in this order: other
-graveyards and exile, the own ones, other players' lands, their other permanents. Everything else stays.
+`nativeDenied`. If the context would exceed 64 KiB, it is shortened step by step until it fits:
+
+1. The printed rules of changed cards go; what they can do now stays.
+2. Single faces lose their rules text and carry `textOmitted`: other graveyards and exile, the own ones,
+   other players' lands.
+3. `log` keeps at least its newest 8 events, `recent` at least the newest 3 answers. A list which lost
+   its oldest entries is named in `omitted`.
+4. Other players' permanents lose their rules text, tapped ones first, possible blockers and cards
+   named in the newest events last.
+5. The rest of `log` and `recent` goes.
+
+Names, IDs, states, keywords, hand, stack, prompt and the rules of the cards in them always stay.
 If it is still too large, the reason is `inputTooLarge`.
 
 #### When Ada cannot continue
@@ -679,7 +688,10 @@ sends the line on as `@Ada text`, the only form the helper takes. Her conversati
 messages, turn, step, names, life totals, hand sizes, each battlefield, the latest public events and
 the rules of the cards involved. The seat reads it after the pause and right before the request, so
 she talks about the table as it is then. No seat owns this view: her own hand and her own face-down
-cards are not in it either. If it exceeds 11 kB, rules of cards nobody mentioned go first.
+cards are not in it either. If it exceeds 11 kB, it loses in this order: rules
+of lands and of cards in graveyards, single lands (counted as `other lands`), rules of other permanents, all but
+the newest 8 events and 2 messages, rules of cards named in the events, and single permanents, the least important
+first (`other creatures`, `other permanents`). The numbers stay right, and what the question names goes last.
 The native Responses player enables real replies only when the installed helper advertises a
 conversation contract and an explicit standing non-paying admission. A helper with contract 1 gets
 messages, turn, step, names and life totals only. Older helpers keep playing normally without model conversation.
