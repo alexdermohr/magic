@@ -14,6 +14,10 @@ export function setUnsavedState(snapshot: string, current: string) {
   }
 }
 
+export function hasUnsavedDeckChanges() {
+  return _hasUnsavedChanges;
+}
+
 export function setLastSavedDeckRef(deck: EditorDeck | null) {
   _lastSavedDeckRef = deck;
 }
