@@ -2872,7 +2872,12 @@ function explained({ reason, reply, ...options } = {}) {
   ].map((zone) => ({ ...zone, ownerId: "player-0", count: zone.cards.length }));
   const events = [];
   const state = (turn, active, ...texts) => {
-    for (const text of texts) events.push({ turn, id: String(events.length + 1), step: "main1", kind: "stack", playerId: "player-0", text });
+    for (const text of texts) {
+      const played = /^(Ada|Alex) cast Farseek/.exec(text)?.[1];
+      events.push({ turn, id: String(events.length + 1), step: "main1", kind: played ? "cast" : "other", text,
+        playerId: played === "Alex" ? "player-1" : "player-0",
+        ...(played ? { cards: [{ id: played === "Ada" ? "ramp-card" : "other-ramp", identity: { name: "Farseek" } }] } : {}) });
+    }
     const chronicle = [...new Set(events.map((event) => event.turn))].map((number) => ({
       id: `turn-${number}`, turn: number, activePlayerId: active, entries: events.filter((event) => event.turn === number),
     }));
@@ -2940,7 +2945,7 @@ test("Ada's record holds only what the table confirmed: no lost, refused, cancel
   cancelled.state(17, "player-0");
   cancelled.prompt(20, cancelled.offer);
   await eventually(() => cancelled.wire.length === 1);
-  cancelled.state(18, "player-1", "Alex played Island");
+  cancelled.state(18, "player-1", "Alex played Island", "Alex cast Farseek", "Ada discards Farseek.");
   assert.deepEqual((await cancelled.ask("@Ada Warum?")).decisions, []);
 
   // The line was cut before the answer arrived, so the same prompt comes again.

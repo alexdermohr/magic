@@ -1072,11 +1072,11 @@ function publicDecision({ view, slot, prompt: { promptId, input } }, { answer, r
       .map(([name, count]) => (count > 1 ? `${count} ${name}` : name))
       .join(between);
   };
-  const record = (did, instead, about, played) => ({
+  const record = (did, instead, about, played, card) => ({
     promptId,
     log: gameLog(view).entries.at(-1)?.id ?? 0,
     about: about.map(shortName),
-    ...(played ? { played } : {}),
+    ...(card ? { card, slot } : {}),
     shown: {
       turn: view.turn,
       step: view.step,
@@ -1111,6 +1111,7 @@ function publicDecision({ view, slot, prompt: { promptId, input } }, { answer, r
       [...new Set(others.map((action) => label(action)))].slice(0, 4),
       [...(played ? [played] : []), ...others.map(({ cardId }) => nameOf(cardId))],
       played,
+      chosen?.cardId,
     );
   }
   const { assignments = [] } = answer;
@@ -1155,15 +1156,18 @@ function publicDecision({ view, slot, prompt: { promptId, input } }, { answer, r
   return null;
 }
 
-/** Adds what the public log says after the decision. A card counts as played only once it says so. */
-function settleDecision(decision, view, until = Infinity) {
-  const lines = gameLog(view, decision.log)
-    .entries.filter(({ id }) => id <= until)
-    .map(({ text }) => withoutCardNumbers(oneLine(text)));
-  if (decision.played && !lines.some((text) => text.includes(decision.played.split(" // ")[0])))
-    return false;
-  const result = lines.slice(0, 4).map((text) => text.slice(0, 120));
-  if (result.length) decision.shown.result = result;
+const PLAYED = new Set(["cast", "land", "activate"]);
+
+/** Adds what the public log says after the decision. A play counts only once the log shows it. */
+function settleDecision({ log, card, slot, shown }, view, until = Infinity) {
+  const lines = gameLog(view, log).entries.filter(({ id }) => id <= until);
+  const isPlay = ({ kind, playerId, cards }) =>
+    PLAYED.has(kind) && playerId === slot && cards?.some(({ id }) => id === card);
+  if (card && !lines.some(isPlay)) return false;
+  const result = lines
+    .slice(0, 4)
+    .map(({ text }) => withoutCardNumbers(oneLine(text)).slice(0, 120));
+  if (result.length) shown.result = result;
   return true;
 }
 
