@@ -1004,13 +1004,22 @@ export function gameLog(view, since = 0, limit = Infinity) {
 const TALK_ZONES = new Set(["battlefield", "command", "graveyard"]);
 const TALK_LOG_LIMIT = 20;
 const TALK_CARDS_LIMIT = 80;
+// The native helper refuses a longer battlefield, however small it is.
+const TALK_BATTLEFIELD_LIMIT = 200;
+const TALK_KEPT_LOG = 8;
+const TALK_KEPT_MESSAGES = 2;
 const MAX_TALK_BYTES = 11_000;
 const oneLine = (text) => text.replace(/\p{Cc}+/gu, " ");
+// The log calls "Mabel, Heir to Cragflame" just "Mabel".
+export const shortName = (name) => name.split(/,| \/\/ /)[0].toLowerCase();
 
 /**
  * What everybody at the table can see: the latest events, each battlefield, and the rules of the
  * cards involved. No seat owns this view, so its hand and its own face-down cards are not in it.
- * Rules of cards which the talk and the events do not name go first when `info` gets too large.
+ * When it gets too large it loses, in this order: rules of lands and of cards in graveyards, single
+ * lands (counted together), rules of other permanents, older events and messages, rules of cards
+ * which the events name, and single permanents, the least important first. What the question names
+ * goes last. Each group keeps its number and says if it is tapped or attacking.
  */
 function publicTable(view, info) {
   const sheet = new CardSheet(new Map());
@@ -1034,17 +1043,25 @@ function publicTable(view, info) {
         ...(card.counters ? { counters: card.counters } : {}),
       };
       const key = JSON.stringify(shown);
-      permanents.set(key, { ...shown, count: (permanents.get(key)?.count ?? 0) + ids.length });
+      const count = (permanents.get(key)?.count ?? (permanents.has(key) ? 1 : 0)) + ids.length;
+      permanents.set(key, { ...shown, ...(count > 1 ? { count } : {}) });
     }
     const hand = view.zones.find(({ zone, ownerId }) => zone === "hand" && ownerId === id);
     return { ...player, hand: hand?.count ?? 0, battlefield: [...permanents.values()] };
   });
-  const said = [info.line?.text ?? "", ...log.map(({ text }) => text)].join("\n").toLowerCase();
+  const asked = (info.line?.text ?? "").toLowerCase();
+  const events = log.map(({ text }) => text.toLowerCase()).join("\n");
   const permanents = new Set(
     players.flatMap(({ battlefield }) => battlefield.map(({ name }) => name)),
   );
-  const rank = ({ name }) =>
-    said.includes(name.split(/,| \/\/ /)[0].toLowerCase()) ? 2 : permanents.has(name) ? 1 : 0;
+  const types = new Map(sheet.list().map((card) => [card.name, card.types]));
+  const is = (type, { name, pt }) =>
+    types.has(name) ? types.get(name).split(" - ")[0].includes(type) : type === "Creature" && !!pt;
+  const rank = (card) => {
+    if (asked.includes(shortName(card.name))) return 4;
+    if (events.includes(shortName(card.name))) return 3;
+    return !permanents.has(card.name) ? 0 : is("Land", card) ? 1 : 2;
+  };
   const cards = sheet
     .list()
     .filter(({ name, text }) => name && text)
@@ -1057,9 +1074,62 @@ function publicTable(view, info) {
     }))
     .sort((a, b) => rank(b) - rank(a))
     .slice(0, TALK_CARDS_LIMIT);
-  const table = { ...info, players, cards, log };
-  while (cards.length && Buffer.byteLength(JSON.stringify(table)) > MAX_TALK_BYTES) cards.pop();
-  return Buffer.byteLength(JSON.stringify(table)) > MAX_TALK_BYTES ? info : table;
+  const table = { ...info, players, cards, log, messages: [...info.messages] };
+  const full = () => Buffer.byteLength(JSON.stringify(table)) > MAX_TALK_BYTES;
+  const dropRules = (upTo) => {
+    while (cards.length && rank(cards.at(-1)) <= upTo && full()) cards.pop();
+  };
+  const dropOldest = (entries, least) => {
+    while (entries.length > least && full()) entries.shift();
+  };
+  const isLand = (card) => is("Land", card) && !card.pt;
+  const weight = (card) => [
+    rank(card) === 4,
+    card.attacking ?? false,
+    rank(card) === 3,
+    Boolean(card.counters),
+    Number(card.pt?.split("/")[0] ?? 2),
+  ];
+  const lighter = (a, b) => {
+    const [left, right] = [weight(a), weight(b)];
+    const at = left.findIndex((value, index) => value !== right[index]);
+    return at < 0 ? 0 : left[at] - right[at];
+  };
+  const countTogether = (chosen) => {
+    const singles = players
+      .flatMap(({ battlefield }) => battlefield.map((card) => ({ battlefield, card })))
+      .filter(({ card }) => chosen(card))
+      .sort((a, b) => lighter(a.card, b.card));
+    for (const { battlefield, card } of singles) {
+      if (battlefield.length <= TALK_BATTLEFIELD_LIMIT && !full()) continue;
+      battlefield.splice(battlefield.indexOf(card), 1);
+      const { tapped, attacking, count = 1 } = card;
+      const kind = isLand(card) ? "lands" : is("Creature", card) ? "creatures" : "permanents";
+      const name = `other ${kind}`;
+      const group = battlefield.find(
+        (entry) => entry.name === name && entry.tapped === tapped && entry.attacking === attacking,
+      );
+      if (group) group.count = (group.count ?? 1) + count;
+      else
+        battlefield.push({
+          name,
+          ...(tapped ? { tapped } : {}),
+          ...(attacking ? { attacking } : {}),
+          ...(count > 1 ? { count } : {}),
+        });
+    }
+  };
+  dropRules(1);
+  countTogether((card) => isLand(card) && rank(card) < 4);
+  dropRules(2);
+  dropOldest(log, TALK_KEPT_LOG);
+  dropOldest(table.messages, TALK_KEPT_MESSAGES);
+  dropRules(3);
+  countTogether((card) => !card.name.startsWith("other "));
+  dropRules(4);
+  dropOldest(table.messages, 0);
+  dropOldest(log, 0);
+  return table;
 }
 
 function canonicalJson(value) {
