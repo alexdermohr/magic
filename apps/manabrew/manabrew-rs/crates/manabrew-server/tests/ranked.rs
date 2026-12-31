@@ -558,3 +558,35 @@ async fn each_game_has_its_own_table_conversation() {
         .await;
     assert_ne!(session(&free, "chat_session"), second, "new players start a new conversation");
 }
+
+#[tokio::test]
+async fn a_bot_keeps_its_seat_and_shows_every_player_its_last_deck() {
+    let directory = Directory::new();
+    let relay = Relay::open(&directory.0).await;
+    let mut table = table(&relay).await;
+    let shows = |room: &Value, deck: &str| {
+        let players = room["players"].as_array().unwrap();
+        let bot = players.iter().position(|player| player["is_bot"] == true).unwrap();
+        bot == 1 && players[bot]["username"] == "bot" && players[bot]["selected_deck_name"] == deck
+    };
+    for deck in ["Trazyn", "Talrand", "Miirym"] {
+        table
+            .bot
+            .send(json!({
+                "type": "SetDeckSelection", "deck_name": deck,
+                "deck": serde_json::to_value(manabrew_server::protocol::Deck::default()).unwrap(),
+                "commander_name": deck
+            }))
+            .await;
+        table.alex.update(|room| shows(room, deck)).await;
+        table.dot.update(|room| shows(room, deck)).await;
+    }
+    let mut again = relay.client("dot", false).await;
+    again.update(|room| shows(room, "Miirym")).await;
+    table.bot.send(json!({"type": "SetReady", "ready": true})).await;
+    table.alex.update(|room| all_ready(room, 3)).await;
+    table.alex.send(json!({"type": "StartGame"})).await;
+    let started = table.host.receive("GameStarted").await;
+    let decks = started["player_decks"].as_array().unwrap();
+    assert!(decks.iter().any(|seat| seat["username"] == "bot" && seat["deck_name"] == "Miirym"), "{decks:?}");
+}

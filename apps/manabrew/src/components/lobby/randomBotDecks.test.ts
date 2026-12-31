@@ -222,9 +222,9 @@ describe("random bot decks", () => {
     expect(recentBotDeckNames(blocked)).toEqual([]);
   });
 
-  it("uses the deck name and keeps usernames distinct", () => {
-    const first = botUsername("The Master Multiplied", []);
-    expect(first).toMatch(/^The Master Multiplied@\d{4}$/);
-    expect(botUsername("The Master Multiplied", [first])).not.toBe(first);
+  it("names no deck in a username, which a reroll keeps, and keeps usernames distinct", () => {
+    const first = botUsername([]);
+    expect(first).toMatch(/^Bot@\d{4}$/);
+    expect(botUsername([first])).not.toBe(first);
   });
 });

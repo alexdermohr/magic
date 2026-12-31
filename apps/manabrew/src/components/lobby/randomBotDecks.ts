@@ -1,5 +1,4 @@
 import type { Deck } from "@/protocol/deck";
-import { stripUsernameTag } from "@/lib/username";
 import { STORAGE_KEYS } from "@/lib/constants";
 
 export const BOT_BRACKET_FILTERS = [
@@ -237,12 +236,12 @@ export async function chooseRandomBracketBotDecks<T extends BotDeckChoice>(
   return { chosen, unrated };
 }
 
-export function botUsername(deckName: string, occupied: readonly string[]): string {
-  const base = stripUsernameTag(deckName.trim()) || "Bot";
+/** Stays for the whole session, while the deck and with it the shown name may change. */
+export function botUsername(occupied: readonly string[]): string {
   const used = new Set(occupied);
   const start = Math.floor(Math.random() * 9000);
   for (let offset = 0; offset < 9000; offset++) {
-    const candidate = `${base}@${1000 + ((start + offset) % 9000)}`;
+    const candidate = `Bot@${1000 + ((start + offset) % 9000)}`;
     if (!used.has(candidate)) return candidate;
   }
   throw new Error("No unique bot name available.");

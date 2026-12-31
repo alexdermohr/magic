@@ -41,6 +41,25 @@ export function chronicleLength(chronicle: ChronicleTurnDto[]): number {
   return Number(chronicle.at(-1)?.entries.at(-1)?.id ?? 0);
 }
 
+/** The host writes relay usernames into the log. A bot's outlives the deck it was named after. */
+export function namedChronicle(
+  chronicle: ChronicleTurnDto[],
+  players: readonly { id: string; name: string }[],
+  shown: ReadonlyMap<string, string>,
+): ChronicleTurnDto[] {
+  const renamed = players.flatMap(({ id, name }) => {
+    const display = shown.get(id);
+    return name.includes("@") && display && display !== name ? [[name, display] as const] : [];
+  });
+  if (!renamed.length) return chronicle;
+  const rename = (text: string) =>
+    renamed.reduce((line, [name, display]) => line.replaceAll(name, () => display), text);
+  return chronicle.map((turn) => ({
+    ...turn,
+    entries: turn.entries.map((entry) => ({ ...entry, text: rename(entry.text) })),
+  }));
+}
+
 export interface ChronicleLine {
   entry: ChronicleEntryDto;
   count: number;

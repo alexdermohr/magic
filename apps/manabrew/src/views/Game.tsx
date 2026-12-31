@@ -84,6 +84,7 @@ import { useLiveGameNavigationGuard } from "@/hooks/useLiveGameNavigationGuard";
 import { GameBoard } from "@/components/game/GameBoard";
 import { buildCombatRows } from "@/components/game/combatRows";
 import { playerDisplayName } from "@/components/game/game.utils";
+import { namedChronicle } from "@/components/game/panels/chroniclePanel.utils";
 import { readableTextColor, withAlpha } from "@/themes/gameTheme";
 import { useTheme } from "@/hooks/useTheme";
 import { boardBackgroundDarken, boardBackgroundUrl } from "@/pixi/board/boardBackgrounds";
@@ -2171,8 +2172,18 @@ export default function Game({ exitTo }: GameProps = {}) {
     return byId;
   }, [visibleCardsById, stackCardsBySourceId]);
   const playerNameById = useMemo(
-    () => new Map((gameView?.players ?? []).map((p) => [p.id, p.name] as const)),
-    [gameView?.players],
+    () =>
+      new Map(
+        (gameView?.players ?? []).map(
+          (p) =>
+            [p.id, playerDisplayName(p, roomPlayers, gameDecks[p.id]?.name, isMultiplayer)] as const,
+        ),
+      ),
+    [gameView?.players, roomPlayers, gameDecks, isMultiplayer],
+  );
+  const chronicle = useMemo(
+    () => namedChronicle(gameView?.chronicle ?? [], gameView?.players ?? [], playerNameById),
+    [gameView?.chronicle, gameView?.players, playerNameById],
   );
   const resolveStackCard = (stackItem: StackObjectDto): CardDto =>
     stackItem.sourceCard
@@ -2888,7 +2899,7 @@ export default function Game({ exitTo }: GameProps = {}) {
         resolvePlayerColor={(playerId) =>
           playerColorMap.get(playerId) ?? themeColors.playerColors.self
         }
-        chronicle={gameView.chronicle}
+        chronicle={chronicle}
         onInspectCard={(card, anchor) => {
           setCommandPreviewSource(null);
           commandZonePreview.dismiss();
