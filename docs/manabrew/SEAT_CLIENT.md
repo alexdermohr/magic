@@ -81,9 +81,10 @@ node seat-client.mjs answer PROMPT_ID '{"type":"act","actionId":"…"}'
   the turns that fast bots and `auto` played meanwhile. It keeps the newest 60 entries and counts
   the rest as `omitted`; `log --since ENTRY` prints them, and `log` alone the whole game.
 - Keep both below the limit of the caller. Grabowski's `terminal_run` ends every command after 30 s.
-- Mana: `{"type":"pay","auto":true}` taps lands into the pool, the next `pay` spends the pool. The
-  form in `prompt.answer` is always the one that applies. `noEffect` means that the engine returned
-  the same decision; for mana it usually means the cost cannot be paid, so cancel.
+- Mana: `{"type":"pay","auto":true}` taps lands into the pool, the next `pay` spends the pool.
+  `mode auto` sends that second answer itself when the pool covers the same cost. The form in
+  `prompt.answer` is always the one that applies. `noEffect` means that the engine returned the same
+  decision; for mana it usually means the cost cannot be paid, so cancel.
 - The engine asks for targets one at a time. An empty `chosen` ends the selection.
 
 ### Passing
@@ -92,12 +93,19 @@ A plain `{"type":"pass"}` passes once. `{"type":"pass","to":"nextStop"}` and `"t
 two pass buttons of the web client with its default stops: main phases and attacks on the own turn,
 the end step on other turns. The engine still asks when something can be answered on the way.
 
+A pass ends when the engine asks again, so a plain pass comes back after each resolved object. With
+`{"type":"pass","to":"nextStop","exhaustStack":true}` one answer lets the objects which are on the
+stack now resolve and then skips empty windows up to the next stop. A new spell, ability or trigger,
+and combat with attackers, still ask. The current step counts as a stop here: after a spell of your
+own resolves in your main phase, you are asked again in that phase.
+
 ### Automatic and full control
 
 `mode full` (default) hands every prompt to the operator. `mode auto` applies the rules by which the
 web client answers a prompt itself: passing when nothing except mana can be activated, the only legal
-target, color, number or selection, a single recipient of combat damage, reveals and rolls. The
-choice is stored with the seat. Optional costs and other prompts with a choice go to the operator
+target, color, number or selection, a single recipient of combat damage, reveals and rolls. It also
+confirms a payment from the pool after the operator let the engine tap for it. The mode is stored
+with the seat. Optional costs and other prompts with a choice go to the operator
 unless the operator has explicitly remembered that choice.
 
 `auto` in the next decision lists what was answered locally since the operator's last answer, with
