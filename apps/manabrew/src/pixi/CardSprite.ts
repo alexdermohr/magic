@@ -408,7 +408,10 @@ export class CardSprite extends Container {
       if (sprite.kind === "hand") {
         stats.handStyle++;
         if (!sprite.visible || sprite.alpha === 0) stats.handStyleHidden++;
-        else if (!sprite._imageLoaded || sprite.imageSpr.texture === Texture.EMPTY)
+        else if (
+          !sprite.handRulesFace?.visible &&
+          (!sprite._imageLoaded || sprite.imageSpr.texture === Texture.EMPTY)
+        )
           stats.handStyleEmpty++;
         continue;
       }
