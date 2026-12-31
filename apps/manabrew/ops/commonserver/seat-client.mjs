@@ -569,7 +569,18 @@ const VALUES_ON_CARD = [
   "unlockedDoors",
 ];
 
-const addresses = (line, name) => line.text.toLowerCase().startsWith(`@${name.toLowerCase()} `);
+const named = (name, before, after) =>
+  new RegExp(`${before}${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}${after}`, "iu");
+const addresses = (line, name) => named(name, "(?:^|\\s)@", "(?![\\p{L}\\p{N}_])").test(line.text);
+
+/** A line to this player in the one form which every helper takes, "@Name text", else null. */
+function questionTo(line, name) {
+  const called = named(name, "^", "\\s*[,:!?]").test(line.text);
+  const closing = named(name, "(?:^|[\\s,])", "[\\s.!?]*$").test(line.text);
+  if (!addresses(line, name) && !called && !closing) return null;
+  const said = line.text.replace(named(name, "^@?", "(?![\\p{L}\\p{N}_])[\\s,:;.!?]*"), "");
+  return { ...line, text: `@${name} ${said}`.slice(0, 1000) };
+}
 
 // Forge leaves the label empty for a keyword which is a whole sentence, such as "CARDNAME can't
 // block.", and for one which exists only in its script language. Only the first is a rule to show.
@@ -669,6 +680,7 @@ function compactCard(card, sheet) {
   if (granted.length) result.grantedKeywords = granted;
   if (card.choices?.length) result.choices = card.choices;
   if (card.identity?.isToken) result.token = true;
+  if (card.commanderTax != null) result.commander = true;
   if (card.ownerId !== card.controllerId) {
     result.ownerId = card.ownerId;
     result.controllerId = card.controllerId;
@@ -1537,8 +1549,9 @@ export function startPlayer(
       update();
     },
     hear(game, line) {
-      if (!converse || !addresses(line, seat.name)) return;
-      question = { game, line, asks: 0 };
+      const asked = converse && questionTo(line, seat.name);
+      if (!asked) return;
+      question = { game, line: asked, asks: 0 };
       answerQuestion(game);
     },
   };

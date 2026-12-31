@@ -1618,6 +1618,18 @@ test("a cursor survives reconnect, detects rewind with reused IDs, and signals u
   });
 });
 
+test("a commander is marked wherever it is visible, also before it ever cost more", () => {
+  const { seat, view } = contextTable();
+  const card = (name, more) => ({ id: name, identity: { name }, visibility: "visible", ...more });
+  const cards = [card("Ardenn", { commanderTax: 0 }), card("Rograkh", { commanderTax: 2 }), card("Sram")];
+  view([turn([line(1)])], { zones: [{ ownerId: "player-1", zone: "battlefield", count: 3, cards }] });
+  const shown = seat.context(SCOPE).view.players[1].battlefield;
+  assert.deepEqual(
+    shown.map(({ name, commander, commanderTax }) => [name, commander, commanderTax]),
+    [["Ardenn", true, undefined], ["Rograkh", true, 2], ["Sram", undefined, undefined]],
+  );
+});
+
 test("context reads only the requested game and seat and keeps hidden cards out of the public view", async () => {
   const { seat, view, prompt } = contextTable();
   const card = (name, visibility = "visible") => ({ id: name, identity: { name }, visibility });
@@ -2684,6 +2696,30 @@ test("A question which a decision interrupts is asked again, at most three times
   assert.deepEqual(wire.at(-1), { type: "SendChat", scope: "Room", text: "Ja." });
 });
 
+test("Ada hears a line which names her in any usual form, and no other line", async () => {
+  const asked = [];
+  const { seat } = api({ converse: async (info) => { asked.push(info.line?.text); return null; } });
+  const lines = {
+    "@ada: warum ohne Kicker?": "@Ada warum ohne Kicker?",
+    "@Ada, und jetzt?": "@Ada und jetzt?",
+    "hey @ADA warum?": "@Ada hey @ADA warum?",
+    "Ada, warum?": "@Ada warum?",
+    "bad choice ada": "@Ada bad choice ada",
+    "Ada hat vier Länder": undefined,
+    "@Adam warum?": undefined,
+    "canada": undefined,
+    "mail@ada.de": undefined,
+  };
+  let at = 10;
+  for (const [text, heard] of Object.entries(lines)) {
+    asked.length = 0;
+    seat.receive(addressed(text, ++at));
+    await tick();
+    await tick();
+    assert.deepEqual(asked, heard ? [heard] : [], text);
+  }
+});
+
 test("Ada talks about the public table as it is when she speaks, and about nothing hidden", async () => {
   let info;
   const { seat, engine, others } = api({
@@ -3572,8 +3608,9 @@ test("Native public chat: the table goes only to a helper which knows it", async
   }
 });
 
-test("Native Responses: a helper which knows contract 3 lets Ada reason a little, an older one does not", async () => {
+test("Native Responses: Ada uses the newest contract which the helper knows", async () => {
   for (const [contracts, effort, hash] of [
+    [[1, 2, 3, 4], "low", "845382ec195ccacd3547f749e1f434322b83c2b7daa5952e814c22efe6e8c227"],
     [[1, 2, 3], "low", "d37bfdfbdeaa1be0b5edb923dbbb9dcb5864186b00bb4cd6a3479baa091c5956"],
     [undefined, "none", "05ce8a0d94323cb6eb97f2ec4de05565a838982540d5f46b773554ab2b57e74b"],
   ]) {
