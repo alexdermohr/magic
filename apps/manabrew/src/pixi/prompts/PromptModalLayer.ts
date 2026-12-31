@@ -4618,7 +4618,9 @@ export abstract class PromptModalLayer extends PromptLayerBase {
       const playerObj = entry.playerId
         ? players.find((player) => player.id === entry.playerId)
         : undefined;
-      const displayName = stripUsernameTag(entry.label ?? playerObj?.name ?? "");
+      const displayName =
+        this.spec?.playerDisplayNames?.[entry.playerId ?? ""] ??
+        stripUsernameTag(entry.label ?? playerObj?.name ?? "");
 
       if (isContest && displayName) {
         const avatarUrl = entry.playerId
@@ -4722,11 +4724,13 @@ export abstract class PromptModalLayer extends PromptLayerBase {
     let bottomCursor = stageTop + stageHeight;
     let winnerText: Text | null = null;
     if (winner) {
-      const winnerName = stripUsernameTag(
-        winner.label ??
-          players.find((player) => player.id === winner.playerId)?.name ??
-          String(winner.value),
-      );
+      const winnerName =
+        this.spec?.playerDisplayNames?.[winner.playerId ?? ""] ??
+        stripUsernameTag(
+          winner.label ??
+            players.find((player) => player.id === winner.playerId)?.name ??
+            String(winner.value),
+        );
       const isLocalWinner =
         (winner.playerId != null && winner.playerId === this.spec?.localPlayerId) ||
         winnerName.toLowerCase() === "you";

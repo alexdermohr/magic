@@ -508,6 +508,32 @@ test("table talk reaches the operator with the replies and wakes it only between
   assert.equal(await within(next(null)), "pending");
 });
 
+test("a seat calls a bot by its confirmed deck, not by the deck it was added with", async () => {
+  const { seat, engine, prompt } = table("auto");
+  const bot = (username, selected_deck_name) => ({ username, is_bot: true, selected_deck_name });
+  const people = [{ username: "Dot" }, { username: "Alex", selected_deck_name: "Jetmir" }];
+  const bots = [bot("Trazyn@2104", "Miirym $&"), bot("Bot@1111", "Talrand"), bot("Bot@2222", "Talrand")];
+  seat.room = { room_id: "room", status: "InGame", players: [...people, ...bots] };
+  const names = ["Dot", "Alex", ...bots.map(({ username }) => username)];
+  const players = names.map((name, index) => ({ ...VIEW.players[0], id: `player-${index}`, name }));
+  const text = "Trazyn@2104 attacks Alex, Bot@2222 blocks for Bot@1111";
+  const entry = { id: "1", kind: "combat", text };
+  engine({
+    kind: "state",
+    forPlayer: "player-0",
+    state: { gameView: { ...VIEW, players, chronicle: [{ id: "t", turn: 1, entries: [entry] }] } },
+  });
+  const shown = ["Dot", "Alex", "Miirym $&", "Talrand", "Talrand (Bot@2222)"];
+  assert.deepEqual(seat.game.view.players.map(({ name }) => name), shown);
+  assert.equal(
+    seat.game.view.chronicle[0].entries[0].text,
+    "Miirym $& attacks Alex, Talrand (Bot@2222) blocks for Talrand",
+  );
+  seat.room.players = people; // a bot which left keeps its name in this game
+  prompt(1, { type: "chooseBoolean", presentation: { title: "Trazyn@2104 asks" } });
+  assert.equal(seat.game.prompt.input.presentation.title, "Miirym $& asks");
+});
+
 const said = (session, from, text, at) =>
   ({ type: "ChatMessage", scope: "Room", room_id: "room", session, from, text, sent_at_ms: at });
 const history = (...messages) => ({ type: "ChatHistory", scope: "Room", room_id: "room", messages });

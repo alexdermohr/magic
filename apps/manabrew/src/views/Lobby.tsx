@@ -638,7 +638,7 @@ export default function Lobby() {
     if (!room || !server || room.players.length >= room.max_players) {
       throw new Error("No open seat at this table.");
     }
-    const botName = botUsername(choice.name, [
+    const botName = botUsername([
       ...room.players.map((player) => player.username),
       ...players.map((player) => player.username),
       ...peekSpawnedBots(roomId).map((bot) => bot.username),

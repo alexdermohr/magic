@@ -1,4 +1,4 @@
-import { stripUsernameTag } from "@/lib/username";
+import { roomPlayerDisplayName, stripUsernameTag } from "@/lib/username";
 import type { RoomInfo } from "@/types/server";
 
 const PLAYER_STATUS = {
@@ -87,7 +87,7 @@ export function postGameStatus(
     })
     .map((player) => player.username);
   for (const seat of room.players) {
-    if (seat.is_bot && !seat.connected) waiting.push(seat.username);
+    if (seat.is_bot && !seat.connected) waiting.push(roomPlayerDisplayName(seat));
   }
   const waitingNames = new Intl.ListFormat("en").format(waiting.map(stripUsernameTag));
   return {

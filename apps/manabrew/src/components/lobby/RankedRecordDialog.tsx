@@ -136,7 +136,7 @@ export function RankedRecordDialog({ onClose }: RankedRecordDialogProps) {
                     {game.seats
                       .map(
                         (seat) =>
-                          `${stripUsernameTag(seat.username)}${seat.player ? "" : " (bot)"}: ${seat.deck_name}`,
+                          `${seat.player ? stripUsernameTag(seat.username) : "Bot"}: ${seat.deck_name}`,
                       )
                       .join(" \u00b7 ")}
                   </p>

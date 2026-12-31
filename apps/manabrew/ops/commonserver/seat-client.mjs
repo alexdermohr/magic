@@ -2261,9 +2261,39 @@ export class Seat {
       return;
     }
     if (state.kind !== "prompt") game.echo = null;
+    state = this.withBotNames(game, state);
     if (state.kind === "state") this.stateArrived(game, state.state.gameView);
     else if (state.kind === "prompt") this.promptArrived(game, state.prompt, received);
     else this.errorArrived(game, state.error);
+  }
+
+  // A bot keeps its relay username through every reroll, so the table shows its deck instead.
+  withBotNames(game, state) {
+    const shown = (game.botNames ??= new Map());
+    for (const { username, is_bot, selected_deck_name } of this.room?.players ?? []) {
+      const deck =
+        is_bot &&
+        selected_deck_name
+          ?.replace(/\p{Cc}+/gu, " ")
+          .trim()
+          .slice(0, 80);
+      if (!deck || shown.has(username)) continue;
+      const taken = [...shown.values(), ...this.room.players.map((player) => player.username)];
+      shown.set(username, taken.includes(deck) ? `${deck} (${username})` : deck);
+    }
+    if (!shown.size) return state;
+    const rename = (value) => {
+      if (typeof value === "string") {
+        return [...shown].reduce(
+          (text, [username, deck]) => text.replaceAll(username, () => deck),
+          value,
+        );
+      }
+      if (Array.isArray(value)) return value.map(rename);
+      if (!isObject(value)) return value;
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, rename(entry)]));
+    };
+    return rename(state);
   }
 
   stateArrived(game, view) {
