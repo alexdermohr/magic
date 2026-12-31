@@ -1032,8 +1032,8 @@ function publicReason(reason, view, names, played) {
   if (!text || [...text].length > REASON_LIMIT || PRIVATE_WORDS.test(text)) return {};
   const open = [...names.values(), played].filter(Boolean);
   const said = text.toLowerCase();
-  // "Revelation" alone also names Shamanic Revelation.
-  const wordsOf = (value) => value.match(/\p{Lu}[\p{L}'’-]{3,}/gu) ?? [];
+  // "revelation" alone also names Shamanic Revelation.
+  const wordsOf = (value) => value.toLowerCase().match(/\p{L}[\p{L}'’-]{3,}/gu) ?? [];
   const openWords = new Set(open.flatMap(wordsOf));
   const spoken = new Set(wordsOf(text).filter((word) => !openWords.has(word)));
   const leaks = view.zones.some(({ cards }) =>
@@ -2561,7 +2561,10 @@ export class Seat {
     const restored =
       vote?.status.type === "approved" &&
       (vote.voteId !== voteBefore?.voteId || voteBefore.status.type !== "approved");
-    if (restored || view.decisionHistory?.rewinding) this.discardRemembering(game, "rewound");
+    if (restored || view.decisionHistory?.rewinding) {
+      this.discardRemembering(game, "rewound");
+      game.decisions = [];
+    }
     if (!view.gameOver && !this.holdsSeat(game)) this.discardRemembering(game, "seatLost");
     // A prompt that opened during a restore vote is proof once the vote was declined.
     if (game.prompt)

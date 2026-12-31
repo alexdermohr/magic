@@ -2920,7 +2920,7 @@ test("Ada explains a past decision from what was recorded then, with the cost of
 
 test("Ada's record keeps back a reason about hidden cards or plans, and says nothing about it", async () => {
   for (const reason of [
-    "I keep Heroic Intervention for the board wipe.", "Mystic snake waits.", "It makes the later Intervention cheaper.", "I hold my mana for later.",
+    "I keep Heroic Intervention for the board wipe.", "Mystic snake waits.", "It makes the later Intervention cheaper.", "Ramp lets me cast intervention next turn.", "I hold my mana for later.",
     "My hand needs lands.", "I keep three mana open.", "x".repeat(201), "", undefined, 7,
   ]) {
     const { state, prompt, offer, ask, wire } = explained({ reason });
@@ -2961,6 +2961,19 @@ test("Ada's record holds only what the table confirmed: no lost, refused, cancel
   await eventually(() => foreign.wire.length === 1);
   assert.deepEqual(foreign.wire, [{ type: "RequestResync" }]);
   assert.equal(foreign.seat.game.decisions, undefined);
+});
+
+test("Ada's record forgets plays which a restore or a rewind took back", async () => {
+  for (const undone of [{ restoreVote: { voteId: 1, status: { type: "approved" } } }, { decisionHistory: { rewinding: true } }]) {
+    const { engine, state, prompt, offer, ask, wire, seat } = explained({ reason: "Good." });
+    state(17, "player-0");
+    prompt(20, offer);
+    await eventually(() => wire.length === 1);
+    state(18, "player-1", "Ada cast Farseek");
+    engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...seat.game.view, turn: 16, ...undone } } });
+    state(16, "player-1");
+    assert.deepEqual((await ask("@Ada Warum hast du in Zug 17 Farseek gespielt?")).decisions, []);
+  }
 });
 
 test("Ada's record survives a reconnect to the same game and is empty in the next one", async () => {
