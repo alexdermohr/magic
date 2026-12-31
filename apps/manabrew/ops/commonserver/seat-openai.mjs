@@ -35,10 +35,20 @@ const INSTRUCTIONS = [
 
 const COUNTERATTACK = "think of the attack that comes back at you: on their own turns opponents untap everything and can attack you, while your attackers are still tapped, except with vigilance. Add up what all their creatures could deal, tapped ones too. If that reaches your life total, keep enough blockers back, unless your attack wins now.";
 
+const TIMING = [
+  "An instant can wait. Cast it when it answers something which really hurts you, such as a large attack or a strong spell, or at the end of the turn before yours when it is useful anyway. A small attack or a weak spell is not worth it, and on your own turn with nothing to answer keep it and pass.",
+  "Before you target something, read which untapped permanents and open mana its controller could answer with.",
+  "A tapped permanent cannot attack or block, so making a tapped land a creature gains nothing.",
+  "If you cannot pay a card's kicker yet, casting it now loses that effect for good. While you are not in danger, pass and keep it until you can pay.",
+  "A removed commander, marked commander true, comes back for 2 more mana. Prefer the most dangerous permanent which would not come back, unless the commander itself is what beats you.",
+].join(" ");
+
 // The native helper accepts only the instructions, fields and effort of a contract it knows.
+const REASONED = INSTRUCTIONS.replace("think of the attack that comes back at you.", COUNTERATTACK);
 const CONTRACTS = {
   2: { instructions: INSTRUCTIONS, effort: "none" },
-  3: { instructions: INSTRUCTIONS.replace("think of the attack that comes back at you.", COUNTERATTACK), effort: "low" },
+  3: { instructions: REASONED, effort: "low" },
+  4: { instructions: REASONED.replace("Do not invent IDs", `${TIMING} Do not invent IDs`), effort: "low" },
 };
 // An older helper keeps the conversation without the table.
 const CHAT_CONTRACTS = [2, 1];
@@ -701,7 +711,7 @@ export function invokeNativeSeat(command, body, signal, executable = join(homedi
  * the independent real tabletop/Routing acceptance is still required. */
 export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, maxRequests, maxRequestsPerGame, retryDelaysMs } = {}) {
   const doctor = await invoke("seat-doctor", undefined, AbortSignal.timeout(3000));
-  const contract = [3, 2].find((known) => doctor?.seat_contracts?.includes(known) ?? doctor?.seat_contract === known);
+  const contract = [4, 3, 2].find((known) => doctor?.seat_contracts?.includes(known) ?? doctor?.seat_contract === known);
   if (
     doctor?.client_verified !== true ||
     !contract ||
