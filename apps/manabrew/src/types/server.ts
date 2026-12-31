@@ -60,6 +60,7 @@ export interface RoomInfo {
   auto_start?: boolean;
   rematch?: RematchInfo;
   ranked?: RankedInfo;
+  chat_session?: string;
 }
 export interface RoomPlayerInfo {
   username: string;
@@ -269,6 +270,7 @@ export interface ChatMessagePayload {
   qualification?: string;
   text: string;
   sent_at_ms: number;
+  session?: string;
   seal?: string;
 }
 export interface ChatHistoryPayload {

@@ -21,6 +21,7 @@ export interface ChatEntry {
   text: string;
   sentAtMs: number;
   system?: boolean;
+  session?: string;
   seal?: string;
 }
 const MAX_ENTRIES_PER_SCOPE = 200;
@@ -45,6 +46,7 @@ function toEntry(payload: ChatMessagePayload): ChatEntry {
     qualification: payload.qualification,
     text: payload.text,
     sentAtMs: payload.sent_at_ms,
+    session: payload.session,
     seal: payload.seal,
   };
 }
@@ -92,7 +94,11 @@ export const useChatStore = create<ChatState>()(
               return;
             }
             if (payload.room_id !== get().roomId) return;
-            set({ room: entries });
+            // A restarted relay sends less than this device still knows.
+            const known = get().room.filter(
+              (entry) => !entries.length || entry.sentAtMs < entries[0].sentAtMs,
+            );
+            set({ room: [...known, ...entries] });
           }),
         );
         unsubscribers.push(
@@ -131,6 +137,7 @@ export const useChatStore = create<ChatState>()(
               text: USER_FACING_ERROR_MESSAGES[code] ?? payload.message,
               sentAtMs: Date.now(),
               system: true,
+              session: useServerStore.getState().currentRoom?.chat_session,
             };
             if (get().lastSentScope === "Lobby") set({ lobby: append(get().lobby, entry) });
             else set({ room: append(get().room, entry) });
@@ -139,7 +146,11 @@ export const useChatStore = create<ChatState>()(
         unsubscribers.push(
           useServerStore.subscribe((state, prev) => {
             const roomId = state.currentRoom?.room_id ?? null;
-            if (roomId === (prev.currentRoom?.room_id ?? null)) return;
+            if (roomId === (prev.currentRoom?.room_id ?? null)) {
+              if (state.currentRoom?.chat_session !== prev.currentRoom?.chat_session)
+                set({ unread: { ...get().unread, Room: 0 } });
+              return;
+            }
             set({ roomId, room: [], unread: { ...get().unread, Room: 0 } });
           }),
         );

@@ -72,6 +72,7 @@ pub struct Room {
     /// Announced endpoints by player id. Only the relay binds one to a username.
     pub transports: HashMap<String, TransportEndpoint>,
     pub chat: ChatHistory,
+    pub chat_session: String,
     pub matchmade_bracket: Option<u8>,
     pub matchmade_bot_fill: bool,
     pub pool_max_players: Option<u8>,
@@ -164,6 +165,7 @@ impl Room {
             limited_matches: Vec::new(),
             transports: HashMap::new(),
             chat: ChatHistory::default(),
+            chat_session: uuid::Uuid::new_v4().to_string(),
             matchmade_bracket: None,
             matchmade_bot_fill: false,
             pool_max_players: None,
@@ -378,6 +380,9 @@ impl Room {
         if let Some(idx) = self.players.iter().position(|p| p.player_id == player_id) {
             self.cancel_rematch();
             let slot = self.players.remove(idx);
+            if !slot.is_bot && self.players.iter().all(|p| p.is_bot) {
+                self.start_chat_session();
+            }
             if self.hosted && self.players.is_empty() {
                 if let Some(max_players) = self.pool_max_players.take() {
                     self.max_players = max_players;
@@ -693,7 +698,12 @@ impl Room {
             auto_start: self.auto_start,
             rematch: self.rematch.clone(),
             ranked: self.ranked_info(),
+            chat_session: Some(self.chat_session.clone()),
         }
+    }
+
+    pub fn start_chat_session(&mut self) {
+        self.chat_session = uuid::Uuid::new_v4().to_string();
     }
 
     fn ranked_info(&self) -> Option<RankedInfo> {

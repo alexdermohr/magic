@@ -48,7 +48,12 @@ export function ChatPanel({
     setPrevInRoom(inRoom);
     setScope(inRoom ? "Room" : "Lobby");
   }
-  const entries: ChatEntry[] = scope === "Room" ? room : lobby;
+  const session = currentRoom?.chat_session;
+  const isEarlier = (entry: ChatEntry) =>
+    scope === "Room" && !!session && !!entry.session && entry.session !== session;
+  const all: ChatEntry[] = scope === "Room" ? room : lobby;
+  const earlier = all.filter(isEarlier);
+  const entries = all.filter((entry) => !isEarlier(entry));
   const locked = scope === "Lobby" && !signedIn;
   useEffect(() => {
     setActiveScope(scope);
@@ -66,6 +71,21 @@ export function ChatPanel({
     if (!text || disabled) return;
     setInput("");
     await send(scope, text);
+  }
+  function renderEntry(entry: ChatEntry, index: number, list: ChatEntry[]) {
+    const previous = list[index - 1];
+    return (
+      <ChatMessageRow
+        key={entry.id}
+        entry={entry}
+        mine={entry.from === currentUsername}
+        player={players.find((p) => p.username === entry.from)}
+        onReport={hubAvailable ? (target) => setReportTarget({ username: target.from }) : undefined}
+        continued={
+          previous != null && !previous.system && !entry.system && previous.from === entry.from
+        }
+      />
+    );
   }
   function renderTab(tab: ChatScope) {
     const count = unread[tab];
@@ -106,31 +126,20 @@ export function ChatPanel({
       </div>
       <ScrollArea className="min-h-0 flex-1 px-3 py-2">
         <div className="space-y-2">
+          {earlier.length > 0 && (
+            <details className="border-b pb-2 text-ui-meta text-muted-foreground">
+              <summary className="cursor-pointer touch:min-h-11 touch:content-center">
+                Earlier games at this table ({earlier.length})
+              </summary>
+              <div className="space-y-2 pt-2">{earlier.map(renderEntry)}</div>
+            </details>
+          )}
           {entries.length === 0 && (
             <p className="py-4 text-center text-ui-body italic text-muted-foreground">
               {scope === "Room" ? `Say hello to your table.` : `No messages yet.`}
             </p>
           )}
-          {entries.map((entry, index) => {
-            const previous = entries[index - 1];
-            return (
-              <ChatMessageRow
-                key={entry.id}
-                entry={entry}
-                mine={entry.from === currentUsername}
-                player={players.find((p) => p.username === entry.from)}
-                onReport={
-                  hubAvailable ? (target) => setReportTarget({ username: target.from }) : undefined
-                }
-                continued={
-                  previous != null &&
-                  !previous.system &&
-                  !entry.system &&
-                  previous.from === entry.from
-                }
-              />
-            );
-          })}
+          {entries.map(renderEntry)}
           <div ref={endRef} />
         </div>
       </ScrollArea>

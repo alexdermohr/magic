@@ -1382,6 +1382,7 @@ function unsignedToken(handle) {
 const MAX_REPEATS = 16;
 const MAX_ASKS = 3;
 const TALK_GAP_MS = 4000;
+const MISSED_QUESTION_MS = 120_000;
 
 // The installed OpenAI transport does not prove a grant-only cutoff. Never
 // substitute its subscription fallback, a key from the environment, or Realtime.
@@ -1651,6 +1652,7 @@ export class Seat {
     this.heldMs = 0;
     this.stranded = null;
     this.samples = [];
+    this.history = null;
   }
 
   // A released player keeps its identity and usage, but no longer decides for the seat.
@@ -1668,7 +1670,10 @@ export class Seat {
     this.reason = reason;
     this.stranded = stranded;
     if (phase === "failed") this.clearRemembered(this.game, "seatLost");
-    if (phase === "online") this.answerTrivial();
+    if (phase === "online") {
+      this.answerTrivial();
+      this.catchUp();
+    }
     this.log(reason ? `${phase}: ${reason}` : phase);
     this.changed();
   }
@@ -2028,7 +2033,7 @@ export class Seat {
     );
   }
 
-  roomMessage(message) {
+  tableLine(message) {
     const game = this.game;
     if (
       !this.atTable(game) ||
@@ -2037,19 +2042,42 @@ export class Seat {
       !this.room.players.some((p) => p.username === message.from) ||
       typeof message.text !== "string" ||
       message.text.length > 1000 ||
-      !Number.isSafeInteger(message.sent_at_ms)
+      !Number.isSafeInteger(message.sent_at_ms) ||
+      // A room outlives its games, so a line may belong to an earlier one.
+      (message.session && message.session !== this.room.chat_session)
     )
-      return;
+      return null;
     const text = message.text.replace(/\p{Cc}+/gu, " ");
     const line = { from: message.from, text, at: message.sent_at_ms };
+    return game.chat?.some((x) => x.from === line.from && x.at === line.at) ? null : line;
+  }
+
+  roomMessage(message) {
+    const game = this.game;
+    const line = this.tableLine(message);
+    if (!line) return;
     const lines = (game.chat ??= []);
-    if (lines.some((x) => x.from === line.from && x.at === line.at)) return;
     lines.push(line);
     if (lines.length > 32) lines.shift();
     game.lastTalk = Date.now();
     if (line.from !== this.name) this.player?.hear(game, line);
     else game.chatError = undefined;
     if (this.mention(game) === line) this.changed();
+  }
+
+  // The relay repeats the table's lines after a reconnect, before the seat is online again.
+  catchUp() {
+    const { game, history } = this;
+    if (!history || !this.atTable(game)) return;
+    this.history = null;
+    const missed = history.flatMap((message) => (message.session && this.tableLine(message)) || []);
+    if (!missed.length) return;
+    game.chat = [...(game.chat ?? []), ...missed].sort((a, b) => a.at - b.at).slice(-32);
+    const said = game.chat.findLast((line) => line.from === this.name);
+    if (game.chat.indexOf(said) > game.chat.indexOf(game.chatRead)) game.chatRead = said;
+    const asked = missed.findLast((line) => questionTo(line, this.name));
+    if (asked && asked.at > (said?.at ?? 0) && Date.now() - asked.at < MISSED_QUESTION_MS)
+      this.player?.hear(game, asked);
   }
 
   talk(input) {
@@ -2093,6 +2121,11 @@ export class Seat {
       case "ChatMessage":
         this.roomMessage(message);
         return;
+      case "ChatHistory":
+        if (message.scope !== "Room" || !Array.isArray(message.messages)) return;
+        this.history = message.messages;
+        this.catchUp();
+        break;
       case "RoomList": {
         this.rooms = message.rooms;
         // Only connect may commit the seat once the socket is verified.
@@ -2123,6 +2156,7 @@ export class Seat {
       }
       case "GameStarted":
         this.gameStarted(message);
+        this.catchUp();
         break;
       case "GameAborted":
         if (this.game?.roomId === message.room_id && !this.game.over) this.endGame("aborted");

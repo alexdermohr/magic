@@ -704,6 +704,9 @@ pub struct ChatMessage {
     pub qualification: Option<String>,
     pub text: String,
     pub sent_at_ms: u64,
+    /// Matches `RoomInfo::chat_session` while the conversation is current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seal: Option<String>,
 }
@@ -814,6 +817,9 @@ pub struct RoomInfo {
     /// Absent where the relay keeps no record for this table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranked: Option<RankedInfo>,
+    /// The current table conversation: one game with the lobby talk before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_session: Option<String>,
 }
 
 pub const DEFAULT_RECONNECT_TIMEOUT_S: u32 = 60;

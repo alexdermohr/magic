@@ -1219,6 +1219,9 @@ fn launch_game(state: &ServerState, room: &mut Room) -> Result<StartedGame, Serv
         game_id.clone(), player_order.clone(), player_decks.clone(),
         room.human_player_usernames(), starting_life,
     );
+    if room.status == RoomStatus::Finished {
+        room.start_chat_session();
+    }
     // Commit relay authority before publishing GameStarted to any client.
     crate::recovery::retain_start(state, room, &replay)?;
     if let Err(error) = crate::ranked::start(state, room, &game_id) {
@@ -1416,6 +1419,7 @@ pub fn return_to_lobby_sync(
     }
     crate::recovery::invalidate(state, &mut room)?;
     room.status = RoomStatus::Lobby;
+    room.start_chat_session();
     room.finished_at = None;
     room.rematch = None;
     room.replay = None;
@@ -1503,6 +1507,7 @@ pub(crate) fn reset_room_to_lobby_if(
             false
         });
         room.status = RoomStatus::Lobby;
+        room.start_chat_session();
         room.finished_at = None;
         room.rematch = None;
         let paired_limited = room.parent_limited_room.is_some();

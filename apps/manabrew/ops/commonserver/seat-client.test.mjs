@@ -508,6 +508,43 @@ test("table talk reaches the operator with the replies and wakes it only between
   assert.equal(await within(next(null)), "pending");
 });
 
+const said = (session, from, text, at) =>
+  ({ type: "ChatMessage", scope: "Room", room_id: "room", session, from, text, sent_at_ms: at });
+const history = (...messages) => ({ type: "ChatHistory", scope: "Room", room_id: "room", messages });
+
+test("a seat only hears the conversation of its own game and catches up after a reconnect", async () => {
+  const { seat } = table("auto");
+  const players = ["Dot", "Alex"].map((username) => ({ username }));
+  seat.room = { room_id: "room", status: "InGame", players, chat_session: "now" };
+  const heard = () => (seat.game.chat ?? []).map(({ text }) => text);
+
+  seat.receive(said("before", "Alex", "@Dot Alte Partie", 1));
+  seat.receive(said("now", "Alex", "Hallo", 2));
+  seat.receive(said(undefined, "Alex", "Älteres Relay", 3));
+  assert.deepEqual(heard(), ["Hallo", "Älteres Relay"]);
+
+  seat.phase = "reconnecting";
+  seat.receive(
+    history(
+      said("before", "Alex", "@Dot Alte Partie", 1),
+      said("now", "Alex", "Hallo", 2),
+      said(undefined, "Alex", "Unbekannte Partie", 4),
+      said("now", "Alex", "@Dot Verpasst", 5),
+    ),
+  );
+  assert.deepEqual(heard(), ["Hallo", "Älteres Relay"], "not before the seat is online");
+  seat.setPhase("online");
+  assert.deepEqual(heard(), ["Hallo", "Älteres Relay", "@Dot Verpasst"]);
+  assert.equal(seat.mention().at, 5);
+  seat.receive(history(said("now", "Alex", "@Dot Verpasst", 5), said("now", "Dot", "Bin da", 6)));
+  assert.equal(heard().length, 4);
+  assert.equal(seat.mention(), null, "a line it already answered stays answered");
+  await seat.wait({ timeoutMs: 1 });
+
+  seat.receive({ type: "GameStarted", game_id: "next", room_id: "room", player_order: ["Dot"] });
+  assert.deepEqual(heard(), []);
+});
+
 test("a session ends after idle time, never during a game", async () => {
   const { seat } = table("auto");
   const within = (promise) =>
@@ -2694,6 +2731,23 @@ test("A question which a decision interrupts is asked again, at most three times
   await tick();
   assert.deepEqual(asked.slice(3), ["@Ada Zweite?", "@Ada Dritte?"], "only the latest question waits");
   assert.deepEqual(wire.at(-1), { type: "SendChat", scope: "Room", text: "Ja." });
+});
+
+test("Ada answers a question which came while she was away, once and only if it is fresh", async () => {
+  const asked = [];
+  const { seat } = api({ converse: async ({ line }) => (asked.push(line?.text), "Ja.") });
+  seat.room.chat_session = "now";
+  const now = Date.now();
+  const lines = [said("now", "Alex", "@Ada Alt?", now - 600_000), said("now", "Alex", "@Ada Neu?", now - 5000)];
+  seat.receive(history(lines[0]));
+  await tick();
+  assert.deepEqual(asked, []);
+  seat.receive(history(...lines));
+  await tick();
+  seat.receive(history(...lines, said("now", "Ada", "Ja.", now)));
+  await tick();
+  await tick();
+  assert.deepEqual(asked, ["@Ada Neu?"]);
 });
 
 test("Ada hears a line which names her in any usual form, and no other line", async () => {
