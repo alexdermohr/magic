@@ -297,6 +297,14 @@ use the same one. It leaves out no visible card and no rules text:
   menace has none against a player with a single such creature. Effects of the attack itself are not in it.
 - A permanent whose abilities an effect changed has its present rules text in `text` and the printed one in
   `printedText`.
+- `pendingEffects` names what Forge has already scheduled for a permanent, such as the sacrifice of a creature
+  cast for its blitz cost at the end of the turn.
+- `cost` of a cast action is what the spell costs now, with commander tax, additional costs, increases and
+  reductions. `manaCost` in `cards` stays the printed cost. A share that depends on a later choice, such as the
+  creature for emerge, is not deducted.
+- `openMana` in `chooseAction` counts the mana from sources which only have to be tapped: `total`, and for each
+  color the number of sources which can give it. One source counts under each of its colors.
+  `atLeast` says that a source gives an amount or colors which Forge does not name here.
 - Player and card fields with their usual value are left out, for example a hand size of seven.
 - `revision` changes with every new state of the table. Its first part changes with each game and each
   start of the seat process.

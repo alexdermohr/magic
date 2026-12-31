@@ -2737,7 +2737,8 @@ public final class ManaBrewInteractiveSession {
             final String id = "prompt-action-" + i;
             if (isCastAction) {
                 actionsArray.add(new AvailableAction_cast(
-                        id, cardId, mode, label, actionFaceIndex(sa, mode)));
+                        id, cardId, mode, label, actionFaceIndex(sa, mode),
+                        sa.isSpell() ? InteractiveSnapshotExtractor.castCost(sa) : sa.isLandAbility() ? null : costText(sa)));
             } else if (sa.isManaAbility()) {
                 final String description = abilityDescription(sa, label);
                 final String produced = resolveProducedMana(sa);

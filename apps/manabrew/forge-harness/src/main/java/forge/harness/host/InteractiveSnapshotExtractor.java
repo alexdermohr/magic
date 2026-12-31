@@ -29,6 +29,7 @@ import forge.card.CardStateName;
 import forge.card.CardTypeView;
 import forge.card.MagicColor;
 import forge.card.mana.ManaAtom;
+import forge.card.mana.ManaCost;
 import forge.game.CardTraitBase;
 import forge.game.Game;
 import forge.game.GameEntity;
@@ -44,7 +45,10 @@ import forge.game.card.CounterType;
 import forge.game.combat.Combat;
 import forge.game.cost.Cost;
 import forge.game.cost.CostAdjustment;
+import forge.game.cost.CostPartMana;
+import forge.game.keyword.Keyword;
 import forge.game.keyword.KeywordInterface;
+import forge.game.mana.ManaCostBeingPaid;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.replacement.ReplacementEffect;
@@ -53,6 +57,8 @@ import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.spellability.TargetChoices;
 import forge.game.staticability.StaticAbility;
 import forge.game.trigger.Trigger;
+import forge.game.trigger.TriggerHandler;
+import forge.game.zone.Zone;
 import forge.game.zone.ZoneType;
 import forge.item.IPaperCard;
 import forge.item.PaperToken;
@@ -67,6 +73,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -834,6 +841,7 @@ public final class InteractiveSnapshotExtractor {
         dto.text = normalizedOracle(card.getCurrentState());
         if (card.isInPlay() && !card.isFaceDown()) {
             dto.abilityText = changedAbilityText(card);
+            dto.pendingEffects = pendingEffects(game, card);
         }
         dto.choices = choices(game, card, viewerPlayer, secretChoiceVisibility);
         dto.controllerId = "player-" + SnapshotExtractor.playerIndex(game, card.getController());
@@ -1265,19 +1273,85 @@ public final class InteractiveSnapshotExtractor {
         if (sa == null || !sa.isSpell() || sa.isCastFaceDown() || sa.getPayCosts() == null) {
             return null;
         }
-        final Player activator = sa.getActivatingPlayer();
-        try {
-            final SpellAbility preview = sa.copy(card, activator == null ? card.getController() : activator, true);
-            final Cost adjusted = CostAdjustment.adjust(preview.getPayCosts(), preview, false);
-            if (adjusted == null || adjusted.getCostMana() == null) {
-                return null;
-            }
-            final String effective = adjusted.getCostMana().getMana().toString();
-            final String printed = card.getManaCost() == null ? "" : card.getManaCost().toString();
-            return effective.isEmpty() || effective.equals(printed) ? null : effective;
-        } catch (final RuntimeException error) {
+        final Payment payment = payment(sa);
+        final String printed = card.getManaCost() == null ? "" : card.getManaCost().toString();
+        return payment == null || payment.mana == null || payment.mana.equals(printed) ? null : payment.mana;
+    }
+
+    static String castCost(final SpellAbility sa) {
+        final Payment payment = sa.isSpell() && sa.getPayCosts() != null ? payment(sa) : null;
+        if (payment == null) {
             return null;
         }
+        return payment.mana == null ? payment.other
+                : payment.other == null ? payment.mana : payment.mana + ", " + payment.other;
+    }
+
+    private record Payment(String mana, String other) {}
+
+    private static Payment payment(final SpellAbility sa) {
+        final Card card = sa.getHostCard();
+        final Player activator = sa.getActivatingPlayer() == null ? card.getController() : sa.getActivatingPlayer();
+        final Zone castFrom = card.getCastFrom();
+        try {
+            card.setCastFrom(card.getLastKnownZone());
+            final SpellAbility preview = sa.copy(card, activator, true);
+            final Cost adjusted = CostAdjustment.adjust(preview.getPayCosts(), preview, false);
+            final Cost others = adjusted.copy();
+            others.getCostParts().removeIf(CostPartMana.class::isInstance);
+            final String other = others.getCostParts().isEmpty() ? null : others.toSimpleString();
+            if (adjusted.getCostMana() == null) {
+                return new Payment(null, other);
+            }
+            final ManaCost mana = adjusted.getCostMana().getMana();
+            final ManaCostBeingPaid remaining = new ManaCostBeingPaid(mana);
+            final String before = remaining.toManaCost().toString();
+            // These let a player choose what to give up, so their share is not known yet.
+            if (!preview.isOffering() && !preview.isEmerge() && !card.hasKeyword(Keyword.ASSIST)) {
+                preview.setMaxWaterbend(null);
+                CostAdjustment.adjust(remaining, preview, activator, null, true, false);
+            }
+            final ManaCost reduced = remaining.toManaCost();
+            final String text = reduced.toString().equals(before) ? mana.toString()
+                    : reduced.isNoCost() ? "{0}" : reduced.toString();
+            return new Payment(text.isEmpty() ? null : text, other);
+        } catch (final RuntimeException error) {
+            return null;
+        } finally {
+            card.setCastFrom(castFrom);
+        }
+    }
+
+    private static final Field DELAYED_TRIGGERS = delayedTriggersField();
+
+    private static Field delayedTriggersField() {
+        try {
+            final Field field = TriggerHandler.class.getDeclaredField("delayedTriggers");
+            field.setAccessible(true);
+            return field;
+        } catch (final ReflectiveOperationException error) {
+            throw new ExceptionInInitializerError(error);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> pendingEffects(final Game game, final Card card) {
+        final List<String> out = new ArrayList<>();
+        try {
+            for (final Trigger trigger : (List<Trigger>) DELAYED_TRIGGERS.get(game.getTriggerHandler())) {
+                for (final Object remembered : trigger.getTriggerRemembered()) {
+                    if (remembered instanceof Card known && known.equalsWithGameTimestamp(card)) {
+                        final String text = trigger.toString().trim();
+                        if (!text.isEmpty() && !out.contains(text)) {
+                            out.add(text);
+                        }
+                    }
+                }
+            }
+        } catch (final IllegalAccessException error) {
+            throw new IllegalStateException(error);
+        }
+        return out;
     }
 
     private static String colorString(final ColorSet colors) {
@@ -1542,8 +1616,17 @@ public final class InteractiveSnapshotExtractor {
         if (ability.isSpell() && source != null && source.isPermanent()) {
             return null;
         }
-        return ability.toString().trim();
+        final String text = ability.toString().trim();
+        if (source == null || !ability.isSpell() || !KEYWORD_WITH_REMINDER.matcher(text).matches()) {
+            return text;
+        }
+        // An overloaded or cleaved spell describes only its keyword; the stack says what it does.
+        final String effect = ability.getStackDescription().trim();
+        final String prefix = source + " - ";
+        return effect.isEmpty() ? text : effect.startsWith(prefix) ? effect.substring(prefix.length()) : effect;
     }
+
+    private static final Pattern KEYWORD_WITH_REMINDER = Pattern.compile("[^.(]+\\([^()]*\\)");
 
     private static void putIfNotBlank(
             final Map<String, Object> target,

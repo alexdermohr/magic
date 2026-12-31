@@ -757,6 +757,7 @@ fn card_to_dto_with_face_visibility(
         station_levels: None,
         text,
         ability_text: None,
+        pending_effects: Vec::new(),
         unlocked_doors: (face_visible && card.is_room()).then(|| {
             [
                 (forge_foundation::CardStateName::LeftSplit, RoomDoor::Left),

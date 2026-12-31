@@ -53,6 +53,7 @@ fn main() {
                         mode: PlayCardMode::Normal,
                         label: "Cast normally".into(),
                         face_index: None,
+                        cost: None,
                     },
                 },
                 AvailableAction {
@@ -62,6 +63,7 @@ fn main() {
                         mode: PlayCardMode::Normal,
                         label: "Play land".into(),
                         face_index: None,
+                        cost: None,
                     },
                 },
                 AvailableAction {
