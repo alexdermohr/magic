@@ -2854,6 +2854,181 @@ test("Ada talks about the public table as it is when she speaks, and about nothi
   others(4);
 });
 
+// A game in which Ada could cast her commander, casts a sorcery instead and is asked about it.
+function explained({ reason, reply, ...options } = {}) {
+  const talks = [];
+  const game = api({
+    decide: async (ctx) => ({ ...(reply?.(ctx) ?? { prompt: ctx.prompt.id, answer: { type: "act", actionId: "ramp" } }), reason }),
+    converse: async (info) => { talks.push(info); return null; },
+    ...options,
+  });
+  const card = (id, name, zone, more = {}) => ({
+    id, identity: { name }, visibility: "visible", zone, ownerId: "player-0", controllerId: "player-0", types: ["Creature"], ...more,
+  });
+  const zones = [
+    { zone: "command", cards: [card("cmd", "Hakbal, Surging Soul", "command", { commanderTax: 2 })] },
+    { zone: "hand", cards: [card("ramp-card", "Farseek", "hand"), card("secret", "Heroic Intervention", "hand"), card("own-secret", "Mystic Snake", "hand")] },
+    { zone: "battlefield", cards: [card("bio", "Benthic Biomancer", "battlefield"), card("morph", "Hidden Morph", "battlefield", { isFaceDown: true })] },
+  ].map((zone) => ({ ...zone, ownerId: "player-0", count: zone.cards.length }));
+  const events = [];
+  const state = (turn, active, ...texts) => {
+    for (const text of texts) {
+      const played = /^(Ada|Alex) cast Farseek/.exec(text)?.[1];
+      events.push({ turn, id: String(events.length + 1), step: "main1", kind: played ? "cast" : "other", text,
+        playerId: played === "Alex" ? "player-1" : "player-0",
+        ...(played ? { cards: [{ id: played === "Ada" ? "ramp-card" : "other-ramp", identity: { name: "Farseek" } }] } : {}) });
+    }
+    const chronicle = [...new Set(events.map((event) => event.turn))].map((number) => ({
+      id: `turn-${number}`, turn: number, activePlayerId: active, entries: events.filter((event) => event.turn === number),
+    }));
+    game.engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn, step: "main1", activePlayerId: active, priorityPlayerId: active, zones, chronicle } } });
+  };
+  const offer = {
+    type: "chooseAction",
+    actions: [
+      { type: "cast", id: "ramp", cardId: "ramp-card", mode: { type: "normal" }, label: "Cast Farseek", cost: "{1}{G}" },
+      { type: "cast", id: "trick", cardId: "secret", mode: { type: "normal" }, label: "Cast Heroic Intervention", cost: "{1}{G}" },
+      { type: "activateAbility", id: "adapt", cardId: "bio", description: "{1}{U}: Adapt 1", cost: "{1}{U}" },
+      { type: "activateAbility", id: "morph", cardId: "morph", description: "Turn face up", cost: "{U}" },
+      { type: "cast", id: "commander", cardId: "cmd", mode: { type: "normal" }, label: "Cast Hakbal, Surging Soul", cost: "{1}{G}{U}" },
+      ...["f1", "f2", "f3"].map((id) => ({ type: "activateAbility", isManaAbility: true, id, cardId: id, cost: "{T}", producedMana: [{ color: "G", amount: 1 }] })),
+    ],
+  };
+  const ask = async (text, at = 11) => {
+    const before = talks.length;
+    game.seat.receive(addressed(text, at));
+    await eventually(() => talks.length > before);
+    return talks.at(-1);
+  };
+  return { ...game, state, offer, ask, talks };
+}
+
+test("Ada explains a past decision from what was recorded then, with the cost of that moment", async () => {
+  const { state, prompt, offer, ask, wire } = explained({ reason: "More lands make every later turn stronger." });
+  state(17, "player-0");
+  prompt(20, offer);
+  await eventually(() => wire.length === 1);
+  state(17, "player-0", "Ada cast Farseek", "Forest (12) was put into Battlefield from Library.");
+  state(18, "player-1", "Alex played Island");
+  const info = await ask("@Ada Warum hast du Hakbal in Zug 17 nicht gespielt?");
+  assert.equal(info.decisions.length, 1);
+  assert.deepEqual(info.decisions[0], {
+    turn: 17, step: "main1", ownTurn: true, did: "Cast Farseek for {1}{G}", mana: 3,
+    instead: ["Cast Hakbal, Surging Soul for {1}{G}{U}", "Benthic Biomancer: {1}{U}: Adapt 1"],
+    reason: "More lands make every later turn stronger.",
+    result: ["Ada cast Farseek", "Forest was put into Battlefield from Library.", "Alex played Island"],
+  });
+  assert.deepEqual(info.players.map(({ you, asks }) => [you, asks]), [[true, undefined], [undefined, undefined], [undefined, true]]);
+  assert.deepEqual(info.players[0].command, [{ name: "Hakbal, Surging Soul", tax: 2 }]);
+  assert.doesNotMatch(JSON.stringify(info), /Heroic|Snake|Morph|game-20|player-\d/);
+});
+
+test("Ada's record keeps back a reason about hidden cards or plans, and says nothing about it", async () => {
+  for (const reason of [
+    "I keep Heroic Intervention for the board wipe.", "Mystic snake waits.", "It makes the later Intervention cheaper.", "Ramp lets me cast intervention next turn.", "I hold my mana for later.",
+    "My hand needs lands.", "I keep three mana open.", "x".repeat(201), "", undefined, 7,
+  ]) {
+    const { state, prompt, offer, ask, wire } = explained({ reason });
+    state(17, "player-0");
+    prompt(20, offer);
+    await eventually(() => wire.length === 1);
+    state(18, "player-1", "Ada cast Farseek");
+    const info = await ask("@Ada Warum Farseek?");
+    assert.equal(info.decisions[0].did, "Cast Farseek for {1}{G}");
+    assert.equal(Object.hasOwn(info.decisions[0], "reason"), false, String(reason));
+  }
+});
+
+test("Ada's record holds only what the table confirmed: no lost, refused, cancelled or foreign answer", async () => {
+  // Accepted, but the public log never shows the spell: the payment was cancelled.
+  const cancelled = explained({ reason: "Good." });
+  cancelled.state(17, "player-0");
+  cancelled.prompt(20, cancelled.offer);
+  await eventually(() => cancelled.wire.length === 1);
+  cancelled.state(18, "player-1", "Alex played Island", "Alex cast Farseek", "Ada discards Farseek.");
+  assert.deepEqual((await cancelled.ask("@Ada Warum?")).decisions, []);
+
+  // The line was cut before the answer arrived, so the same prompt comes again.
+  const lost = explained({ reason: "Good." });
+  lost.state(17, "player-0");
+  lost.prompt(20, lost.offer);
+  await eventually(() => lost.wire.length === 1);
+  lost.prompt(20, lost.offer);
+  await eventually(() => lost.wire.filter(({ state }) => state).length === 2);
+  lost.state(18, "player-1", "Ada cast Farseek");
+  assert.equal((await lost.ask("@Ada Warum?")).decisions.length, 1);
+
+  // A reply for another prompt is no decision.
+  let calls = 0;
+  const foreign = explained({ reason: "Good.", reply: () => (++calls === 1 ? { prompt: "game-19", answer: { type: "act", actionId: "ramp" } } : null) });
+  foreign.state(17, "player-0");
+  foreign.prompt(20, foreign.offer);
+  await eventually(() => foreign.wire.length === 1);
+  assert.deepEqual(foreign.wire, [{ type: "RequestResync" }]);
+  assert.equal(foreign.seat.game.decisions, undefined);
+});
+
+test("Ada's record forgets plays which a restore or a rewind took back", async () => {
+  for (const undone of [{ restoreVote: { voteId: 1, status: { type: "approved" } } }, { decisionHistory: { rewinding: true } }]) {
+    const { engine, state, prompt, offer, ask, wire, seat } = explained({ reason: "Good." });
+    state(17, "player-0");
+    prompt(20, offer);
+    await eventually(() => wire.length === 1);
+    state(18, "player-1", "Ada cast Farseek");
+    engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...seat.game.view, turn: 16, ...undone } } });
+    state(16, "player-1");
+    assert.deepEqual((await ask("@Ada Warum hast du in Zug 17 Farseek gespielt?")).decisions, []);
+  }
+});
+
+test("Ada's record survives a reconnect to the same game and is empty in the next one", async () => {
+  const { seat, state, prompt, offer, ask, wire } = explained({ reason: "Good." });
+  state(17, "player-0");
+  prompt(20, offer);
+  await eventually(() => wire.length === 1);
+  state(18, "player-1", "Ada cast Farseek");
+  const { game } = seat;
+  seat.phase = "reconnecting";
+  seat.changed();
+  await tick();
+  seat.phase = "online";
+  state(18, "player-1");
+  assert.equal(seat.game, game);
+  assert.equal((await ask("@Ada Warum?")).decisions.length, 1);
+  seat.endGame("finished");
+  seat.receive({ type: "GameStarted", game_id: "next", room_id: "room", player_order: ["Ada"] });
+  state(1, "player-0");
+  assert.equal(seat.game.decisions, undefined);
+});
+
+test("Ada's record names attacks, blocks and creatures which stayed back", async () => {
+  const info = await (async () => {
+    const creature = (id, name, ownerId) => ({ id, identity: { name }, visibility: "visible", ownerId, controllerId: ownerId, types: ["Creature"], power: "2", toughness: "2" });
+    const answers = [
+      { type: "declareAttackers", assignments: [{ attackerId: "a1", targetId: "player-2" }, { attackerId: "a2", targetId: "player-2" }] },
+      { type: "declareBlockers", assignments: [] },
+    ];
+    const game = explained({ reply: (ctx) => ({ prompt: ctx.prompt.id, answer: answers.shift() }), reason: "Alex has no blockers." });
+    const zones = [
+      { zone: "battlefield", ownerId: "player-0", count: 3, cards: [creature("a1", "Bear", "player-0"), creature("a2", "Bear", "player-0"), creature("a3", "Lord", "player-0")] },
+      { zone: "battlefield", ownerId: "player-2", count: 1, cards: [creature("w", "Warchief", "player-2")] },
+    ];
+    const show = (turn, active, step = "combat") => game.engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, turn, step, activePlayerId: active, priorityPlayerId: active, zones, chronicle: [] } } });
+    show(4, "player-0");
+    game.prompt(30, { type: "chooseAttackers", attackers: ["a1", "a2", "a3"].map((attackerId) => ({ attackerId, validTargetIds: ["player-2"], mustAttack: false })), attackTargets: [{ id: "player-2", kind: "player", label: "Alex" }] });
+    await eventually(() => game.wire.length === 1);
+    show(5, "player-2");
+    game.prompt(31, { type: "chooseBlockers", attackers: [{ attackerId: "w", validBlockerIds: ["a3"] }] });
+    await eventually(() => game.wire.length === 2);
+    show(5, "player-2", "main2");
+    return game.ask("@Ada Warum hast du nicht geblockt?");
+  })();
+  assert.deepEqual(info.decisions.map(({ did, instead }) => [did, instead]), [
+    ["attacked Alex with 2 Bear", ["attack also with Lord"]],
+    ["did not block Warchief", ["block with Lord"]],
+  ]);
+});
+
 test("Ada still sees the table when it is too large for one request", async () => {
   let info;
   const { seat, engine } = api({ settleMs: 0, converse: async (public_) => { info = public_; return null; } });
@@ -3314,7 +3489,7 @@ test("API seat defaults to Hakbal in the lobby and preserves an explicit selecti
   assert.equal(sent.length, 4);
 });
 
-function responsesReply(body, answer = { type: "act", actionId: "cast" }, change = {}) {
+function responsesReply(body, answer = { type: "act", actionId: "cast" }, change = {}, extra = {}) {
   const { prompt } = JSON.parse(body.input);
   return {
     status: "completed",
@@ -3325,7 +3500,7 @@ function responsesReply(body, answer = { type: "act", actionId: "cast" }, change
         role: "assistant",
         content: [{
           type: "output_text",
-          text: JSON.stringify({ prompt: prompt.id, answer }),
+          text: JSON.stringify({ prompt: prompt.id, ...extra, answer }),
         }],
       },
     ],
@@ -3736,7 +3911,10 @@ test("Native public chat: the table goes only to a helper which knows it", async
   const table = { ...PUBLIC_CHAT, cards: [{ name: "Forest", types: "Land", text: "({T}: Add {G}.)" }],
     log: [{ turn: 3, text: "Alex played Forest" }],
     players: PUBLIC_CHAT.players.map((player) => ({ ...player, hand: 7, battlefield: [{ name: "Forest", count: 1 }] })) };
+  const recorded = { ...table, decisions: [{ turn: 3, step: "main1", did: "passed" }],
+    players: table.players.map((player, i) => ({ ...player, ...(i ? {} : { you: true, command: [{ name: "Hakbal", tax: 2 }] }) })) };
   for (const [known, expected] of [
+    [{ chat_contract: 1, chat_contracts: [1, 2, 3] }, recorded],
     [{ chat_contract: 1, chat_contracts: [1, 2] }, table],
     [{ chat_contract: 1 }, PUBLIC_CHAT],
   ]) {
@@ -3748,13 +3926,14 @@ test("Native public chat: the table goes only to a helper which knows it", async
       sent = body.public;
       return { status: "completed", text: "Ja.", usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13 } };
     } });
-    assert.equal(await provider.converse(table, new AbortController().signal, scope), "Ja.");
+    assert.equal(await provider.converse(recorded, new AbortController().signal, scope), "Ja.");
     assert.deepEqual(sent, expected);
   }
 });
 
 test("Native Responses: Ada uses the newest contract which the helper knows", async () => {
   for (const [contracts, effort, hash] of [
+    [[1, 2, 3, 4, 5], "low", "ffc4853171b750a06e650c516a0b3bfff490a225b4adefae79da1dc9b29d0267"],
     [[1, 2, 3, 4], "low", "845382ec195ccacd3547f749e1f434322b83c2b7daa5952e814c22efe6e8c227"],
     [[1, 2, 3], "low", "d37bfdfbdeaa1be0b5edb923dbbb9dcb5864186b00bb4cd6a3479baa091c5956"],
     [undefined, "none", "05ce8a0d94323cb6eb97f2ec4de05565a838982540d5f46b773554ab2b57e74b"],
@@ -3764,12 +3943,33 @@ test("Native Responses: Ada uses the newest contract which the helper knows", as
     const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
       if (command === "seat-doctor") return doctor;
       sent = body;
-      return responsesReply(body);
+      const reason = contracts?.includes(5) ? { reason: "It is free." } : {};
+      return responsesReply(body, undefined, {}, reason);
     } });
-    await provider.decide(responsesContext("effort-game"));
+    const { reason } = await provider.decide(responsesContext("effort-game"));
+    assert.equal(reason, contracts?.includes(5) ? "It is free." : undefined);
+    assert.equal(Object.hasOwn(sent.text.format.schema.properties, "reason"), Boolean(reason));
     assert.deepEqual(sent.reasoning, { effort });
     assert.equal(createHash("sha256").update(sent.instructions).digest("hex"), hash);
   }
+});
+
+test("Native Responses: with the newest contract a reason is required, and she sees her own last ones", async () => {
+  const doctor = { ...approvedDoctor(20, 20), seat_contracts: [2, 3, 4, 5] };
+  const inputs = [];
+  let extra = { reason: "First." };
+  const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
+    if (command === "seat-doctor") return doctor;
+    inputs.push(JSON.parse(body.input));
+    return responsesReply(body, undefined, {}, extra);
+  } });
+  await provider.decide(responsesContext("game-1"));
+  await provider.decide(responsesContext("game-2"));
+  assert.equal(inputs[1].recent[0].reason, "First.");
+  let game = 3;
+  // The last one answers an earlier prompt.
+  for (extra of [{}, { reason: 3 }, { reason: "a", more: "b" }, { reason: "Late.", prompt: "game-2" }])
+    await assert.rejects(provider.decide(responsesContext(`game-${game++}`)), { code: "invalidModelReply" });
 });
 
 test("Native public chat: quota refusal, unknown usage and no retry", async () => {
