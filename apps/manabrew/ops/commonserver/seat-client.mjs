@@ -2075,8 +2075,10 @@ export class Seat {
     game.chat = [...(game.chat ?? []), ...missed].sort((a, b) => a.at - b.at).slice(-32);
     const said = game.chat.findLast((line) => line.from === this.name);
     if (game.chat.indexOf(said) > game.chat.indexOf(game.chatRead)) game.chatRead = said;
+    const expired = Date.now() - MISSED_QUESTION_MS;
+    game.expired = new Set([...(game.expired ?? []), ...missed.filter(({ at }) => at < expired)]);
     const asked = missed.findLast((line) => questionTo(line, this.name));
-    if (asked && asked.at > (said?.at ?? 0) && Date.now() - asked.at < MISSED_QUESTION_MS)
+    if (asked && asked.at > (said?.at ?? 0) && !game.expired.has(asked))
       this.player?.hear(game, asked);
   }
 
@@ -2996,7 +2998,8 @@ export class Seat {
 
   mention(game = this.game) {
     if (!this.atTable(game) || this.apiOwned) return null;
-    return this.unreadTalk(game).findLast((line) => addresses(line, this.name)) ?? null;
+    const open = this.unreadTalk(game).filter((line) => !game.expired?.has(line));
+    return open.findLast((line) => addresses(line, this.name)) ?? null;
   }
 
   // What happened since the last wait or answer reply that carried a log.

@@ -516,6 +516,7 @@ test("a seat only hears the conversation of its own game and catches up after a 
   const { seat } = table("auto");
   const players = ["Dot", "Alex"].map((username) => ({ username }));
   seat.room = { room_id: "room", status: "InGame", players, chat_session: "now" };
+  const now = Date.now();
   const heard = () => (seat.game.chat ?? []).map(({ text }) => text);
 
   seat.receive(said("before", "Alex", "@Dot Alte Partie", 1));
@@ -529,15 +530,22 @@ test("a seat only hears the conversation of its own game and catches up after a 
       said("before", "Alex", "@Dot Alte Partie", 1),
       said("now", "Alex", "Hallo", 2),
       said(undefined, "Alex", "Unbekannte Partie", 4),
-      said("now", "Alex", "@Dot Verpasst", 5),
+      said("now", "Alex", "@Dot Lange her", now - 600_000),
+      said("now", "Alex", "@Dot Verpasst", now),
     ),
   );
   assert.deepEqual(heard(), ["Hallo", "Älteres Relay"], "not before the seat is online");
   seat.setPhase("online");
-  assert.deepEqual(heard(), ["Hallo", "Älteres Relay", "@Dot Verpasst"]);
-  assert.equal(seat.mention().at, 5);
-  seat.receive(history(said("now", "Alex", "@Dot Verpasst", 5), said("now", "Dot", "Bin da", 6)));
-  assert.equal(heard().length, 4);
+  assert.deepEqual(heard(), ["Hallo", "Älteres Relay", "@Dot Lange her", "@Dot Verpasst"]);
+  assert.equal(seat.mention().at, now);
+  await seat.wait({ timeoutMs: 1 });
+  seat.receive(history(said("now", "Alex", "@Dot Auch lange her", now - 500_000)));
+  assert.equal(heard().length, 5);
+  assert.equal(seat.mention(), null, "an old question stays readable, but wakes nobody");
+  seat.receive(
+    history(said("now", "Alex", "@Dot Noch da?", now + 1), said("now", "Dot", "Bin da", now + 2)),
+  );
+  assert.equal(heard().length, 7);
   assert.equal(seat.mention(), null, "a line it already answered stays answered");
   await seat.wait({ timeoutMs: 1 });
 
