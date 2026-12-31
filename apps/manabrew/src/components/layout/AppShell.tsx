@@ -11,7 +11,16 @@ import { useClientAnalytics } from "@/hooks/useClientAnalytics";
 import { cn } from "@/lib/utils";
 import { useGameSessionResume } from "@/hooks/useGameSessionResume";
 import { useForgeAutoResume } from "@/hooks/useForgeAutoResume";
-import { useOfflineReleaseStatus } from "@/hooks/useOfflineReleaseStatus";
+import {
+  useAutomaticOfflineUpdate,
+  useOfflineReleaseStatus,
+} from "@/hooks/useOfflineReleaseStatus";
+import { hasUnsavedDeckChanges } from "@/components/editor/deckBuilder.unsavedChanges";
+import { hasPendingEditorPublication } from "@/lib/authReturn";
+import { getCardGlintInstallState } from "@/lib/cardGlintOffline";
+import { useMatchmakingStore } from "@/stores/useMatchmakingStore";
+import { useMultiplayerDraftStore } from "@/stores/useMultiplayerDraftStore";
+import { useMultiplayerSealedStore } from "@/stores/useMultiplayerSealedStore";
 import { peekActiveGameSession } from "@/lib/activeGameSession";
 import { useLimitedSessionRecovery } from "@/hooks/useLimitedSessionRecovery";
 import { useKeybindings } from "@/hooks/useKeybindings";
@@ -43,6 +52,39 @@ import {
   noteOfflineResumeEvent,
 } from "@/lib/offlineResumeDiagnostics";
 
+const DECK_SYNC_RETRY_MS = 30_000;
+
+/** Nothing which a page change would interrupt: no table, queue, open dialog, launch or typed text. */
+function lobbyIsIdle() {
+  const server = useServerStore.getState();
+  const visible = (element: Element) => element.getClientRects().length > 0;
+  const field = document.activeElement;
+  return (
+    !useGameStore.getState().isGameActive &&
+    !peekActiveGameSession() &&
+    !server.currentRoom &&
+    !server.leavingRoomId &&
+    !server.gameStarted &&
+    useMatchmakingStore.getState().phase === "idle" &&
+    useMultiplayerDraftStore.getState().mode === "idle" &&
+    useMultiplayerSealedStore.getState().mode === "idle" &&
+    !hasUnsavedDeckChanges() &&
+    !hasPendingEditorPublication() &&
+    !["preparing", "downloading", "clearing"].includes(getCardGlintInstallState().phase) &&
+    ![
+      ...document.querySelectorAll(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-busy="true"]',
+      ),
+    ].some(visible) &&
+    ![
+      ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "textarea, input:not([type=checkbox], [type=radio], [type=range], [type=file])",
+      ),
+    ].some((input) => input.value && visible(input)) &&
+    !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)
+  );
+}
+
 // Keep the sync lifecycle independent of the dropdown, which unmounts on close.
 function usePersonalDeckSync(route: string | null) {
   const [busy, setBusy] = useState(false);
@@ -54,11 +96,15 @@ function usePersonalDeckSync(route: string | null) {
     if (!route) return;
     let mounted = true;
     let running = false;
+    let failed = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const available = () =>
       mounted && !useGameStore.getState().isGameActive && !peekActiveGameSession();
     const sync = async () => {
+      clearTimeout(retry);
       if (running || !available()) return;
       running = true;
+      failed = false;
       setBusy(true);
       try {
         if (useDeckStore.getState().currentDeckId) {
@@ -84,19 +130,27 @@ function usePersonalDeckSync(route: string | null) {
             .join(" · "),
         );
       } catch {
-        if (available())
-          setMessage("Sync incomplete. Check your connection and free storage, then retry.");
+        if (!available()) return;
+        failed = true;
+        setMessage("Sync incomplete. Check your connection and free storage, then retry.");
+        retry = setTimeout(foreground, DECK_SYNC_RETRY_MS);
       } finally {
         running = false;
         if (mounted) setBusy(false);
       }
     };
+    const foreground = () => {
+      if (failed && !document.hidden) void sync();
+    };
     refresh.current = () => void sync();
     const reconnect = refresh.current;
     if (route === ROUTES.LOBBY || route === ROUTES.SETTINGS) reconnect();
     window.addEventListener("online", reconnect);
+    document.addEventListener("visibilitychange", foreground);
     return () => {
       mounted = false;
+      clearTimeout(retry);
+      document.removeEventListener("visibilitychange", foreground);
       refresh.current = () => {};
       window.removeEventListener("online", reconnect);
     };
@@ -214,11 +268,17 @@ export function AppShell() {
     !peekActiveGameSession() &&
     window.location.protocol !== "tauri:";
   const deckSync = usePersonalDeckSync(showDeckSync ? pathname : null);
-  const offlineRelease = useOfflineReleaseStatus(location.key);
+  const offlineRelease = useOfflineReleaseStatus(location.key, showDeckSync);
   const offlineUpdateAvailable =
     offlineRelease.installed &&
     offlineRelease.available &&
     offlineRelease.installed !== offlineRelease.available;
+  useAutomaticOfflineUpdate(
+    offlineUpdateAvailable && showDeckSync && (pathname === ROUTES.LOBBY || isPlayHome)
+      ? offlineRelease.available
+      : null,
+    lobbyIsIdle,
+  );
   useStatusBanner();
   useDesktopUpdater();
   useEngineHostCloseGuard();

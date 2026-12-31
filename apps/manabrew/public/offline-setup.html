@@ -89,6 +89,9 @@ import * as deckCodec from "/deck-storage-codec.js";
   let busy = false;
   let checkingStatus = false;
   let reconnectPending = false;
+  let incomplete = false;
+  let retryTimer = null;
+  const retryDelays = [15000, 60000, 300000];
   let currentReady = false;
   const RESUME_ATTEMPT_KEY = "manabrew-ipad-resume-attempt-v1";
   const ARCHIVE_DB = "manabrew-forge-recovery-archives-v1";
@@ -703,6 +706,19 @@ import * as deckCodec from "/deck-storage-codec.js";
     }
   }
 
+  // A short server error raises no "online" event. After the last delay only a return to the app retries.
+  function retryLater() {
+    incomplete = true;
+    clearTimeout(retryTimer);
+    if (retryDelays.length) retryTimer = setTimeout(retryInForeground, retryDelays.shift());
+  }
+
+  function retryInForeground() {
+    if (!incomplete || document.hidden || !automaticSetup || currentReady || rescueMeta || loginNeeded) return;
+    reconnectPending = true;
+    retryAfterReconnect();
+  }
+
   function retryAfterReconnect() {
     if (busy || checkingStatus || !reconnectPending) return;
     reconnectPending = false;
@@ -712,6 +728,8 @@ import * as deckCodec from "/deck-storage-codec.js";
   async function status(forceVerification = false) {
     if (busy || checkingStatus) return;
     checkingStatus = true;
+    incomplete = false;
+    clearTimeout(retryTimer);
     $("prepare").disabled = true;
     $("play").classList.add("disabled");
     try {
@@ -832,6 +850,7 @@ import * as deckCodec from "/deck-storage-codec.js";
       }
     } catch (error) {
       report("Offline-Vorbereitung nicht verfügbar", String(error));
+      retryLater();
       if (navigator.serviceWorker && window.caches && crossOriginIsolated &&
           typeof SharedArrayBuffer !== "undefined") {
         $("prepare").disabled = false;
@@ -962,6 +981,7 @@ import * as deckCodec from "/deck-storage-codec.js";
     } catch (error) {
       report("Offline-Download unvollständig", (currentFile ? currentFile + " (" + currentStage + "): " : "") +
         String(error) + " · Erneut starten, bereits geladene Dateien bleiben erhalten.");
+      retryLater();
       if (keepPlayable) $("play").classList.remove("disabled");
     } finally {
       busy = false;
@@ -1023,6 +1043,7 @@ import * as deckCodec from "/deck-storage-codec.js";
       $("site-login-send").disabled = false;
     }
   });
+  document.addEventListener("visibilitychange", retryInForeground);
   window.addEventListener("online", () => {
     if (automaticSetup && !currentReady && !rescueMeta) {
       reconnectPending = true;

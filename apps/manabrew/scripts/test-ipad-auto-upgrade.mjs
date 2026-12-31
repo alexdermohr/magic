@@ -78,6 +78,7 @@ const server = createServer((request, response) => {
   } else if (pathname === "/probe.bin" && version === failedVersion && assetFailure) {
     failedAssets++;
     if (assetFailure === "404") response.writeHead(404).end();
+    else if (assetFailure === "503") response.writeHead(503).end();
     else response.end("X" + asset.slice(1));
   } else if (pathname === "/probe.bin" && version === newVersion && holdNewAsset) {
     blocked.push(() => response.end(asset));
@@ -319,8 +320,15 @@ try {
     assert.equal(await hasReady(failedVersion), false);
     console.log("FAILED_ASSET_FALLBACK_PLAY_PASS", failure);
   }
-  assetFailure = null;
+  assetFailure = "503";
   await page.goto(origin + "/play", { waitUntil: "domcontentloaded" });
+  await page.waitForURL("**/offline-setup.html?update=1&entry=play");
+  await page.waitForFunction(() =>
+    document.querySelector("#state")?.textContent?.includes("Offline-Download unvollständig"),
+  );
+  assert.equal(await hasReady(directVersion), true);
+  assetFailure = null;
+  // The connection never dropped, so neither an "online" event nor a tap helps here.
   await page.waitForURL("**/play", { timeout: 30000 });
   await page.waitForFunction(async (release) => {
     const cache = await caches.open("manabrew-ipad-offline-" + release);

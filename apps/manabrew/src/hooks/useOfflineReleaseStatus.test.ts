@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readAvailableOfflineRelease, readSelectedOfflineRelease, useOfflineReleaseStatus } from "./useOfflineReleaseStatus";
+import { readAvailableOfflineRelease, readSelectedOfflineRelease, useAutomaticOfflineUpdate, useOfflineReleaseStatus } from "./useOfflineReleaseStatus";
 
 const oldRelease = "1".repeat(20);
 const newRelease = "2".repeat(20);
@@ -89,6 +89,71 @@ describe("offline release status", () => {
     } finally {
       await act(async () => root.unmount());
       element.remove();
+    }
+  });
+  it("asks again in an open lobby after a short server error, without any browser event", async () => {
+    vi.useFakeTimers();
+    const element = document.createElement("div");
+    const root = createRoot(element);
+    function Test({ repeat }: { repeat: boolean }) {
+      return createElement("span", null, useOfflineReleaseStatus("lobby", repeat).available);
+    }
+    const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      fetchMock.mockResolvedValueOnce(new Response(null, {status:503}));
+      await act(async () => root.render(createElement(Test, {repeat:true})));
+      await settle(0);
+      expect(element.textContent).toBe("");
+      await settle(30_000);
+      expect(element.textContent).toBe(newRelease);
+      fetchMock.mockResolvedValueOnce(new Response(null, {status:503}));
+      await settle(10 * 60_000);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(element.textContent).toBe(newRelease);
+      fetchMock.mockClear();
+      await act(async () => root.render(createElement(Test, {repeat:false})));
+      await settle(60 * 60_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+  it("opens the installer only in a quiet lobby, and not again right after an attempt", async () => {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+    const assign = vi.fn();
+    vi.stubGlobal("location", {search:"",assign});
+    const root = createRoot(document.createElement("div"));
+    let idle = false;
+    function Test({ version }: { version: string | null }) {
+      useAutomaticOfflineUpdate(version, () => idle);
+      return null;
+    }
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await act(async () => root.render(createElement(Test, {version:null})));
+      idle = true;
+      await pass(60_000);
+      expect(assign).not.toHaveBeenCalled();
+      idle = false;
+      await act(async () => root.render(createElement(Test, {version:newRelease})));
+      await pass(60_000);
+      expect(assign).not.toHaveBeenCalled();
+      idle = true;
+      await pass(10_000);
+      window.dispatchEvent(new Event("pointerdown"));
+      await pass(14_000);
+      expect(assign).not.toHaveBeenCalled();
+      await pass(1_000);
+      expect(assign.mock.calls).toEqual([["/offline-setup.html?update=1&entry=play"]]);
+      await pass(29 * 60_000);
+      expect(assign).toHaveBeenCalledTimes(1);
+      await pass(2 * 60_000);
+      expect(assign).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
     }
   });
 });
