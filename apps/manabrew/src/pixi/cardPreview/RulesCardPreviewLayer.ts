@@ -2142,6 +2142,7 @@ export class RulesCardPreviewLayer {
             this.faceGeometry = geometry;
             this.preserveArtwork = false;
             this.faceTexture = texture;
+            this.reloadLostFace(texture);
             this.faceSprite.texture = texture;
             this.renderState = "ready";
             this.faceSprite.label = "card-glint-ready";
@@ -2193,6 +2194,7 @@ export class RulesCardPreviewLayer {
       this.faceGeometry = geometry;
       this.preserveArtwork = false;
       this.faceTexture = hidden ? null : texture;
+      if (raster) this.reloadLostFace(texture);
       this.faceSprite.texture = texture;
       this.renderState = "ready";
       this.faceSprite.label = hidden ? "card-back" : "card-glint-ready";
@@ -2242,6 +2244,14 @@ export class RulesCardPreviewLayer {
     } finally {
       if (raster) releaseCardRaster(raster);
     }
+  }
+
+  private reloadLostFace(texture: Texture): void {
+    texture.source.once("error", () => {
+      if (this.faceTexture !== texture) return;
+      this.clearFaceTexture();
+      void this.loadFace();
+    });
   }
 
   private clearFaceTexture(): void {

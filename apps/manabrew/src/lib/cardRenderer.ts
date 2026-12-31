@@ -15,7 +15,9 @@ import {
   CARD_RENDER_TIERS,
   CARD_RENDER_TIER_WIDTH,
   cardRasterStats,
+  BLANK_CARD_FACE,
   countBlankCardImages,
+  isBlankCardImage,
   ownCardRaster,
   releaseCardRaster,
   retainCardRaster,
@@ -211,6 +213,13 @@ function resizeRaster(source: CardRaster, tier: CardRenderTier): Promise<ImageBi
   });
 }
 
+/** WebKit resolves createImageBitmap with an empty bitmap while its GPU process restarts. */
+function visibleRaster(raster: ImageBitmap | undefined): ImageBitmap | undefined {
+  if (!raster || !isBlankCardImage(raster)) return raster;
+  raster.close();
+  return undefined;
+}
+
 async function restoredRaster(
   faceKey: string,
   key: string,
@@ -222,20 +231,22 @@ async function restoredRaster(
     if (!source || getCardLiveHighlights(source)) continue;
     const release = retainCardRaster(source);
     try {
-      const resized = await resizeRaster(source, tier);
+      const resized = visibleRaster(await resizeRaster(source, tier));
+      if (!resized) continue;
       counters.resizes++;
       return resized;
     } finally {
       release();
     }
   }
-  const stored = await readStoredCardFace(key);
+  const stored = visibleRaster(await readStoredCardFace(key));
   if (stored) return stored;
   for (const candidate of larger) {
     const source = await readStoredCardFace(tierKey(faceKey, candidate));
     if (!source) continue;
     try {
-      const resized = await resizeRaster(source, tier);
+      const resized = visibleRaster(await resizeRaster(source, tier));
+      if (!resized) continue;
       counters.resizes++;
       storeCardFace(key, resized);
       return resized;
@@ -547,6 +558,7 @@ function produceCard(
           }
           const raster = result.raster;
           try {
+            if (isBlankCardImage(raster)) throw new Error(BLANK_CARD_FACE);
             attachCardRenderGeometry(raster, face, prepared.faceIndex);
             registerCardOpticalSource(raster, face, prepared.artUrls, rulesText, tier, palette);
             decisions.set(raster, decision);
