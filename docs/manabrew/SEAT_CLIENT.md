@@ -557,7 +557,7 @@ never via argv, environment, public advice or a subscription fallback. The nativ
 policy and pinned transport are rechecked for each call. The native route selects the
 current qualified model (GPT-6 Luna for this pilot, reasoning effort low for decisions and none
 for conversation; an older helper without contract 3 keeps effort none, one without contract 4
-has no advice on timing);
+has no advice on timing, one without contract 5 no advice on planning a turn and no public reason);
 no fallback or silent model change is permitted. OpenAI's model documentation says
 Free API tier does not support Luna. The linked account can use it: one real isolated
 request succeeded on 30 December 2026, the next was refused by the cap of one.
@@ -601,6 +601,10 @@ than 400 IDs stays open because of the provider's schema limits. The seat still 
 itself. If it refuses one, for example a wrong total, the next attempt carries `rejected` with that
 answer and the reason; the adapter never repairs an answer. `recent` carries up to eight of this
 seat's own answers of the current turn.
+
+With contract 5 the same answer carries `reason` for `chooseAction`, `chooseAttackers` and `chooseBlockers`:
+one short sentence which everybody at the table may read. There is no second request. The reason goes to
+`recent` and to the decision record of the [table conversation](#public-table-conversation), never to Forge.
 
 An action or payment which led back to exactly the same hand, table and prompt twice within a turn
 is not offered a third time, for example a payment without any mana source left. Passing and
@@ -696,13 +700,27 @@ sends the line on as `@Ada text`, the only form the helper takes. Her conversati
 messages, turn, step, names, life totals, hand sizes, each battlefield, the latest public events and
 the rules of the cards involved. The seat reads it after the pause and right before the request, so
 she talks about the table as it is then. No seat owns this view: her own hand and her own face-down
-cards are not in it either. If it exceeds 11 kB, it loses in this order: rules
-of lands and of cards in graveyards, single lands (counted as `other lands`), rules of other permanents, all but
+cards are not in it either. `you` marks her own board, `asks` the player who wrote the question, and `command`
+lists commanders in the command zone with their tax.
+
+`decisions` holds up to eight of her own confirmed decisions, so that she explains an earlier play from what
+was true then. Each has turn, step, what she did, the mana she could make, up to four other public options with
+their cost at that moment, the next public events, and her reason. Decisions of the turn or about the cards in the
+question come first. The seat writes the record when it answers, in memory only and per game:
+
+- An answer which the table did not confirm is not in it. A spell counts only once the public log names it.
+- Options in her hand, choices about hidden cards and face-down cards are not in it.
+- A reason which names a card that is not public, or speaks of hand, library, held mana or tricks, is dropped.
+  Without a reason she says that she did not note one down.
+
+If the view exceeds 11 kB, it loses in this order: rules
+of lands and of cards in graveyards, single lands (counted as `other lands`), all but three
+decisions, rules of other permanents, all but
 the newest 8 events and 2 messages, rules of cards named in the events, and single permanents, the least important
 first (`other creatures`, `other permanents`). The numbers stay right, and what the question names goes last.
 The native Responses player enables real replies only when the installed helper advertises a
-conversation contract and an explicit standing non-paying admission. A helper with contract 1 gets
-messages, turn, step, names and life totals only. Older helpers keep playing normally without model conversation.
+conversation contract and an explicit standing non-paying admission. A helper without contract 3 gets neither
+decisions nor marks. One with contract 1 gets messages, turn, step, names and life totals only. Older helpers keep playing normally without model conversation.
 Chat stays off if the run or game limit is below ten.
 The native helper builds a fixed short German structured response request with no tools or
 stored conversation; neither private zones nor card, game or seat IDs go to the model. The

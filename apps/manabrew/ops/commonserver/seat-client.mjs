@@ -1018,6 +1018,191 @@ const oneLine = (text) => text.replace(/\p{Cc}+/gu, " ");
 // The log calls "Mabel, Heir to Cragflame" just "Mabel".
 export const shortName = (name) => name.split(/,| \/\/ /)[0].toLowerCase();
 
+const MAX_DECISIONS = 80;
+const TALK_DECISIONS_LIMIT = 8;
+const TALK_KEPT_DECISIONS = 3;
+const REASON_LIMIT = 200;
+// A reason with one of these words speaks of what only this seat knows or plans.
+const PRIVATE_WORDS =
+  /(?<!\p{L})(?:hands?|librar(?:y|ies)|decks?|hold(?:ing)?|bluff(?:ing)?|tricks?|counterspells?|secret(?:ly)?|(?:keep|leave|save)[^.]*mana|open mana|mana (?:up|open))(?!\p{L})/iu;
+
+/** The stated reason if everybody may read it, otherwise none. */
+function publicReason(reason, view, names, played) {
+  const text = typeof reason === "string" ? oneLine(reason).trim() : "";
+  if (!text || [...text].length > REASON_LIMIT || PRIVATE_WORDS.test(text)) return {};
+  const open = [...names.values(), played].filter(Boolean);
+  const said = text.toLowerCase();
+  // "Revelation" alone also names Shamanic Revelation.
+  const wordsOf = (value) => value.match(/\p{Lu}[\p{L}'’-]{3,}/gu) ?? [];
+  const openWords = new Set(open.flatMap(wordsOf));
+  const spoken = new Set(wordsOf(text).filter((word) => !openWords.has(word)));
+  const leaks = view.zones.some(({ cards }) =>
+    cards.some(({ identity }) => {
+      const name = identity?.name;
+      if (!name || open.includes(name)) return false;
+      return said.includes(shortName(name)) || wordsOf(name).some((word) => spoken.has(word));
+    }),
+  );
+  return leaks ? {} : { reason: text };
+}
+
+/**
+ * What a decision of this seat shows everybody: the choice, what else was open in public zones, and
+ * the reason given with the same answer. Choices about hidden cards have no record.
+ */
+function publicDecision({ view, slot, prompt: { promptId, input } }, { answer, reason }) {
+  const concealedIds = faceDownIds(view, null);
+  const names = new Map();
+  const command = new Set();
+  for (const { zone, cards } of view.zones)
+    for (const card of cards)
+      if (
+        PUBLIC_ZONES.has(zone) &&
+        card.visibility === "visible" &&
+        !isConcealed(card, concealedIds, null)
+      ) {
+        names.set(card.id, card.identity.name);
+        if (zone === "command") command.add(card.id);
+      }
+  const nameOf = (cardId) => names.get(cardId) ?? "a face-down card";
+  const list = (ids, between = ", ") => {
+    const counts = new Map();
+    for (const name of [...new Set(ids)].map(nameOf)) counts.set(name, (counts.get(name) ?? 0) + 1);
+    return [...counts]
+      .map(([name, count]) => (count > 1 ? `${count} ${name}` : name))
+      .join(between);
+  };
+  const record = (did, instead, about, played) => ({
+    promptId,
+    log: gameLog(view).entries.at(-1)?.id ?? 0,
+    about: about.map(shortName),
+    ...(played ? { played } : {}),
+    shown: {
+      turn: view.turn,
+      step: view.step,
+      ...(view.activePlayerId === slot ? { ownTurn: true } : {}),
+      did,
+      ...(input.type === "chooseAction" ? { mana: openMana(input.actions).total } : {}),
+      ...(instead.length ? { instead } : {}),
+      ...publicReason(reason, view, names, played),
+    },
+  });
+  if (input.type === "chooseAction") {
+    const real = input.actions.filter(
+      ({ type, isManaAbility }) => type !== "undoMana" && !isManaAbility,
+    );
+    const chosen = input.actions.find((action) => action.id === answer.actionId);
+    if (chosen && (!real.includes(chosen) || chosen.mode?.type === "foretellExile")) return null;
+    const card =
+      chosen &&
+      view.zones.flatMap(({ cards }) => cards).find((entry) => entry.id === chosen.cardId);
+    const played = card?.identity?.name;
+    if (chosen && (!played || card.isFaceDown)) return null;
+    const label = ({ label: text, description, cost, cardId }, name = nameOf(cardId)) =>
+      oneLine(text ? `${text}${cost ? ` for ${cost}` : ""}` : `${name}: ${description}`)
+        .replaceAll("CARDNAME", name)
+        .slice(0, 160);
+    const others = real
+      .filter((action) => action !== chosen && names.has(action.cardId))
+      .sort((a, b) => command.has(b.cardId) - command.has(a.cardId));
+    if (!chosen && !others.length) return null;
+    return record(
+      chosen ? label(chosen, played) : "passed",
+      [...new Set(others.map((action) => label(action)))].slice(0, 4),
+      [...(played ? [played] : []), ...others.map(({ cardId }) => nameOf(cardId))],
+      played,
+    );
+  }
+  const { assignments = [] } = answer;
+  if (input.type === "chooseAttackers") {
+    const able = input.attackers.filter(({ validTargetIds }) => validTargetIds.length);
+    if (!able.length) return null;
+    const targets = [...new Set(assignments.map(({ targetId }) => targetId))];
+    const did = targets.map((target) => {
+      const with_ = assignments.filter(({ targetId }) => targetId === target);
+      const name = view.players.find((player) => player.id === target)?.name ?? nameOf(target);
+      return `attacked ${name} with ${list(with_.map(({ attackerId }) => attackerId))}`;
+    });
+    const stayed = able
+      .map(({ attackerId }) => attackerId)
+      .filter((attacker) => !assignments.some(({ attackerId }) => attackerId === attacker));
+    return record(
+      did.join("; ") || "did not attack",
+      stayed.length ? [`attack also with ${list(stayed)}`] : [],
+      able.map(({ attackerId }) => nameOf(attackerId)),
+    );
+  }
+  if (input.type === "chooseBlockers") {
+    const able = input.attackers.filter(({ validBlockerIds }) => validBlockerIds.length);
+    if (!able.length) return null;
+    const did = able.map(({ attackerId }) => {
+      const blockers = assignments.filter((pair) => pair.attackerId === attackerId);
+      return blockers.length
+        ? `blocked ${nameOf(attackerId)} with ${list(blockers.map(({ blockerId }) => blockerId))}`
+        : `did not block ${nameOf(attackerId)}`;
+    });
+    const stayed = able
+      .flatMap(({ validBlockerIds }) => validBlockerIds)
+      .filter((blocker) => !assignments.some(({ blockerId }) => blockerId === blocker));
+    return record(
+      did.join("; "),
+      stayed.length ? [`block with ${list(stayed, " or ")}`] : [],
+      able
+        .flatMap(({ attackerId, validBlockerIds }) => [attackerId, ...validBlockerIds])
+        .map(nameOf),
+    );
+  }
+  return null;
+}
+
+/** Adds what the public log says after the decision. A card counts as played only once it says so. */
+function settleDecision(decision, view, until = Infinity) {
+  const lines = gameLog(view, decision.log)
+    .entries.filter(({ id }) => id <= until)
+    .map(({ text }) => withoutCardNumbers(oneLine(text)));
+  if (decision.played && !lines.some((text) => text.includes(decision.played.split(" // ")[0])))
+    return false;
+  const result = lines.slice(0, 4).map((text) => text.slice(0, 120));
+  if (result.length) decision.shown.result = result;
+  return true;
+}
+
+function noteDecision(game, decision) {
+  if (!decision) return;
+  const decisions = (game.decisions ??= []);
+  const last = decisions.at(-1);
+  const now = gameLog(game.view).entries.at(-1)?.id ?? 0;
+  if (last && !last.settled) {
+    last.settled = true;
+    if (last.sent.outcome !== "accepted" || !settleDecision(last, game.view, now)) decisions.pop();
+  }
+  const { shown } = decisions.at(-1) ?? {};
+  const { turn, did, instead } = decision.shown;
+  const again = did === "passed" && shown?.did === did && shown.turn === turn;
+  if (again && JSON.stringify(shown.instead) === JSON.stringify(instead)) return;
+  decisions.push(decision);
+  if (decisions.length > MAX_DECISIONS) decisions.shift();
+}
+
+/** Her confirmed decisions, those the question is about first, then the newest. */
+function talkDecisions({ decisions = [], view }, line) {
+  const asked = (line?.text ?? "").toLowerCase();
+  const turns = [...asked.matchAll(/(?:zug|runde|turn)\s*(\d+)|(\d+)\.\s*(?:zug|runde)/g)].map(
+    ([, after, before]) => Number(after ?? before),
+  );
+  const weight = ({ about, shown }) =>
+    2 * turns.includes(shown.turn) + about.some((name) => asked.includes(name));
+  return decisions
+    .filter(
+      (decision) =>
+        decision.sent.outcome === "accepted" &&
+        (decision.settled || settleDecision(decision, view)),
+    )
+    .reverse()
+    .sort((a, b) => weight(b) - weight(a))
+    .slice(0, TALK_DECISIONS_LIMIT);
+}
+
 /**
  * What everybody at the table can see: the latest events, each battlefield, and the rules of the
  * cards involved. No seat owns this view, so its hand and its own face-down cards are not in it.
@@ -1026,7 +1211,7 @@ export const shortName = (name) => name.split(/,| \/\/ /)[0].toLowerCase();
  * which the events name, and single permanents, the least important first. What the question names
  * goes last. Each group keeps its number and says if it is tapped or attacking.
  */
-function publicTable(view, info) {
+function publicTable(view, info, slot, recorded = []) {
   const sheet = new CardSheet(new Map());
   const zones = view.zones.filter(({ zone }) => TALK_ZONES.has(zone));
   const board = compactView({ ...view, zones }, null, true, faceDownIds(view, null), sheet);
@@ -1051,7 +1236,17 @@ function publicTable(view, info) {
       permanents.set(key, { ...shown, ...(count > 1 ? { count } : {}) });
     }
     const hand = view.zones.find(({ zone, ownerId }) => zone === "hand" && ownerId === id);
-    return { ...player, hand: hand?.count ?? 0, battlefield: [...permanents.values()] };
+    const command = (board.players[index].command ?? []).map(({ name, commanderTax: tax }) => ({
+      name,
+      ...(tax ? { tax } : {}),
+    }));
+    return {
+      ...player,
+      ...(id === slot ? { you: true } : player.name === info.line?.from ? { asks: true } : {}),
+      hand: hand?.count ?? 0,
+      ...(command.length ? { command } : {}),
+      battlefield: [...permanents.values()],
+    };
   });
   const asked = (info.line?.text ?? "").toLowerCase();
   const events = log.map(({ text }) => text.toLowerCase()).join("\n");
@@ -1078,13 +1273,26 @@ function publicTable(view, info) {
     }))
     .sort((a, b) => rank(b) - rank(a))
     .slice(0, TALK_CARDS_LIMIT);
-  const table = { ...info, players, cards, log, messages: [...info.messages] };
+  const decisions = [...recorded];
+  const table = {
+    ...info,
+    players,
+    cards,
+    log,
+    messages: [...info.messages],
+    get decisions() {
+      return [...decisions].sort((a, b) => a.promptId - b.promptId).map(({ shown }) => shown);
+    },
+  };
   const full = () => Buffer.byteLength(JSON.stringify(table)) > MAX_TALK_BYTES;
   const dropRules = (upTo) => {
     while (cards.length && rank(cards.at(-1)) <= upTo && full()) cards.pop();
   };
   const dropOldest = (entries, least) => {
     while (entries.length > least && full()) entries.shift();
+  };
+  const dropDecisions = (least) => {
+    while (decisions.length > least && full()) decisions.pop();
   };
   const isLand = (card) => is("Land", card) && !card.pt;
   const weight = (card) => [
@@ -1125,12 +1333,14 @@ function publicTable(view, info) {
   };
   dropRules(1);
   countTogether((card) => isLand(card) && rank(card) < 4);
+  dropDecisions(TALK_KEPT_DECISIONS);
   dropRules(2);
   dropOldest(log, TALK_KEPT_LOG);
   dropOldest(table.messages, TALK_KEPT_MESSAGES);
   dropRules(3);
   countTogether((card) => !card.name.startsWith("other "));
   dropRules(4);
+  dropDecisions(0);
   dropOldest(table.messages, 0);
   dropOldest(log, 0);
   return table;
@@ -1557,7 +1767,14 @@ export function startPlayer(
         if (!current() || abort.signal.aborted) return;
         if (result?.prompt !== choice.id || !isObject(result.answer))
           throw new SeatError("invalidAnswer", "Mismatched model reply");
+        let decision = null;
+        try {
+          decision = publicDecision(game, result);
+        } catch {
+          /* the record never stops a decision */
+        }
         const sent = seat.submit(game, result.answer, { controller: player });
+        noteDecision(game, decision && { ...decision, sent });
         if (!sent.shared) {
           const check = () => sent.outcome || !live(game) || seat.ws !== ws;
           const ok = await seat.until(check, COMMAND_TIMEOUT_MS);
@@ -1611,14 +1828,20 @@ export function startPlayer(
         // No hand, prompt, callbacks, or credentials cross this boundary. Read only now,
         // so that she speaks about the table as it is after the pause.
         const { turn, step, players } = game.view;
-        const publicInfo = publicTable(game.view, {
-          name: seat.name,
-          line: asked?.line ?? null,
-          turn,
-          step,
-          players: players.map(({ name, life }) => ({ name, life })),
-          messages: game.chat?.slice(-6) ?? [],
-        });
+        const line = asked?.line ?? null;
+        const publicInfo = publicTable(
+          game.view,
+          {
+            name: seat.name,
+            line,
+            turn,
+            step,
+            players: players.map(({ name, life }) => ({ name, life })),
+            messages: game.chat?.slice(-6) ?? [],
+          },
+          game.slot,
+          talkDecisions(game, line),
+        );
         const text = await converse(structuredClone(publicInfo), abort.signal, scope(game));
         if (text && !abort.signal.aborted && live(game) && ws === seat.ws) {
           seat.talk({ ...scope(game), text });

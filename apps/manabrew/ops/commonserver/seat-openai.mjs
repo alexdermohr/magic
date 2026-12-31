@@ -43,15 +43,30 @@ const TIMING = [
   "A removed commander, marked commander true, comes back for 2 more mana. Prefer the most dangerous permanent which would not come back, unless the commander itself is what beats you.",
 ].join(" ");
 
+const PLANNING = [
+  "cost of an action is what it costs now, after every reduction and increase. openMana is what your untapped sources can still give, in total and by color. pendingEffects of a permanent will happen by themselves.",
+  "A creature which will leave at the end of this turn anyway only has to be survived: while you can easily afford its damage, do not lose a useful creature to it.",
+  "On your own turn plan the whole turn before the first spell: what you can pay in total, and in which order. A permanent which strengthens your other creatures or gives you something every turn, such as your commander, usually comes before a one-time effect, and before combat when it works at combat.",
+  "An effect which counts creatures or counters is better after what raises that number, unless you need its cards or its protection first.",
+  "A cost which taps your creatures takes them out of combat. Pay it after the attack, at the end of an opponent's turn, or with creatures which could not attack anyway, unless its effect is worth more than their attack.",
+  "Before you pay for a search, check what permanents in play do to searching. A search which costs you nothing more is worth doing, unless it harms you.",
+].join(" ");
+
+const REASON = "reason is one short sentence of at most 20 words which everybody at the table may read: why this choice, from public facts only. Never name or hint at cards in your hand or library, a trick, or a plan.";
+
 // The native helper accepts only the instructions, fields and effort of a contract it knows.
 const REASONED = INSTRUCTIONS.replace("think of the attack that comes back at you.", COUNTERATTACK);
 const CONTRACTS = {
   2: { instructions: INSTRUCTIONS, effort: "none" },
   3: { instructions: REASONED, effort: "low" },
   4: { instructions: REASONED.replace("Do not invent IDs", `${TIMING} Do not invent IDs`), effort: "low" },
+  5: { instructions: REASONED.replace("Do not invent IDs", `${TIMING} ${PLANNING} Do not invent IDs`)
+      .replace("Do not include commentary.", `${REASON} Do not include other commentary.`), effort: "low", reasons: true },
 };
+const EXPLAINED = new Set(["chooseAction", "chooseAttackers", "chooseBlockers"]);
+const reasons = (contract, prompt) => Boolean(CONTRACTS[contract].reasons) && EXPLAINED.has(prompt.input.type);
 // An older helper keeps the conversation without the table.
-const CHAT_CONTRACTS = [2, 1];
+const CHAT_CONTRACTS = [3, 2, 1];
 const CHAT_MAX_ATTEMPTS = 24;
 const CHAT_MAX_OUTPUT_TOKENS = 192;
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -260,7 +275,7 @@ function withoutFutile({ id: current, input }, futile) {
 // lets this seat know. Accept that narrow boundary, never a raw Forge snapshot,
 // journal or room conversation, and fail closed on a board carrying hand or
 // library contents.
-function requestBody(context, model, reasoningEffort, { recent = [], rejected, futile, instructions } = {}) {
+function requestBody(context, model, reasoningEffort, { recent = [], rejected, futile, instructions, explained } = {}) {
   const { game, seat, revision, cards, view, hand, known, prompt, log } = context ?? {};
   if (
     typeof game !== "string" ||
@@ -313,9 +328,10 @@ function requestBody(context, model, reasoningEffort, { recent = [], rejected, f
             type: "object",
             properties: {
               prompt: { type: "string", enum: [prompt.id] },
+              ...(explained ? { reason: { type: "string" } } : {}),
               answer: { anyOf: answers },
             },
-            required: ["prompt", "answer"],
+            required: ["prompt", ...(explained ? ["reason"] : []), "answer"],
             additionalProperties: false,
           },
         },
@@ -337,7 +353,7 @@ function usageOf(reply) {
   return { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
 }
 
-function answerOf(reply, context) {
+function answerOf(reply, context, explained) {
   if (
     reply?.status !== "completed" ||
     !Array.isArray(reply.output) ||
@@ -368,8 +384,9 @@ function answerOf(reply, context) {
   } catch {
     throw invalid();
   }
-  if (!object(decoded) || Object.keys(decoded).length !== 2 || decoded.prompt !== context.prompt.id)
+  if (!object(decoded) || Object.keys(decoded).length !== (explained ? 3 : 2) || decoded.prompt !== context.prompt.id)
     throw invalid();
+  if (explained && typeof decoded.reason !== "string") throw invalid();
   let { answer } = decoded;
   // The schema asks for every color; the seat answer names only the chosen ones.
   if (answer?.type === "colorDecision" && object(answer.chosenColors))
@@ -385,11 +402,11 @@ function answerOf(reply, context) {
       reason: (error instanceof SeatError ? error.message : "the answer does not fit prompt.answer").slice(0, 300),
     } });
   }
-  return { prompt: decoded.prompt, answer };
+  return { prompt: decoded.prompt, answer, ...(explained ? { reason: decoded.reason } : {}) };
 }
 
 // The seat's own decision as the model may see it again within the same turn.
-function remembered({ prompt }, answer) {
+function remembered({ prompt }, { answer, reason }) {
   const chosen = prompt.input.actions?.find((action) => action.id === answer.actionId);
   const action = chosen &&
     [chosen.type, chosen.label ?? chosen.description, prompt.names?.[chosen.cardId]].filter(Boolean).join(": ");
@@ -397,6 +414,7 @@ function remembered({ prompt }, answer) {
     prompt: prompt.input.type,
     answer: JSON.stringify(answer).length > 400 ? { type: answer.type } : answer,
     ...(action ? { action: action.slice(0, 200) } : {}),
+    ...(reason ? { reason: reason.slice(0, 200) } : {}),
   };
 }
 
@@ -517,6 +535,7 @@ export function createResponsesDecider({
       request = requestBody(context, model, reasoningEffort, {
         recent: turn.recent,
         instructions: CONTRACTS[contract].instructions,
+        explained: object(context?.prompt?.input) && reasons(contract, context.prompt),
         rejected: prompted.get(context?.prompt?.id)?.rejected,
         futile: turn.tried.get(state),
       });
@@ -579,7 +598,7 @@ export function createResponsesDecider({
       usage.outputTokens += used.outputTokens;
       requestSignal.throwIfAborted();
       if (Date.now() >= admission.expiresAt) throw unavailable();
-      result = answerOf(reply, context);
+      result = answerOf(reply, context, reasons(contract, prompt));
     } catch (error) {
       // Unknown failures stop this run. Usage is unknown unless the helper
       // itself refused the request before it contacted the provider.
@@ -632,7 +651,7 @@ export function createResponsesDecider({
     }
     if (failure) throw failure;
     lastError = undefined;
-    turn.recent = [...turn.recent, remembered(context, result.answer)].slice(-MAX_RECENT);
+    turn.recent = [...turn.recent, remembered(context, result)].slice(-MAX_RECENT);
     const given = moveOf(result.answer);
     const tried = turn.tried.get(state) ?? new Map();
     turn.tried.set(state, tried.set(given, (tried.get(given) ?? new Set()).add(prompt.id)));
@@ -655,7 +674,7 @@ export function createResponsesDecider({
       let reply = await chatRequest(info, scope, signal);
       // Refused before it was sent, so another player's line or name may be the reason, such as "Token: 3 Goblins".
       if (reply?.error === "request_refused" && (info.messages.length || info.log))
-        reply = await chatRequest({ ...info, messages: [], log: undefined }, scope, signal);
+        reply = await chatRequest({ ...info, messages: [], log: undefined, decisions: undefined }, scope, signal);
       if (reply?.error === "credit_balance_exhausted") stopped = "grantExhausted";
       if (reply?.error === "chat_limit" || Object.hasOwn(REFUSALS, reply?.error)) {
         denied = true; nativeDenied++; chatUsage.nativeDenied++; return null;
@@ -736,7 +755,7 @@ export function invokeNativeSeat(command, body, signal, executable = join(homedi
  * the independent real tabletop/Routing acceptance is still required. */
 export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, maxRequests, maxRequestsPerGame, retryDelaysMs } = {}) {
   const doctor = await invoke("seat-doctor", undefined, AbortSignal.timeout(3000));
-  const contract = [4, 3, 2].find((known) => doctor?.seat_contracts?.includes(known) ?? doctor?.seat_contract === known);
+  const contract = [5, 4, 3, 2].find((known) => doctor?.seat_contracts?.includes(known) ?? doctor?.seat_contract === known);
   if (
     doctor?.client_verified !== true ||
     !contract ||
@@ -771,11 +790,12 @@ export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, 
     retryDelaysMs,
     admittedUntil: admitted.expires_at_unix * 1000,
     ...(chatContract && runLimit >= 10 && gameLimit >= 10 ? {
-      chatRequest({ cards, log, ...info }, scope, signal) {
+      chatRequest({ cards, log, decisions, ...info }, scope, signal) {
         // Only this explicit native capability is used for table conversation.
         // Game identity is a local budget key, not part of the model context.
         const table = chatContract > 1 && log
-          ? { ...info, cards, log }
+          ? { ...info, cards, log, ...(chatContract > 2 ? { decisions } : { players: info.players.map(
+              ({ name, life, hand, battlefield }) => ({ name, life, hand, battlefield })) }) }
           : { ...info, players: info.players.map(({ name, life }) => ({ name, life })) };
         return invoke("seat-chat", { admission_id: admitted.id, game: scope.game, public: table }, signal);
       },
