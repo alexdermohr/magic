@@ -2575,35 +2575,39 @@ test("API seat: reject invalid output, resync, consume only a fresh native openi
   assert.equal(wire.length, 2);
 });
 
-test("API seat: late completion after reconnect cannot race a fresh decision", async () => {
-  let count = 0;
-  const gate = Promise.withResolvers();
-  const { seat, wire, prompt, accept } = api({
-    decide: async (context) => {
-      if (++count === 1) await gate.promise;
-      return choose(context);
-    },
+for (const [mode, enabled] of [["loopback", undefined], ["ranked", true], ["casual", false]]) {
+  test(`API seat (${mode}): late completion after reconnect cannot race a fresh decision`, async () => {
+    let count = 0;
+    const gate = Promise.withResolvers();
+    const { seat, wire, prompt, accept } = api({
+      shared: enabled !== undefined,
+      decide: async (context) => {
+        if (++count === 1) await gate.promise;
+        return choose(context);
+      },
+    });
+    if (enabled !== undefined) seat.room.ranked.enabled = enabled;
+    prompt(7, play);
+    seat.setPhase("reconnecting");
+    seat.ws = { ...seat.ws };
+    seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Ada", "Dot", "Alex"] });
+    seat.setPhase("online");
+    prompt(7, play);
+    assert.equal(count, 1);
+    gate.resolve();
+    await tick();
+    assert.equal(count, 2);
+    assert.equal(wire.length, 1);
+    accept(4);
+    await tick();
+    prompt(7, play); // native notDelivered after a provisional state confirmation
+    await tick();
+    assert.equal(wire.length, 2);
+    accept(6);
+    await tick();
+    assert.equal(seat.timings().summary["simulation+quiet"].n, 1);
   });
-  prompt(7, play);
-  seat.setPhase("reconnecting");
-  seat.game.prompt = null;
-  seat.ws = { ...seat.ws };
-  seat.setPhase("online");
-  prompt(7, play);
-  assert.equal(count, 1);
-  gate.resolve();
-  await tick();
-  assert.equal(count, 2);
-  assert.equal(wire.length, 1);
-  accept(4);
-  await tick();
-  prompt(7, play); // native notDelivered after a provisional state confirmation
-  await tick();
-  assert.equal(wire.length, 2);
-  accept(6);
-  await tick();
-  assert.equal(seat.timings().summary["simulation+quiet"].n, 1);
-});
+}
 
 test("API seat: model timeout causes visible readback, not a late answer", async () => {
   let calls = 0;
@@ -3416,31 +3420,104 @@ test("table speech preserves queued lines while local voices load", async (t) =>
   assert.equal(spoken.length, 2);
 });
 
-test("API seat at the shared table: explicit, and unranked games only", async () => {
+test("API seat at the shared table: still needs explicit admission", async () => {
   const { seat: other } = table("auto");
   other.name = "Ada";
   assert.throws(() => startPlayer(other, { decide: choose, shared: true }), { code: "grantUnavailable" });
   Object.assign(other, { relay: undefined, base: new URL("https://example.test") });
   assert.throws(() => startPlayer(other, { decide: choose }), { code: "grantUnavailable" });
+});
 
-  let asked = 0;
-  const decide = (request) => { asked++; return choose(request); };
-  const { seat, wire, prompt } = api({ decide, shared: true });
-  prompt(1, play);
-  await tick();
-  assert.equal(asked, 0);
-  assert.deepEqual(wire, []);
-  assert.equal(seat.status().playerReleased, "rankedGame");
-  seat.room = { ...seat.room, status: "Lobby" };
-  await assert.rejects(seat.setReady(true), { code: "rankedTable" });
-  assert.deepEqual(wire, []);
+for (const [mode, enabled] of [["ranked", true], ["casual", false], ["ranking unavailable", undefined]]) {
+  test(`shared Ada: ${mode} readiness, start and rematch respect the table setting`, async () => {
+    const { seat } = api({ shared: true });
+    Object.assign(seat.room, { status: "Lobby", ranked: enabled === undefined ? undefined : { enabled } });
+    seat.me().selected_deck_name = "Hakbal";
+    const sent = [];
+    seat.ws.send = (text) => {
+      const msg = JSON.parse(text);
+      sent.push(msg.type);
+      if (msg.type === "SetReady") seat.me().ready = msg.ready;
+      if (msg.type === "StartGame") seat.receive({
+        type: "GameStarted", game_id: "new", room_id: "room", player_order: ["Ada", "Dot", "Alex"],
+      });
+      if (msg.type === "SetRematchIntent") {
+        assert.equal(msg.game_id, "new");
+        seat.room.rematch = { players: [{ username: "Ada", intent: msg.intent }] };
+      }
+    };
+    await seat.setReady(true);
+    await seat.start();
+    seat.room.status = "Finished";
+    seat.game.over = true;
+    await seat.rematch("new");
+    assert.deepEqual(sent, ["SetReady", "StartGame", "SetRematchIntent"]);
+    assert.equal(seat.room.ranked?.enabled, enabled);
+  });
 
-  const casual = api({ decide, shared: true });
-  casual.seat.room.ranked = { enabled: false };
-  casual.prompt(1, play);
-  await tick();
-  assert.equal(asked, 1);
-  assert.equal(casual.wire[0].state.action.output.actionId, "cast");
+  test(`shared Ada: ${mode} decision and conversation are scoped to this Forge seat`, async () => {
+    const heard = [];
+    const { seat, wire, prompt, engine } = api({
+      shared: true, converse: async ({ line }) => { heard.push(line.text); return "Hallo!"; },
+    });
+    seat.room.ranked = enabled === undefined ? undefined : { enabled };
+    seat.receive({ type: "GameStarted", game_id: "ada", room_id: "room", player_order: ["Ada", "Dot", "Alex"] });
+    const view = (turn) => engine({ kind: "state", forPlayer: "player-0", state: { gameView: {
+      ...VIEW, gameId: "ada", turn, players: ["Ada", "Dot", "Alex"].map((name, i) =>
+        ({ id: "player-" + i, name, status: "playing" })),
+    } } });
+    view(2);
+    seat.room.chat_session = "here";
+    seat.receive(said("here", "Alex", "@Ada Hallo?", Date.now()));
+    await tick();
+    assert.deepEqual(heard, ["@Ada Hallo?"]);
+    assert.deepEqual(wire, [{ type: "SendChat", scope: "Room", text: "Hallo!" }]);
+    prompt(1, play, "player-2");
+    prompt(2, play);
+    prompt(2, play);
+    await tick();
+    assert.deepEqual(answered(wire), [2]);
+    assert.equal(wire.find((entry) => entry.state).state.action.output.actionId, "cast");
+    view(3);
+    await tick();
+    seat.room.hosted = false;
+    prompt(3, play);
+    await tick();
+    assert.deepEqual(answered(wire), [2]);
+  });
+}
+
+test("shared Ada: a ranked seat retains public player effects and ignores hidden identities and order", async () => {
+  const attack = {
+    type: "chooseAttackers",
+    attackers: [{ attackerId: "mabel", validTargetIds: ["player-2"], mustAttack: false }],
+    attackTargets: [{ id: "player-2", kind: "player", label: "Alex" }],
+  };
+  const players = VIEW.players.map((p) => p.id === "player-2"
+    ? { ...p, playerKeywords: ["Protection from everything"], damagePrevention: 3 } : p);
+  const observe = async (names) => {
+    const hidden = names.map((name, i) => ({ id: "secret-" + i, visibility: "hidden", identity: { name } }));
+    const zones = [inZone("battlefield", "player-0", MABEL),
+      inZone("hand", "player-2", hidden[0]), inZone("library", "player-2", ...hidden.slice(1))];
+    let input;
+    const game = await pilot([(body) => {
+      input = body.input;
+      return responsesReply(body, { type: "declareAttackers", assignments: [] });
+    }], { shared: true });
+    game.seat.room.ranked.enabled = true;
+    game.seat.game.epoch = "eeeeeeee"; // The same connection epoch in both worlds.
+    game.engine({ kind: "state", forPlayer: "player-0", state: { gameView: { ...VIEW, players, zones } } });
+    game.prompt(19, attack);
+    await tick();
+    assert.ok(input);
+    return input;
+  };
+  const a = await observe(["Secret A", "Secret B", "Secret C"]);
+  assert.equal(await observe(["Secret D", "Secret C", "Secret B"]), a);
+  assert.doesNotMatch(a, /Secret|secret-/);
+  const target = JSON.parse(a).view.players.find(({ id }) => id === "player-2");
+  assert.deepEqual(target.keywords, ["Protection from everything"]);
+  assert.equal(target.damagePrevention, 3);
 });
 
 test("the CLI admits Ada at the shared table only for the Responses player", async (t) => {

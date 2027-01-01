@@ -29,7 +29,7 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   serve --name NAME [--player simulation|responses] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
         [--relay ws://127.0.0.1:PORT --decks FILE]   hold the seat connection
         [--model-requests N --model-requests-per-game N]  explicit admitted Responses run bounds
-        [--shared-table]                             Ada at the site's own table, unranked games only
+        [--shared-table]                             Ada at the site's own table, ranked or casual
   login FILE            read the access password (with --relay: the relay key) from FILE
   status | rooms | decks | view | stop | timings
   talk GAME SEAT [TEXT]                             read or send public room chat
@@ -1701,7 +1701,6 @@ export function startPlayer(
       }
     }
     if (!live(game) || !game.prompt || !game.view || game.attempted === game.opening) return;
-    if (shared && !seat.unrankedHostedGame(game)) return release(game, "rankedGame");
     if (beginGame) {
       try {
         beginGame(scope(game));
@@ -1808,8 +1807,7 @@ export function startPlayer(
     !active &&
     !speaking &&
     !player.released &&
-    !blocked() &&
-    (!shared || seat.unrankedHostedGame(game));
+    !blocked();
   function answerQuestion(game) {
     if (question && quiet(game)) speak(game, question);
   }
@@ -1865,7 +1863,6 @@ export function startPlayer(
   }
   const player = {
     modelMode,
-    shared,
     released: null,
     ...(providerUsage ? { usage: providerUsage } : {}),
     update,
@@ -3080,11 +3077,6 @@ export class Seat {
       throw new SeatError(
         "playerStopped",
         `The API player stopped: ${stopped}. Leave the table, or serve this seat again`,
-      );
-    if (this.player?.shared && this.room?.ranked?.enabled !== false)
-      throw new SeatError(
-        "rankedTable",
-        "The API player joins only unranked games; use ranked off",
       );
   }
 
