@@ -800,7 +800,9 @@ For a natural game, check the selected model, seatContract and reasoningEffort i
 The managed game-over line also summarizes the current process's confirmed Responses
 decisions for that game. sendMs measures receipt to send, modelMs measures the adapter
 call including retries. Both include median, p95, max and count over 10 seconds. The
-chat/quiet groups end at confirmation. Inspect timings before idle exit for individual
+chat/quiet groups end at confirmation. The per-mode EndToEndMs groups also count
+time spent on earlier attempts of a consecutively reopened prompt, from the first
+local receipt through confirmation. Inspect timings before idle exit for individual
 outliers. A restart loses earlier in-memory samples. Assess play against public replay
 decisions separately from these times. No cards or prompts are added to the log.
 

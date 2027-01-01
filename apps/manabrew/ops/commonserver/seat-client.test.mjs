@@ -5354,12 +5354,15 @@ test("managed session logs aggregate waits for confirmed Responses decisions of 
   };
   const row = { mode: "responses", game: "game", received: 100, sent: 1400, accepted: 1450,
     modelStart: 120, modelEnd: 1320, prompt: "private-fixture" };
-  seat.samples.push(row, { ...row, sent: 11200, accepted: 11300, modelEnd: 11120 },
+  seat.samples.push({ ...row, received: 0, failed: true, sent: undefined, accepted: undefined },
+    row, { ...row, sent: 11200, accepted: 11300, modelEnd: 11120 },
     { ...row, game: "earlier" }, { ...row, retracted: true }, { ...row, mode: "auto" },
     { ...row, accepted: undefined }, { ...row, mode: "operator" });
   view([], { gameOver: true, winnerId: "player-2" });
   assert.deepEqual(result.timings.sendMs, { n: 2, median: 6200, p95: 11100, max: 11100, over10s: 1 });
   assert.equal(result.timings.modelMs.median, 6100);
+  assert.deepEqual(result.timings.responsesEndToEndMs,
+    { n: 2, median: 6325, p95: 11200, max: 11200, over10s: 1 });
   assert.equal(result.timings["responses+quiet"].max, 11200);
   assert.ok(!JSON.stringify(result).includes("private-fixture"));
 });

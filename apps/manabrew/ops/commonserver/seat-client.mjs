@@ -2453,7 +2453,16 @@ export class Seat {
 
   timings(gameId) {
     const groups = {};
+    let first;
     for (const row of this.samples) {
+      // Reopening a failed prompt does not restart the player's wait.
+      if (gameId !== undefined && row.game === gameId) {
+        if (!first || first.prompt !== row.prompt) first = row;
+        if (row.accepted && !row.retracted) {
+          (groups[row.mode + "EndToEndMs"] ??= []).push(row.accepted - first.received);
+          first = undefined;
+        }
+      }
       if (gameId !== undefined && row.game === gameId && row.sent != null) {
         (groups[row.mode + "ToSendMs"] ??= []).push(row.sent - row.received);
         if (row.seen != null) (groups.seenToSendMs ??= []).push(row.sent - row.seen);
