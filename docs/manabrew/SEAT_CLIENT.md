@@ -581,8 +581,10 @@ without the explicit nonpaying Personal no-fallback route and exact native-quali
 Each decision calls the native `seat-responses` command with the body on stdin,
 never via argv, environment, public advice or a subscription fallback. The native
 policy and pinned transport are rechecked for each call. The native route selects the
-current qualified model (GPT-6 Luna for this pilot, reasoning effort low for decisions and none
-for conversation; an older helper without contract 3 keeps effort none, one without contract 4
+current qualified model (GPT-6 Luna for this pilot, reasoning effort medium for contract 6 decisions and none
+for conversation. Contract 6 keeps the exact contract 5 instructions, public reasons and 1024
+output tokens. A helper offering only up to contract 5 retains low effort. An older helper
+without contract 3 keeps effort none, one without contract 4
 has no advice on timing, one without contract 5 no advice on planning a turn and no public reason);
 no fallback or silent model change is permitted. OpenAI's model documentation says
 Free API tier does not support Luna. The linked account can use it: one real isolated
@@ -628,7 +630,7 @@ itself. If it refuses one, for example a wrong total, the next attempt carries `
 answer and the reason; the adapter never repairs an answer. `recent` carries up to eight of this
 seat's own answers of the current turn.
 
-With contract 5 the same answer carries `reason` for `chooseAction`, `chooseAttackers` and `chooseBlockers`:
+With contracts 5 and 6 the same answer carries `reason` for `chooseAction`, `chooseAttackers` and `chooseBlockers`:
 one short sentence which everybody at the table may read. There is no second request. The reason goes to
 `recent` and to the decision record of the [table conversation](#public-table-conversation), never to Forge.
 
@@ -782,6 +784,14 @@ prompt receipt through synthetic state confirmation, with a stub socket and an i
 pass adapter. Quiet median / P95 / maximum were 0.070 / 0.122 / 0.447 ms. With a pending
 conversation they were 0.054 / 0.114 / 0.521 ms. Fixed order, process warm-up and scheduler
 noise preclude a speed claim. This excludes real model, network, audio and engine latency.
+
+For a natural game, check the selected model, seatContract and reasoningEffort in modelUsage.
+The managed game-over line also summarizes the current process's confirmed Responses
+decisions for that game. sendMs measures receipt to send, modelMs measures the adapter
+call including retries. Both include median, p95, max and count over 10 seconds. The
+chat/quiet groups end at confirmation. Inspect timings before idle exit for individual
+outliers. A restart loses earlier in-memory samples. Assess play against public replay
+decisions separately from these times. No cards or prompts are added to the log.
 
 For a real authorized run, enable the node's local `manabrew_seat_timing=debug` tracing
 target. Match `decision_open` at prompt forwarding to `timings` by game, slot and prompt

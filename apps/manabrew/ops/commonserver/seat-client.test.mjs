@@ -4170,6 +4170,7 @@ test("Native public chat: the table goes only to a helper which knows it", async
 
 test("Native Responses: Ada uses the newest contract which the helper knows", async () => {
   for (const [contracts, effort, hash] of [
+    [[1, 2, 3, 4, 5, 6], "medium", "ffc4853171b750a06e650c516a0b3bfff490a225b4adefae79da1dc9b29d0267"],
     [[1, 2, 3, 4, 5], "low", "ffc4853171b750a06e650c516a0b3bfff490a225b4adefae79da1dc9b29d0267"],
     [[1, 2, 3, 4], "low", "845382ec195ccacd3547f749e1f434322b83c2b7daa5952e814c22efe6e8c227"],
     [[1, 2, 3], "low", "d37bfdfbdeaa1be0b5edb923dbbb9dcb5864186b00bb4cd6a3479baa091c5956"],
@@ -4187,12 +4188,16 @@ test("Native Responses: Ada uses the newest contract which the helper knows", as
     assert.equal(reason, contracts?.includes(5) ? "It is free." : undefined);
     assert.equal(Object.hasOwn(sent.text.format.schema.properties, "reason"), Boolean(reason));
     assert.deepEqual(sent.reasoning, { effort });
+    assert.equal(sent.model, "gpt-6-luna");
+    assert.equal(sent.max_output_tokens, 1024);
+    assert.equal(provider.usage().seatContract, contracts?.at(-1) ?? 2);
+    assert.equal(provider.usage().reasoningEffort, effort);
     assert.equal(createHash("sha256").update(sent.instructions).digest("hex"), hash);
   }
 });
 
 test("Native Responses: with the newest contract a reason is required, and she sees her own last ones", async () => {
-  const doctor = { ...approvedDoctor(20, 20), seat_contracts: [2, 3, 4, 5] };
+  const doctor = { ...approvedDoctor(20, 20), seat_contracts: [2, 3, 4, 5, 6] };
   const inputs = [];
   let extra = { reason: "First." };
   const provider = await createNativeResponsesDecider({ invoke: async (command, { body } = {}) => {
@@ -4244,7 +4249,7 @@ test("Native Responses: real CLI starts only a separate isolated Ada seat via ca
   assert.equal(status?.ok, true);
   assert.equal(status.result.player, "API (responses)");
   assert.equal(status.result.name, "Ada");
-  assert.deepEqual(status.result.modelUsage, { attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0, maxRequests: 8, maxRequestsPerGame: 8, gameAttempts: 0, unknownUsage: 0 });
+  assert.deepEqual(status.result.modelUsage, { model: "gpt-6-luna", seatContract: 2, reasoningEffort: "none", attempts: 0, responses: 0, inputTokens: 0, outputTokens: 0, maxRequests: 8, maxRequestsPerGame: 8, gameAttempts: 0, unknownUsage: 0 });
 });
 
 function approvedDoctor(maxRequests = 8, maxPerGame = maxRequests) {
@@ -5301,6 +5306,26 @@ test("after a reconnect the reply has the whole view, whatever revision was give
   const reply = seat.snapshot(false, true, revision);
   assert.deepEqual([reply.changes, reply.revision], [undefined, revision]);
   assert.equal(faceOf(reply, "Thorn Mammoth").text, MAMMOTH.text);
+});
+
+test("managed session logs aggregate waits for confirmed Responses decisions of this game only", () => {
+  const { seat, view } = contextTable();
+  seat.managed = () => "fixture";
+  seat.identity.binding = { game: seat.game.id, slot: seat.game.slot };
+  let result;
+  seat.log = (line) => {
+    if (line.startsWith("game over: ")) result = JSON.parse(line.slice("game over: ".length));
+  };
+  const row = { mode: "responses", game: "game", received: 100, sent: 1400, accepted: 1450,
+    modelStart: 120, modelEnd: 1320, prompt: "private-fixture" };
+  seat.samples.push(row, { ...row, sent: 11200, accepted: 11300, modelEnd: 11120 },
+    { ...row, game: "earlier" }, { ...row, retracted: true }, { ...row, mode: "auto" },
+    { ...row, accepted: undefined }, { ...row, mode: "operator" });
+  view([], { gameOver: true, winnerId: "player-2" });
+  assert.deepEqual(result.timings.sendMs, { n: 2, median: 6200, p95: 11100, max: 11100, over10s: 1 });
+  assert.equal(result.timings.modelMs.median, 6100);
+  assert.equal(result.timings["responses+quiet"].max, 11200);
+  assert.ok(!JSON.stringify(result).includes("private-fixture"));
 });
 
 test("a finished game leaves its result and the model usage in the log", () => {
