@@ -2501,6 +2501,165 @@ const play = { type: "chooseAction", actions: [CAST] };
 const choose = ({ prompt }) => ({ prompt: prompt.id, answer: { type: "act", actionId: "cast" } });
 const scope = { game: "game", seat: "player-0" };
 
+const managedGame = {
+  type: "GameStarted", room_id: "room", game_id: "game", player_order: ["Ada", "Dot", "Alex"],
+};
+
+function managedRelay(t, { reclaimed = true, status = "InGame", game = managedGame } = {}) {
+  const { seat, prompt, wire } = api();
+  seat.managed = () => "fixture";
+  seat.game = null;
+  seat.receive(managedGame);
+  const saved = structuredClone(seat.identity);
+  const room = { ...seat.room, status };
+  const sent = [];
+  const frame = (state) => ({ type: "StateUpdate", state: { forPlayer: "player-0", ...state } });
+  const opening = frame({ kind: "prompt", prompt: { promptId: 7, decidingPlayerId: "player-0", input: play } });
+  const deliver = (ws, msg) => ws.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(msg) }));
+  const original = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  globalThis.WebSocket = class extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() {
+      super();
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(data) {
+      const msg = JSON.parse(data);
+      sent.push(msg);
+      const replies = {
+        Authenticate: [{ type: "AuthResult", success: true, reconnected: reclaimed }],
+        ListRooms: [{ type: "RoomList", rooms: [room] }],
+        BroadcastState: [frame({ kind: "state", state: { gameView: { ...VIEW, turn: VIEW.turn + 1 } } })],
+        RequestResync: [
+          frame({ kind: "prompt", prompt: { ...opening.state.prompt, promptId: 6 } }),
+          game, frame({ kind: "state", state: { gameView: VIEW } }), opening, opening,
+        ],
+      };
+      for (const reply of replies[msg.type] ?? []) queueMicrotask(() => deliver(this, reply));
+    }
+    close() {}
+  };
+  const restart = () => {
+    const next = new Seat({ name: saved.name, identity: structuredClone(saved), relay: seat.relay,
+      saveIdentity() {}, log() {} });
+    next.managed = seat.managed;
+    startPlayer(next, { decide: choose, settleMs: 0 });
+    t.after(() => clearInterval(next.keepalive));
+    return next;
+  };
+  t.after(() => clearInterval(seat.keepalive));
+  return { seat, wire, prompt, saved, sent, restart, deliver, opening };
+}
+
+test("managed Ada: a cold restart recovers only the relay's open prompt once", async (t) => {
+  const { saved, sent, restart, deliver, opening } = managedRelay(t);
+  const next = restart();
+  assert.deepEqual(saved.binding, { game: "game", slot: "player-0", heldMs: 0 });
+  await next.login("fixture");
+  await tick();
+  assert.equal(next.phase, "online");
+  assert.equal(sent[0].identity.device, saved.device);
+  deliver(next.ws, opening);
+  await tick();
+  assert.deepEqual(sent.map((m) => m.type), ["Authenticate", "ListRooms", "RequestResync", "BroadcastState"]);
+  assert.equal(sent.at(-1).state.promptId, 7);
+});
+
+test("managed Ada: duplicate automatic pass after submission is not a new opening", async (t) => {
+  const { restart, deliver, sent, opening } = managedRelay(t);
+  const next = restart();
+  await next.login("fixture");
+  await tick();
+  const pass = structuredClone(opening);
+  pass.state.prompt.promptId = 8;
+  pass.state.prompt.input = { type: "chooseAction", actions: [MANA] };
+  deliver(next.ws, pass);
+  deliver(next.ws, pass);
+  await tick();
+  deliver(next.ws, pass);
+  assert.deepEqual(sent.filter((m) => m.state).map((m) => m.state.promptId), [7, 8]);
+});
+
+test("managed Ada: a disconnected decision cannot answer on the replacement socket", async (t) => {
+  const { seat, wire, prompt, sent } = managedRelay(t);
+  seat.credential = { key: "fixture" };
+  prompt(5, play);
+  seat.closed(seat.ws);
+  assert.equal(seat.phase, "reconnecting");
+  assert.ok(await seat.until(() => seat.phase === "online", 3000));
+  await tick();
+  assert.deepEqual(wire, []);
+  assert.deepEqual(sent.filter((m) => m.state).map((m) => m.state.promptId), [7]);
+  assert.ok(!sent.some((m) => ["JoinRoom", "StartGame"].includes(m.type)));
+});
+
+test("managed Ada: a finished game retains rematch scope without answering or restarting play", async (t) => {
+  const { restart, sent } = managedRelay(t, { status: "Finished" });
+  const next = restart();
+  await next.login("fixture");
+  assert.equal(next.requireGame("game").over, "finished");
+  assert.deepEqual(sent.map((m) => m.type), ["Authenticate", "ListRooms", "RequestResync"]);
+  next.setRoom({ ...next.room, status: "InGame" });
+  next.receive({ ...managedGame, game_id: "rematch" });
+  assert.equal(next.identity.binding.game, "rematch");
+});
+
+test("managed Ada: temporary access failure is retryable", async (t) => {
+  const { seat } = api({ shared: true });
+  seat.managed = () => "fixture";
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  await assert.rejects(seat.relayAccess(), { code: "siteError" });
+});
+
+for (const [label, args] of [
+  ["missing reclaim", { reclaimed: false }],
+  ["expired game", { status: "Lobby" }],
+  ["another game", { game: { ...managedGame, game_id: "other" } }],
+  ["another slot", { game: { ...managedGame, player_order: ["Dot", "Ada"] } }],
+]) test("managed Ada: stop on " + label, async (t) => {
+  const { restart, sent } = managedRelay(t, args);
+  const next = restart();
+  await assert.rejects(next.login("fixture"), { code: "seatLost" });
+  assert.equal(next.phase, "failed");
+  assert.ok(sent.every((m) => ["Authenticate", "ListRooms", "RequestResync"].includes(m.type)));
+  await next.sessionEnd(60_000);
+});
+
+test("managed Ada: four hours never cut off play, game over releases the idle clock", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { seat } = api();
+  seat.managed = () => "fixture";
+  let done = false;
+  void seat.sessionEnd(3600_000).then(() => { done = true; });
+  t.mock.timers.tick(5 * 3600_000);
+  await Promise.resolve();
+  assert.equal(done, false);
+  seat.endGame("finished");
+  seat.changed();
+  await Promise.resolve();
+  t.mock.timers.tick(3600_001);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(done, true);
+});
+
+test("managed Ada: an expired site cookie is renewed once without retrying rejection", async (t) => {
+  const { seat } = api({ shared: true });
+  seat.credential = { cookie: "expired" };
+  let reads = 0;
+  seat.managed = () => { reads++; return "fixture"; };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(url.pathname);
+    return new Response(null, { status: url.pathname === "/config.js" ? 401 : 403 });
+  });
+  await assert.rejects(seat.relayAccess(), { code: "loginRefused" });
+  assert.equal(reads, 1);
+  assert.deepEqual(calls, ["/config.js", "/auth/manabrew-access"]);
+});
+
 function api(options = {}) {
   const { seat, engine, prompt, refuse } = table("full");
   seat.name = seat.identity.name = "Ada";

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -25,6 +26,9 @@ const { rememberedAnswerKey, makeRememberedAnswer } = await import(
 );
 
 const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
+
+  Ada on Heim-PC: systemctl --user start manabrew-ada-seat.service   (includes login)
+  Ada commands:   --state ~/.local/state/manabrew-ada-seat status | rooms | stop
 
   serve --name NAME [--player simulation|responses] [--url https://magic.commonthing.net] [--idle-exit MINUTES]
         [--relay ws://127.0.0.1:PORT --decks FILE]   hold the seat connection
@@ -1960,22 +1964,29 @@ export class Seat {
     });
   }
 
-  async login(secret) {
-    if (this.phase === "online" || this.phase === "reconnecting") return;
+  async authenticate(secret) {
     if (this.relay) this.credential = { key: secret };
     else {
       const response = await fetch(new URL("/auth/manabrew-access", this.base), {
         headers: { Authorization: `Basic ${Buffer.from(`player:${secret}`).toString("base64")}` },
         redirect: "manual",
+        signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
       });
       const cookie = response.headers
         .getSetCookie()
         .map((entry) => entry.split(";")[0])
         .find((entry) => entry.startsWith(`${ACCESS_COOKIE}=`));
+      if (this.managed && (response.status >= 500 || [408, 429].includes(response.status)))
+        throw new SeatError("siteError", "Temporary access service failure");
       if (response.status !== 303 || !cookie)
         throw new SeatError("loginRefused", `The site refused the login (${response.status})`);
       this.credential = { cookie };
     }
+  }
+
+  async login(secret) {
+    if (this.phase === "online" || this.phase === "reconnecting") return;
+    await this.authenticate(secret);
     this.returning = true;
     await this.connect();
   }
@@ -1994,7 +2005,12 @@ export class Seat {
 
   async relayAccess() {
     if (this.relay) return { url: this.relay, key: this.credential.key, headers: {} };
-    const config = await (await this.siteFetch("/config.js")).text();
+    if (this.managed && !this.credential) await this.authenticate(this.managed());
+    const config = await this.siteFetch("/config.js").catch(async (error) => {
+      if (!this.managed || error.code !== "loginRequired") throw error;
+      await this.authenticate(this.managed());
+      return this.siteFetch("/config.js");
+    }).then((response) => response.text());
     const url = new URL("/__relay", this.base);
     url.protocol = this.base.protocol === "https:" ? "wss:" : "ws:";
     return {
@@ -2009,6 +2025,8 @@ export class Seat {
     this.setPhase(phase);
     let live = this.ws;
     const verify = () => {
+      if (this.managed && this.phase === "failed")
+        throw new SeatError("seatLost", "The held seat changed");
       if (this.ws !== live || this.phase !== phase)
         throw new SeatError("relayClosed", "The connection changed during login");
     };
@@ -2019,6 +2037,7 @@ export class Seat {
       live = ws;
       this.ws = ws;
       this.lastMessageAt = Date.now();
+      if (this.managed) this.checkingSeat = ws;
       const auth = await new Promise((done, fail) => {
         const timer = setTimeout(
           () => fail(new SeatError("relayTimeout", "The relay did not answer")),
@@ -2053,41 +2072,46 @@ export class Seat {
       verify();
       if (!auth.success)
         throw new SeatError("relayRefused", auth.error ?? "The relay refused the seat");
-      const { roomId } = this.identity;
-      const running = Boolean(this.game && !this.game.over);
-      // A fresh login always asks. So does a reconnect that still has a local
-      // game: the relay may have released the seat, and this process cannot
-      // see a finished table's shorter hold while it is offline.
-      let kept = !this.returning || !roomId;
-      if (!kept || (running && roomId)) {
-        kept = await this.keepsSeat(roomId);
+      if (this.managed) {
+        await this.restoreManaged(auth, verify);
         verify();
-        this.setRoom(this.rooms.find((room) => this.sitsIn(room)) ?? null);
-      }
-      if (running && roomId && !kept) {
-        const listed = (this.rooms ?? []).find((room) => room.room_id === roomId);
-        if (listed && this.sitsIn(listed)) this.send({ type: "LeaveRoom" });
-        this.setRoom(null);
-        this.ws = null;
-        ws.close();
-        this.giveUp("the relay no longer holds this seat");
-        this.returning = false;
-        return;
-      }
-      if (auth.reconnected) {
-        if (!kept && this.room?.status === "Lobby") {
-          this.send({ type: "LeaveRoom" });
+      } else {
+        const { roomId } = this.identity;
+        const running = Boolean(this.game && !this.game.over);
+        // A fresh login always asks. So does a reconnect that still has a local
+        // game: the relay may have released the seat, and this process cannot
+        // see a finished table's shorter hold while it is offline.
+        let kept = !this.returning || !roomId;
+        if (!kept || (running && roomId)) {
+          kept = await this.keepsSeat(roomId);
+          verify();
+          this.setRoom(this.rooms.find((room) => this.sitsIn(room)) ?? null);
+        }
+        if (running && roomId && !kept) {
+          const listed = (this.rooms ?? []).find((room) => room.room_id === roomId);
+          if (listed && this.sitsIn(listed)) this.send({ type: "LeaveRoom" });
           this.setRoom(null);
-        } else this.send({ type: "RequestResync" });
-      } else if (roomId) {
-        this.room = null;
-        if (kept) {
-          this.send({ type: "JoinRoom", room_id: roomId, as_bot: false });
-          this.send({ type: "RequestResync" });
-        } else this.setRoom(null);
+          this.ws = null;
+          ws.close();
+          this.giveUp("the relay no longer holds this seat");
+          this.returning = false;
+          return;
+        }
+        if (auth.reconnected) {
+          if (!kept && this.room?.status === "Lobby") {
+            this.send({ type: "LeaveRoom" });
+            this.setRoom(null);
+          } else this.send({ type: "RequestResync" });
+        } else if (roomId) {
+          this.room = null;
+          if (kept) {
+            this.send({ type: "JoinRoom", room_id: roomId, as_bot: false });
+            this.send({ type: "RequestResync" });
+          } else this.setRoom(null);
+        }
+        this.send({ type: "ListRooms" });
       }
       this.returning = false;
-      this.send({ type: "ListRooms" });
       verify();
       this.keepalive = setInterval(() => {
         if (Date.now() - this.lastMessageAt > SILENCE_LIMIT_MS) {
@@ -2103,9 +2127,34 @@ export class Seat {
       this.ws = null;
       ws?.close();
       if (this.phase !== "reconnecting") this.setPhase("failed", error.message);
-      else if (["relayRefused", "loginRequired"].includes(error.code)) this.giveUp(error.message);
+      else if (["relayRefused", "loginRequired", "seatLost", "loginRefused"].includes(error.code)) this.giveUp(error.message);
       throw error;
     }
+  }
+
+  // Authentication alone does not establish that our old game still exists.
+  // Never synthesize a join, ready or start from a remembered room id.
+  async restoreManaged(auth, verify) {
+    const rooms = await this.listRooms(this.phase);
+    verify();
+    const room = rooms.find((item) => this.sitsIn(item));
+    const { roomId, binding } = this.identity;
+    if (room && (auth.reconnected !== true || room.room_id !== roomId))
+      throw new SeatError("seatLost", "No matching relay session");
+    this.checkingSeat = null;
+    const replay = ["InGame", "Finished"].includes(room?.status);
+    if (binding && !replay) {
+      this.setRoom(null);
+      throw new SeatError("seatLost", "The held game ended or expired");
+    }
+    this.setRoom(room ?? null);
+    if (!replay) return;
+    if (!binding || (binding.finished && room.status === "InGame"))
+      throw new SeatError("seatLost", "No matching game binding");
+    this.awaitingGame = true;
+    this.send({ type: "RequestResync" });
+    if (!(await this.until(() => !this.awaitingGame || !this.ws || this.phase === "failed", COMMAND_TIMEOUT_MS)))
+      throw new SeatError("relayTimeout", "Missing game resync");
   }
 
   // A table that went back to the lobby during the pause is another session.
@@ -2134,7 +2183,8 @@ export class Seat {
   }
 
   async reconnect() {
-    const held = this.game && !this.game.over ? this.heldMs : 0;
+    const held = (this.game && !this.game.over) || (this.managed && this.identity.binding && !this.identity.binding.finished)
+      ? this.heldMs : 0;
     const deadline = Date.now() + Math.max(RECONNECT_WINDOW_MS, held);
     for (let attempt = 0; this.phase === "reconnecting" && Date.now() < deadline; attempt++) {
       await new Promise((done) =>
@@ -2157,6 +2207,8 @@ export class Seat {
   }
 
   setRoom(room) {
+    if (this.managed && this.identity.binding && room && room.room_id !== this.identity.roomId)
+      return this.giveUp("the relay changed rooms");
     this.room = room;
     if (this.game && (room?.room_id !== this.game.roomId || room?.status !== "InGame"))
       this.clearRemembered(this.game, "seatLost");
@@ -2164,7 +2216,11 @@ export class Seat {
     if (this.control && !this.unrankedHostedGame(this.control.game))
       this.releaseController(this.control.id);
     const roomId = room?.room_id ?? null;
-    if (this.identity.roomId !== roomId) {
+    if (this.managed && this.identity.binding && (!room || room.status === "Lobby")) {
+      delete this.identity.binding;
+      this.identity.roomId = roomId;
+      this.saveIdentity(this.identity);
+    } else if (this.identity.roomId !== roomId) {
       this.identity.roomId = roomId;
       this.saveIdentity(this.identity);
     }
@@ -2373,6 +2429,8 @@ export class Seat {
   }
 
   receive(message, received = Date.now()) {
+    if (this.managed && (this.checkingSeat || this.phase === "failed") &&
+        ["StateUpdate", "GameStarted", "GameAborted"].includes(message.type)) return;
     switch (message.type) {
       case "ChatMessage":
         this.roomMessage(message);
@@ -2412,6 +2470,8 @@ export class Seat {
       }
       case "GameStarted":
         this.gameStarted(message);
+        if (this.managed && this.phase !== "failed" && this.room?.status === "Finished" &&
+            this.game && !this.game.over) this.endGame("finished");
         this.catchUp();
         break;
       case "GameAborted":
@@ -2450,6 +2510,10 @@ export class Seat {
 
   endGame(over) {
     this.game.over = over;
+    if (this.managed && this.identity.binding) {
+      this.identity.binding.finished = true;
+      this.saveIdentity(this.identity);
+    }
     this.game.prompt = null;
     const { id, view } = this.game;
     const players = view?.players.map(({ name, status, life }) => ({ name, status, life }));
@@ -2467,8 +2531,24 @@ export class Seat {
 
   gameStarted(message) {
     const index = message.player_order.indexOf(this.name);
-    if (index < 0) return;
     const slot = `player-${index}`;
+    if (this.managed) {
+      const rematch = this.phase === "online" && this.room?.status === "InGame" &&
+        this.game?.over && this.game.id !== message.game_id;
+      const binding = rematch ? null : this.identity.binding;
+      if (index < 0 || !message.game_id || message.room_id !== this.identity.roomId ||
+          (binding && (binding.game !== message.game_id || binding.slot !== slot)) ||
+          (this.awaitingGame && !binding)) {
+        this.giveUp("game or slot changed during recovery");
+        return;
+      }
+      this.awaitingGame = false;
+      if (!binding) {
+        this.identity.binding = { game: message.game_id, slot, heldMs: this.heldMs };
+        this.saveIdentity(this.identity);
+      }
+    }
+    if (index < 0) return;
     this.discardRemembering(this.game, "disconnected");
     if (
       this.game?.id === message.game_id &&
@@ -2476,6 +2556,8 @@ export class Seat {
       this.game.slot === slot
     ) {
       this.game.prompt = null;
+      // Only a new relay replay (or an explicit rejection) can reopen a submitted choice.
+      if (this.managed) this.game.answeredPrompt = null;
       this.game.replies.clear();
       this.releaseController(this.control?.id);
       return;
@@ -2502,6 +2584,7 @@ export class Seat {
   }
 
   engineMessage(state, received) {
+    if (this.awaitingGame || (this.managed && !this.identity.binding)) return;
     const game = this.game;
     if (!game || !["state", "prompt", "error", "fatal"].includes(state?.kind)) return;
     if (state.kind === "fatal") {
@@ -2593,6 +2676,8 @@ export class Seat {
     const { sent, echo } = game;
     game.echo = null;
     if (echo === prompt.promptId) return;
+    if (this.managed && game.answeredPrompt === prompt.promptId && sent?.outcome !== "rejected")
+      return;
     const open =
       game.prompt?.promptId === prompt.promptId &&
       (!this.player || JSON.stringify(game.prompt) === JSON.stringify(prompt));
@@ -2735,6 +2820,7 @@ export class Seat {
       else if (this.player?.released && !auto) sent.sample.mode = "operator";
     }
     game.sent = sent;
+    if (this.managed) game.answeredPrompt = promptId;
     game.prompt = null;
     game.error = null;
     this.changed();
@@ -3261,7 +3347,8 @@ export class Seat {
   async sessionEnd(idleMs) {
     let since = Date.now();
     for (;;) {
-      if (this.room?.status === "InGame" || this.callers.size) {
+      if (this.managed && this.phase === "failed") return;
+      if ((this.room?.status === "InGame" && !(this.managed && this.game?.over)) || this.callers.size) {
         await this.nextChange();
         since = Date.now();
         continue;
@@ -3589,6 +3676,7 @@ function loadIdentity(path, name) {
     device: identity.device ?? randomBytes(24).toString("base64url"),
     roomId: identity.roomId ?? null,
     mode: identity.mode ?? "full",
+    ...(identity.binding ? { binding: identity.binding } : {}),
   };
   if (!result.name) throw new SeatError("usage", "serve needs --name the first time");
   if (!identity.device) saveIdentity(path, result);
@@ -3656,6 +3744,11 @@ async function serve(paths, options) {
     saveIdentity: (value) => saveIdentity(paths.identity, value),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
   });
+  if (options["managed-session"]) {
+    if (!options["shared-table"] || options.url || !process.env.CREDENTIALS_DIRECTORY || !idleMs)
+      throw new SeatError("usage", "Start Ada via manabrew-ada-seat.service");
+    seat.managed = () => readSecret(join(process.env.CREDENTIALS_DIRECTORY, "manabrew-access"));
+  }
   if (options.player === "responses") {
     const { createNativeResponsesDecider } = await import("./seat-openai.mjs");
     const provider = await createNativeResponsesDecider({
@@ -3724,12 +3817,15 @@ async function serve(paths, options) {
       try {
         const { command, ...payload } = JSON.parse(text);
         stop = command === "stop";
+        if (seat.managed && command === "login")
+          throw new SeatError("managed", "Login belongs to the service");
         if (!stop && !Object.hasOwn(COMMANDS, command))
           throw new SeatError("unknownCommand", "Unknown command");
         if (command === "wait" || (command === "answer" && !payload.controller))
           seat.callers.add(caller);
         if (
           !["unattended", "context", "talk", "timings"].includes(command) &&
+          !(seat.managed && ["status", "rooms"].includes(command)) &&
           !command.startsWith("controller")
         )
           seat.commandAt = Date.now();
@@ -3740,25 +3836,47 @@ async function serve(paths, options) {
         reply = failure(error);
       }
       seat.attended(caller, reply.result?.prompt);
-      socket.end(`${JSON.stringify(reply)}\n`, () => stop && process.kill(process.pid, "SIGTERM"));
+      socket.end(`${JSON.stringify(reply)}\n`, () => stop && shutdown());
     });
   });
+  function shutdown(code = 0) {
+    server.close();
+    process.exit(code);
+  }
   for (const signal of ["SIGTERM", "SIGINT"])
-    process.on(signal, () => {
-      server.close();
-      process.exit(0);
-    });
+    process.on(signal, () => shutdown(seat.managed ? 1 : 0));
   await new Promise((done, fail) => server.once("error", fail).listen(paths.socket, done));
   chmodSync(paths.socket, 0o600);
+  if (seat.managed) {
+    try {
+      try {
+        await seat.login(seat.managed());
+      } catch (error) {
+        const binding = identity.binding;
+        if (!binding || binding.finished ||
+            ["relayRefused", "loginRefused", "loginRequired", "seatLost"].includes(error.code)) throw error;
+        // Hold one process through an outage even when the previous process died offline.
+        seat.heldMs = binding.heldMs ?? 0;
+        seat.setPhase("reconnecting");
+        await seat.reconnect();
+        if (seat.phase !== "online") throw new SeatError("seatLost", "Recovery ended");
+      }
+      execFileSync("/run/current-system/sw/bin/systemd-notify", ["--ready"]);
+    } catch (error) {
+      seat.log("managed login failed: " + (error instanceof SeatError ? error.code : "transport"));
+      shutdown(["relayRefused", "loginRefused", "loginRequired", "seatLost"].includes(error.code) ? 78 : 1);
+    }
+  }
   seat.log(`serving ${identity.name}`);
   if (options["idle-exit"] === undefined) return;
   await seat.sessionEnd(idleMs);
-  if (seat.phase === "online" && seat.room) await seat.leave().catch(() => {});
+  if (seat.phase === "online" && seat.room && seat.room.status !== "InGame")
+    await seat.leave().catch(() => {});
   seat.log("session over");
-  process.kill(process.pid, "SIGTERM");
+  shutdown();
 }
 
-const FLAGS = { change: false, brief: false, remember: false, "shared-table": false };
+const FLAGS = { "managed-session": false, change: false, brief: false, remember: false, "shared-table": false };
 
 function parseArguments(argv) {
   const options = {};
@@ -3895,5 +4013,6 @@ async function main() {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)
   main().catch((error) => {
     process.stdout.write(`${JSON.stringify(failure(error))}\n`);
+    if (process.argv.includes("--managed-session")) process.exit(78);
     process.exitCode = 1;
   });
