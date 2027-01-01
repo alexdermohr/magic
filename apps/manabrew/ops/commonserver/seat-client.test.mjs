@@ -1438,6 +1438,21 @@ test("an unconfirmed automatic answer requests native readback once and never su
   assert.equal((await seat.unattended({}, { gone: false })).prompt, "game-3");
   t.mock.timers.tick(15_000);
   assert.equal(commands.length, 3);
+  for (const input of [
+    { type: "chooseAttackers", attackers: [], attackTargets: [] },
+    { type: "chooseAction", actions: [MANA] },
+  ]) {
+    const auto = contextTable("auto");
+    auto.prompt(4, input);
+    t.mock.timers.tick(15_000);
+    assert.deepEqual(auto.commands, ["BroadcastState", "RequestResync"]);
+    auto.seat.receive({ type: "GameStarted", game_id: "game", room_id: "room", player_order: ["Dot"] });
+    auto.view([]);
+    auto.prompt(4, input);
+    assert.equal(auto.seat.snapshot(true).prompt.id, "game-4");
+    t.mock.timers.tick(15_000);
+    assert.equal(auto.commands.length, 2);
+  }
 });
 
 test("a saved choice answers the held prompt once a restore vote ends without a restore", async () => {

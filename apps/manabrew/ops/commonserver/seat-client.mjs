@@ -2810,6 +2810,7 @@ export class Seat {
     if (last?.outcome === "rejected" && (last.auto || last.promptId === game.prompt.promptId))
       return;
     if (last?.auto === "answer" && last.noEffect) return;
+    if (last?.readback && last.promptId === game.prompt.promptId) return;
     const { promptId } = game.prompt;
     const key = this.rememberKey(game);
     const remembered =
@@ -2829,8 +2830,8 @@ export class Seat {
       if (remembered) {
         sent.rememberedKey = key;
         game.lastRememberedPrompt = promptId;
-        this.checkRememberedDelivery(game, sent, this.ws);
       }
+      if (!sent.shared) this.checkAutoDelivery(game, sent, this.ws);
     } catch (error) {
       this.log(`left ${prompt.id} open: ${error.message}`);
       return;
@@ -2855,17 +2856,19 @@ export class Seat {
     }
   }
 
-  checkRememberedDelivery(game, sent, ws) {
+  checkAutoDelivery(game, sent, ws) {
     setTimeout(() => {
       if (
         sent.outcome ||
         game.prompt ||
         game.sent !== sent ||
         this.ws !== ws ||
-        !this.canRemember(game)
+        !this.atTable(game) || this.control ||
+        (sent.auto === "remembered" && !this.canRemember(game))
       )
         return;
-      sent.outcome = "unconfirmed";
+      sent.readback = true;
+      if (sent.auto === "remembered") sent.outcome = "unconfirmed";
       try {
         this.send({ type: "RequestResync" });
       } catch {
