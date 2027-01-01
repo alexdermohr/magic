@@ -402,17 +402,19 @@ export class CardSprite extends Container {
       handStyle: 0,
       handStyleHidden: 0,
       handStyleEmpty: 0,
+      handStyleBlank: 0,
     };
     for (const sprite of CardSprite.instances) {
       if (sprite.destroyed || sprite.hasHiddenIdentity()) continue;
       if (sprite.kind === "hand") {
         stats.handStyle++;
         if (!sprite.visible || sprite.alpha === 0) stats.handStyleHidden++;
-        else if (
-          !sprite.handRulesFace?.visible &&
-          (!sprite._imageLoaded || sprite.imageSpr.texture === Texture.EMPTY)
-        )
-          stats.handStyleEmpty++;
+        else {
+          const face = sprite.handRulesFace?.visible ? sprite.handRulesFace.displayedTexture
+            : sprite._imageLoaded ? sprite.imageSpr.texture : Texture.EMPTY;
+          if (face === Texture.EMPTY || face.destroyed || !face.source?.resource) stats.handStyleEmpty++;
+          else if (isBlankCardImage(face.source.resource)) stats.handStyleBlank++;
+        }
         continue;
       }
       if (sprite.kind !== "battlefield") continue;

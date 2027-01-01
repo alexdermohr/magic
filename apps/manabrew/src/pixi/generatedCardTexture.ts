@@ -25,6 +25,7 @@ function acquireSharedSource(raster: CardRaster): SharedRasterSource {
   const existing = sourceByRaster.get(raster);
   if (existing && !existing.source.destroyed) {
     existing.refs++;
+    if (cardRasterRebuilder(raster)) checkCardFaces(existing);
     return existing;
   }
   const release = retainCardRaster(raster);
@@ -47,10 +48,12 @@ function acquireSharedSource(raster: CardRaster): SharedRasterSource {
     source.once("destroy", () => {
       if (sourceByRaster.get(entry.raster) === entry) sourceByRaster.delete(entry.raster);
       liveSources.delete(entry);
+      pendingFaces.delete(entry);
       entry.release();
     });
     sourceByRaster.set(raster, entry);
     liveSources.add(entry);
+    if (cardRasterRebuilder(raster)) checkCardFaces(entry);
     return entry;
   } catch (error) {
     release();
@@ -69,9 +72,48 @@ function replaceRaster(entry: SharedRasterSource, raster: CardRaster): void {
   release();
 }
 
+// A live face can outlast the renderer cache. WebKit may return a transparent
+// raster on resume without a WebGL loss event. Probe new faces in one readback.
+const pendingFaces = new Set<SharedRasterSource>();
+let scheduled = false;
+let refreshing: Promise<void> | undefined;
+
+export function checkCardFaces(added?: SharedRasterSource): void {
+  if (typeof requestAnimationFrame === "undefined") return;
+  if (added) pendingFaces.add(added);
+  else for (const entry of liveSources) pendingFaces.add(entry);
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(async () => {
+    // A real context restoration can already be rebuilding all live faces.
+    // Wait for that pass instead of discarding its worker and starting over.
+    try {
+      while (refreshing) await refreshing;
+    } finally {
+      scheduled = false;
+    }
+    const faces = [...pendingFaces]
+      .filter((entry) => liveSources.has(entry) && cardRasterRebuilder(entry.raster))
+      .map((entry) => entry.raster);
+    pendingFaces.clear();
+    if (document.hidden || !countBlankCardImages(faces)) return;
+    await refreshGeneratedCardTextures();
+    // Only one retry. A newer context restoration owns any further recovery.
+    if (!refreshing && !document.hidden && generatedCardHealth().composedBlank)
+      await refreshGeneratedCardTextures();
+  });
+}
+
 /** Composed faces lose their pixels together with the WebGL context, so build them again. */
-export async function refreshGeneratedCardTextures(): Promise<void> {
+export function refreshGeneratedCardTextures(): Promise<void> {
   const generation = ++refreshGeneration;
+  refreshing = rebuildFaces(generation).finally(() => {
+    if (generation === refreshGeneration) refreshing = undefined;
+  });
+  return refreshing;
+}
+
+async function rebuildFaces(generation: number): Promise<void> {
   discardRenderedCards();
   for (const entry of liveSources) {
     const raster = await cardRasterRebuilder(entry.raster)?.().catch((error: Error) => {

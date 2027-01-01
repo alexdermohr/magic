@@ -47,6 +47,10 @@ export class HandRulesCardFace extends Container {
   get settled(): boolean {
     return this.preview.settled;
   }
+  get displayedTexture(): Texture {
+    return this.preview.displayedTexture;
+  }
+
   get imageReady(): boolean {
     return this.preview.imageReady;
   }

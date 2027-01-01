@@ -293,6 +293,7 @@ export class SeatVoice {
               ...session.scope,
               cursor: input.cursor,
               limit: input.limit,
+              publicOnly: input.publicOnly === true,
             },
             live,
           ),

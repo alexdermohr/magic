@@ -106,7 +106,11 @@ web client answers a prompt itself: passing when nothing except mana can be acti
 target, color, number or selection, a single recipient of combat damage, reveals and rolls. It also
 confirms a payment from the pool after the operator let the engine tap for it. The mode is stored
 with the seat. Optional costs and other prompts with a choice go to the operator
-unless the operator has explicitly remembered that choice.
+unless the operator has explicitly remembered that choice. The unattended client also submits
+empty assignments when Forge offers no attacker or no attacker can meet its minimum number of
+blockers and none must be blocked. For actual combat choices both clients receive the same public
+comparison when a single ordinary block suffices or a commander threatens lethal damage on the
+return attack. This changes neither the set of choices nor the answer.
 
 `auto` in the next decision lists what was answered locally since the operator's last answer, with
 the reason. A prompt that comes back unchanged or was refused is not answered automatically a second
@@ -389,7 +393,9 @@ running if voice cannot start.
 In the browser, enter the game and seat IDs, then choose **Start voice**. The browser sends the
 WebRTC offer to the authenticated seat service. The service exchanges SDP using the server-side
 Realtime Calls interface. The browser receives the SDP answer and the current controller ID.
-Voice and tool calls use the same WebRTC session. Tool calls use this seat's existing
+Voice and tool calls use the same WebRTC session. Spoken replies get only a public table snapshot
+and the current utterance, with no tool access. Silent decisions reference only the tool exchanges
+for the current opening and exclude recorded speech. Tool calls use this seat's existing
 `context` and `answer` rules. [OpenAI Realtime WebRTC](https://developers.openai.com/api/docs/guides/realtime-webrtc/)
 
 The server requires a trusted `SeatVoice.reserve(scope, signal)` to return a provider-enforced,

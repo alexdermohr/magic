@@ -42,7 +42,7 @@ import {
   refreshCardBitmaps,
 } from "@/stores/useScryfallStore";
 import { countBlankRenderedCards, getCardRenderStats } from "@/lib/cardRenderer";
-import { generatedCardHealth, refreshGeneratedCardTextures } from "./generatedCardTexture";
+import { checkCardFaces, generatedCardHealth, refreshGeneratedCardTextures } from "./generatedCardTexture";
 import { useGameDevStore } from "@/stores/useGameDevStore";
 import { useServerStore } from "@/stores/useServerStore";
 import { boardBackgroundDarken, boardBackgroundUrl } from "@/pixi/board/boardBackgrounds";
@@ -350,6 +350,7 @@ export function BoardCanvasSurface({
         // A loss while no board was open fires no event here but leaves blank cards cached.
         const blankAtStart = countBlankCardBitmaps() + countBlankRenderedCards();
         if (blankAtStart > 0) refreshCards();
+        checkCardFaces();
         canvas.addEventListener("webglcontextlost", onLost);
         canvas.addEventListener("webglcontextrestored", onRestored);
         const started = performance.now();
@@ -371,7 +372,10 @@ export function BoardCanvasSurface({
         let hiddenSince = document.hidden ? started : null;
         const onVisibility = () => {
           const now = performance.now();
-          if (hiddenSince !== null) hiddenMs += now - hiddenSince;
+          if (hiddenSince !== null) {
+            hiddenMs += now - hiddenSince;
+            if (!document.hidden) checkCardFaces();
+          }
           hiddenSince = document.hidden ? now : null;
         };
         document.addEventListener("visibilitychange", onVisibility);
