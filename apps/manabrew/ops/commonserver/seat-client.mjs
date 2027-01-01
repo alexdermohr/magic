@@ -2408,10 +2408,16 @@ export class Seat {
     return { game: game.id, seat: game.slot, messages: game.chat ?? [], error: game.chatError };
   }
 
-  timings() {
+  timings(gameId) {
     const groups = {};
     for (const row of this.samples) {
       if (!row.accepted || row.retracted || row.mode === "auto") continue;
+      if (gameId !== undefined) {
+        if (row.game !== gameId || row.mode !== "responses") continue;
+        if (row.sent != null) (groups.sendMs ??= []).push(row.sent - row.received);
+        if (row.modelEnd != null && row.modelStart != null)
+          (groups.modelMs ??= []).push(row.modelEnd - row.modelStart);
+      }
       const key = row.mode + (row.talk ? "+chat" : "+quiet");
       (groups[key] ??= []).push(row.accepted - row.received);
     }
@@ -2522,13 +2528,14 @@ export class Seat {
     const winner = view?.players.find((player) => player.id === view.winnerId)?.name;
     const modelUsage = this.player?.usage?.();
     const result = { game: id, over, winner, turn: view?.turn, players, modelUsage };
-    this.log(`game over: ${JSON.stringify(result)}`);
     this.clearRemembered(this.game, "gameOver");
     this.releaseController(this.control?.id);
     if (this.game.sent && !this.game.sent.outcome) {
       this.confirm(this.game, "gameOver");
       if (over !== "finished" && this.game.sent.sample) this.game.sent.sample.retracted = true;
     }
+    if (this.managed) result.timings = this.timings(id).summary;
+    this.log(`game over: ${JSON.stringify(result)}`);
   }
 
   gameStarted(message) {

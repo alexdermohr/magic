@@ -63,6 +63,7 @@ const CONTRACTS = {
   5: { instructions: REASONED.replace("Do not invent IDs", `${TIMING} ${PLANNING} Do not invent IDs`)
       .replace("Do not include commentary.", `${REASON} Do not include other commentary.`), effort: "low", reasons: true },
 };
+CONTRACTS[6] = { ...CONTRACTS[5], effort: "medium" };
 const EXPLAINED = new Set(["chooseAction", "chooseAttackers", "chooseBlockers"]);
 const reasons = (contract, prompt) => Boolean(CONTRACTS[contract].reasons) && EXPLAINED.has(prompt.input.type);
 // An older helper keeps the conversation without the table.
@@ -702,6 +703,7 @@ export function createResponsesDecider({
     ...(typeof chatRequest === "function" ? { converse } : {}),
     ...(recoverTransient ? { beginGame, resume } : {}),
     usage: () => ({ ...usage, maxRequests,
+      ...(recoverTransient && reasoningEffort ? { model, seatContract: contract, reasoningEffort } : {}),
       ...(typeof chatRequest === "function" ? { chat: { ...chatUsage, gameAttempts: gameChatAttempts } } : {}),
       ...(recoverTransient ? { maxRequestsPerGame, gameAttempts, unknownUsage,
         ...(lastError ? { lastError } : {}), ...(gameBlocked ? { gameBlocked } : {}),
@@ -755,7 +757,7 @@ export function invokeNativeSeat(command, body, signal, executable = join(homedi
  * the independent real tabletop/Routing acceptance is still required. */
 export async function createNativeResponsesDecider({ invoke = invokeNativeSeat, maxRequests, maxRequestsPerGame, retryDelaysMs } = {}) {
   const doctor = await invoke("seat-doctor", undefined, AbortSignal.timeout(3000));
-  const contract = [5, 4, 3, 2].find((known) => doctor?.seat_contracts?.includes(known) ?? doctor?.seat_contract === known);
+  const contract = [6, 5, 4, 3, 2].find((known) => doctor?.seat_contracts?.includes(known) ?? doctor?.seat_contract === known);
   if (
     doctor?.client_verified !== true ||
     !contract ||
