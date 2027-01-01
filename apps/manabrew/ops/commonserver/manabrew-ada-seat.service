@@ -13,6 +13,7 @@ LoadCredential=manabrew-access:%h/.local/share/keyrings/manabrew-access
 ExecStart=/run/current-system/sw/bin/node %h/.local/share/manabrew-ada-seat/seat-client.mjs --state %h/.local/state/manabrew-ada-seat serve --name Ada --player responses --shared-table --managed-session --idle-exit 60
 RuntimeMaxSec=infinity
 Restart=on-failure
+RestartForceExitStatus=SIGTERM SIGINT
 RestartPreventExitStatus=78
 RestartSec=5
 UMask=0077

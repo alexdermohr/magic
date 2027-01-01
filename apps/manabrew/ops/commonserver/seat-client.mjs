@@ -2121,6 +2121,8 @@ export class Seat {
       }, KEEPALIVE_MS);
       this.setPhase("online");
     } catch (error) {
+      if (this.managed && this.phase === "failed")
+        throw new SeatError("seatLost", "The held seat changed");
       if (this.ws !== live && this.ws != null) throw error;
       if (this.phase !== phase) throw error;
       const ws = this.ws;
@@ -3843,8 +3845,9 @@ async function serve(paths, options) {
     server.close();
     process.exit(code);
   }
-  for (const signal of ["SIGTERM", "SIGINT"])
-    process.on(signal, () => shutdown(seat.managed ? 1 : 0));
+  if (!seat.managed) {
+    for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => shutdown());
+  }
   await new Promise((done, fail) => server.once("error", fail).listen(paths.socket, done));
   chmodSync(paths.socket, 0o600);
   if (seat.managed) {

@@ -2505,7 +2505,7 @@ const managedGame = {
   type: "GameStarted", room_id: "room", game_id: "game", player_order: ["Ada", "Dot", "Alex"],
 };
 
-function managedRelay(t, { reclaimed = true, status = "InGame", game = managedGame } = {}) {
+function managedRelay(t, { reclaimed = true, status = "InGame", game = managedGame, takeover = false } = {}) {
   const { seat, prompt, wire } = api();
   seat.managed = () => "fixture";
   seat.game = null;
@@ -2530,7 +2530,7 @@ function managedRelay(t, { reclaimed = true, status = "InGame", game = managedGa
       sent.push(msg);
       const replies = {
         Authenticate: [{ type: "AuthResult", success: true, reconnected: reclaimed }],
-        ListRooms: [{ type: "RoomList", rooms: [room] }],
+        ListRooms: takeover ? [{ type: "SessionTakenOver" }] : [{ type: "RoomList", rooms: [room] }],
         BroadcastState: [frame({ kind: "state", state: { gameView: { ...VIEW, turn: VIEW.turn + 1 } } })],
         RequestResync: [
           frame({ kind: "prompt", prompt: { ...opening.state.prompt, promptId: 6 } }),
@@ -2614,6 +2614,7 @@ test("managed Ada: temporary access failure is retryable", async (t) => {
 });
 
 for (const [label, args] of [
+  ["takeover while awaiting the room list", { takeover: true }],
   ["missing reclaim", { reclaimed: false }],
   ["expired game", { status: "Lobby" }],
   ["another game", { game: { ...managedGame, game_id: "other" } }],
