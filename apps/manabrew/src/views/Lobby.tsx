@@ -271,6 +271,9 @@ export default function Lobby() {
   // Usually already connected by the home screen. When not, the store makes
   // the same choice it made there: a relay on this network, else the
   // configured one.
+  const takeOver = Boolean(
+    error && (error.includes(DUPLICATE_USERNAME_ERROR_FRAGMENT) || /another tab|somewhere else/.test(error)),
+  );
   useEffect(() => {
     const name = relayUsername();
     if (connected || connecting || error || switchingRelay || !name) return;
@@ -831,10 +834,8 @@ export default function Lobby() {
         {(!connected || (!showDesktopPanel && !!myUsername)) && (
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 py-2 sm:px-6 lg:px-8">
             {!connected && error && (
-              <Button size="sm" variant="outline" onClick={() => connectPreferred(relayUsername(), true)}>
-                {error.includes(DUPLICATE_USERNAME_ERROR_FRAGMENT) || /another tab|somewhere else/.test(error)
-                  ? "Take over session"
-                  : "Retry connection"}
+              <Button size="sm" variant="outline" onClick={() => connectPreferred(relayUsername(), takeOver)}>
+                {takeOver ? "Take over session" : "Retry connection"}
               </Button>
             )}
             {!connected && !connecting && (

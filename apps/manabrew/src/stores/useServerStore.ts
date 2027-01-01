@@ -284,23 +284,23 @@ export const useServerStore = create<ServerState>()(
           set({ connecting: false, error: "Multiplayer not supported on this platform" });
           return;
         }
-        set({ username, connecting: true, error: null });
+        set({ connecting: true, error: null });
         get().adoptLanTarget(null);
         duplicateRejectionSince = null;
         releaseTabSession();
         const claim = resumeOnly ? await probeTabSession(username) : await claimTabSession(username);
         if (generation !== connectGeneration) return;
-        if (claim === "held") {
-          set({ connecting: false, error: "Already connected in another tab. Retry to take over." });
+        if (claim === "held" || (typeof claim !== "string" && claim.outcome === "refused")) {
+          const error = claim === "held"
+            ? "Already connected in another tab. Retry to take over."
+            : "You are hosting a game in another tab. Finish or close it first.";
+          // An account change can start on a live lobby socket. Its holder
+          // has been released, so close that socket before offering a retry.
+          if (get().connected) await get().disconnect(error);
+          else set({ connecting: false, error });
           return;
         }
-        if (typeof claim !== "string" && claim.outcome === "refused") {
-          set({
-            connecting: false,
-            error: `You are hosting a game in another tab. Finish or close it first.`,
-          });
-          return;
-        }
+        set({ username, connected: false });
         try {
           await platform.server.connect({ host, port, username, password, lan, resumeOnly });
           if (generation !== connectGeneration) return;
