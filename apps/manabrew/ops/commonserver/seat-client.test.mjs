@@ -136,6 +136,11 @@ test("automatic mode passes only when nothing but mana is on offer, once per pro
   assert.equal(sent.length, 2);
   assert.equal(seat.snapshot(true).auto.passes, 2);
   assert.equal(seat.snapshot(true).prompt.type, "chooseAction");
+  prompt(4, { type: "chooseAttackers", attackers: [], attackTargets: [] });
+  prompt(5, { type: "chooseBlockers", attackers: [{ attackerId: "a", validBlockerIds: [] }] });
+  assert.deepEqual(sent.slice(2).map((s) => s.action.type), ["chooseAttackers", "chooseBlockers"]);
+  prompt(6, { type: "chooseBlockers", attackers: [{ attackerId: "a", validBlockerIds: ["b"] }] });
+  assert.equal(seat.snapshot(true).prompt.type, "chooseBlockers");
 });
 
 test("reports what automatic mode answered and showed until the operator answers", async () => {
@@ -424,7 +429,7 @@ test("reports an open decision only while no call attends to it", async () => {
   assert.equal(await within(second), "pending");
   seat.attended(call, { id: "game-3" });
   assert.equal(await within(second), "pending");
-  assert.ok(seat.attendedUntil > Date.now() + 50_000);
+  assert.ok(seat.attendedUntil > Date.now() + 12_000 && seat.attendedUntil <= Date.now() + 15_000);
   seat.attendedUntil = 0;
   seat.changed();
   assert.equal((await second).prompt, "game-3");
@@ -2868,6 +2873,22 @@ test("Room chat, private context and stalled speech cannot cross or delay the se
   await tick();
   assert.equal(wire.length, 1);
   assert.throws(() => seat.talk({ ...scope, text: "no" }), { code: "staleScope" });
+  const archived = seat.talk(scope);
+  assert.deepEqual(archived.messages.map(({ text }) => text), ["@Ada Hallo", "Guten Tag"]);
+  assert.equal(archived.messages[0].turn, VIEW.turn);
+  assert.doesNotMatch(JSON.stringify(archived), /OWN|OTHER|cast/);
+  const next = table("auto").seat;
+  next.game = null;
+  next.room = { room_id: "room" };
+  next.readTableLog = () => archived;
+  const replay = { game_id: scope.game, room_id: "room", player_order: [next.name, "Alex"] };
+  next.gameStarted(replay);
+  assert.equal(next.game.chat, undefined);
+  next.endGame("finished");
+  assert.deepEqual(next.talk(scope), archived);
+  next.gameStarted({ ...replay, game_id: "different" });
+  next.endGame("finished");
+  assert.deepEqual(next.talk({ ...scope, game: "different" }).messages, []);
 });
 
 test("A directed line waits behind an active game decision then answers without blocking", async () => {
@@ -5402,7 +5423,7 @@ test("decision view: a large four player board fits into one request without los
   assert.ok(ada.cards.every(({ name, text, textOmitted }) => name === "Saproling" || text || textOmitted));
   assert.ok(dot.cards.every(({ name, text }) => name === "Saproling" || text));
 
-  const attack = { type: "chooseAttackers", attackers: [], attackTargets: players.slice(1).map(({ id }) => ({ id, kind: "player", label: id })) };
+  const attack = { type: "chooseAttackers", attackers: [{ attackerId: "a1", validTargetIds: ["player-2"], mustAttack: false }], attackTargets: players.slice(1).map(({ id }) => ({ id, kind: "player", label: id })) };
   const before = await decisionViews(zones, attack, { players });
   assert.ok(Buffer.byteLength(before.body.input) <= 64 * 1024);
   assert.equal(before.ada.prompt.input.attackTargets[2].untappedCreatures.length, 16);

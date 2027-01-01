@@ -365,6 +365,33 @@ REPOSITORY_CHECKS = {
 }
 
 
+# Only the relay consumes resume_only. Native senders still omit false on
+# the wire and the Forge engines do not change. Pin both ends of this delta.
+REVIEWED_RESUME = {
+    "apps/manabrew/manabrew-rs/crates/loadgen/src/main.rs": (
+        "0cfd99a224f3962206c97220d1093a03dbad88b576ae15723d5d714eca8b2a09",
+        "6bb0e09f59667664edefb4a9f18fbf128c05a674e33b393635c16b8489caf7f9"),
+    "apps/manabrew/manabrew-rs/crates/manabot/src/state.rs": (
+        "5088bf34550cb08962d5c95adc309684b19f29c661f556e90d7514777dcc6ff0",
+        "b61f10e0ac74e0f278a226d741be3d874bcfef212010aa8f11d86800890e2165"),
+    "apps/manabrew/manabrew-rs/crates/manabrew-relay-protocol/src/lib.rs": (
+        "2eac7176d2a37fb46d0485e79d8612f7f9bbde1161ff88a82d659165eebb5c85",
+        "602d0d00e1207d8cd388b716bef79d30e882691babb4861bcea899d60993d109"),
+    "apps/manabrew/manabrew-rs/crates/manabrew-server/src/connection.rs": (
+        "1be432ec9571876d832f5bf2b363376294570bdd16c1b04091753c4ce6a428d8",
+        "8117af0c19e6de01f47b91429872c6bcad97f35c020aa6cdba1e8cd10c801dd2"),
+    "apps/manabrew/manabrew-rs/crates/networking-tests/tests/support/mod.rs": (
+        "a0d618a9bb0edf28261367da6f7afbcbe681ead001a894b17d01922acafb142e",
+        "5a2efa099de4322cdce1dc48c4006c0088f3dd5c6fe6cb8d5e52b447f8c5cfea"),
+    "apps/manabrew/manabrew-rs/crates/self-hosted-node/src/host.rs": (
+        "49e8d9f8f8534f8a8354545c3febfec119ea6f002cd697cf14afebcdd87187fa",
+        "49feb7863ac6af8eda7ad84766a796483d07c52e13a9493bab3bf304a571325d"),
+    "apps/manabrew/manabrew-rs/crates/self-hosted-node/tests/hosted_smoke.rs": (
+        "6427b7571b7e79c503405f170f8765e12a7ad02211fc792f173a6ffc9145b5dd",
+        "6d99e1c27273515b1564980c6bfa9b0e569eb690aaceccdfb485a92b8e627f2d"),
+}
+
+
 def impact(path, source=None, baseline=None, target=None):
     if path in REPOSITORY_CHECKS:
         return set()
@@ -382,6 +409,9 @@ def impact(path, source=None, baseline=None, target=None):
         # Unknown tests and build probes retain their existing impact.
         if rel in QUALIFICATION_ONLY_FILES:
             return set()
+        if path in REVIEWED_RESUME and reviewed_transition(
+                source, baseline, target, path, REVIEWED_RESUME[path]):
+            return {"relay-review"}
         # Relay room implementation and its ownership regression tests are
         # not inputs to either Forge engine build. Still require the separate
         # relay compatibility gate before automatic release activation.

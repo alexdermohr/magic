@@ -87,6 +87,7 @@ export function useGameSessionResume() {
       if (session.ownsForgeHost) {
         useServerStore.setState({ hostingForgeRoom: true });
       }
+      if (server.error || server.reconnect?.phase === "reconnecting") return;
       if (server.connected || server.connecting) {
         rlog("connect skipped — already", server.connected ? "connected" : "connecting");
         return;
@@ -109,6 +110,8 @@ export function useGameSessionResume() {
         relayPort,
         relayUsername,
         session.relayPassword ?? prefs.serverPassword,
+        undefined,
+        true,
       );
     })();
     return () => {

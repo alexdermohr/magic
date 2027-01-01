@@ -222,6 +222,9 @@ pub enum ClientMessage {
         password: String,
         #[serde(default)]
         service: bool,
+        /// Automatic reconnects must never evict a live session.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        resume_only: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity: Option<IdentityProof>,
         #[serde(default)]

@@ -15,5 +15,5 @@ export async function resyncRelayIdentity(): Promise<void> {
   const accountAvatar = useAuthStore.getState().account?.avatarUrl ?? undefined;
   if (username === server.username && sessionAvatar === accountAvatar) return;
   const prefs = usePreferencesStore.getState();
-  await server.connect(prefs.serverHost, prefs.serverPort, username, prefs.serverPassword);
+  await server.connect(prefs.serverHost, prefs.serverPort, username, prefs.serverPassword, undefined, true);
 }

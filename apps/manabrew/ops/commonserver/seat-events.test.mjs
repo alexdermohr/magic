@@ -157,14 +157,14 @@ test("repeats a lost wake exactly once, under its own id and after the delay", a
   first.reply(decision("game-1"));
   const open = await eventually(() => table.blocked.shift());
   assert.equal(open.after, "game-1");
-  assert.ok(open.againInMs > 30_000 && open.againInMs <= 40_000);
+  assert.ok(open.againInMs > 12_000 && open.againInMs <= 15_000);
   open.reply(decision("game-1"));
   const spent = await eventually(() => table.blocked.shift());
   assert.deepEqual([spent.after, spent.againInMs], ["game-1", undefined]);
   assert.deepEqual(ids(table), [FIRST, RESCUE]);
   assert.deepEqual(table.deliveries()[1].payload.data, decision("game-1"));
   spent.reply(decision("game-2"));
-  assert.ok((await eventually(() => table.blocked.shift())).againInMs > 30_000);
+  assert.ok((await eventually(() => table.blocked.shift())).againInMs > 12_000);
   assert.deepEqual(ids(table), [FIRST, RESCUE, "manabrew-game-player-0-game-2"]);
 });
 
@@ -364,7 +364,7 @@ test("offers wait and answer as tools and only on the loopback address", async (
   } = await rpc("tools/list");
   const schemas = Object.fromEntries(tools.map(({ name, inputSchema }) => [name, inputSchema]));
   assert.equal(schemas.answer.properties.remember.type, "boolean");
-  assert.equal(schemas.answer.properties.waitSeconds.default, 25);
+  assert.equal(schemas.answer.properties.waitSeconds.default, 6);
   assert.deepEqual(schemas.remembered.required, ["game", "seat"]);
   assert.deepEqual(schemas.forget.required, ["game", "seat", "key"]);
   const tool = await rpc("tools/call", {
@@ -376,7 +376,7 @@ test("offers wait and answer as tools and only on the loopback address", async (
     command: "answer",
     prompt: "game-1",
     output: { type: "pass" },
-    waitMs: 25_000,
+    waitMs: 6_000,
     brief: false,
   });
   const echoed = async (name, input) =>

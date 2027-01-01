@@ -1348,6 +1348,7 @@ async fn authenticate(
             username,
             password,
             service,
+            resume_only,
             identity,
             client_platform,
             client_version,
@@ -1415,8 +1416,9 @@ async fn authenticate(
                 // A verified name can displace an unverified lobby name, not a room seat.
                 let displaces =
                     name_verified && !session.name_verified && session.room_id.is_none();
-                let reclaimable =
-                    !session.connected || session.sender_closed || claimed || displaces;
+                let reclaimable = !session.connected
+                    || session.sender_closed
+                    || (!resume_only && (claimed || displaces));
 
                 if !reclaimable || (!session.identity.is_empty() && !claimed && !displaces) {
                     let reply = ServerMessage::AuthResult {

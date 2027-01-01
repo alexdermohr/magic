@@ -99,13 +99,14 @@ interface ServerState {
     username: string,
     password: string,
     lan?: boolean,
+    resumeOnly?: boolean,
   ): Promise<void>;
   /** The configured relay, unless one is answering on this network: that is
    *  the network's lobby and wins. */
-  connectPreferred(username: string): Promise<void>;
+  connectPreferred(username: string, takeOver?: boolean): Promise<void>;
   /** Record that the session is on `target`, and read its cache from it. */
   adoptLanTarget(target: LanTarget | null): void;
-  disconnect(): Promise<void>;
+  disconnect(reason?: string): Promise<void>;
   listRooms(): Promise<void>;
   listPlayers(): Promise<void>;
   createRoom(
@@ -177,7 +178,12 @@ async function stopReconnectAsDuplicate(error: string) {
   releaseTabSession();
   await getPlatform().server?.disconnect();
   if (generation !== connectGeneration) return;
-  useServerStore.setState({ connected: false, connecting: false, error });
+  useServerStore.setState({
+    connected: false,
+    connecting: false,
+    reconnect: { phase: "failed", attempt: 0 },
+    error,
+  });
   toast.info(error);
 }
 async function handleDuplicateRejection() {
@@ -271,7 +277,7 @@ export const useServerStore = create<ServerState>()(
       playerOrder: [],
       playerDecks: [],
       startingLife: DEFAULT_STARTING_LIFE,
-      async connect(host, port, username, password, lan) {
+      async connect(host, port, username, password, lan, resumeOnly = false) {
         const generation = ++connectGeneration;
         const platform = getPlatform();
         if (!platform.server) {
@@ -282,9 +288,13 @@ export const useServerStore = create<ServerState>()(
         get().adoptLanTarget(null);
         duplicateRejectionSince = null;
         releaseTabSession();
-        const claim = await claimTabSession(username);
+        const claim = resumeOnly ? await probeTabSession(username) : await claimTabSession(username);
         if (generation !== connectGeneration) return;
-        if (claim.outcome === "refused") {
+        if (claim === "held") {
+          set({ connecting: false, error: "Already connected in another tab. Retry to take over." });
+          return;
+        }
+        if (typeof claim !== "string" && claim.outcome === "refused") {
           set({
             connecting: false,
             error: `You are hosting a game in another tab. Finish or close it first.`,
@@ -292,7 +302,7 @@ export const useServerStore = create<ServerState>()(
           return;
         }
         try {
-          await platform.server.connect({ host, port, username, password, lan });
+          await platform.server.connect({ host, port, username, password, lan, resumeOnly });
           if (generation !== connectGeneration) return;
           tabSession = holdTabSession(username, {
             refusal: () =>
@@ -302,7 +312,7 @@ export const useServerStore = create<ServerState>()(
               // The holder channel acks "released" after this resolves; null the
               // handle first so disconnect() doesn't close that channel mid-handover.
               tabSession = null;
-              await get().disconnect();
+              await get().disconnect("Signed in from another tab. Retry to take over.");
               toast.info(`Signed in from another tab \u2014 this tab was disconnected.`);
             },
           });
@@ -315,8 +325,9 @@ export const useServerStore = create<ServerState>()(
       // Decided where the first connection is made. The home screen connects
       // as soon as it opens, and a lookup that lived only in the lobby ran
       // after that, when there was nothing left to decide.
-      async connectPreferred(username) {
+      async connectPreferred(username, takeOver = false) {
         if (get().connected || get().connecting || get().switchingRelay) return;
+        if (!takeOver && get().reconnect.phase !== "idle") return;
         // A route's effect can run before AppShell's resume hook. Its
         // automatic connection must nevertheless use the retained seat,
         // not a newly generated guest name or a discovered LAN relay.
@@ -328,6 +339,8 @@ export const useServerStore = create<ServerState>()(
             retained.relayPort ?? prefs.serverPort,
             retained.username || username,
             retained.relayPassword ?? prefs.serverPassword,
+            undefined,
+            !takeOver,
           );
           return;
         }
@@ -337,10 +350,17 @@ export const useServerStore = create<ServerState>()(
         if (generation !== connectGeneration) return;
         const prefs = usePreferencesStore.getState();
         if (found) {
-          await get().connect(found.host, found.port, username, found.password, true);
+          await get().connect(found.host, found.port, username, found.password, true, !takeOver);
           if (!get().error) get().adoptLanTarget(found);
         } else {
-          await get().connect(prefs.serverHost, prefs.serverPort, username, prefs.serverPassword);
+          await get().connect(
+            prefs.serverHost,
+            prefs.serverPort,
+            username,
+            prefs.serverPassword,
+            undefined,
+            !takeOver,
+          );
         }
       },
 
@@ -351,7 +371,7 @@ export const useServerStore = create<ServerState>()(
         setLanCacheHost(guestOf?.host ?? null, guestOf?.artPort);
       },
 
-      async disconnect() {
+      async disconnect(reason) {
         const generation = ++connectGeneration;
         duplicateRejectionSince = null;
         releaseTabSession();
@@ -367,7 +387,7 @@ export const useServerStore = create<ServerState>()(
         set({
           connected: false,
           connecting: false,
-          error: null,
+          error: reason ?? null,
           playerId: null,
           username: null,
           reconnect: { phase: "idle", attempt: 0 },

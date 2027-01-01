@@ -631,6 +631,7 @@ async fn authenticate(
             client_platform: ClientPlatform::Web,
             client_version: Some(var("CLIENT_VERSION", "3.17.3")),
             engine_gate: EngineGate::Unknown,
+            resume_only: false,
             acquisition_source: None,
         },
     )
