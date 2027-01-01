@@ -60,6 +60,7 @@ TOOL_FILES = {
     "ops/commonserver/seat-voice.mjs",
     "ops/commonserver/seat-voice-browser.mjs",
     "ops/commonserver/manabrew-seat.service",
+    "ops/commonserver/manabrew-ada-seat.service",
     "ops/commonserver/README.md",
     # Installed by hand on Commonserver; no web, node or relay build reads them.
     "ops/commonserver/Caddyfile",

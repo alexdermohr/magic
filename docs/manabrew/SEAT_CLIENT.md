@@ -473,6 +473,32 @@ FILE has the shape of `/personal-decks.json`.
 
 ## Direct API seat and table conversation (isolated qualification)
 
+#### Ada on Heim-PC
+
+Use `systemctl --user start manabrew-ada-seat.service` (Grabowski `user_service`,
+action `start`, unit `manabrew-ada-seat.service`). This one operation starts the installed
+client and logs in. It waits for the relay. There is no boot activation or game start.
+Use `node ~/.local/share/manabrew-ada-seat/seat-client.mjs --state ~/.local/state/manabrew-ada-seat status`
+and the ordinary room commands. Always keep Dot's directory separate.
+`systemctl --user stop manabrew-ada-seat.service` pauses the seat. Use `leave` first only
+to give it up. After a game the usual rematch window remains available until an idle
+hour elapses. Status and room polling do not prolong it. No time limit applies in game.
+
+Install the adjacent user unit from `ops/commonserver/manabrew-ada-seat.service`
+with the same client bundle as Dot under `~/.local/share/manabrew-ada-seat`.
+The unit loads the protected access file via systemd credentials. Never copy it
+into the bundle, arguments, environment or logs. A 401 on reconnect renews the site
+cookie once. On a crash systemd restarts the same instance and device. Only the
+relay's reclaimed room and matching game and slot can resume. A resync supplies
+the current open prompt, never a saved response. Check status after loss of the
+seat or a refused login. Do not start a parallel worker.
+
+The installed Personal route uses the standing V2 admission (#687).
+The client reads its local contract at startup (`billing_probe=false`).
+No new confirmation, balance check or budget watcher is needed. Native reservations
+and refusal of paid fallback remain authoritative. Revisit only on changed conditions
+or provider refusal. The short pilot procedure below is historical for this host.
+
 **Dot** keeps its existing directory, Wecker and automatic priority windows. **Ada** is
 a separate ordinary guest. Use a new private state directory for Ada and keep it across
 reconnects. Both guests use the normal login, room, deck and ready flow. On `ready` Ada selects
