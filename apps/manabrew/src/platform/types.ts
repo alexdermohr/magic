@@ -55,6 +55,7 @@ export interface SendDirectiveParams {
 }
 
 export interface ServerConnectParams {
+  resumeOnly?: boolean;
   host: string;
   port: number;
   username: string;

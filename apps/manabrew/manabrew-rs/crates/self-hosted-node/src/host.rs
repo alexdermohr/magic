@@ -3320,6 +3320,7 @@ impl RelayClient {
                 client_platform: ClientPlatform::Unknown,
                 client_version: None,
                 engine_gate: EngineGate::Unknown,
+                resume_only: false,
                 acquisition_source: None,
             })
             .await?;

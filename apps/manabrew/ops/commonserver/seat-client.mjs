@@ -43,6 +43,7 @@ const USAGE = `Usage: seat-client.mjs [--state DIR] COMMAND
   bots [DECK...] [--provider forge|manabot]            seat server bots (default: forge)
   wait [--timeout S] [--change] [--brief] [--since REVISION]   until a decision is open
   card ID                                            full visible card data
+  log --game GAME --seat SEAT                       last finished public table chat (managed Ada, offline)
   log [--since ENTRY]                                public game log, oldest entry first
   context GAME SEAT [--cursor CURSOR] [--limit N]      read public Chronicle and own legal choices
   answer PROMPT JSON [--wait S] [--brief] [--since REVISION]   JSON is one of the forms in prompt.answer
@@ -63,10 +64,11 @@ const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
 const RECONNECT_WINDOW_MS = 10 * 60_000;
 const MAX_AUTO_ANSWERS = 40;
 const REPLIES_KEPT = 8;
-const DECIDING_MS = 60_000;
-const BETWEEN_CALLS_MS = 10_000;
+const DECIDING_MS = 15_000;
+const BETWEEN_CALLS_MS = 2_000;
 const NEWS_LIMIT = 60;
 const PLAYER_LOG_LIMIT = 20;
+const TABLE_LOG_LIMIT = 256;
 const JOURNAL_LIMIT = 40;
 const JOURNAL_BYTES = 32 * 1024;
 const JOURNAL_FRAGMENT_BYTES = 24 * 1024;
@@ -242,6 +244,19 @@ function poolPayment({ prompt: { promptId, input }, sent }) {
     input.canConfirmFromPool &&
     trivial("payment already chosen", { type: "pay", auto: false })
   );
+}
+
+// An unattended seat has no combat overlay to dismiss. Keep this separate
+// from the shared UI preference rules, like the payment shortcut above.
+function emptyCombat({ input }) {
+  const { type, attackers, error } = input;
+  if (error || !Array.isArray(attackers)) return null;
+  if (type === "chooseAttackers" && !attackers.length)
+    return trivial("no eligible attackers", { type: "declareAttackers", assignments: [] });
+  if (type === "chooseBlockers" &&
+      attackers.every((a) => !a.mustBeBlocked && Array.isArray(a.validBlockerIds) && !a.validBlockerIds.length))
+    return trivial("no eligible blockers", { type: "declareBlockers", assignments: [] });
+  return null;
 }
 
 export function trivialAnswer(prompt) {
@@ -1366,6 +1381,16 @@ function canonicalJson(value) {
   );
 }
 
+function tableLog(game) {
+  return {
+    game: game.id,
+    seat: game.slot,
+    over: game.over,
+    messages: game.tableLog ?? [],
+    truncated: Boolean(game.chatTruncated),
+  };
+}
+
 function journalPage(game, cursor = null, limit = 20) {
   integer(limit, 1, JOURNAL_LIMIT, "limit");
   const parsed = typeof cursor === "string" && /^(\d+):(\d+):([a-f0-9]{64})$/.exec(cursor);
@@ -2345,6 +2370,21 @@ export class Seat {
     );
   }
 
+  recordChat(game, lines, delayed = false) {
+    const chat = (game.tableLog ??= []);
+    for (const line of lines)
+      if (!chat.some((item) => item.at === line.at && item.from === line.from))
+        chat.push(delayed ? { ...line, delayed: true } : {
+          ...line, turn: game.view?.turn, step: game.view?.step,
+          afterEntry: game.view?.chronicle?.at(-1)?.entries.at(-1)?.id,
+        });
+    chat.sort((a, b) => a.at - b.at);
+    if (chat.length > TABLE_LOG_LIMIT) {
+      game.chatTruncated = true;
+      chat.splice(0, chat.length - TABLE_LOG_LIMIT);
+    }
+  }
+
   tableLine(message) {
     const game = this.game;
     if (
@@ -2368,6 +2408,7 @@ export class Seat {
     const game = this.game;
     const line = this.tableLine(message);
     if (!line) return;
+    this.recordChat(game, [line]);
     const lines = (game.chat ??= []);
     lines.push(line);
     if (lines.length > 32) lines.shift();
@@ -2384,6 +2425,7 @@ export class Seat {
     this.history = null;
     const missed = history.flatMap((message) => (message.session && this.tableLine(message)) || []);
     if (!missed.length) return;
+    this.recordChat(game, missed, true);
     game.chat = [...(game.chat ?? []), ...missed].sort((a, b) => a.at - b.at).slice(-32);
     const said = game.chat.findLast((line) => line.from === this.name);
     if (game.chat.indexOf(said) > game.chat.indexOf(game.chatRead)) game.chatRead = said;
@@ -2396,6 +2438,7 @@ export class Seat {
 
   talk(input) {
     const game = this.scopedGame(input);
+    if (game.over && input.text === undefined) return tableLog(game);
     if (!this.atTable(game)) throw new SeatError("staleScope", "No live table");
     if (input.text !== undefined) {
       const text = typeof input.text === "string" ? input.text.trim() : "";
@@ -2410,7 +2453,22 @@ export class Seat {
 
   timings(gameId) {
     const groups = {};
+    let first;
     for (const row of this.samples) {
+      // Reopening a failed prompt does not restart the player's wait.
+      if (gameId !== undefined && row.game === gameId) {
+        if (!first || first.prompt !== row.prompt) first = row;
+        if (row.accepted && !row.retracted) {
+          (groups[row.mode + "EndToEndMs"] ??= []).push(row.accepted - first.received);
+          first = undefined;
+        }
+      }
+      if (gameId !== undefined && row.game === gameId && row.sent != null) {
+        (groups[row.mode + "ToSendMs"] ??= []).push(row.sent - row.received);
+        if (row.seen != null) (groups.seenToSendMs ??= []).push(row.sent - row.seen);
+        if (row.woken && row.seen >= row.woken) (groups.wakeToSeenMs ??= []).push(row.seen - row.woken);
+        if (row.accepted && !row.retracted) (groups[row.mode + "AckMs"] ??= []).push(row.accepted - row.sent);
+      }
       if (!row.accepted || row.retracted || row.mode === "auto") continue;
       if (gameId !== undefined) {
         if (row.game !== gameId || row.mode !== "responses") continue;
@@ -2534,7 +2592,19 @@ export class Seat {
       this.confirm(this.game, "gameOver");
       if (over !== "finished" && this.game.sent.sample) this.game.sent.sample.retracted = true;
     }
-    if (this.managed) result.timings = this.timings(id).summary;
+    result.timings = this.timings(id).summary;
+    if (!this.managed) {
+      result.slow = this.samples.filter((row) => row.game === id &&
+        ((row.sent ?? row.received) - row.received > 5000 ||
+         row.accepted - row.sent > 5000 || row.rescued || row.retracted)).slice(-40)
+        .map(({ prompt, mode, received, woken, rescued, seen, sent, accepted, retracted }) =>
+          ({ prompt, mode, received, woken, rescued, seen, sent, accepted, retracted }));
+    }
+    try {
+      this.saveTableLog?.(tableLog(this.game));
+    } catch {
+      this.log("Could not save the public table chat");
+    }
     this.log(`game over: ${JSON.stringify(result)}`);
   }
 
@@ -2589,6 +2659,17 @@ export class Seat {
       remembering: null,
       auto: { passes: 0, answers: [] },
     };
+    // A managed restart may replay GameStarted and Finished back to back.
+    // Restore only the review log, never the active conversation or model input.
+    try {
+      const prior = this.readTableLog?.();
+      if (prior?.game === this.game.id && prior.seat === slot && Array.isArray(prior.messages)) {
+        this.game.tableLog = prior.messages.slice(-TABLE_LOG_LIMIT);
+        this.game.chatTruncated = prior.truncated || prior.messages.length > TABLE_LOG_LIMIT;
+      }
+    } catch {
+      this.log("Could not read the public table chat");
+    }
     this.releaseController(this.control?.id);
   }
 
@@ -2738,6 +2819,7 @@ export class Seat {
     if (last?.outcome === "rejected" && (last.auto || last.promptId === game.prompt.promptId))
       return;
     if (last?.auto === "answer" && last.noEffect) return;
+    if (last?.readback && last.promptId === game.prompt.promptId) return;
     const { promptId } = game.prompt;
     const key = this.rememberKey(game);
     const remembered =
@@ -2746,7 +2828,7 @@ export class Seat {
         : null;
     const answer = remembered
       ? trivial("answer remembered for this game", { type: "decision", value: remembered.value })
-      : this.identity.mode === "auto" && (trivialAnswer(game.prompt) || poolPayment(game));
+      : this.identity.mode === "auto" && (trivialAnswer(game.prompt) || poolPayment(game) || emptyCombat(game.prompt));
     if (!answer) return;
     const sheet = new CardSheet(game.faces);
     const prompt = compactPrompt(game, sheet);
@@ -2757,8 +2839,8 @@ export class Seat {
       if (remembered) {
         sent.rememberedKey = key;
         game.lastRememberedPrompt = promptId;
-        this.checkRememberedDelivery(game, sent, this.ws);
       }
+      if (!sent.shared) this.checkAutoDelivery(game, sent, this.ws);
     } catch (error) {
       this.log(`left ${prompt.id} open: ${error.message}`);
       return;
@@ -2783,17 +2865,19 @@ export class Seat {
     }
   }
 
-  checkRememberedDelivery(game, sent, ws) {
+  checkAutoDelivery(game, sent, ws) {
     setTimeout(() => {
       if (
         sent.outcome ||
         game.prompt ||
         game.sent !== sent ||
         this.ws !== ws ||
-        !this.canRemember(game)
+        !this.atTable(game) || this.control ||
+        (sent.auto === "remembered" && !this.canRemember(game))
       )
         return;
-      sent.outcome = "unconfirmed";
+      sent.readback = true;
+      if (sent.auto === "remembered") sent.outcome = "unconfirmed";
       try {
         this.send({ type: "RequestResync" });
       } catch {
@@ -3028,7 +3112,10 @@ export class Seat {
       hand,
       ...(known.length ? { known } : {}),
       prompt,
-      ...(includeJournal ? { journal: journalPage(game, input.cursor, input.limit) } : {}),
+      ...(includeJournal ? { journal: {
+        ...journalPage(game, input.cursor, input.limit),
+        ...(game.over && !input.cursor ? { chat: tableLog(game) } : {}),
+      } } : {}),
     };
   }
 
@@ -3506,7 +3593,11 @@ export class Seat {
     }
     const { shared } = sent;
     game.auto = { passes: 0, answers: [] };
-    if (!shared) await this.until(() => sent.outcome || interrupted(), COMMAND_TIMEOUT_MS);
+    if (!shared && !(await this.until(() => sent.outcome || interrupted(), COMMAND_TIMEOUT_MS)) &&
+        !sent.outcome && !controller && !interrupted() && game.sent === sent && !game.prompt && !game.over) {
+      // Only a native replay can reopen a lost answer. Never send it twice on a timeout.
+      this.send({ type: "RequestResync" });
+    }
     const elapsedMs = Date.now() - sent.at;
     if (controller) {
       const { prompt, outcome } = answerSummary(game, sent);
@@ -3667,12 +3758,16 @@ export function stateDirectory(path) {
   if (!info.isDirectory() || info.uid !== process.getuid())
     throw new SeatError("stateDirectory", `${path} is not a private directory of this user`);
   chmodSync(path, 0o700);
-  return { socket: join(path, "seat.sock"), identity: join(path, "identity.json") };
+  return {
+    socket: join(path, "seat.sock"),
+    identity: join(path, "identity.json"),
+    chat: join(path, "last-table-chat.json"),
+  };
 }
 
-function saveIdentity(path, identity) {
-  const temporary = `${path}.${process.pid}`;
-  writeFileSync(temporary, JSON.stringify(identity), { mode: 0o600 });
+function savePrivate(path, value) {
+  const temporary = `${path}.${randomUUID()}`;
+  writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" });
   renameSync(temporary, path);
 }
 
@@ -3688,7 +3783,7 @@ function loadIdentity(path, name) {
     ...(identity.binding ? { binding: identity.binding } : {}),
   };
   if (!result.name) throw new SeatError("usage", "serve needs --name the first time");
-  if (!identity.device) saveIdentity(path, result);
+  if (!identity.device) savePrivate(path, result);
   return result;
 }
 
@@ -3750,12 +3845,14 @@ async function serve(paths, options) {
     relay: options.relay,
     decksFile: options.decks,
     identity,
-    saveIdentity: (value) => saveIdentity(paths.identity, value),
+    saveIdentity: (value) => savePrivate(paths.identity, value),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
   });
   if (options["managed-session"]) {
     if (!options["shared-table"] || options.url || !process.env.CREDENTIALS_DIRECTORY || !idleMs)
       throw new SeatError("usage", "Start Ada via manabrew-ada-seat.service");
+    seat.readTableLog = () => existsSync(paths.chat) && JSON.parse(readFileSync(paths.chat, "utf8"));
+    seat.saveTableLog = (value) => savePrivate(paths.chat, value);
     seat.managed = () => readSecret(join(process.env.CREDENTIALS_DIRECTORY, "manabrew-access"));
   }
   if (options.player === "responses") {
@@ -4012,6 +4109,12 @@ async function main() {
     resolve(options.state ?? join(homedir(), ".local", "state", "manabrew-seat")),
   );
   if (command === "serve") return serve(paths, options);
+  if (command === "log" && (options.game !== undefined || options.seat !== undefined)) {
+    const chat = existsSync(paths.chat) && JSON.parse(readFileSync(paths.chat, "utf8"));
+    if (!options.game || !options.seat || chat?.game !== options.game || chat?.seat !== options.seat)
+      throw new SeatError("staleScope", "No completed table chat for this game and seat");
+    return process.stdout.write(`${JSON.stringify({ ok: true, result: chat })}\n`);
+  }
   const reply = await request(paths.socket, {
     command,
     ...commandPayload(command, rest, options),

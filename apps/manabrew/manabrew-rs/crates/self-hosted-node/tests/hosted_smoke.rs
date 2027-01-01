@@ -85,6 +85,7 @@ async fn discover_rooms(relay: &str, key: &str, want: usize) -> Result<Vec<Strin
             client_platform: manabrew_relay_protocol::ClientPlatform::Unknown,
             client_version: None,
             engine_gate: manabrew_relay_protocol::EngineGate::Unknown,
+            resume_only: false,
             acquisition_source: None,
         },
     )
@@ -135,6 +136,7 @@ async fn play_game(
                 client_platform: manabrew_relay_protocol::ClientPlatform::Unknown,
                 client_version: None,
                 engine_gate: manabrew_relay_protocol::EngineGate::Unknown,
+                resume_only: false,
                 acquisition_source: None,
             },
         )

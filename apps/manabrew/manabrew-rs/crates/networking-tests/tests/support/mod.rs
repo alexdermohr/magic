@@ -380,6 +380,7 @@ impl Client {
                 client_platform: ClientPlatform::Unknown,
                 client_version: version.map(str::to_string),
                 engine_gate: EngineGate::Unknown,
+                resume_only: false,
                 acquisition_source: None,
             },
         )

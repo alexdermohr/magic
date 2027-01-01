@@ -1728,6 +1728,7 @@ class WebServerApi implements IServerApi {
           username,
           password: params.password,
           identity: proof,
+          resume_only: params.resumeOnly ?? false,
           client_platform: getClientPlatform(),
           client_version: APP_VERSION,
           engine_gate: forgeWasmGate(),
@@ -1836,10 +1837,9 @@ class WebServerApi implements IServerApi {
     }
     const generation = this.connectionGeneration;
     try {
-      await this.openSocket(params, generation);
+      await this.openSocket({ ...params, resumeOnly: true }, generation);
       if (generation !== this.connectionGeneration || this.manualDisconnect) return;
       this.reconnectAttempt = 0;
-      this.eventBus.emit("server:reconnecting", { phase: "idle" as const, attempt: 0 });
     } catch (e) {
       if (generation !== this.connectionGeneration || this.manualDisconnect) return;
       console.warn("[relay-disconnect] reconnect attempt failed", e);

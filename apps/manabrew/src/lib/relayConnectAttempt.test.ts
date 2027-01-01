@@ -35,7 +35,7 @@ function storeHarness(claimTabSession: (username: string) => Promise<unknown>) {
   const platformConnect = vi.fn().mockResolvedValue(undefined);
   const holdTabSession = vi.fn();
   const set = vi.fn();
-  const state = { adoptLanTarget: vi.fn(), disconnect: vi.fn() };
+  const state = { connected: false, adoptLanTarget: vi.fn(), disconnect: vi.fn() };
   const context = evaluate(
     `let connectGeneration = 0, tabSession = null, duplicateRejectionSince = null;
      const store = { ${connect} };`,
@@ -44,13 +44,15 @@ function storeHarness(claimTabSession: (username: string) => Promise<unknown>) {
       get: () => state,
       set,
       claimTabSession,
+      probeTabSession: claimTabSession,
       holdTabSession,
       releaseTabSession: vi.fn(),
       toast: { info: vi.fn() },
     },
   );
   return {
-    connect: runInContext("store.connect", context) as (...args: string[]) => Promise<void>,
+    connect: runInContext("store.connect", context) as (...args: unknown[]) => Promise<void>,
+    state,
     platformConnect,
     holdTabSession,
     set,
@@ -147,6 +149,13 @@ describe("relay connection ownership", () => {
     await h.connect("relay", "443", "player");
     expect(h.platformConnect).not.toHaveBeenCalled();
     expect(h.holdTabSession).not.toHaveBeenCalled();
+    const held = storeHarness(async () => "held");
+    held.state.connected = true;
+    await held.connect("relay", "443", "changed", undefined, undefined, true);
+    expect(held.state.disconnect).toHaveBeenCalledWith(expect.stringContaining("another tab"));
+    expect(held.set).not.toHaveBeenCalledWith(expect.objectContaining({ username: "changed" }));
+    expect(held.platformConnect).not.toHaveBeenCalled();
+    expect(held.holdTabSession).not.toHaveBeenCalled();
   });
 
   it("ignores a superseded asynchronous tab claim", async () => {

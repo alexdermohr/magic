@@ -134,6 +134,20 @@ async fn displaced_socket_cannot_leave_reclaimed_room() {
     let room = receive(&mut old, "RoomCreated").await;
     let room_id = room["room_id"].as_str().unwrap().to_owned();
     let player_id = first["player_id"].as_str().unwrap().to_owned();
+    let (mut automatic, automatic_task) = test_client(&listener, state.clone()).await;
+    send(
+        &mut automatic,
+        serde_json::json!({
+            "type": "Authenticate", "username": "session-fence-test", "password": "test-key",
+            "identity": {"device": "synthetic-session-fence-test-device"}, "resume_only": true
+        }),
+    )
+    .await;
+    assert_eq!(receive(&mut automatic, "AuthResult").await["success"], false);
+    let _ = automatic.close(None).await;
+    let _ = automatic_task.await.unwrap();
+    send(&mut old, serde_json::json!({"type": "Ping"})).await;
+    receive(&mut old, "Pong").await;
     let (mut current, current_task) = test_client(&listener, state.clone()).await;
     let second = authenticate_test_client(&mut current).await;
     assert_eq!(first["player_id"], second["player_id"]);

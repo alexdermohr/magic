@@ -46,7 +46,7 @@ import { peekSpawnedBots } from "@/lib/spawnedBots";
 import { validateDeckSections } from "@/lib/formats";
 import { cn } from "@/lib/utils";
 import { getPlatform } from "@/platform";
-import { RELAY_FEATURE, START_GAME_FAILURE_CODES } from "@/types/server";
+import { DUPLICATE_USERNAME_ERROR_FRAGMENT, RELAY_FEATURE, START_GAME_FAILURE_CODES } from "@/types/server";
 import type {
   DraftConfig,
   GameFormat,
@@ -263,7 +263,7 @@ export default function Lobby() {
     lanTried.current = true;
     void findOrHostLanRelay().then(async (target) => {
       if (!target) return;
-      await connect(target.host, target.port, name, target.password, true);
+      await connect(target.host, target.port, name, target.password, true, true);
       if (!useServerStore.getState().error) useServerStore.getState().adoptLanTarget(target);
     });
   }, [connected, connecting, error, connect]);
@@ -271,6 +271,9 @@ export default function Lobby() {
   // Usually already connected by the home screen. When not, the store makes
   // the same choice it made there: a relay on this network, else the
   // configured one.
+  const takeOver = Boolean(
+    error && (error.includes(DUPLICATE_USERNAME_ERROR_FRAGMENT) || /another tab|somewhere else/.test(error)),
+  );
   useEffect(() => {
     const name = relayUsername();
     if (connected || connecting || error || switchingRelay || !name) return;
@@ -831,8 +834,8 @@ export default function Lobby() {
         {(!connected || (!showDesktopPanel && !!myUsername)) && (
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 py-2 sm:px-6 lg:px-8">
             {!connected && error && (
-              <Button size="sm" variant="outline" onClick={() => connectPreferred(relayUsername())}>
-                Retry connection
+              <Button size="sm" variant="outline" onClick={() => connectPreferred(relayUsername(), takeOver)}>
+                {takeOver ? "Take over session" : "Retry connection"}
               </Button>
             )}
             {!connected && !connecting && (
