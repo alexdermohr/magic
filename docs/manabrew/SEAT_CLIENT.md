@@ -656,9 +656,9 @@ loopback relay. It needs its own state directory and the same `login FILE` as ev
 never `--relay`, and works only for the Responses player. Everything above applies unchanged,
 including the explicit run limits, the admission and the release of the seat.
 
-Ada joins only unranked games. `ready`, `start` and `rematch` return `rankedTable` until the table
-is set to `ranked off`. If a ranked game runs anyway, she releases the seat with `rankedGame`
-before the first request. The seat uses the public protocol of a guest: she sees her own hand and
+Ada follows the table's ranked setting for readiness, play, table talk and rematches.
+The relay checks distinct identities and records results under the usual rules. Realtime
+and ManaBot restrictions are unchanged. The seat uses the public protocol of a guest: she sees her own hand and
 the public board, and nobody else's cards. On
 30 December 2026 one unranked game with Alex, Ada, Dot and a bot ran to its end this way (49 minutes, 45
 model requests, no lost line at Ada's seat). A reconnect and an API stop have been tested only on an
