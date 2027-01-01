@@ -375,6 +375,10 @@ export class RulesCardPreviewLayer {
   get settled(): boolean {
     return this.renderState === "ready" || this.renderState === "error";
   }
+  get displayedTexture(): Texture {
+    return this.faceSprite.texture;
+  }
+
   get imageReady(): boolean {
     return (
       this.faceSprite.texture !== Texture.EMPTY &&

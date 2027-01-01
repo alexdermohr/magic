@@ -17,6 +17,55 @@ function browser(userAgent: string, platform: string, maxTouchPoints: number, dp
 afterEach(() => vi.unstubAllGlobals());
 
 describe("overlayResolution", () => {
+  it("recovers a transparent live face without context loss, even after cache eviction", async () => {
+    const source = () => document.createElement("canvas");
+    const first = source(), second = source(), repaired = source();
+    const blank = new Set<HTMLCanvasElement>();
+    const discard = vi.fn();
+    const rebuild = vi.fn().mockResolvedValueOnce(second).mockResolvedValueOnce(repaired);
+    vi.doMock("@/lib/cardRenderer", () => ({
+      discardRenderedCards: discard, cardRasterRebuilder: () => rebuild,
+    }));
+    vi.doMock("@/lib/cardRenderTypes", () => ({
+      countBlankCardImages: (faces: HTMLCanvasElement[]) => faces.filter((face) => blank.has(face)).length,
+      retainCardRaster: () => () => {}, releaseCardRaster: () => {},
+    }));
+    const frames: (() => Promise<void>)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: () => Promise<void>) => frames.push(fn));
+    try {
+      const { checkCardFaces, createGeneratedCardTexture, generatedCardHealth, refreshGeneratedCardTextures } =
+        await import("../generatedCardTexture");
+      const texture = createGeneratedCardTexture(first);
+      checkCardFaces();
+      expect(frames).toHaveLength(1);
+      await frames.shift()!();
+      expect(discard).not.toHaveBeenCalled();
+      blank.add(first);
+      blank.add(second);
+      expect(generatedCardHealth().composedBlank).toBe(1);
+      checkCardFaces();
+      await frames.shift()!();
+      expect(texture.source.resource).toBe(repaired);
+      expect(rebuild).toHaveBeenCalledTimes(2);
+      expect(generatedCardHealth().composedBlank).toBe(0);
+      blank.add(repaired);
+      const restored = source();
+      rebuild.mockResolvedValueOnce(restored);
+      const inFlight = refreshGeneratedCardTextures();
+      checkCardFaces();
+      await Promise.all([inFlight, frames.shift()!()]);
+      expect(texture.source.resource).toBe(restored);
+      expect(discard).toHaveBeenCalledTimes(3);
+      texture.destroy(true);
+      checkCardFaces();
+      await frames.shift()!();
+      expect(rebuild).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.doUnmock("@/lib/cardRenderer");
+      vi.doUnmock("@/lib/cardRenderTypes");
+    }
+  });
+
   it("limits iPad WebKit backing surfaces to 1.5x even in desktop Safari mode", () => {
     browser("Mozilla/5.0 Safari/605.1.15", "MacIntel", 5);
     expect(overlayResolution(1180, 820)).toBe(1.5);

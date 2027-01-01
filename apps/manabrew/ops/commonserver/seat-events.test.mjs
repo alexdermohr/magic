@@ -1040,13 +1040,14 @@ test("voice returns the seat when the model fails or leaves a decision open", as
     const done = (status, output = []) =>
       event({ type: "response.done", response: { status, output } });
     const hear = () => event({ type: "input_audio_buffer.speech_started" });
-    const speak = () => event({ type: "input_audio_buffer.committed" });
+    const speak = () => event({ type: "input_audio_buffer.committed", item_id: "utterance-1" });
     const asked = () => sent.filter(({ type }) => type === "response.create");
     return { voice, session, done, hear, speak, asked };
   };
   const answer = (id) => ({
     type: "function_call",
     name: "answer",
+    id: "call_" + id,
     call_id: id,
     arguments: JSON.stringify({ prompt: "game-1", answer: {} }),
   });
@@ -1068,9 +1069,15 @@ test("voice returns the seat when the model fails or leaves a decision open", as
   await talk.done("cancelled");
   assert.equal(talk.voice.session, talk.session, "The player interrupted the model");
   await talk.speak();
-  await talk.done("completed");
+  const audio = talk.asked()[1].response;
+  assert.equal(audio.conversation, "none");
+  assert.deepEqual(audio.tools, []);
+  assert.deepEqual(audio.input.at(-1), { type: "item_reference", id: "utterance-1" });
+  assert.deepEqual(talk.asked()[0].response.output_modalities, ["text"]);
+  await talk.done("completed", [answer("not-an-order")]);
   assert.equal(talk.asked().length, 3, "The decision is asked again after the conversation");
   assert.match(talk.asked()[2].response.instructions, /game-1/);
+  assert.deepEqual(talk.asked()[2].response.input, []);
   await talk.done("completed");
   assert.equal(talk.voice.session, null);
 
@@ -1089,6 +1096,9 @@ test("voice returns the seat when the model fails or leaves a decision open", as
   const refused = start(outcome("rejected"));
   await refused.done("completed", [answer("a")]);
   assert.equal(refused.voice.session, refused.session, "The model may correct its answer");
+  assert.deepEqual(refused.asked()[1].response.input, [
+    { type: "item_reference", id: "call_a" }, { type: "item_reference", id: "seat_1" },
+  ]);
   await refused.done("completed");
   assert.equal(refused.voice.session, null);
 });
@@ -1335,6 +1345,9 @@ test(
       a.tool("context", {}, "context-a"),
       b.tool("context", {}, "context-b"),
     ]);
+    const spoken = await (await a.post({ op: "context", controller: stale, publicOnly: true })).json();
+    assert.ok(spoken.public.players.some((player) => player.you));
+    assert.doesNotMatch(JSON.stringify(spoken), /private-card|Alice-cast|Bob-cast|fixture-access/);
     assert.equal(contextA.hand[0].name, "Alice-private-card");
     assert.equal(contextB.hand[0].name, "Bob-private-card");
     assert.doesNotMatch(JSON.stringify(contextA), /Bob-private-card|fixture-access/);

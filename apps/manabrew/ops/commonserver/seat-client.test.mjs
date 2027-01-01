@@ -141,6 +141,10 @@ test("automatic mode passes only when nothing but mana is on offer, once per pro
   assert.deepEqual(sent.slice(2).map((s) => s.action.type), ["chooseAttackers", "chooseBlockers"]);
   prompt(6, { type: "chooseBlockers", attackers: [{ attackerId: "a", validBlockerIds: ["b"] }] });
   assert.equal(seat.snapshot(true).prompt.type, "chooseBlockers");
+  prompt(7, { type: "chooseBlockers", attackers: [{ attackerId: "a", validBlockerIds: ["b"], minBlockers: 2 }] });
+  assert.equal(sent.at(-1).promptId, 7);
+  prompt(8, { type: "chooseBlockers", attackers: [{ attackerId: "a", validBlockerIds: ["b", "c"], minBlockers: 2 }] });
+  assert.equal(seat.snapshot(true).prompt.type, "chooseBlockers");
 });
 
 test("reports what automatic mode answered and showed until the operator answers", async () => {
@@ -5074,6 +5078,67 @@ async function decisionViews(zones, input, other = {}) {
   return { ada: JSON.parse(sent.input), body: sent, dot: dot.seat.snapshot(false) };
 }
 const faceOf = ({ cards }, name) => cards.find((card) => (card.face ?? card.name) === name);
+
+test("combat comparisons keep the offered choices for the Ardenn block and the counterattack", async () => {
+  const creature = (id, name, power, toughness, keywords = []) => ({
+    id, identity: { name }, power: String(power), toughness: String(toughness), types: ["Creature"], keywords,
+  });
+  const a = creature("arden", "Ardenn, Intrepid Archaeologist", 16, 15);
+  const own = [creature("p", "Pantlaza, Sun-Favored", 5, 5), creature("r", "Runic Armasaur", 3, 5)];
+  const players = VIEW.players.map((p, i) => i ? { ...p, status: "playing" }
+    : { ...p, life: 25, commanderDamage: { arden: 12, rog: 0 } });
+  const block = { type: "chooseBlockers", availableBlockerIds: ["p", "r"], attackers: [
+    { attackerId: "arden", minBlockers: 1, validBlockerIds: ["p", "r"], mustBeBlocked: false },
+  ] };
+  const zones = (enemy) => [inZone("battlefield", "player-0", ...own), inZone("battlefield", "player-2", enemy)];
+  const before = await decisionViews(zones(a), block, { players, turn: 23 });
+  for (const seat of [before.ada, before.dot]) {
+    const { combat, attackers } = seat.prompt.input;
+    assert.deepEqual(attackers, block.attackers);
+    assert.deepEqual([combat.combinedBlockPower, combat.damageNeededToTrade, combat.commanderDamageTaken], [8, 15, 12]);
+    assert.match(combat.comparison, /least costly/);
+  }
+  for (const delta of [{ toughness: "8" }, { damage: 7 }, { keywords: ["Trample"] },
+    { grantedKeywords: ["First strike"] }, { keywords: ["Menace"] }, { keywords: ["Double strike"] }]) {
+    const { seat, view, prompt } = contextTable();
+    view([], { players, zones: zones({ ...a, ...delta }) });
+    prompt(1773, block);
+    assert.equal(seat.snapshot(false).prompt.input.combat, undefined);
+  }
+  for (const constrained of [
+    { ...block, maxTotalBlockers: 1 },
+    ...[{ minBlockers: 2 }, { maxBlockers: 1 }].map((delta) =>
+      ({ ...block, attackers: [{ ...block.attackers[0], ...delta }] })),
+  ]) {
+    const { seat, view, prompt } = contextTable();
+    view([], { players, zones: zones(a) });
+    prompt(1773, constrained);
+    assert.equal(seat.snapshot(false).prompt.input.combat, undefined);
+  }
+  // The actual last block required two defenders. The alternate attacks
+  // below are illustrative because the archive retains no target matrix.
+  const rog = { ...creature("rog", "Rograkh, Son of Rohgahh", 10, 14, ["Menace", "Trample"]), commanderTax: 4 };
+  const attack = { type: "chooseAttackers",
+    attackers: [{ attackerId: "p", validTargetIds: ["player-1", "player-2"], mustAttack: false }],
+    attackTargets: ["player-1", "player-2"].map((id) => ({ id, kind: "player", label: id })) };
+  players[0].commanderDamage.rog = 20;
+  for (const life of [5, 25]) {
+    players[0].life = life;
+    const { ada } = await decisionViews(zones(rog), attack, { players, turn: 33 });
+    const { combat, attackers } = ada.prompt.input;
+    assert.deepEqual(attackers, attack.attackers);
+    assert.deepEqual(combat.optionalAttackersThatTap, ["p"]);
+    assert.deepEqual(combat.possibleLethalOnReturn, [{ from: "player-2", id: "rog", power: "10",
+      commanderDamageTaken: 20, moreCommanderDamageToLose: 1, minimumBlockers: 2 }]);
+  }
+  own[0].grantedKeywords = ["Vigilance"];
+  const vigilant = await decisionViews(zones(rog), attack, { players, turn: 33 });
+  assert.deepEqual(vigilant.ada.prompt.input.combat.optionalAttackersThatTap, []);
+  players[0].commanderDamage = { arden: 20, rog: 0 };
+  const safe = await decisionViews(zones(rog), attack, { players, turn: 33 });
+  assert.equal(safe.ada.prompt.input.combat, undefined);
+  assert.deepEqual(safe.ada.prompt.input.attackers, attack.attackers);
+});
 
 test("decision view: a summoning sick Thorn Mammoth shows up as a possible blocker before Mabel attacks", async () => {
   const input = {

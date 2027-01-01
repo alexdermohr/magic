@@ -253,8 +253,9 @@ function emptyCombat({ input }) {
   if (error || !Array.isArray(attackers)) return null;
   if (type === "chooseAttackers" && !attackers.length)
     return trivial("no eligible attackers", { type: "declareAttackers", assignments: [] });
-  if (type === "chooseBlockers" &&
-      attackers.every((a) => !a.mustBeBlocked && Array.isArray(a.validBlockerIds) && !a.validBlockerIds.length))
+  if (type === "chooseBlockers" && attackers.every((a) =>
+    !a.mustBeBlocked && Array.isArray(a.validBlockerIds) &&
+    a.validBlockerIds.length < Math.max(1, a.minBlockers ?? 1)))
     return trivial("no eligible blockers", { type: "declareBlockers", assignments: [] });
   return null;
 }
@@ -1542,6 +1543,55 @@ function openMana(actions) {
   return result;
 }
 
+// Compare public combat numbers. Never change Forge's assignments or a submitted answer.
+function combatFacts(view, slot, input) {
+  const me = view.players.find((p) => p.id === slot);
+  if (!me) return;
+  const board = view.zones.filter((zone) => zone.zone === "battlefield").flatMap((zone) => zone.cards)
+    .filter((c) => c.visibility === "visible" && !c.isFaceDown && !c.phasedOut);
+  const byId = new Map(board.map((c) => [c.id, c]));
+  const rules = (c) => [...keywordNames(c, c.keywords), ...keywordNames(c, c.grantedKeywords),
+    c.abilityText ?? c.text ?? ""].join(" ");
+  const damage = (c) => me.commanderDamage?.[c.id] ?? 0;
+  if (input.type === "chooseBlockers" && input.attackers.length === 1) {
+    const [option] = input.attackers;
+    const threat = byId.get(option.attackerId);
+    if (!threat || option.minBlockers !== 1 || !Array.isArray(option.validBlockerIds) ||
+        option.validBlockerIds.length < 2 ||
+        Math.min(option.maxBlockers ?? Infinity, input.maxTotalBlockers ?? Infinity) < option.validBlockerIds.length ||
+        (threat.attackTargetId && threat.attackTargetId !== slot)) return;
+    const blockers = option.validBlockerIds.map((id) => byId.get(id));
+    if (blockers.some((c) => !c || c.power == null || !Number.isFinite(Number(c.power)))) return;
+    const power = blockers.reduce((n, c) => n + Math.max(0, Number(c.power)), 0);
+    const needed = Number(threat.toughness) - (threat.damage ?? 0);
+    if (!(power < needed) || [threat, ...blockers].some((c) =>
+      /trample|menace|first strike|double strike|deathtouch|as though .*blocked|whenever .*blocks?\b|assigns? combat damage/i.test(rules(c)))) return;
+    return {
+      attacker: threat.id, combinedBlockPower: power, damageNeededToTrade: needed,
+      commanderDamageTaken: damage(threat),
+      comparison: "One legal block stops normal player damage. Prefer the least costly effective blocker unless another block has a concrete benefit.",
+    };
+  }
+  if (input.type !== "chooseAttackers") return;
+  const threats = board.filter((c) => c.controllerId !== slot && c.types?.includes("Creature") &&
+    (c.commanderTax != null || damage(c) > 0) && Number(c.power) > 0 &&
+    (Number(c.power) >= me.life || Number(c.power) + damage(c) >= 21));
+  if (!threats.length) return;
+  const optional = input.attackers.filter((a) => !a.mustAttack && a.validTargetIds?.length);
+  return {
+    possibleLethalOnReturn: threats.map((c) => ({
+      from: c.controllerId, id: c.id, power: c.power, commanderDamageTaken: damage(c),
+      moreCommanderDamageToLose: 21 - damage(c),
+      ...(/\bmenace\b/i.test(rules(c)) ? { minimumBlockers: 2 } : {}),
+    })),
+    optionalAttackersThatTap: optional.filter((a) => {
+      const c = byId.get(a.attackerId);
+      return c && !/\bvigilance\b/i.test(rules(c));
+    }).map((a) => a.attackerId),
+    comparison: "Compare holding back, a smaller attack and removing the threat. An elimination leaves other players alive. Check legal blocks, trample and additional combats before tapping defenders.",
+  };
+}
+
 function compactPrompt(game, sheet, faceDown) {
   const { prompt, view, slot } = game;
   const cards = visibleCards(view, prompt, faceDown ? slot : null);
@@ -1596,6 +1646,10 @@ function compactPrompt(game, sheet, faceDown) {
         faceDown && isConcealed(card, faceDown, slot) ? concealed(card) : compactCard(card, sheet),
       ),
     }));
+  if (view && !input.error && Array.isArray(input.attackers) && ["chooseAttackers", "chooseBlockers"].includes(input.type)) {
+    const facts = combatFacts(view, slot, input);
+    if (facts) input.combat = facts;
+  }
   if (input.type === "chooseAction") input.openMana = openMana(prompt.input.actions);
   if (promptSourceHidden) {
     if (input.presentation)
@@ -3741,7 +3795,15 @@ const COMMANDS = {
   controllerRelease: (seat, { controller }) => seat.releaseController(controller),
   controllerDecision: (seat, input, caller) => seat.controllerDecision(input, caller),
   controllerContext: (seat, input) => {
-    seat.controlledGame(input);
+    const game = seat.controlledGame(input);
+    if (input.publicOnly) {
+      const view = game.view;
+      if (!view) return { public: null };
+      return { public: publicTable(view, {
+        name: seat.name, line: null, turn: view.turn, step: view.step,
+        players: view.players.map(({ name, life }) => ({ name, life })), messages: [],
+      }, game.slot) };
+    }
     return seat.context(input);
   },
   card: (seat, { card }) => seat.card(card),
