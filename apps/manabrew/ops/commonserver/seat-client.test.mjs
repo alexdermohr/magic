@@ -5588,3 +5588,51 @@ test("the documented flat seat release starts Ada's Responses seat", async (t) =
   assert.equal(status?.result.player, "API (responses)");
   assert.equal(status.result.modelUsage.maxRequests, 8);
 });
+
+test("multi-attacker combat overview provides shared visible sums without predicting damage", async () => {
+  const creature = (id, power, keywords = []) => ({ id, identity: { name: id },
+    power: String(power), toughness: "10", types: ["Creature"], keywords });
+  const a = creature("a", 19, ["Trample"]);
+  const b = creature("b", 18, ["Double strike"]);
+  const c = creature("c", 14);
+  const own = creature("blocker", 2);
+  const block = { type: "chooseBlockers", availableBlockerIds: ["blocker"], attackers: [
+    { attackerId: "a", minBlockers: 1, validBlockerIds: ["blocker"] },
+    { attackerId: "b", minBlockers: 2, validBlockerIds: ["blocker"] },
+    { attackerId: "c", minBlockers: 1, validBlockerIds: [] },
+  ] };
+  const zones = [inZone("battlefield", "player-0", own), inZone("battlefield", "player-2", a, b, c)];
+  const result = await decisionViews(zones, block, { turn: 8 });
+  for (const seat of [result.ada, result.dot]) {
+    const { combat, attackers } = seat.prompt.input;
+    assert.deepEqual(attackers, block.attackers);
+    assert.equal(combat.blockingOverview.totalCurrentPower, 51);
+    assert.equal(combat.blockingOverview.currentPowerWithoutLegalBlock, 32);
+    assert.deepEqual(combat.blockingOverview.noLegalBlockAtCurrentMinimum, ["b", "c"]);
+    assert.equal(combat.blockingOverview.availableBlockerCount, 1);
+    assert.match(combat.blockingOverview.qualification, /not predicted damage/);
+  }
+  const unknown = await decisionViews([zones[0], inZone("battlefield", "player-2", a, b)], block, { turn: 8 });
+  assert.equal(unknown.ada.prompt.input.combat.blockingOverview.totalCurrentPower, null);
+  assert.equal(unknown.ada.prompt.input.combat.blockingOverview.currentPowerWithoutLegalBlock, null);
+});
+
+test("attack overview keeps target options separate and does not promise legal joint damage", async () => {
+  const creature = (id, power) => ({ id, identity: { name: id },
+    power: String(power), toughness: "10", types: ["Creature"], keywords: [] });
+  const a = creature("a", 19);
+  const b = creature("b", 18);
+  const attack = { type: "chooseAttackers", attackers: [
+    { attackerId: "a", validTargetIds: ["player-1", "player-2"], mustAttack: false },
+    { attackerId: "b", validTargetIds: ["player-2"], mustAttack: true },
+  ], attackTargets: ["player-1", "player-2"].map((id) => ({ id, kind: "player", label: id })) };
+  const zones = [inZone("battlefield", "player-0", a, b)];
+  const result = await decisionViews(zones, attack, { turn: 8 });
+  for (const seat of [result.ada, result.dot]) {
+    const { combat, attackers } = seat.prompt.input;
+    assert.deepEqual(attackers, attack.attackers);
+    assert.deepEqual(combat.attackOverview.targets.map((t) => t.totalCurrentPower), [19, 37]);
+    assert.deepEqual(combat.attackOverview.targets.map((t) => t.mustAttackIds), [[], ["b"]]);
+    assert.match(combat.attackOverview.qualification, /not predicted damage or a jointly legal attack/);
+  }
+});
