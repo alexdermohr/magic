@@ -1553,6 +1553,34 @@ function combatFacts(view, slot, input) {
   const rules = (c) => [...keywordNames(c, c.keywords), ...keywordNames(c, c.grantedKeywords),
     c.abilityText ?? c.text ?? ""].join(" ");
   const damage = (c) => me.commanderDamage?.[c.id] ?? 0;
+  if (input.type === "chooseBlockers" && input.attackers.length > 1) {
+    const attackers = input.attackers.map((option) => {
+      const card = byId.get(option.attackerId);
+      const power = card?.power;
+      return {
+        id: option.attackerId,
+        power: power != null && Number.isFinite(Number(power)) ? Math.max(0, Number(power)) : null,
+        legalBlockerCount: Array.isArray(option.validBlockerIds) ? new Set(option.validBlockerIds).size : null,
+        minBlockers: option.minBlockers ?? 1,
+        ...(card ? { commanderDamageTaken: damage(card) } : {}),
+      };
+    });
+    const sumPower = (options) => options.every((a) => a.power !== null)
+      ? options.reduce((sum, a) => sum + a.power, 0) : null;
+    const impossible = attackers.filter((a) => a.legalBlockerCount !== null && a.legalBlockerCount < a.minBlockers);
+    return {
+      blockingOverview: {
+        attackers,
+        defenderLife: me.life,
+        attackerCount: attackers.length,
+        availableBlockerCount: Array.isArray(input.availableBlockerIds) ? new Set(input.availableBlockerIds).size : null,
+        totalCurrentPower: sumPower(attackers),
+        noLegalBlockAtCurrentMinimum: impossible.map((a) => a.id),
+        currentPowerWithoutLegalBlock: sumPower(impossible),
+        qualification: "Current visible power only, not predicted damage. Forge's offered block assignments remain authoritative. Combat abilities, damage replacement, prevention, triggers and changes before damage are not simulated.",
+      },
+    };
+  }
   if (input.type === "chooseBlockers" && input.attackers.length === 1) {
     const [option] = input.attackers;
     const threat = byId.get(option.attackerId);
@@ -1573,12 +1601,29 @@ function combatFacts(view, slot, input) {
     };
   }
   if (input.type !== "chooseAttackers") return;
+  const attackOverview = input.attackers.length > 1 ? {
+    targets: (input.attackTargets ?? []).map((target) => {
+      const options = input.attackers.filter((a) => a.validTargetIds?.includes(target.id));
+      const powers = options.map((a) => byId.get(a.attackerId)?.power);
+      return {
+        target: target.id,
+        attackerIds: options.map((a) => a.attackerId),
+        mustAttackIds: options.filter((a) => a.mustAttack).map((a) => a.attackerId),
+        totalCurrentPower: powers.every((p) => p != null && Number.isFinite(Number(p)))
+          ? powers.reduce((sum, p) => sum + Math.max(0, Number(p)), 0) : null,
+        ...(target.kind === "player" && view.players.find((p) => p.id === target.id)
+          ? { defenderLife: view.players.find((p) => p.id === target.id).life } : {}),
+      };
+    }),
+    qualification: "Per-target visible current power, not predicted damage or a jointly legal attack. The same creature may have several legal target options but can only be assigned as Forge permits.",
+  } : null;
   const threats = board.filter((c) => c.controllerId !== slot && c.types?.includes("Creature") &&
     (c.commanderTax != null || damage(c) > 0) && Number(c.power) > 0 &&
     (Number(c.power) >= me.life || Number(c.power) + damage(c) >= 21));
-  if (!threats.length) return;
+  if (!threats.length) return attackOverview ? { attackOverview } : undefined;
   const optional = input.attackers.filter((a) => !a.mustAttack && a.validTargetIds?.length);
   return {
+    ...(attackOverview ? { attackOverview } : {}),
     possibleLethalOnReturn: threats.map((c) => ({
       from: c.controllerId, id: c.id, power: c.power, commanderDamageTaken: damage(c),
       moreCommanderDamageToLose: 21 - damage(c),
